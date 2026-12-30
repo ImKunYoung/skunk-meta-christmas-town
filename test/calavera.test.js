@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Color, Matrix4, MeshStandardMaterial, PerspectiveCamera, Scene, Vector3 } from 'three';
+import {
+  Box3,
+  Color,
+  DoubleSide,
+  Euler,
+  Matrix4,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  Scene,
+  Vector3,
+} from 'three';
 import {
   addPiece,
   boneMat,
   boxGeo,
   buildCalaveraRig,
   CALAVERA_ARM_PIVOT,
+  CALAVERA_KNEE_PIVOT,
   CALAVERA_LEG_PIVOT,
   cheekMat,
   createInstancedBatcher,
@@ -26,6 +37,7 @@ import {
   NAMEPLATE_BASE_Y,
   SIT_ARM_PITCH,
   SIT_BODY_DROP,
+  SIT_KNEE_PITCH,
   SIT_LEG_PITCH,
 } from '../src/character.js';
 import {
@@ -72,8 +84,9 @@ test('buildCalaveraRig assembles torso, head, and symmetric limbs using shared p
   coat.dispose();
 });
 
-test('getCalaveraRigDescriptors and limb pivot constants expose all 18 pieces, pivots, and material overrides', () => {
+test('getCalaveraRigDescriptors and limb pivot constants expose all 20 pieces, pivots, and material overrides', () => {
   assert.deepEqual(CALAVERA_LEG_PIVOT, { x: 0.106, y: 0.741, z: 0 });
+  assert.deepEqual(CALAVERA_KNEE_PIVOT, { x: 0, y: -0.34, z: 0 });
   assert.deepEqual(CALAVERA_ARM_PIVOT, { x: 0.229, y: 1.227, z: 0 });
 
   const coat = new MeshStandardMaterial({ color: 0xee4488 });
@@ -85,9 +98,9 @@ test('getCalaveraRigDescriptors and limb pivot constants expose all 18 pieces, p
 
   try {
     const defaults = getCalaveraRigDescriptors(coat);
-    assert.equal(defaults.length, 18);
+    assert.equal(defaults.length, 20);
 
-    const slotCounts = { body: 0, legL: 0, legR: 0, armL: 0, armR: 0 };
+    const slotCounts = { body: 0, legL: 0, legR: 0, shinL: 0, shinR: 0, armL: 0, armR: 0 };
     for (const d of defaults) {
       assert.ok(d.slot in slotCounts, `unexpected slot ${d.slot}`);
       slotCounts[d.slot] += 1;
@@ -96,7 +109,15 @@ test('getCalaveraRigDescriptors and limb pivot constants expose all 18 pieces, p
       assert.equal(d.position.length, 3);
       assert.equal(d.scale.length, 3);
     }
-    assert.deepEqual(slotCounts, { body: 10, legL: 2, legR: 2, armL: 2, armR: 2 });
+    assert.deepEqual(slotCounts, {
+      body: 10,
+      legL: 1,
+      legR: 1,
+      shinL: 2,
+      shinR: 2,
+      armL: 2,
+      armR: 2,
+    });
 
     const overrides = {
       bone: customBone,
@@ -121,17 +142,23 @@ test('getCalaveraRigDescriptors and limb pivot constants expose all 18 pieces, p
         rigMaterials.add(obj.material);
       }
     });
-    assert.equal(meshCount, 18);
+    assert.equal(meshCount, 20);
     assert.deepEqual(
       rigMaterials,
       new Set([coat, customBone, customPants, customEye, customShoe, customCheek]),
     );
 
-    for (const [leg, arm, side] of limbs) {
+    for (const [leg, arm, side, shin] of limbs) {
       assert.deepEqual(leg.position.toArray(), [
         side * CALAVERA_LEG_PIVOT.x,
         CALAVERA_LEG_PIVOT.y,
         CALAVERA_LEG_PIVOT.z,
+      ]);
+      assert.equal(shin.parent, leg);
+      assert.deepEqual(shin.position.toArray(), [
+        CALAVERA_KNEE_PIVOT.x,
+        CALAVERA_KNEE_PIVOT.y,
+        CALAVERA_KNEE_PIVOT.z,
       ]);
       assert.deepEqual(arm.position.toArray(), [
         side * CALAVERA_ARM_PIVOT.x,
@@ -416,8 +443,8 @@ test('createCharacterSystem batches 23 remote visitors into 12 InstancedMeshes, 
     assert.equal(materials.size, 8, 'expected 8 distinct materials across all remote visitors');
     assert.equal(
       totalInstances,
-      23 * 24,
-      'expected 24 pieces * 23 visible visitors = 552 packed instances',
+      23 * 26,
+      'expected 26 pieces * 23 visible visitors = 598 packed instances',
     );
   });
 });
@@ -468,8 +495,8 @@ test('createCharacterSystem applies 180m distance and frustum culling while cont
 
     assert.equal(
       batches.reduce((s, im) => s + im.count, 0),
-      24,
-      'expected 24 active instances when in view',
+      26,
+      'expected 26 active instances when in view',
     );
     assert.ok(
       batches.every((im) => im.visible),
@@ -585,7 +612,7 @@ test('createCharacterSystem grows instance buffers safely when occupancy exceeds
       }
     });
     assert.equal(batchCount, 12, 'expected still 12 InstancedMesh batches after capacity growth');
-    assert.equal(totalInstances, 5 * 24, 'expected all 5 visitors * 24 pieces packed after growth');
+    assert.equal(totalInstances, 5 * 26, 'expected all 5 visitors * 26 pieces packed after growth');
   });
 });
 
@@ -654,8 +681,8 @@ test('createCharacterSystem matches createCharacter piece world matrices across 
           }
         });
 
-        assert.equal(refMatrices.length, 24);
-        assert.equal(batchMatrices.length, 24);
+        assert.equal(refMatrices.length, 26);
+        assert.equal(batchMatrices.length, 26);
 
         // Every reference mesh world matrix must match a unique batched instance matrix
         const used = new Set();
@@ -741,8 +768,8 @@ test('createCharacter and createCharacterSystem handle dt === 0 without NaN and 
         }
       });
 
-      assert.equal(refMatrices.length, 24);
-      assert.equal(batchMatrices.length, 24);
+      assert.equal(refMatrices.length, 26);
+      assert.equal(batchMatrices.length, 26);
 
       const used = new Set();
       for (const rm of refMatrices) {
@@ -835,12 +862,12 @@ test('emotes expire past EMOTE_DURATION in both createCharacter and createCharac
         }
       });
 
-      assert.equal(refMatrices.length, 24);
-      assert.equal(neutralMatrices.length, 24);
-      assert.equal(batchMatrices.length, 24);
+      assert.equal(refMatrices.length, 26);
+      assert.equal(neutralMatrices.length, 26);
+      assert.equal(batchMatrices.length, 26);
 
       // Both createCharacter and createCharacterSystem must return to the exact neutral pose
-      for (let i = 0; i < 24; i++) {
+      for (let i = 0; i < 26; i++) {
         for (let e = 0; e < 16; e++) {
           assert.ok(
             Math.abs(refMatrices[i].elements[e] - neutralMatrices[i].elements[e]) <= 1e-5,
@@ -951,7 +978,7 @@ test('culled remote visitors continue locomotion and emote decay while off-scree
         }
       });
 
-      assert.equal(batchMatrices.length, 24);
+      assert.equal(batchMatrices.length, 26);
       const used = new Set();
       for (const rm of refMatrices) {
         const matchIdx = batchMatrices.findIndex((bm, idx) => {
@@ -1553,8 +1580,8 @@ test('computeAvatarPose lowers torso, bends legs forward, relaxes arms, suppress
   assert.ok(Math.abs(pose.legX[0] - SIT_LEG_PITCH) < 1e-6, 'legs remain seated during wave');
 
   computeAvatarPose({ activeEmote: 'clap', stride: 0, pace: 0, sitBlend: 1 }, fullEmote, pose);
-  assert.ok(Math.abs(pose.armX[0] - 1.35) < 1e-6, 'left arm must clap while seated');
-  assert.ok(Math.abs(pose.armX[1] - 1.35) < 1e-6, 'right arm must clap while seated');
+  assert.ok(Math.abs(pose.armX[0] - 1.55) < 1e-6, 'left arm must clap while seated');
+  assert.ok(Math.abs(pose.armX[1] - 1.55) < 1e-6, 'right arm must clap while seated');
 });
 
 test('createCharacter and createCharacterSystem render seated pose, snap under reducedMotion, and lower nameplate anchor', () => {
@@ -2422,9 +2449,9 @@ test('createCharacterSystem batches local avatar with remote visitors in 12 Inst
     });
     assert.equal(instancedMeshes, 12, 'expected exactly 12 InstancedMesh buckets');
     assert.equal(regularMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
-    assert.equal(totalInstances, 24, 'expected 24 instanced pieces for solo local avatar');
+    assert.equal(totalInstances, 26, 'expected 26 instanced pieces for solo local avatar');
 
-    // Adding 2 remote visitors grows capacity to fit 2 remotes + 1 local = 3 units (72 instances)
+    // Adding 2 remote visitors grows capacity to fit 2 remotes + 1 local = 3 units (78 instances)
     sys.add({
       id: 'r1',
       name: 'Hector',
@@ -2460,7 +2487,7 @@ test('createCharacterSystem batches local avatar with remote visitors in 12 Inst
     });
     assert.equal(instancedMeshes, 12);
     assert.equal(regularMeshes, 0);
-    assert.equal(totalInstances, 3 * 24, 'expected 2 remotes + 1 local = 72 instanced pieces');
+    assert.equal(totalInstances, 3 * 26, 'expected 2 remotes + 1 local = 78 instanced pieces');
 
     // Disposing only local slot must keep remote visitors intact
     local.dispose();
@@ -2470,7 +2497,7 @@ test('createCharacterSystem batches local avatar with remote visitors in 12 Inst
     scene.traverse((obj) => {
       if (obj.isInstancedMesh) totalInstances += obj.count;
     });
-    assert.equal(totalInstances, 2 * 24);
+    assert.equal(totalInstances, 2 * 26);
 
     sys.dispose();
   });
@@ -2675,5 +2702,163 @@ test('createCharacterSystem local avatar snaps on hidden-to-visible transition a
       assert.equal(im.visible, false);
     }
     sys.dispose();
+  });
+});
+
+test('calavera rig grounds shoes at Y=0, closes ankle gap, and aligns seated pelvis on 0.545m bench cushion with bent knees', () => {
+  const coat = new MeshStandardMaterial({ color: 0xff66aa });
+  try {
+    const descriptors = getCalaveraRigDescriptors(coat);
+    const pelvis = descriptors.find((d) => d.slot === 'body' && d.mat === pantsMat);
+    const pelvisBottom = pelvis.position[1] - pelvis.scale[1] * 0.5;
+    assert.ok(
+      Math.abs(pelvisBottom - SIT_BODY_DROP - 0.545) < 1e-6,
+      `expected seated pelvis bottom on 0.545m cushion, got ${(pelvisBottom - SIT_BODY_DROP).toFixed(4)}m`,
+    );
+
+    const kneeY = CALAVERA_LEG_PIVOT.y + CALAVERA_KNEE_PIVOT.y;
+    for (const side of ['L', 'R']) {
+      const thigh = descriptors.find((d) => d.slot === `leg${side}`);
+      const shin = descriptors.find((d) => d.slot === `shin${side}` && d.mat === pantsMat);
+      const shoe = descriptors.find((d) => d.slot === `shin${side}` && d.mat === shoeMat);
+
+      const thighBottom = CALAVERA_LEG_PIVOT.y + thigh.position[1] - thigh.scale[1] * 0.5;
+      const shinTop = kneeY + shin.position[1] + shin.scale[1] * 0.5;
+      const shinBottom = kneeY + shin.position[1] - shin.scale[1] * 0.5;
+      const shoeTop = kneeY + shoe.position[1] + shoe.scale[1] * 0.5;
+      const shoeBottom = kneeY + shoe.position[1] - shoe.scale[1] * 0.5;
+
+      assert.ok(
+        Math.abs(shoeBottom) < 1e-6,
+        `expected ${side} shoe bottom grounded at Y=0, got ${shoeBottom.toFixed(4)}m`,
+      );
+      assert.ok(
+        shinBottom <= shoeTop,
+        `expected ${side} shin bottom (${shinBottom.toFixed(4)}m) to overlap shoe top (${shoeTop.toFixed(4)}m)`,
+      );
+      assert.ok(
+        shinTop >= thighBottom,
+        `expected ${side} shin top (${shinTop.toFixed(4)}m) to meet thigh bottom (${thighBottom.toFixed(4)}m)`,
+      );
+    }
+
+    // Pose knee flexion: 0 while walking/standing, bends downward proportionally to sitBlend
+    const pose = {
+      bodyY: 0,
+      emoteBounce: 0,
+      bodyTilt: 0,
+      legX: [0, 0],
+      kneeX: [0, 0],
+      armX: [0, 0],
+      armZ: [0, 0],
+    };
+    const noEmote = { elapsed: 0, env: 0 };
+    computeAvatarPose(
+      { activeEmote: null, stride: Math.PI / 2, pace: 1, sitBlend: 0 },
+      noEmote,
+      pose,
+    );
+    assert.equal(pose.kneeX[0], 0);
+    assert.equal(pose.kneeX[1], 0);
+
+    computeAvatarPose({ activeEmote: null, stride: 0, pace: 0, sitBlend: 1 }, noEmote, pose);
+    assert.ok(SIT_KNEE_PITCH < -1, 'SIT_KNEE_PITCH must bend shins downward');
+    assert.ok(Math.abs(pose.kneeX[0] - SIT_KNEE_PITCH) < 1e-6);
+    assert.ok(Math.abs(pose.kneeX[1] - SIT_KNEE_PITCH) < 1e-6);
+
+    // Seated rig shoes remain above the floor (Y > 0) and below the cushion top
+    const { root, body, limbs } = buildCalaveraRig(coat);
+    body.position.y = pose.bodyY;
+    for (const [leg, , side, shin] of limbs) {
+      const idx = side < 0 ? 0 : 1;
+      leg.rotation.x = pose.legX[idx];
+      shin.rotation.x = pose.kneeX[idx];
+    }
+    root.updateMatrixWorld(true);
+    const shoeBoxes = [];
+    root.traverse((obj) => {
+      if (obj.isMesh && obj.material === shoeMat) {
+        shoeBoxes.push(new Box3().setFromObject(obj));
+      }
+    });
+    assert.equal(shoeBoxes.length, 2);
+    for (const box of shoeBoxes) {
+      assert.ok(box.min.y > 0, `expected seated shoe above floor, got minY=${box.min.y}`);
+      assert.ok(box.max.y < 0.545, `expected seated shoe below cushion, got maxY=${box.max.y}`);
+    }
+  } finally {
+    coat.dispose();
+  }
+});
+
+test('clap and heart emotes clear the torso across their full cycle and floor ring uses DoubleSide', () => {
+  const torsoBox = new Box3(new Vector3(-0.235, 0.757, -0.1692), new Vector3(0.235, 1.287, 0.1692));
+  const pose = {
+    bodyY: 0,
+    emoteBounce: 0,
+    bodyTilt: 0,
+    legX: [0, 0],
+    kneeX: [0, 0],
+    armX: [0, 0],
+    armZ: [0, 0],
+  };
+
+  for (const emote of ['clap', 'heart']) {
+    for (let step = 0; step <= 16; step++) {
+      const elapsed = (step / 16) * 2.0;
+      computeAvatarPose(
+        { activeEmote: emote, stride: 0, pace: 0, sitBlend: 0 },
+        { elapsed, env: 1 },
+        pose,
+      );
+      for (let li = 0; li < 2; li++) {
+        const side = li === 0 ? -1 : 1;
+        assert.ok(
+          side * pose.armZ[li] > 0,
+          `expected ${emote} armZ (${pose.armZ[li]}) to abduct outward for side=${side}`,
+        );
+        const armMat = new Matrix4().makeRotationFromEuler(
+          new Euler(pose.armX[li], 0, pose.armZ[li], 'XYZ'),
+        );
+        armMat.setPosition(side * CALAVERA_ARM_PIVOT.x, CALAVERA_ARM_PIVOT.y, CALAVERA_ARM_PIVOT.z);
+        const armWorld = new Matrix4().multiplyMatrices(
+          armMat,
+          makePieceMatrix(side * 0.022, -0.222, 0, 0.124, 0.49, 0.141),
+        );
+        const armBox = new Box3()
+          .setFromBufferAttribute(boxGeo.attributes.position)
+          .applyMatrix4(armWorld);
+        const overlap = armBox.clone().intersect(torsoBox);
+        const overlapX = overlap.isEmpty() ? 0 : overlap.max.x - overlap.min.x;
+        assert.ok(
+          overlapX <= 0.06,
+          `expected ${emote} arm torso overlapX <= 0.06m (shoulder socket only), got ${overlapX.toFixed(4)}m`,
+        );
+      }
+    }
+  }
+
+  withMockDom(({ namesContainer }) => {
+    const scene = new Scene();
+    const local = createCharacter(scene, namesContainer, {
+      id: 'ring-check',
+      name: 'RingCheck',
+      color: '#ff9933',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+    });
+    let ringMesh = null;
+    scene.traverse((obj) => {
+      if (obj.isMesh && obj.geometry.type === 'RingGeometry') ringMesh = obj;
+    });
+    assert.ok(ringMesh, 'expected floor RingGeometry mesh');
+    assert.equal(
+      ringMesh.material.side,
+      DoubleSide,
+      'expected floor ring material to be DoubleSide',
+    );
+    local.dispose();
   });
 });
