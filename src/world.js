@@ -771,6 +771,7 @@ export function firmament() {
     depthTest: true,
     depthWrite: false,
     depthFunc: THREE.LessEqualDepth,
+    toneMapped: true,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
   mesh.renderOrder = 1000;
@@ -1066,11 +1067,31 @@ export const RENDERER_OPTIONS = Object.freeze({
   powerPreference: 'high-performance',
 });
 
+export const BLOOM_CONFIG = Object.freeze({
+  strength: 0.095,
+  radius: 0.16,
+  threshold: 1.6,
+  smoothWidth: 0.32,
+  // Attenuate wide Gaussian mips (mips 3-5) to counteract Three.js 3.0 * bloomStrength
+  // compositing so emissive windows/arches emit crisp local halos without a full-frame haze.
+  mipWeights: Object.freeze([1.0, 0.55, 0.18, 0.06, 0.015]),
+});
+
 export function createPostProcessing(renderer, scene, camera) {
   const post = new EffectComposer(renderer);
   const renderPass = new RenderPass(scene, camera);
-  // High threshold (1.20) ensures ONLY glowing fairy lights, candles, neon trim & windows bloom crisply!
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.2);
+  // Calibrated threshold, soft knee, and wide-mip attenuation keep halos tight around
+  // glowing lamps, candles, neon trim, and windows without washing out painted facades.
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(1, 1),
+    BLOOM_CONFIG.strength,
+    BLOOM_CONFIG.radius,
+    BLOOM_CONFIG.threshold,
+  );
+  bloomPass.highPassUniforms.smoothWidth.value = BLOOM_CONFIG.smoothWidth;
+  for (let i = 0; i < BLOOM_CONFIG.mipWeights.length && i < bloomPass.bloomTintColors.length; i++) {
+    bloomPass.bloomTintColors[i].setScalar(BLOOM_CONFIG.mipWeights[i]);
+  }
   const setBloomSize = bloomPass.setSize.bind(bloomPass);
   // Prevent EffectComposer.setSize() from scaling bloom targets by pixelRatio;
   // setSize() below sizes bloom explicitly in CSS pixels.
