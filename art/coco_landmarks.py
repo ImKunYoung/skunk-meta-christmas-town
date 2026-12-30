@@ -1396,6 +1396,9 @@ def fiesta_concert_stage(mesh, collection, inst_col, materials, archetypes, cx=1
     # Symmetric side stairways connecting Plaza de la Música (z) to stage top (stage_z)
     stairway(mesh, 'Plaza de la Música', cx - 10.8, cx - 8.0, cy + 8.7, cy + 10.9, z, stage_z, 'x')
     stairway(mesh, 'Plaza de la Música', cx + 8.0, cx + 10.8, cy + 8.7, cy + 10.9, stage_z, z, 'x')
+    for ry in (cy + 8.7, cy + 10.9):
+        rail(mesh, cx - 10.8, ry, cx - 8.0, ry, z, stage_z, 'fuchsia', sparse=True)
+        rail(mesh, cx + 10.8, ry, cx + 8.0, ry, z, stage_z, 'fuchsia', sparse=True)
     sign(collection, materials, 'FIESTA DE LA MUSICA', cx, cy + 10.9, z + 8.4, 0.65, 'neon-gold')
     bunting(mesh, cx - 18, cy + 2, cx + 18, cy + 2, z + 6.5, 1.3)
     bunting(mesh, cx - 18, cy - 8, cx + 18, cy - 8, z + 6.5, 1.3)
