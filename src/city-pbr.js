@@ -87,12 +87,128 @@ export function configurePbrTexture(texture, { colorSpace, anisotropy, channel =
   return texture;
 }
 
+const PBR_WORLD_UV_INV_SCALE = '0.5';
+
+const PBR_WORLD_POS_PARS = /* glsl */ `#include <common>
+varying vec3 vCocoWorldPos;`;
+
+const PBR_WORLD_POS_VERTEX = /* glsl */ `#include <project_vertex>
+vec4 cocoWorldPos = vec4( transformed, 1.0 );
+#ifdef USE_BATCHING
+  cocoWorldPos = batchingMatrix * cocoWorldPos;
+#endif
+#ifdef USE_INSTANCING
+  cocoWorldPos = instanceMatrix * cocoWorldPos;
+#endif
+cocoWorldPos = modelMatrix * cocoWorldPos;
+vCocoWorldPos = cocoWorldPos.xyz;`;
+
+const PBR_WORLD_UV_PREAMBLE = /* glsl */ `vec3 cocoGeoN = cross( dFdx( vCocoWorldPos ), dFdy( vCocoWorldPos ) );
+float cocoGeoLenSq = dot( cocoGeoN, cocoGeoN );
+vec3 cocoWorldN = cocoGeoLenSq > 1e-12 ? cocoGeoN * inversesqrt( cocoGeoLenSq ) : vec3( 0.0, 1.0, 0.0 );
+vec3 cocoAbsN = abs( cocoWorldN );
+vec2 cocoWorldUv;
+vec3 cocoWorldT;
+vec3 cocoWorldB;
+if ( cocoAbsN.y >= cocoAbsN.x && cocoAbsN.y >= cocoAbsN.z ) {
+  cocoWorldUv = vec2( vCocoWorldPos.x, -vCocoWorldPos.z ) * ${PBR_WORLD_UV_INV_SCALE};
+  cocoWorldT = vec3( 1.0, 0.0, 0.0 );
+  cocoWorldB = vec3( 0.0, 0.0, -1.0 );
+} else if ( cocoAbsN.x >= cocoAbsN.z ) {
+  cocoWorldUv = vec2( -vCocoWorldPos.z, vCocoWorldPos.y ) * ${PBR_WORLD_UV_INV_SCALE};
+  cocoWorldT = vec3( 0.0, 0.0, -1.0 );
+  cocoWorldB = vec3( 0.0, 1.0, 0.0 );
+} else {
+  cocoWorldUv = vec2( vCocoWorldPos.x, vCocoWorldPos.y ) * ${PBR_WORLD_UV_INV_SCALE};
+  cocoWorldT = vec3( 1.0, 0.0, 0.0 );
+  cocoWorldB = vec3( 0.0, 1.0, 0.0 );
+}`;
+
+const PBR_WORLD_MAP_FRAGMENT = /* glsl */ `${PBR_WORLD_UV_PREAMBLE}
+#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, cocoWorldUv );
+  #ifdef DECODE_VIDEO_TEXTURE
+    sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
+  #endif
+  diffuseColor *= sampledDiffuseColor;
+#endif`;
+
+const PBR_WORLD_MAP_MACRO_FRAGMENT = /* glsl */ `${PBR_WORLD_MAP_FRAGMENT}
+#ifdef USE_MAP
+  float cocoMacroA = sin( cocoWorldUv.x * 0.43 + cocoWorldUv.y * 0.29 ) * cos( cocoWorldUv.x * 0.19 - cocoWorldUv.y * 0.37 );
+  float cocoMacroB = sin( cocoWorldUv.x * 1.13 - cocoWorldUv.y * 0.83 ) * 0.5;
+  float cocoMacroMod = 1.0 + clamp( ( cocoMacroA * 0.65 + cocoMacroB * 0.35 ) * 0.065, -0.075, 0.075 );
+  diffuseColor.rgb *= cocoMacroMod;
+#endif`;
+
+const PBR_WORLD_ROUGHNESS_FRAGMENT = /* glsl */ `float roughnessFactor = roughness;
+#ifdef USE_ROUGHNESSMAP
+  vec4 texelRoughness = texture2D( roughnessMap, cocoWorldUv );
+  roughnessFactor *= texelRoughness.g;
+#endif`;
+
+const PBR_WORLD_METALNESS_FRAGMENT = /* glsl */ `float metalnessFactor = metalness;
+#ifdef USE_METALNESSMAP
+  vec4 texelMetalness = texture2D( metalnessMap, cocoWorldUv );
+  metalnessFactor *= texelMetalness.b;
+#endif`;
+
+const PBR_WORLD_NORMAL_MAPS_FRAGMENT = /* glsl */ `#ifdef USE_NORMALMAP_OBJECTSPACE
+  normal = texture2D( normalMap, cocoWorldUv ).xyz * 2.0 - 1.0;
+  #ifdef FLIP_SIDED
+    normal = - normal;
+  #endif
+  #ifdef DOUBLE_SIDED
+    normal = normal * faceDirection;
+  #endif
+  normal = normalize( normalMatrix * normal );
+#elif defined( USE_NORMALMAP_TANGENTSPACE )
+  vec3 mapN = texture2D( normalMap, cocoWorldUv ).xyz * 2.0 - 1.0;
+  #if defined( USE_PACKED_NORMALMAP )
+    mapN = vec3( mapN.xy, sqrt( saturate( 1.0 - dot( mapN.xy, mapN.xy ) ) ) );
+  #endif
+  mapN.xy *= normalScale;
+  vec3 cocoViewT = ( viewMatrix * vec4( cocoWorldT, 0.0 ) ).xyz;
+  vec3 cocoViewB = ( viewMatrix * vec4( cocoWorldB, 0.0 ) ).xyz;
+  cocoViewT = cocoViewT - normal * dot( cocoViewT, normal );
+  cocoViewB = cocoViewB - normal * dot( cocoViewB, normal );
+  float cocoTLenSq = dot( cocoViewT, cocoViewT );
+  float cocoBLenSq = dot( cocoViewB, cocoViewB );
+  cocoViewT = cocoTLenSq > 1e-8 ? cocoViewT * inversesqrt( cocoTLenSq ) : vec3( 1.0, 0.0, 0.0 );
+  cocoViewB = cocoBLenSq > 1e-8 ? cocoViewB * inversesqrt( cocoBLenSq ) : vec3( 0.0, 1.0, 0.0 );
+  normal = normalize( mat3( cocoViewT, cocoViewB, normal ) * mapN );
+#elif defined( USE_BUMPMAP )
+  normal = perturbNormalArb( - vViewPosition, normal, dHdxy_fwd(), faceDirection );
+#endif`;
+
+const PBR_WORLD_AO_FRAGMENT = /* glsl */ `#ifdef USE_AOMAP
+  float ambientOcclusion = ( texture2D( aoMap, cocoWorldUv ).r - 1.0 ) * aoMapIntensity + 1.0;
+  #if defined( STANDARD )
+    reflectedLight.indirectDiffuse *= computeMultiBounceOcclusion( ambientOcclusion, material.diffuseContribution );
+  #else
+    reflectedLight.indirectDiffuse *= ambientOcclusion;
+  #endif
+  #if defined( USE_CLEARCOAT )
+    clearcoatSpecularIndirect *= computeSpecularOcclusion( saturate( dot( geometryClearcoatNormal, geometryViewDir ) ), ambientOcclusion, material.clearcoatRoughness );
+  #endif
+  #if defined( USE_SHEEN )
+    sheenSpecularIndirect *= ambientOcclusion;
+  #endif
+  #if defined( STANDARD )
+    float dotNV = saturate( dot( geometryNormal, geometryViewDir ) );
+    float specularOcclusion = computeSpecularOcclusion( dotNV, ambientOcclusion, material.roughness );
+    reflectedLight.indirectSpecular *= computeMultiBounceOcclusion( specularOcclusion, material.specularColorBlended );
+  #endif
+#endif`;
+
 /**
- * Mitigates visible tiling repetition on large facades, roads, and plazas via a
- * lightweight macro-scale UV interference modulation in the fragment shader.
+ * Projects PBR textures in world space using box-axis UVs (2.0 m/tile) and an
+ * analytic axis-aligned tangent frame, eliminating vertex TEXCOORD_0 quantization
+ * collapse while optionally adding subtle macro-scale albedo variation.
  */
-export function applyPbrMacroVariationShader(material) {
-  if (!material || material.userData?.pbrMacroShaderApplied) return material;
+export function applyPbrWorldSpaceShader(material, { macroVariation = true } = {}) {
+  if (!material || material.userData?.pbrWorldSpaceShaderApplied) return material;
+  const cacheToken = macroVariation ? 'city-pbr-macro' : 'city-pbr-world-uv';
   const prevBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey;
   material.customProgramCacheKey = () => {
@@ -100,25 +216,44 @@ export function applyPbrMacroVariationShader(material) {
       prevCacheKey && prevCacheKey !== THREE.Material.prototype.customProgramCacheKey
         ? prevCacheKey.call(material)
         : '';
-    return base ? `${base}|city-pbr-macro` : 'city-pbr-macro';
+    return base ? `${base}|${cacheToken}` : cacheToken;
   };
   material.onBeforeCompile = (shader, renderer) => {
     if (prevBeforeCompile && prevBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
       prevBeforeCompile.call(material, shader, renderer);
     }
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <map_fragment>',
-      `#include <map_fragment>
-#ifdef USE_MAP
-  float cocoMacroA = sin(vMapUv.x * 0.43 + vMapUv.y * 0.29) * cos(vMapUv.x * 0.19 - vMapUv.y * 0.37);
-  float cocoMacroB = sin(vMapUv.x * 1.13 - vMapUv.y * 0.83) * 0.5;
-  float cocoMacroMod = 1.0 + clamp((cocoMacroA * 0.65 + cocoMacroB * 0.35) * 0.065, -0.075, 0.075);
-  diffuseColor.rgb *= cocoMacroMod;
-#endif`,
-    );
+    if (typeof shader.vertexShader === 'string') {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', PBR_WORLD_POS_PARS)
+        .replace('#include <project_vertex>', PBR_WORLD_POS_VERTEX);
+    }
+    if (typeof shader.fragmentShader === 'string') {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', PBR_WORLD_POS_PARS)
+        .replace(
+          '#include <map_fragment>',
+          macroVariation ? PBR_WORLD_MAP_MACRO_FRAGMENT : PBR_WORLD_MAP_FRAGMENT,
+        )
+        .replace('#include <roughnessmap_fragment>', PBR_WORLD_ROUGHNESS_FRAGMENT)
+        .replace('#include <metalnessmap_fragment>', PBR_WORLD_METALNESS_FRAGMENT)
+        .replace('#include <normal_fragment_maps>', PBR_WORLD_NORMAL_MAPS_FRAGMENT)
+        .replace('#include <aomap_fragment>', PBR_WORLD_AO_FRAGMENT);
+    }
   };
-  material.userData = { ...material.userData, pbrMacroShaderApplied: true };
+  material.userData = {
+    ...material.userData,
+    pbrWorldSpaceShaderApplied: true,
+    ...(macroVariation ? { pbrMacroShaderApplied: true } : {}),
+  };
   return material;
+}
+
+/**
+ * Mitigates visible tiling repetition on large facades, roads, and plazas via a
+ * world-space box-projected PBR shader with macro-scale UV interference modulation.
+ */
+export function applyPbrMacroVariationShader(material) {
+  return applyPbrWorldSpaceShader(material, { macroVariation: true });
 }
 
 export function createCityPbrManager({
@@ -252,6 +387,8 @@ export function createCityPbrManager({
           mat.aoMap = orm;
           mat.aoMapIntensity = spec.aoIntensity;
           applyPbrMacroVariationShader(mat);
+        } else {
+          applyPbrWorldSpaceShader(mat, { macroVariation: false });
         }
         mat.userData = { ...mat.userData, pbrSet: setId };
         mat.needsUpdate = true;

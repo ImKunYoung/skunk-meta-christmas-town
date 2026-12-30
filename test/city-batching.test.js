@@ -655,24 +655,24 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
     'expected all primitives in ciudad.glb to use KHR_draco_mesh_compression',
   );
   assert.ok(
-    stats.rawBytes < 3_000_000,
-    `expected raw GLB size under 3,000,000 B (with TEXCOORD_0 + architectural NORMALs), got ${stats.rawBytes} B`,
+    stats.rawBytes < 1_750_000,
+    `expected raw GLB size under 1,750,000 B (world-space PBR without TEXCOORD_0), got ${stats.rawBytes} B`,
   );
   assert.ok(
     stats.jsonBytes < 813_152,
     `expected JSON chunk smaller than 813,152 B baseline, got ${stats.jsonBytes} B`,
   );
   assert.ok(
-    stats.brotliBytes < 2_250_000,
-    `expected Brotli q9 size under 2,250,000 B (with TEXCOORD_0 + architectural NORMALs), got ${stats.brotliBytes} B`,
+    stats.brotliBytes < 1_150_000,
+    `expected Brotli q9 size under 1,150,000 B (world-space PBR without TEXCOORD_0), got ${stats.brotliBytes} B`,
   );
   assert.ok(
-    stats.uniqueVertices <= 750_000,
-    `expected welded unique vertex count <= 750,000, got ${stats.uniqueVertices}`,
+    stats.uniqueVertices <= 500_000,
+    `expected welded unique vertex count <= 500,000, got ${stats.uniqueVertices}`,
   );
   assert.ok(
-    stats.uniquePrimitivesWithNormals >= 200 && stats.uniquePrimitivesWithNormals <= 300,
-    `expected architectural PBR + smooth primitives to retain NORMAL (200..300), got ${stats.uniquePrimitivesWithNormals}`,
+    stats.uniquePrimitivesWithNormals > 0 && stats.uniquePrimitivesWithNormals <= 20,
+    `expected only smooth primitives to retain NORMAL (1..20), got ${stats.uniquePrimitivesWithNormals}`,
   );
   assert.ok(stats.materials > 0, `expected materials > 0, got ${stats.materials}`);
   assert.ok(
@@ -692,8 +692,8 @@ test('public/assets/ciudad.glb omits instanced node names, rounds TRS floats to 
   const { gltf } = parseGlb(buf);
 
   assert.ok(
-    stats.rawBytes < 3_000_000,
-    `expected compact UV+normal ciudad.glb raw size < 3,000,000 B, got ${stats.rawBytes} B`,
+    stats.rawBytes < 1_750_000,
+    `expected compact world-space PBR ciudad.glb raw size < 1,750,000 B, got ${stats.rawBytes} B`,
   );
 
   const consolidatedNodes = [];
@@ -761,7 +761,7 @@ test('public/assets/ciudad.glb omits instanced node names, rounds TRS floats to 
   assert.ok(rotationCount > 0, 'expected rotated instanced nodes in ciudad.glb');
 });
 
-test('public/assets/ciudad.glb preserves TEXCOORD_0 on 100% of primitives and NORMAL on all architectural PBR and smooth primitives', async () => {
+test('public/assets/ciudad.glb omits TEXCOORD_0, tags pbrSet metadata, and retains NORMAL only on the 5 smooth materials', async () => {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const { gltf, bin } = parseGlb(buf);
   const decModule = await draco3d.createDecoderModule({});
@@ -779,11 +779,9 @@ test('public/assets/ciudad.glb preserves TEXCOORD_0 on 100% of primitives and NO
       totalPrimitives += 1;
       const ext = prim.extensions?.KHR_draco_mesh_compression;
       assert.ok(ext, 'expected KHR_draco_mesh_compression on every primitive');
-      assert.ok(
-        prim.attributes?.TEXCOORD_0 !== undefined && ext.attributes?.TEXCOORD_0 !== undefined,
-        `expected TEXCOORD_0 on ${mesh.name}`,
-      );
-      primitivesWithUv += 1;
+      if (prim.attributes?.TEXCOORD_0 !== undefined || ext.attributes?.TEXCOORD_0 !== undefined) {
+        primitivesWithUv += 1;
+      }
 
       const matDef = gltf.materials[prim.material];
       const isArchitectural = typeof matDef?.extras?.pbrSet === 'string';
@@ -824,24 +822,17 @@ test('public/assets/ciudad.glb preserves TEXCOORD_0 on 100% of primitives and NO
 
         const posAttr = decoder.GetAttributeByUniqueId(dmesh, ext.attributes.POSITION);
         const normAttr = decoder.GetAttributeByUniqueId(dmesh, ext.attributes.NORMAL);
-        const uvAttr = decoder.GetAttributeByUniqueId(dmesh, ext.attributes.TEXCOORD_0);
-        assert.ok(uvAttr, 'Draco mesh must decode TEXCOORD_0 attribute');
         const posArr = new decModule.DracoFloat32Array();
         const normArr = new decModule.DracoFloat32Array();
-        const uvArr = new decModule.DracoFloat32Array();
         const face = new decModule.DracoInt32Array();
         try {
           decoder.GetAttributeFloatForAllPoints(dmesh, posAttr, posArr);
           decoder.GetAttributeFloatForAllPoints(dmesh, normAttr, normArr);
-          decoder.GetAttributeFloatForAllPoints(dmesh, uvAttr, uvArr);
           const positions = new Float32Array(numPoints * 3);
           const normals = new Float32Array(numPoints * 3);
           for (let i = 0; i < numPoints * 3; i++) {
             positions[i] = posArr.GetValue(i);
             normals[i] = normArr.GetValue(i);
-          }
-          for (let i = 0; i < numPoints * 2; i++) {
-            assert.ok(Number.isFinite(uvArr.GetValue(i)), 'decoded UV coordinate must be finite');
           }
           const indices = new Uint32Array(numFaces * 3);
           for (let f = 0; f < numFaces; f++) {
@@ -852,16 +843,13 @@ test('public/assets/ciudad.glb preserves TEXCOORD_0 on 100% of primitives and NO
           }
 
           const matName = matDef?.name ?? `mat_${prim.material}`;
-          if (!isArchitectural) {
-            if (isFlatShadedPrimitive(positions, normals, indices)) {
-              unexpectedFlatWithNormals.push(`${mesh.name}:${matName}`);
-            } else {
-              smoothMaterials.push(matName);
-            }
+          if (isFlatShadedPrimitive(positions, normals, indices)) {
+            unexpectedFlatWithNormals.push(`${mesh.name}:${matName}`);
+          } else {
+            smoothMaterials.push(matName);
           }
         } finally {
           decModule.destroy(face);
-          decModule.destroy(uvArr);
           decModule.destroy(normArr);
           decModule.destroy(posArr);
         }
@@ -873,16 +861,20 @@ test('public/assets/ciudad.glb preserves TEXCOORD_0 on 100% of primitives and NO
     }
   }
 
+  assert.ok(totalPrimitives > 0, 'expected primitives in ciudad.glb');
   assert.equal(
     primitivesWithUv,
-    totalPrimitives,
-    `expected 100% of primitives (${totalPrimitives}) to carry TEXCOORD_0`,
+    0,
+    `expected 0 primitives to carry TEXCOORD_0 (world-space shader projection), got ${primitivesWithUv}`,
   );
-  assert.ok(architecturalPrimitives > 0, 'expected architectural PBR primitives in ciudad.glb');
+  assert.ok(
+    architecturalPrimitives > 0,
+    'expected architectural PBR primitives tagged with pbrSet',
+  );
   assert.equal(
     architecturalWithNormals,
-    architecturalPrimitives,
-    'expected 100% of architectural PBR primitives to preserve NORMAL for tangent-space normal mapping',
+    0,
+    `expected 0 flat architectural PBR primitives to store NORMAL, got ${architecturalWithNormals}`,
   );
 
   const smoothNames = [
@@ -892,13 +884,13 @@ test('public/assets/ciudad.glb preserves TEXCOORD_0 on 100% of primitives and NO
     'Coco | fuchsia',
     'Coco | neon-gold',
   ];
-  const nonSmoothEmissivesWithNormals = unexpectedFlatWithNormals.filter(
+  const nonSmoothWithNormals = unexpectedFlatWithNormals.filter(
     (entry) => !smoothNames.includes(entry.slice(entry.indexOf(':') + 1)),
   );
   assert.deepEqual(
-    nonSmoothEmissivesWithNormals,
+    nonSmoothWithNormals,
     [],
-    `expected zero flat untextured emissive primitives to retain NORMAL, found: ${nonSmoothEmissivesWithNormals.join(', ')}`,
+    `expected zero flat primitives to retain NORMAL, found: ${nonSmoothWithNormals.join(', ')}`,
   );
   assert.deepEqual(
     [...new Set(smoothMaterials)].sort(),
