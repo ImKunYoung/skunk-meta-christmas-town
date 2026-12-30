@@ -1100,6 +1100,10 @@ function patchOutputPassDithering(outputPass) {
 
 export function createPostProcessing(renderer, scene, camera) {
   const post = new EffectComposer(renderer);
+  // Match the default canvas framebuffer's DEPTH24_STENCIL8 storage so WebGL2
+  // blitFramebuffer(DEPTH_BUFFER_BIT) copies main-scene depth without GL_INVALID_OPERATION.
+  post.renderTarget1.stencilBuffer = true;
+  post.renderTarget2.stencilBuffer = true;
   const renderPass = new RenderPass(scene, camera);
   // Calibrated threshold, soft knee, and wide-mip attenuation keep halos tight around
   // glowing lamps, candles, neon trim, and windows without washing out painted facades.
@@ -1140,6 +1144,53 @@ export function createPostProcessing(renderer, scene, camera) {
   }
 
   return { post, renderPass, bloomPass, outputPass, setSize, dispose };
+}
+
+export function hasVisibleMesh(node) {
+  if (!node?.visible) return false;
+  if (node.isMesh) return true;
+  const children = node.children;
+  for (let i = 0; children && i < children.length; i += 1) {
+    if (hasVisibleMesh(children[i])) return true;
+  }
+  return false;
+}
+
+export function blitDepthToCanvas(renderer, rt) {
+  const gl = rt && renderer?.capabilities?.isWebGL2 && renderer.getContext?.();
+  const fb = gl?.blitFramebuffer && renderer.properties?.get?.(rt)?.__webglFramebuffer;
+  const dw = gl?.drawingBufferWidth;
+  const dh = gl?.drawingBufferHeight;
+  if (!fb || !rt.width || !rt.height || !dw || !dh) return false;
+  const bind = renderer.state?.bindFramebuffer
+    ? (t, b) => renderer.state.bindFramebuffer(t, b)
+    : (t, b) => gl.bindFramebuffer(t, b);
+  renderer.state?.setScissorTest?.(false);
+  bind(gl.READ_FRAMEBUFFER, fb);
+  bind(gl.DRAW_FRAMEBUFFER, null);
+  gl.blitFramebuffer(0, 0, rt.width, rt.height, 0, 0, dw, dh, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+  bind(gl.FRAMEBUFFER, null);
+  return true;
+}
+
+export function renderUiOverlayPass({ renderer, uiScene, camera, bloom, postProcessing }) {
+  if (!hasVisibleMesh(uiScene)) return false;
+  renderer.autoClear = false;
+  try {
+    renderer.setRenderTarget?.(null);
+    if (bloom && postProcessing) {
+      blitDepthToCanvas(
+        renderer,
+        postProcessing.outputPass?.needsSwap
+          ? postProcessing.post.writeBuffer
+          : postProcessing.post.readBuffer,
+      );
+    }
+    renderer.render(uiScene, camera);
+  } finally {
+    renderer.autoClear = true;
+  }
+  return true;
 }
 
 export function createCanvasBoundsCache(canvas) {
@@ -1207,6 +1258,9 @@ export function createWorld(canvas, names, initialGraphics) {
   // Rich deep Pixar Coco violet twilight mist tuned for 4x city depth (500m+ visibility!)
   scene.fog = new THREE.FogExp2('#251858', 0.0024);
 
+  const uiScene = new THREE.Scene();
+  uiScene.name = 'ui-overlay-scene';
+
   // Pixar Coco rich night-vs-jewel-lights contrast: deep indigo ambient + warm marigold key + vivid orchid/cyan rim!
   scene.add(new THREE.HemisphereLight('#c4a0f5', '#6b2c5e', 1.06));
   const key = new THREE.DirectionalLight('#ffdba8', 1.24);
@@ -1244,7 +1298,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const fireflies = createWonderlandFireflies();
   scene.add(sky, petals, lanterns.points, fireworks.points, fireflies.points);
 
-  const screens = createLazyPresentationScreens(scene, {
+  const screens = createLazyPresentationScreens(uiScene, {
     deferOffscreen: true,
     getAnisotropy: () => effectiveAnisotropy,
   });
@@ -1288,7 +1342,7 @@ export function createWorld(canvas, names, initialGraphics) {
       import('./voice-range-halo.js').then(({ createVoiceRangeHalo }) => {
         if (disposed) return null;
         voiceRangeHalo = createVoiceRangeHalo();
-        scene.add(voiceRangeHalo.group);
+        uiScene.add(voiceRangeHalo.group);
         return voiceRangeHalo;
       }),
     { fallback: null },
@@ -1504,7 +1558,7 @@ export function createWorld(canvas, names, initialGraphics) {
         if (disposed) return null;
         if (!groundRing) {
           groundRing = createGroundRing();
-          scene.add(groundRing.group);
+          uiScene.add(groundRing.group);
         }
         pickGroundPointFn = pickGroundPoint;
         pickVisitorFromRayFn = pickVisitorFromRay;
@@ -1563,12 +1617,22 @@ export function createWorld(canvas, names, initialGraphics) {
     postProcessing = null;
   }
 
+  const renderUiOverlay = () =>
+    renderUiOverlayPass({
+      renderer,
+      uiScene,
+      camera,
+      bloom: graphics.bloom,
+      postProcessing,
+    });
+
   function renderScene(dt) {
     if (graphics.bloom) {
       ensurePostProcessing().post.render(dt);
     } else {
       renderer.render(scene, camera);
     }
+    renderUiOverlay();
   }
 
   function disposeObjectSubtree(root) {
@@ -1657,6 +1721,7 @@ export function createWorld(canvas, names, initialGraphics) {
     twilightEnv.reload();
     try {
       renderer.compile(scene, camera);
+      renderer.compile(uiScene, camera);
     } catch {
       // Synthetic context restore events in tests may not reset driver state.
     }
@@ -1814,7 +1879,7 @@ export function createWorld(canvas, names, initialGraphics) {
       riding = Boolean(active);
     },
     getBeaconHost() {
-      return { scene, camera, getViewport: () => ({ width, height }) };
+      return { scene, uiScene, camera, getViewport: () => ({ width, height }) };
     },
     setLocalPlayer(player) {
       characters.setLocalPlayer(player);
@@ -1957,6 +2022,7 @@ export function createWorld(canvas, names, initialGraphics) {
       } else {
         renderer.render(scene, camera);
       }
+      renderUiOverlay();
       return new Promise((resolve) => {
         if (typeof canvas.toBlob === 'function') {
           canvas.toBlob((blob) => resolve(blob ?? null), 'image/png');
@@ -2263,12 +2329,12 @@ export function createWorld(canvas, names, initialGraphics) {
       runtimeBenches = null;
       expansionOverlaysModule = null;
       if (voiceRangeHalo) {
-        scene.remove(voiceRangeHalo.group);
+        uiScene.remove(voiceRangeHalo.group);
         voiceRangeHalo.dispose();
         voiceRangeHalo = null;
       }
       if (groundRing) {
-        scene.remove(groundRing.group);
+        uiScene.remove(groundRing.group);
         groundRing.dispose();
         groundRing = null;
       }

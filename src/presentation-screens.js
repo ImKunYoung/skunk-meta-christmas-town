@@ -7,7 +7,6 @@ import {
   npcs as npcDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
-import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { getLocale } from './i18n-core.js';
 import { createSlideImageLoader, sharedSlideImageLoader } from './slide-image-loader.js';
 import { applySurfaceTextureFiltering } from './texture-filtering.js';
@@ -398,7 +397,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       applySurfaceTextureFiltering(tex, anisotropy);
-      const mat = applyAtmosphericFogShader(new THREE.MeshBasicMaterial({ map: tex }));
+      const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: false });
       const mesh = new THREE.Mesh(planeGeo, mat);
       mesh.position.set(mount.x, mount.y, -mount.north);
       scene.add(mesh);

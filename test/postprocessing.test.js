@@ -2,7 +2,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { BLOOM_CONFIG, createPostProcessing, firmament, RENDERER_OPTIONS } from '../src/world.js';
+import { createGroundRing } from '../src/ground-ring.js';
+import { createPresentationScreens } from '../src/presentation-screens.js';
+import { createVoiceRangeHalo } from '../src/voice-range-halo.js';
+import { createWayfindingController } from '../src/wayfinding.js';
+import {
+  BLOOM_CONFIG,
+  blitDepthToCanvas,
+  createPostProcessing,
+  firmament,
+  hasVisibleMesh,
+  RENDERER_OPTIONS,
+  renderUiOverlayPass,
+} from '../src/world.js';
 
 function createMockRenderer(pixelRatio = 1.4, width = 1, height = 1) {
   let pr = pixelRatio;
@@ -95,13 +107,15 @@ test('createPostProcessing keeps EffectComposer at DPR resolution and UnrealBloo
   // Resize to 1920x1080 at dpr = 1.4
   setSize(1920, 1080);
 
-  // EffectComposer targets remain DPR-scaled (2688x1512) with 0 MSAA samples
+  // EffectComposer targets remain DPR-scaled (2688x1512) with 0 MSAA samples and packed depth-stencil
   assert.equal(post.renderTarget1.width, 2688);
   assert.equal(post.renderTarget1.height, 1512);
   assert.equal(post.renderTarget2.width, 2688);
   assert.equal(post.renderTarget2.height, 1512);
   assert.equal(post.renderTarget1.samples, 0);
   assert.equal(post.renderTarget2.samples, 0);
+  assert.equal(post.renderTarget1.stencilBuffer, true);
+  assert.equal(post.renderTarget2.stencilBuffer, true);
 
   // UnrealBloomPass targets stay at half CSS resolution (960x540), NOT DPR-scaled (1344x756)
   assert.equal(bloomPass.renderTargetBright.width, 960);
@@ -433,4 +447,295 @@ test('createMergedBatchMaterial and createWorld enable direct-path dithering on 
     syncIdx !== -1 && compileIdx !== -1 && syncIdx < compileIdx,
     'createWorld must sync direct-path dithering on city materials before renderer.compile',
   );
+});
+
+test('hasVisibleMesh detects visible meshes and skips empty or hidden subtrees', () => {
+  const uiScene = new THREE.Scene();
+  assert.equal(hasVisibleMesh(uiScene), false, 'empty uiScene has no visible meshes');
+
+  const hiddenGroup = new THREE.Group();
+  hiddenGroup.visible = false;
+  const hiddenChild = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ toneMapped: false, fog: false }),
+  );
+  hiddenGroup.add(hiddenChild);
+  uiScene.add(hiddenGroup);
+  assert.equal(hasVisibleMesh(uiScene), false, 'hidden ancestor group skips child mesh');
+
+  hiddenGroup.visible = true;
+  hiddenChild.visible = false;
+  assert.equal(hasVisibleMesh(uiScene), false, 'hidden leaf mesh is skipped');
+
+  hiddenChild.visible = true;
+  assert.equal(hasVisibleMesh(uiScene), true, 'visible leaf mesh under visible group is detected');
+
+  hiddenChild.geometry.dispose();
+  hiddenChild.material.dispose();
+});
+
+test('renderUiOverlayPass skips when empty, blits depth when bloom is on, orders after OutputPass, and restores autoClear in finally', () => {
+  const uiScene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.085, 1400);
+  const events = [];
+  const srcFb = { id: 'rt-fb' };
+  const readTarget = new THREE.WebGLRenderTarget(1280, 720);
+  const writeTarget = new THREE.WebGLRenderTarget(1280, 720);
+
+  const gl = {
+    READ_FRAMEBUFFER: 0x8ca8,
+    DRAW_FRAMEBUFFER: 0x8ca9,
+    FRAMEBUFFER: 0x8d40,
+    DEPTH_BUFFER_BIT: 0x0100,
+    NEAREST: 0x2600,
+    drawingBufferWidth: 1280,
+    drawingBufferHeight: 720,
+    bindFramebuffer(target, fb) {
+      events.push(['gl.bindFramebuffer', target, fb]);
+    },
+    blitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter) {
+      events.push(['gl.blitFramebuffer', sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter]);
+    },
+  };
+
+  let renderAutoClearValue = null;
+  let shouldThrow = false;
+  const renderer = {
+    autoClear: true,
+    capabilities: { isWebGL2: true },
+    getContext: () => gl,
+    properties: {
+      get: (target) => (target === writeTarget ? { __webglFramebuffer: srcFb } : {}),
+    },
+    state: {
+      setScissorTest(enabled) {
+        events.push(['setScissorTest', enabled]);
+      },
+      bindFramebuffer(target, fb) {
+        events.push(['state.bindFramebuffer', target, fb]);
+      },
+    },
+    setRenderTarget(target) {
+      events.push(['setRenderTarget', target]);
+    },
+    render(sceneArg, camArg) {
+      renderAutoClearValue = renderer.autoClear;
+      events.push(['render', sceneArg, camArg]);
+      if (shouldThrow) throw new Error('simulated overlay render failure');
+    },
+  };
+
+  const postProcessing = {
+    post: { readBuffer: readTarget, writeBuffer: writeTarget },
+    outputPass: { needsSwap: true },
+  };
+
+  // 1. Empty uiScene skips overlay pass completely
+  assert.equal(
+    renderUiOverlayPass({ renderer, uiScene, camera, bloom: true, postProcessing }),
+    false,
+  );
+  assert.equal(events.length, 0);
+  assert.equal(renderer.autoClear, true);
+
+  // Add a visible mesh to uiScene
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ toneMapped: false, fog: false }),
+  );
+  uiScene.add(mesh);
+
+  // 2. Bloom on: blits depth from post.writeBuffer to default framebuffer, then renders uiScene with autoClear=false
+  assert.equal(
+    renderUiOverlayPass({ renderer, uiScene, camera, bloom: true, postProcessing }),
+    true,
+  );
+  assert.equal(renderAutoClearValue, false, 'renderer.autoClear must be false during overlay draw');
+  assert.equal(renderer.autoClear, true, 'renderer.autoClear must be restored to true after draw');
+  assert.deepEqual(events, [
+    ['setRenderTarget', null],
+    ['setScissorTest', false],
+    ['state.bindFramebuffer', gl.READ_FRAMEBUFFER, srcFb],
+    ['state.bindFramebuffer', gl.DRAW_FRAMEBUFFER, null],
+    ['gl.blitFramebuffer', 0, 0, 1280, 720, 0, 0, 1280, 720, gl.DEPTH_BUFFER_BIT, gl.NEAREST],
+    ['state.bindFramebuffer', gl.FRAMEBUFFER, null],
+    ['render', uiScene, camera],
+  ]);
+
+  // 3. Bloom off: renders uiScene directly without depth blit
+  events.length = 0;
+  renderAutoClearValue = null;
+  assert.equal(
+    renderUiOverlayPass({ renderer, uiScene, camera, bloom: false, postProcessing: null }),
+    true,
+  );
+  assert.equal(renderAutoClearValue, false);
+  assert.equal(renderer.autoClear, true);
+  assert.deepEqual(events, [
+    ['setRenderTarget', null],
+    ['render', uiScene, camera],
+  ]);
+
+  // 4. Error in renderer.render still restores renderer.autoClear = true via finally
+  shouldThrow = true;
+  assert.throws(
+    () => renderUiOverlayPass({ renderer, uiScene, camera, bloom: false, postProcessing: null }),
+    /simulated overlay render failure/,
+  );
+  assert.equal(renderer.autoClear, true, 'autoClear must restore to true even when render throws');
+
+  // 5. blitDepthToCanvas safely returns false when WebGL2 or framebuffer is unavailable
+  assert.equal(blitDepthToCanvas({ capabilities: { isWebGL2: false } }, writeTarget), false);
+  assert.equal(blitDepthToCanvas(renderer, readTarget), false);
+
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+  readTarget.dispose();
+  writeTarget.dispose();
+});
+
+test('all four 3D UI modules disable toneMapped and fog on every MeshBasicMaterial and wayfinding mounts beacons onto uiScene', () => {
+  // 1. Ground ring (including chevron)
+  const groundRing = createGroundRing();
+  let groundRingMeshes = 0;
+  groundRing.group.traverse((obj) => {
+    if (obj.isMesh) {
+      groundRingMeshes += 1;
+      assert.equal(obj.material.toneMapped, false, `${obj.name} must disable toneMapped`);
+      assert.equal(obj.material.fog, false, `${obj.name} must disable fog`);
+    }
+  });
+  assert.ok(groundRingMeshes >= 13, 'expected all ground ring layers + chevron');
+  groundRing.dispose();
+
+  // 2. Voice range halo
+  const halo = createVoiceRangeHalo();
+  let haloMeshes = 0;
+  halo.group.traverse((obj) => {
+    if (obj.isMesh) {
+      haloMeshes += 1;
+      assert.equal(obj.material.toneMapped, false, `${obj.name} must disable toneMapped`);
+      assert.equal(obj.material.fog, false, `${obj.name} must disable fog`);
+    }
+  });
+  assert.equal(haloMeshes, 4, 'expected all 4 voice range halo layers');
+  halo.dispose();
+
+  // 3. Presentation screens
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      const noop = () => {};
+      return {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          createLinearGradient: () => ({ addColorStop: noop }),
+          fillRect: noop,
+          strokeRect: noop,
+          fillText: noop,
+          measureText: (text) => ({ width: String(text ?? '').length * 10 }),
+          drawImage: noop,
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          font: '',
+        }),
+      };
+    },
+  };
+  try {
+    const screenScene = new THREE.Scene();
+    const screens = createPresentationScreens(screenScene, [
+      { spotId: 'council-room', x: 0, y: 2, north: 10 },
+    ]);
+    assert.equal(screenScene.children.length, 1);
+    const screenMesh = screenScene.children[0];
+    assert.equal(
+      screenMesh.material.toneMapped,
+      false,
+      'presentation screen must disable toneMapped',
+    );
+    assert.equal(screenMesh.material.fog, false, 'presentation screen must disable fog');
+    screens.dispose();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+
+  // 4. Wayfinding beacon mounts onto uiScene and disables toneMapped + fog on all 4 meshes
+  const mainScene = new THREE.Scene();
+  const uiScene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.085, 1400);
+  const wayfinding = createWayfindingController({
+    doc: { getElementById: () => null },
+    getSelf: () => ({ x: 0, north: 0, floor: 0 }),
+    getOthers: () => new Map(),
+    blockedPeers: new Set(),
+    getWorld: () => ({
+      getBeaconHost: () => ({
+        scene: mainScene,
+        uiScene,
+        camera,
+        getViewport: () => ({ width: 800, height: 600 }),
+      }),
+    }),
+    getDistrictMap: () => null,
+    ensureDistrictMap: () => Promise.resolve(null),
+    isPhotoMode: () => false,
+    isRiding: () => false,
+    isSitting: () => false,
+    clearSitting: () => {},
+    areaFor: () => null,
+    showToast: () => {},
+    announcer: { announcePolite() {} },
+    requestTeleport: () => {},
+    onFollowUIUpdate: () => {},
+    onAngleChanged: () => {},
+    onPlaceUpdate: () => {},
+  });
+  wayfinding.handleWaypointChange({
+    kind: 'place',
+    id: 'plaza',
+    title: 'Plaza',
+    x: 5,
+    north: 12,
+    floor: 0,
+  });
+  assert.equal(mainScene.children.length, 0, 'beacon must not mount onto main scene');
+  assert.equal(uiScene.children.length, 1, 'beacon must mount onto uiScene');
+  let beaconMeshes = 0;
+  uiScene.children[0].traverse((obj) => {
+    if (obj.isMesh) {
+      beaconMeshes += 1;
+      assert.equal(obj.material.toneMapped, false, 'beacon mesh must disable toneMapped');
+      assert.equal(obj.material.fog, false, 'beacon mesh must disable fog');
+    }
+  });
+  assert.equal(beaconMeshes, 4, 'expected beam, core, ring, and diamond beacon meshes');
+  wayfinding.dispose();
+  assert.equal(uiScene.children.length, 0, 'disposing wayfinding removes beacon from uiScene');
+});
+
+test('createWorld wires uiScene overlay pass in renderScene, captureFrame, and webglcontextrestored', () => {
+  const source = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const createWorldBody = source.slice(source.indexOf('export function createWorld('));
+
+  assert.match(createWorldBody, /const\s+uiScene\s*=\s*new\s+THREE\.Scene\(\)/);
+  assert.match(createWorldBody, /createLazyPresentationScreens\(\s*uiScene,/);
+  assert.match(createWorldBody, /uiScene\.add\(\s*voiceRangeHalo\.group\s*\)/);
+  assert.match(createWorldBody, /uiScene\.add\(\s*groundRing\.group\s*\)/);
+  assert.match(createWorldBody, /return\s*\{\s*scene,\s*uiScene,\s*camera,/);
+
+  const renderSceneMatch = createWorldBody.match(/function renderScene\(dt\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(renderSceneMatch);
+  assert.match(renderSceneMatch[0], /renderUiOverlay\(\)/);
+
+  const captureFrameMatch = createWorldBody.match(/captureFrame\(\)\s*\{[\s\S]*?\n {4}\},/);
+  assert.ok(captureFrameMatch);
+  assert.match(captureFrameMatch[0], /renderUiOverlay\(\)/);
+
+  const restoreMatch = createWorldBody.match(/function onContextRestored\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(restoreMatch);
+  assert.match(restoreMatch[0], /renderer\.compile\(\s*uiScene,\s*camera\s*\)/);
 });

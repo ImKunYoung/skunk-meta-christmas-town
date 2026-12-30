@@ -328,7 +328,7 @@ test('world.js wires hardware anisotropy clamping, city load filtering before co
   );
   assert.match(
     createWorldBody,
-    /createLazyPresentationScreens\(scene,\s*\{[\s\S]*?getAnisotropy:\s*\(\)\s*=>\s*effectiveAnisotropy/,
+    /createLazyPresentationScreens\(uiScene,\s*\{[\s\S]*?getAnisotropy:\s*\(\)\s*=>\s*effectiveAnisotropy/,
     'createWorld must pass effective anisotropy getter into createLazyPresentationScreens',
   );
 

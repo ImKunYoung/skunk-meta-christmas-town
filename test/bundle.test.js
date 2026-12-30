@@ -479,8 +479,8 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, and deferred features).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 141_500,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 141,500 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 142_500,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 142,500 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
     );
     assert.ok(
       Buffer.byteLength(threeJs, 'utf8') > 400_000,

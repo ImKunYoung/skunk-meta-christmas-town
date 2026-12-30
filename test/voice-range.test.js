@@ -471,7 +471,7 @@ test('world.js adds voiceRangeHalo directly to scene (not localAvatar) and style
     readFileSync(new URL('../src/visitor-controls.css', import.meta.url), 'utf8');
 
   assert.match(worldJs, /import\('\.\/voice-range-halo\.js'\)/);
-  assert.match(worldJs, /scene\.add\(voiceRangeHalo\.group\);/);
+  assert.match(worldJs, /uiScene\.add\(voiceRangeHalo\.group\);/);
   assert.match(styleCss, /\.roster-range-badge\[data-voice-range="full"\]/);
   assert.match(styleCss, /\.roster-range-badge\[data-voice-range="fading"\]/);
   assert.match(styleCss, /\.roster-range-badge\[data-voice-range="out"\]/);

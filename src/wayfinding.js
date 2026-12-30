@@ -332,6 +332,7 @@ function createAdditiveBeaconMaterial(color, opacity) {
     side: THREE.DoubleSide,
     depthWrite: false,
     fog: false,
+    toneMapped: false,
   });
 }
 
@@ -537,7 +538,8 @@ export function createWayfindingController({
     if (disposed) return null;
     if (beacon) return beacon;
     const host = getWorld()?.getBeaconHost?.();
-    if (!host?.scene || !host?.camera) return null;
+    const targetScene = host?.uiScene ?? host?.scene;
+    if (!targetScene || !host?.camera) return null;
 
     const group = new THREE.Group();
     group.name = 'waypoint-beacon';
@@ -572,6 +574,7 @@ export function createWayfindingController({
         transparent: true,
         opacity: 0.94,
         fog: false,
+        toneMapped: false,
       }),
     );
     diamond.scale.set(0.75, 1.25, 0.75);
@@ -579,7 +582,7 @@ export function createWayfindingController({
     diamond.renderOrder = 3;
 
     group.add(beam, core, ring, diamond);
-    host.scene.add(group);
+    targetScene.add(group);
 
     const worldPos = new THREE.Vector3();
     const viewPos = new THREE.Vector3();
@@ -708,7 +711,7 @@ export function createWayfindingController({
         if (group.parent) {
           group.parent.remove(group);
         } else {
-          host.scene?.remove?.(group);
+          targetScene?.remove?.(group);
         }
         for (const mesh of [beam, core, ring, diamond]) {
           mesh.geometry.dispose();
