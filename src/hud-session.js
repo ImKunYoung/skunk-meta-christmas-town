@@ -75,6 +75,7 @@ import {
   refreshChatLogLocale,
   renderChatHistoryFragment,
   resolveChatLandmarkWarp,
+  setChatEditError,
   shouldAutoScrollChat,
   syncChatLineReactions,
   tokenizeChatText,
@@ -549,6 +550,7 @@ export function createHudSession(bridge) {
   const presenceCard = get('presence-menu') ?? hudRoomSwitcher;
   const presenceSummary = presenceCard?.querySelector('summary') ?? hudRoomSummary;
   const hudInviteButton = get('hud-invite-btn');
+  const quickJumpTrigger = get('quick-jump-trigger');
   let soloWelcomeBanner = null;
   let soloWelcomeInvite = null;
   let soloWelcomeMap = null;
@@ -1372,6 +1374,8 @@ export function createHudSession(bridge) {
             others,
             blockedPeers,
             getSelf: () => self,
+            getChatChannel: () => (chatTarget ? 'dm' : chatScope),
+            t,
             isChatInputComposing: () => chatInputComposing,
             handleLocalChatInput,
             isChatScrollScheduled: () => chatScrollRafId !== null,
@@ -1653,15 +1657,18 @@ export function createHudSession(bridge) {
 
   function clearChatStatus() {
     clearTimeout(chatStatusTimer);
+    chatStatusTimer = undefined;
     chatStatus.textContent = '';
   }
 
-  function showChatStatus(message = t('chat.rateLimited')) {
+  function showChatStatus(message = t('chat.rateLimited'), { persist = false } = {}) {
     chatStatus.textContent = message;
     clearTimeout(chatStatusTimer);
-    chatStatusTimer = setTimeout(() => {
-      chatStatus.textContent = '';
-    }, 2400);
+    chatStatusTimer = persist
+      ? undefined
+      : setTimeout(() => {
+          chatStatus.textContent = '';
+        }, 2400);
   }
 
   function formatChatTime(ts, locale = getLocale()) {
@@ -2278,6 +2285,9 @@ export function createHudSession(bridge) {
       }
     }
     renderChatScope();
+    if (typeof isMentionPopoverOpen === 'function' && isMentionPopoverOpen()) {
+      updateMentionAutocomplete();
+    }
   }
 
   function setChatTarget(player, { announce = false } = {}) {
@@ -3148,9 +3158,12 @@ export function createHudSession(bridge) {
     }
     updateLiveCaptionsUI();
     if (enabled) {
+      captionLanguageUnsupportedTag = '';
       void ensureLiveCaptions().then((lc) => {
-        lc?.hud.sync();
-        lc?.capture.sync();
+        if (!lc) return;
+        lc.hud.clearDismissedNotice?.();
+        lc.capture.restart();
+        lc.hud.sync();
       });
     } else if (liveCaptions) {
       liveCaptions.hud.sync();
@@ -5923,12 +5936,14 @@ export function createHudSession(bridge) {
   const quickJumpModal = registerLazyModalOverlay({
     id: 'quick-jump',
     controlsId: 'quick-jump-modal',
-    trigger: canvas,
-    getSyncTriggers: () => [],
-    getLoaderTriggers: () => [],
+    trigger: quickJumpTrigger ?? canvas,
+    triggers: [quickJumpTrigger],
+    expandedTriggers: [quickJumpTrigger],
+    getSyncTriggers: () => [quickJumpTrigger],
+    getLoaderTriggers: () => [quickJumpTrigger],
     logLabel: 'quick jump',
     errorPrefix: 'quickJump',
-    retryOpener: canvas,
+    retryOpener: quickJumpTrigger ?? canvas,
     loadModal: ({ isOpen, onClose }) =>
       Promise.all([
         import('./hud-modal-chrome.css'),
@@ -5948,6 +5963,20 @@ export function createHudSession(bridge) {
           getWayfinding: () => wayfinding,
           getRoomSummary,
           getActiveRoomId,
+          getSavedRooms: () => {
+            savedRoomsState = loadSavedRooms(getLocalStorage());
+            return savedRoomsState;
+          },
+          getLocalOccupancy: () =>
+            self
+              ? {
+                  players: 1 + others.size,
+                  occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
+                    .filter((name) => typeof name === 'string' && name.trim())
+                    .slice(0, 4),
+                }
+              : null,
+          getRoomSettings: () => roomSettings,
           formatRoomName,
           districtOf,
           projectVisitorAvailability,
@@ -7667,9 +7696,9 @@ export function createHudSession(bridge) {
     const trimmed = text.trim();
     if (!trimmed) return false;
     if (socket?.readyState !== WebSocket.OPEN) {
-      showChatStatus(t('chat.editOffline'));
-      return false;
+      return { ok: false, errorKey: 'chat.editOffline' };
     }
+    if (!chatStatusTimer && chatStatus.textContent) clearChatStatus();
     socket.send(JSON.stringify({ type: 'chat_edit', messageId, text: trimmed }));
     return true;
   }
@@ -8198,6 +8227,7 @@ export function createHudSession(bridge) {
       onReact: typeof sendChatReaction === 'function' ? sendChatReaction : undefined,
       onEdit: typeof sendChatEdit === 'function' ? sendChatEdit : undefined,
       onDelete: typeof sendChatDelete === 'function' ? sendChatDelete : undefined,
+      announcer: typeof announcer !== 'undefined' ? announcer : null,
       renderAttachment:
         typeof renderChatAttachment === 'function' ? renderChatAttachment : undefined,
     };
@@ -8255,15 +8285,40 @@ export function createHudSession(bridge) {
       selfId: self?.id,
     });
     let messageHasSelfMention = false;
-    const handleLiveFeedback = (hasSelfMention) => {
-      messageHasSelfMention = Boolean(hasSelfMention);
-      if (!chatBody.hidden && (dm || hasSelfMention)) {
-        announcer.announcePolite(
-          t(dm ? 'chat.dmReceivedAnnounce' : 'chat.mentionAnnounce', { name: name ?? '' }),
-        );
+    let messageHasGroupMention = false;
+    let messageGroupMentionKind = null;
+    const handleLiveFeedback = (hasSelfMention, details = null) => {
+      const selfMention =
+        typeof hasSelfMention === 'object' && hasSelfMention !== null
+          ? Boolean(hasSelfMention.hasSelfMention)
+          : Boolean(hasSelfMention);
+      const groupMention = Boolean(
+        details?.hasGroupMention ??
+          (typeof hasSelfMention === 'object' && hasSelfMention !== null
+            ? hasSelfMention.hasGroupMention
+            : false),
+      );
+      const groupKind =
+        details?.groupMentionKind ??
+        (typeof hasSelfMention === 'object' && hasSelfMention !== null
+          ? hasSelfMention.groupMentionKind
+          : null);
+      messageHasSelfMention = selfMention;
+      messageHasGroupMention = groupMention;
+      messageGroupMentionKind = groupKind;
+      const isMentioned = selfMention || groupMention;
+      if (!chatBody.hidden && (dm || isMentioned)) {
+        const announceKey = dm
+          ? 'chat.dmReceivedAnnounce'
+          : selfMention
+            ? 'chat.mentionAnnounce'
+            : groupKind === 'nearby'
+              ? 'chat.groupMentionNearbyAnnounce'
+              : 'chat.groupMentionRoomAnnounce';
+        announcer.announcePolite(t(announceKey, { name: name ?? '' }));
       }
       if (chatAlertsEnabled && !quietMode && self?.status !== 'busy') {
-        const kind = dm ? 'dm' : hasSelfMention ? 'mention' : chatBody.hidden ? 'public' : null;
+        const kind = dm ? 'dm' : isMentioned ? 'mention' : chatBody.hidden ? 'public' : null;
         if (kind) cocoAudio.playChatAlert(kind);
       }
     };
@@ -8404,9 +8459,12 @@ export function createHudSession(bridge) {
       if (isRemoteLive) {
         const input = typeof text === 'string' ? text : '';
         const formatted = input.includes('@')
-          ? tokenizeChatText(input, { mentionNames: getMentionNames() })
-          : { hasSelfMention: false };
-        handleLiveFeedback(formatted.hasSelfMention);
+          ? tokenizeChatText(input, {
+              mentionNames: getMentionNames(),
+              channel: storeResult.channel,
+            })
+          : { hasSelfMention: false, hasGroupMention: false, groupMentionKind: null };
+        handleLiveFeedback(formatted.hasSelfMention, formatted);
       }
     }
 
@@ -8430,6 +8488,8 @@ export function createHudSession(bridge) {
         text: text ?? '',
         dm: Boolean(dm),
         hasSelfMention: messageHasSelfMention,
+        hasGroupMention: messageHasGroupMention,
+        groupMentionKind: messageGroupMentionKind,
         quietMode: Boolean(quietMode) || self?.status === 'busy',
         status: self?.status,
         chatAlertsEnabled,
@@ -10173,48 +10233,23 @@ export function createHudSession(bridge) {
               dedupeKey: 'chat-paused-error',
               forceRepeat: true,
             });
-            if (packet.messageId) {
-              const entry = chatChannels.getMessageById(packet.messageId);
-              const line = findRenderedChatLineById(packet.messageId);
-              if (entry && line) {
-                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
-              }
-            }
-          } else if (
-            packet.code === 'edit_window_expired' ||
-            packet.code === 'edit_expired' ||
-            packet.code === 'edit_forbidden'
-          ) {
-            const editErrorKey =
-              packet.code === 'edit_window_expired'
-                ? 'chat.editWindowExpired'
-                : packet.code === 'edit_expired'
-                  ? 'chat.editExpired'
-                  : 'chat.editForbidden';
-            showChatStatus(t(editErrorKey));
-            if (packet.messageId) {
-              const entry = chatChannels.getMessageById(packet.messageId);
-              const line = findRenderedChatLineById(packet.messageId);
-              if (entry && line) {
-                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
-              }
+            const entry = packet.messageId && chatChannels.getMessageById(packet.messageId);
+            const line = entry && findRenderedChatLineById(packet.messageId);
+            if (line) {
+              populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
             }
           } else if (packet.code === 'edit_rate_limited') {
-            showChatStatus(t('chat.editRateLimited'));
-            if (packet.messageId) {
-              const line = findRenderedChatLineById(packet.messageId);
-              const editInput = line?.querySelector?.('.chat-edit-input');
-              if (line && editInput) {
-                line.dataset.editing = 'true';
-                editInput.focus?.();
-              }
+            const k = 'chat.editRateLimited';
+            const line = packet.messageId && findRenderedChatLineById(packet.messageId);
+            const editInput = line?.querySelector?.('.chat-edit-input');
+            const editError = line?.querySelector?.('.chat-edit-error');
+            if (editInput && editError) {
+              line.dataset.editing = 'true';
+              setChatEditError(editInput, editError, t(k), k, announcer);
+              editInput.focus?.();
+            } else {
+              showChatStatus(t(k), { persist: true });
             }
-          } else if (packet.code === 'delete_rate_limited') {
-            showChatStatus(t('chat.deleteRateLimited'));
-          } else if (packet.code === 'delete_expired') {
-            showChatStatus(t('chat.deleteExpired'));
-          } else if (packet.code === 'delete_forbidden') {
-            showChatStatus(t('chat.deleteForbidden'));
           } else if (packet.code === 'reaction_rate_limited') {
             showChatStatus(t('chat.reactionRateLimited'));
           } else if (packet.code === 'reaction_expired') {
@@ -10227,19 +10262,37 @@ export function createHudSession(bridge) {
             }
             clearChatReplyTarget({ announce: false });
             showChatStatus(t('chat.replyInvalid'));
-          } else if (packet.code === 'pin_host_only') {
-            showChatStatus(t('chat.pinHostOnly'));
-          } else if (packet.code === 'pin_rate_limited') {
-            showChatStatus(t('chat.pinRateLimited'));
-          } else if (packet.code === 'pin_unavailable') {
-            showChatStatus(t('chat.pinUnavailable'));
           } else if (packet.code === 'pin_limit_reached') {
             showChatStatus(t('chat.pinLimitReached', { max: CHAT_PIN_LIMIT }));
           } else {
-            if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
-              offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+            const editErrorKey = {
+              edit_window_expired: 'chat.editWindowExpired',
+              edit_expired: 'chat.editExpired',
+              edit_forbidden: 'chat.editForbidden',
+            }[packet.code];
+            const simpleChatErrorKey = {
+              delete_rate_limited: 'chat.deleteRateLimited',
+              delete_expired: 'chat.deleteExpired',
+              delete_forbidden: 'chat.deleteForbidden',
+              pin_host_only: 'chat.pinHostOnly',
+              pin_rate_limited: 'chat.pinRateLimited',
+              pin_unavailable: 'chat.pinUnavailable',
+            }[packet.code];
+            if (editErrorKey) {
+              showChatStatus(t(editErrorKey), { persist: true });
+              const entry = packet.messageId && chatChannels.getMessageById(packet.messageId);
+              const line = entry && findRenderedChatLineById(packet.messageId);
+              if (line) {
+                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
+              }
+            } else if (simpleChatErrorKey) {
+              showChatStatus(t(simpleChatErrorKey));
+            } else {
+              if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
+                offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+              }
+              showChatStatus(t('chat.errorGeneric'));
             }
-            showChatStatus(t('chat.errorGeneric'));
           }
           break;
         default:
@@ -10368,6 +10421,7 @@ export function createHudSession(bridge) {
     updateMentionAutocomplete();
   });
   chatInput.addEventListener('input', (event) => {
+    if (!chatStatusTimer && chatStatus.textContent) clearChatStatus();
     handleLocalChatInput();
     if (!chatInputComposing && !event.isComposing) {
       updateMentionAutocomplete();
@@ -10612,6 +10666,10 @@ export function createHudSession(bridge) {
     overlayManager.open('invite-share', { opener });
   };
   hudInviteButton?.addEventListener('click', handleInviteClick);
+  quickJumpTrigger?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    overlayManager.open('quick-jump', { opener: quickJumpTrigger });
+  });
   mapToggle.addEventListener('click', (event) => {
     event.stopPropagation();
     overlayManager.open('district-map', { opener: mapToggle });

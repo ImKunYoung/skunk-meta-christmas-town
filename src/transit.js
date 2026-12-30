@@ -11,6 +11,7 @@ import {
   TROLLEY_DECK_OFFSET_Y,
   TROLLEY_SPEED,
 } from '../shared/transit.js';
+import { getCharacterPbrTextures } from './character-pbr-textures.js';
 import {
   localizeCableCar,
   localizeStation,
@@ -91,11 +92,19 @@ export function computeCableCarEta(lineCars, endKey) {
   return Number.isFinite(bestEta) ? Math.max(0, bestEta) : null;
 }
 
-function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55) {
+const { brushedMetal: metalPbr, wood: woodPbr } = getCharacterPbrTextures();
+
+function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55, options = {}) {
+  const { metalness = 0, map, roughnessMap, bumpMap, bumpScale } = options;
   return new THREE.MeshStandardMaterial({
     color: hex,
     roughness,
+    metalness,
     ...(emissive ? { emissive, emissiveIntensity: emIntensity } : {}),
+    ...(map ? { map } : {}),
+    ...(roughnessMap ? { roughnessMap } : {}),
+    ...(bumpMap ? { bumpMap } : {}),
+    ...(bumpScale !== undefined ? { bumpScale } : {}),
   });
 }
 
@@ -284,16 +293,36 @@ export function createTransitSystem(scene) {
     if (activeSpecs.length > 0) {
       const trolleyTemplates = buildTrolleyTemplateGeometries();
       const trolleySharedMats = {
-        iron: makeMat(0x1f2d3d, 0, 0, 0.48),
+        iron: makeMat(0x1f2d3d, 0, 0, 0.48, {
+          metalness: 0.78,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.018,
+        }),
         roof: makeMat(0x3a2648, 0, 0, 0.6),
         winGlow: makeMat(0xffe19c, 0xffc14d, 2.3, 0.2),
         lampGlow: makeMat(0xfff4c8, 0xffdb7a, 3.2, 0.2),
         ivory: makeMat(0xfff0cc, 0, 0, 0.7),
-        wood: makeMat(0x5d3028, 0, 0, 0.65),
+        wood: makeMat(0x5d3028, 0, 0, 0.65, {
+          map: woodPbr.map,
+          roughnessMap: woodPbr.roughnessMap,
+          bumpMap: woodPbr.bumpMap,
+          bumpScale: 0.022,
+        }),
       };
       const count = activeSpecs.length;
-      const bodyMat = makeMat(0xffffff, 0, 0, 0.52);
-      const trimMat = makeMat(0xffffff, 0, 0, 0.45);
+      const bodyMat = makeMat(0xffffff, 0, 0, 0.52, {
+        metalness: 0.18,
+        roughnessMap: metalPbr.roughnessMap,
+        bumpMap: metalPbr.bumpMap,
+        bumpScale: 0.01,
+      });
+      const trimMat = makeMat(0xffffff, 0, 0, 0.45, {
+        metalness: 0.62,
+        roughnessMap: metalPbr.roughnessMap,
+        bumpMap: metalPbr.bumpMap,
+        bumpScale: 0.016,
+      });
       const bodyInstanced = makeInstancedMesh(trolleyTemplates.body, bodyMat, count);
       const trimInstanced = makeInstancedMesh(trolleyTemplates.trim, trimMat, count);
       trolleyInstancedMeshes.push(
@@ -358,9 +387,24 @@ export function createTransitSystem(scene) {
     if (totalCars > 0) {
       const gondolaTemplates = buildGondolaTemplateGeometries();
       const gondolaSharedMats = {
-        iron: makeMat(0x1f3042, 0, 0, 0.45),
-        gold: makeMat(0xf0ad58, 0xf0ad58, 0.35, 0.4),
-        cabin: makeMat(0x8e2a5c, 0, 0, 0.55),
+        iron: makeMat(0x1f3042, 0, 0, 0.45, {
+          metalness: 0.82,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.018,
+        }),
+        gold: makeMat(0xf0ad58, 0xf0ad58, 0.35, 0.4, {
+          metalness: 0.72,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.015,
+        }),
+        cabin: makeMat(0x8e2a5c, 0, 0, 0.55, {
+          metalness: 0.15,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.01,
+        }),
         glow: makeMat(0xffe7a8, 0xffbf48, 2.4, 0.2),
       };
       gondolaSharedInstancedMeshes.push(

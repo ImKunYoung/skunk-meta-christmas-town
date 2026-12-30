@@ -3,9 +3,13 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spots } from '../shared/navigation.js';
 import { getPrivateVoiceZones, getSpotlightVoiceZones } from '../shared/voice.js';
+import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
+import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
 import {
   CAPTION_LANGUAGE_AUTO,
   CAPTION_MAX_LENGTH,
+  CAPTURE_MAX_RETRIES,
+  CAPTURE_RETRY_DELAYS_MS,
   createVoiceCaptionCapture,
   getSpeechRecognitionConstructor,
   normalizeCaptionLanguage,
@@ -15,6 +19,7 @@ import {
 import {
   CAPTION_HOLD_MS,
   createLiveCaptionsHudController,
+  createLiveCaptionsSession,
   downloadTranscriptFile,
   formatTranscriptText,
   MAX_CAPTION_LINES,
@@ -763,4 +768,257 @@ test('spoken language picker resolves BCP-47 independently of UI locale and reco
   assert.equal(instances[2].lang, 'en-US');
 
   capture.close();
+});
+
+test('voice caption capture applies capped exponential backoff (500..4000ms, max 4 retries) on network and audio-capture errors', () => {
+  assert.deepEqual(CAPTURE_RETRY_DELAYS_MS, [500, 1000, 2000, 4000]);
+  assert.equal(CAPTURE_MAX_RETRIES, 4);
+
+  const instances = [];
+  class FakeSpeechRecognition {
+    constructor() {
+      this.started = false;
+      this.stopped = false;
+      this.aborted = false;
+      instances.push(this);
+    }
+    start() {
+      this.started = true;
+    }
+    stop() {
+      this.stopped = true;
+    }
+    abort() {
+      this.aborted = true;
+    }
+  }
+
+  const clock = createFakeClock(0);
+  const statuses = [];
+  const errors = [];
+  const capture = createVoiceCaptionCapture({
+    getSpeechRecognition: () => FakeSpeechRecognition,
+    getLocale: () => 'en',
+    isEnabled: () => true,
+    isTransmitting: () => true,
+    onError: (evt) => errors.push(evt),
+    onStatusChange: (info) => statuses.push(info),
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  capture.sync();
+  assert.equal(capture.status, 'active');
+  assert.equal(instances.length, 1);
+
+  // Trigger 4 repeated network errors -> schedules retries at 500, 1000, 2000, 4000 ms
+  for (let i = 0; i < CAPTURE_MAX_RETRIES; i++) {
+    const inst = instances[instances.length - 1];
+    inst.onerror({ error: 'network' });
+    inst.onend();
+    assert.equal(capture.status, 'retrying');
+    assert.equal(capture.retryCount, i + 1);
+    const lastStatus = statuses[statuses.length - 1];
+    assert.equal(lastStatus.status, 'retrying');
+    assert.equal(lastStatus.errorCode, 'network');
+    assert.equal(lastStatus.retryAttempt, i + 1);
+    assert.equal(lastStatus.retryDelayMs, CAPTURE_RETRY_DELAYS_MS[i]);
+
+    // Must not restart before backoff elapses
+    clock.advance(CAPTURE_RETRY_DELAYS_MS[i] - 1);
+    assert.equal(instances.length, i + 1);
+    clock.advance(1);
+    assert.equal(instances.length, i + 2);
+  }
+
+  // 5th error exhausts retries and stops retrying
+  const finalInst = instances[instances.length - 1];
+  finalInst.onerror({ error: 'audio-capture' });
+  finalInst.onend();
+  assert.equal(capture.status, 'fatal');
+  assert.equal(capture.errorCode, 'audio-capture');
+  assert.equal(statuses[statuses.length - 1].exhausted, true);
+
+  // Advancing time must not create any further instances
+  const countAtExhaustion = instances.length;
+  clock.advance(60_000);
+  assert.equal(instances.length, countAtExhaustion);
+
+  // Calling restart() clears fatal state and retryCount and resumes capture
+  assert.equal(capture.restart(), true);
+  assert.equal(capture.status, 'active');
+  assert.equal(capture.retryCount, 0);
+  assert.equal(capture.errorCode, '');
+  assert.equal(instances.length, countAtExhaustion + 1);
+
+  capture.close();
+});
+
+test('inline capture recovery renders fatal/backoff/unsupported notices in EN and KO, announces via #voice-captions-live, and recovers via Retry or CC toggle', () => {
+  function makeInteractiveMockElement(tagName = 'div') {
+    const el = createMockElement(tagName);
+    const listeners = new Map();
+    el.addEventListener = (type, fn) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    };
+    el.click = () => {
+      for (const fn of listeners.get('click') ?? []) fn({ currentTarget: el });
+    };
+    return el;
+  }
+
+  const tray = makeInteractiveMockElement('div');
+  tray.hidden = true;
+  const list = makeInteractiveMockElement('div');
+  const liveRegion = makeInteractiveMockElement('div');
+  const statusBar = makeInteractiveMockElement('div');
+  statusBar.hidden = true;
+  const statusText = makeInteractiveMockElement('span');
+  const retryBtn = makeInteractiveMockElement('button');
+  retryBtn.hidden = true;
+  const dismissBtn = makeInteractiveMockElement('button');
+  const doc = createMockDoc();
+
+  const instances = [];
+  class FakeSpeechRecognition {
+    constructor() {
+      this.started = false;
+      this.aborted = false;
+      instances.push(this);
+    }
+    start() {
+      this.started = true;
+    }
+    stop() {}
+    abort() {
+      this.aborted = true;
+    }
+  }
+
+  let locale = 'en';
+  let enabled = true;
+  let transmitting = true;
+  let recognitionCtor = FakeSpeechRecognition;
+  const clock = createFakeClock(1_000);
+  const self = { id: 'self-1', name: 'Alex', x: 0, north: 0, floor: 0 };
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'Marisol', color: '#ffb866', x: 1, north: 0, floor: 0 }],
+  ]);
+
+  const t = (key, vars = {}) => {
+    const dict = locale === 'ko' ? MESSAGES_KO_HUD : MESSAGES_EN_HUD;
+    let out = dict[key] ?? key;
+    for (const [k, v] of Object.entries(vars)) {
+      out = out.replaceAll(`{${k}}`, String(v));
+    }
+    return out;
+  };
+
+  const session = createLiveCaptionsSession({
+    tray,
+    list,
+    liveRegion,
+    statusBar,
+    statusText,
+    retryBtn,
+    dismissBtn,
+    getSelf: () => self,
+    others,
+    getVoice: () => ({ transmitting, isPeerMuted: () => false }),
+    getSocket: () => ({ readyState: WebSocket.OPEN, send() {} }),
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    isEnabled: () => enabled,
+    getLanguage: () => CAPTION_LANGUAGE_AUTO,
+    getSpeechRecognition: () => recognitionCtor,
+    t,
+    getLocale: () => locale,
+    localizeSpot: (spot) => ({ name: spot?.name ?? '' }),
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    doc,
+  });
+
+  // 1. Fatal errors (not-allowed, service-not-allowed, language-not-supported) render inline & announce
+  session.capture.sync();
+  assert.equal(instances.length, 1);
+
+  instances[0].onerror({ error: 'not-allowed' });
+  assert.equal(tray.hidden, false);
+  assert.equal(statusBar.hidden, false);
+  assert.equal(statusBar.dataset.state, 'fatal');
+  assert.equal(statusText.textContent, MESSAGES_EN_HUD['captions.errorNotAllowed']);
+  assert.equal(retryBtn.hidden, false);
+  assert.equal(liveRegion.textContent, MESSAGES_EN_HUD['captions.errorNotAllowed']);
+
+  // Korean locale refresh updates inline status message and retry button text
+  locale = 'ko';
+  session.hud.refreshLocale();
+  assert.equal(statusText.textContent, MESSAGES_KO_HUD['captions.errorNotAllowed']);
+  assert.equal(retryBtn.textContent, MESSAGES_KO_HUD['captions.retry']);
+
+  // Clicking inline Retry recovers without page reload and announces recovery via #voice-captions-live
+  retryBtn.click();
+  assert.equal(session.capture.status, 'active');
+  assert.equal(statusBar.hidden, true);
+  assert.equal(tray.hidden, true);
+  assert.equal(liveRegion.textContent, MESSAGES_KO_HUD['captions.recovered']);
+
+  // service-not-allowed + CC toggle off/on recovery
+  locale = 'en';
+  instances[instances.length - 1].onerror({ error: 'service-not-allowed' });
+  assert.equal(statusBar.hidden, false);
+  assert.equal(statusText.textContent, MESSAGES_EN_HUD['captions.errorServiceNotAllowed']);
+  enabled = false;
+  session.hud.sync();
+  session.capture.sync();
+  assert.equal(tray.hidden, true);
+  enabled = true;
+  session.hud.clearDismissedNotice();
+  session.capture.restart();
+  session.hud.sync();
+  assert.equal(session.capture.status, 'active');
+  assert.equal(statusBar.hidden, true);
+
+  // language-not-supported displays localized inline message with language tag
+  instances[instances.length - 1].onerror({ error: 'language-not-supported' });
+  assert.equal(statusBar.hidden, false);
+  assert.ok(statusText.textContent.includes('en-US'));
+  assert.equal(liveRegion.textContent, statusText.textContent);
+
+  // Dismiss hides the inline notice while allowing remote captions to display
+  dismissBtn.click();
+  assert.equal(statusBar.hidden, true);
+  assert.equal(tray.hidden, true);
+  session.hud.handleCaption({ id: 'p1', text: 'Remote speaker line', isFinal: true });
+  assert.equal(tray.hidden, false);
+  assert.equal(statusBar.hidden, true);
+  assert.equal(list.children.length, 1);
+
+  // 2. Unsupported browser shows dismissible inline notice in EN and KO even when mic is off
+  transmitting = false;
+  recognitionCtor = null;
+  session.hud.reset();
+  session.hud.clearDismissedNotice();
+  session.capture.restart();
+  session.hud.sync();
+  assert.equal(session.capture.status, 'unsupported');
+  assert.equal(tray.hidden, false);
+  assert.equal(statusBar.hidden, false);
+  assert.equal(statusBar.dataset.state, 'unsupported');
+  assert.equal(retryBtn.hidden, true);
+  assert.equal(statusText.textContent, MESSAGES_EN_HUD['hud.liveCaptionsUnsupportedCapture']);
+  assert.equal(liveRegion.textContent, MESSAGES_EN_HUD['hud.liveCaptionsUnsupportedCapture']);
+
+  locale = 'ko';
+  session.hud.refreshLocale();
+  assert.equal(statusText.textContent, MESSAGES_KO_HUD['hud.liveCaptionsUnsupportedCapture']);
+
+  dismissBtn.click();
+  assert.equal(statusBar.hidden, true);
+  assert.equal(tray.hidden, true);
+
+  session.capture.close();
 });
