@@ -1,5 +1,5 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
-import { normalizeWebcamBlurMode } from '../shared/webcam.js';
+import { normalizeWebcamBlurMode, WEBCAM_BLUR_INIT_TIMEOUT_MS } from '../shared/webcam.js';
 import {
   computePeerVoiceRange,
   DEFAULT_PRIVATE_VOICE_ZONES,
@@ -20,22 +20,84 @@ const WEBCAM_ERROR_KEYS = {
   failed: 'webcam.errorFailed',
 };
 
+function attachVideoStream(videoEl, stream) {
+  if (!videoEl) return;
+  const next = stream ?? null;
+  if (videoEl.srcObject !== next) {
+    videoEl.srcObject = next;
+  }
+  if (next && typeof videoEl.play === 'function') {
+    void videoEl.play().catch(() => {});
+  }
+}
+
+export function createSettingsWebcamPreviewSubscriber({
+  webcamPreviewToggle = null,
+  webcamPreviewLabel = null,
+  webcamSettingsPreview = null,
+  webcamSettingsPreviewVideo = null,
+  webcamSettingsStatus = null,
+  webcamSettingsRecovery = null,
+  webcamLowBandwidthInput = null,
+  webcamBlurGroup = null,
+  syncToggleButton,
+  t = (key) => key,
+} = {}) {
+  return function applySettingsWebcamSnapshot(snapshot) {
+    if (!snapshot) return;
+    const active = snapshot.state === 'on';
+    const pending = snapshot.state === 'pending';
+    const errorText = snapshot.errorKey ? t(snapshot.errorKey) : '';
+    const statusText = pending
+      ? t('webcam.previewPending')
+      : active
+        ? t('webcam.previewActive')
+        : '';
+    if (webcamPreviewToggle && typeof syncToggleButton === 'function') {
+      syncToggleButton(webcamPreviewToggle, {
+        pressed: active,
+        state: snapshot.state || 'off',
+        label: active ? t('arrival.stopCameraPreview') : t('arrival.testCamera'),
+        labelEl: webcamPreviewLabel,
+        ariaLabel: null,
+      });
+    }
+    if (webcamSettingsPreview) {
+      webcamSettingsPreview.hidden = !active;
+    }
+    if (webcamSettingsPreviewVideo) {
+      attachVideoStream(webcamSettingsPreviewVideo, active ? snapshot.stream : null);
+    }
+    if (webcamSettingsStatus) {
+      webcamSettingsStatus.hidden = !statusText;
+      webcamSettingsStatus.textContent = statusText;
+    }
+    if (webcamSettingsRecovery) {
+      webcamSettingsRecovery.hidden = !errorText;
+      webcamSettingsRecovery.textContent = errorText;
+    }
+    if (webcamLowBandwidthInput) {
+      webcamLowBandwidthInput.checked = Boolean(snapshot.lowBandwidth);
+    }
+    if (webcamBlurGroup) {
+      const activeMode =
+        snapshot.blurPending || snapshot.blurPaused ? null : snapshot.blurMode || 'off';
+      const buttons = webcamBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? [];
+      for (const btn of buttons) {
+        const mode = btn.dataset?.blurMode;
+        btn.setAttribute('aria-pressed', String(activeMode !== null && mode === activeMode));
+      }
+    }
+  };
+}
+
 export function createWebcamRuntime({
   strip,
   cameraRecovery,
   cameraRecoveryTitle,
   cameraRecoverySteps,
   cameraRetryButton,
-  webcamPreviewToggle,
-  webcamPreviewLabel,
-  webcamSettingsPreview,
-  webcamSettingsPreviewVideo,
-  webcamSettingsStatus,
-  webcamSettingsRecovery,
-  webcamLowBandwidthInput,
-  webcamBlurGroup,
-  getWebcamBlurGroup,
-  syncToggleButton,
+  blurGate = null,
   getSelf,
   others,
   getVoice,
@@ -58,6 +120,12 @@ export function createWebcamRuntime({
   t,
   doc,
   computeRange = computePeerVoiceRange,
+  openStream = openWebcamStream,
+  loadBlurProcessor = null,
+  mediaDevices = null,
+  PeerConnection = null,
+  win = typeof window !== 'undefined' ? window : null,
+  nav = typeof navigator !== 'undefined' ? navigator : null,
 }) {
   let settingsPreviewRawStream = null;
   let settingsPreviewBlurProcessor = null;
@@ -68,6 +136,7 @@ export function createWebcamRuntime({
   let bubblesHud = null;
   let activeRangeByPeer = null;
   let activeSelfZone;
+  const settingsPreviewSubscribers = new Set();
 
   function hideRecovery() {
     if (!cameraRecovery) return;
@@ -95,6 +164,99 @@ export function createWebcamRuntime({
     announcer.announcePolite(message, { dedupeKey: 'camera-recovery', forceRepeat: true });
   }
 
+  function syncBlurGateUI() {
+    if (!blurGate?.root) return;
+    const isPreparingPreflight = rtc.blurState === 'preparing' && !rtc.enabled;
+    const isPausedFallback = rtc.blurState === 'blur_failed_paused';
+    const visible = isPreparingPreflight || isPausedFallback;
+
+    if (!visible) {
+      blurGate.root.hidden = true;
+      if (blurGate.videoEl) {
+        blurGate.videoEl.srcObject = null;
+      }
+      return;
+    }
+
+    blurGate.root.hidden = false;
+    blurGate.root.dataset.mode = isPausedFallback ? 'paused' : 'preparing';
+
+    if (blurGate.titleEl) {
+      blurGate.titleEl.textContent = t(
+        isPausedFallback ? 'webcam.blurGateUnavailableTitle' : 'webcam.blurGatePreparingTitle',
+      );
+    }
+    if (blurGate.bodyEl) {
+      blurGate.bodyEl.textContent = t(
+        isPausedFallback ? 'webcam.blurGateUnavailableBody' : 'webcam.blurGatePreparingBody',
+      );
+    }
+    if (blurGate.badgeEl) {
+      blurGate.badgeEl.textContent = t('webcam.blurGateNotShared');
+    }
+    if (blurGate.progressEl) {
+      blurGate.progressEl.hidden = !isPreparingPreflight;
+      if (isPreparingPreflight) {
+        blurGate.progressEl.style?.setProperty?.(
+          '--blur-init-timeout',
+          `${WEBCAM_BLUR_INIT_TIMEOUT_MS}ms`,
+        );
+      }
+    }
+    if (blurGate.keepOffBtn) {
+      blurGate.keepOffBtn.textContent = t('webcam.blurGateKeepOff');
+    }
+    if (blurGate.streamRawBtn) {
+      blurGate.streamRawBtn.hidden = !isPausedFallback;
+      blurGate.streamRawBtn.textContent = t('webcam.blurGateStreamWithoutBlur');
+    }
+    if (blurGate.closeBtn) {
+      blurGate.closeBtn.setAttribute('aria-label', t('webcam.blurGateCloseAria'));
+    }
+    if (blurGate.videoEl) {
+      blurGate.videoEl.classList?.toggle?.('is-mirrored', rtc.mirrored !== false);
+      attachVideoStream(blurGate.videoEl, rtc.rawStream);
+    }
+  }
+
+  function getSettingsPreviewState() {
+    const activeStream =
+      settingsPreviewState === 'on'
+        ? rtc.enabled && rtc.localStream
+          ? rtc.localStream
+          : settingsPreviewStream
+        : null;
+    return {
+      state: settingsPreviewState,
+      stream: activeStream,
+      errorKey: settingsErrorKey,
+      lowBandwidth: Boolean(rtc.lowBandwidth),
+      blurMode: rtc.blurMode || 'off',
+      blurPending: Boolean(rtc.blurPending),
+      blurPaused: Boolean(rtc.blurPaused),
+    };
+  }
+
+  function renderSettingsUI() {
+    if (settingsPreviewSubscribers.size === 0) return;
+    const snapshot = getSettingsPreviewState();
+    for (const listener of settingsPreviewSubscribers) {
+      listener(snapshot);
+    }
+  }
+
+  function subscribeSettingsPreview(listener) {
+    if (typeof listener !== 'function') return () => {};
+    settingsPreviewSubscribers.add(listener);
+    listener(getSettingsPreviewState());
+    return () => {
+      settingsPreviewSubscribers.delete(listener);
+      if (settingsPreviewSubscribers.size === 0 && settingsPreviewState !== 'off') {
+        stopSettingsPreview({ clearError: false });
+      }
+    };
+  }
+
   const rtc = createProximityWebcamController({
     getSelf,
     others,
@@ -107,15 +269,18 @@ export function createWebcamRuntime({
     sendCameraState,
     sendRtcSignal,
     computeRange,
+    loadBlurProcessor,
+    mediaDevices,
+    PeerConnection,
+    win,
+    nav,
     onStateChange: () => {
       onButtonSync?.();
       if (rtc.enabled) {
         hideRecovery();
-        if (settingsPreviewState === 'on' && webcamSettingsPreviewVideo) {
-          webcamSettingsPreviewVideo.srcObject = rtc.localStream;
-        }
       }
-      renderBlurButtons();
+      syncBlurGateUI();
+      renderSettingsUI();
       bubblesHud?.sync(
         activeRangeByPeer
           ? { rangeByPeer: activeRangeByPeer, selfZone: activeSelfZone }
@@ -130,8 +295,8 @@ export function createWebcamRuntime({
       }
     },
     onBlurFallback: () => {
-      setSavedWebcamBlur?.('off');
       settingsErrorKey = 'webcam.blurFallback';
+      syncBlurGateUI();
       renderSettingsUI();
       bubblesHud?.sync();
       announcer.announcePolite(t('webcam.blurFallback'), {
@@ -149,17 +314,6 @@ export function createWebcamRuntime({
   if (getSavedWebcamLowBandwidth?.()) void rtc.setLowBandwidth(true);
   const initialBlur = normalizeWebcamBlurMode(getSavedWebcamBlur?.());
   if (initialBlur !== 'off') void rtc.setBlurMode(initialBlur);
-
-  function renderBlurButtons() {
-    const group = getWebcamBlurGroup?.() ?? webcamBlurGroup;
-    if (!group) return;
-    const activeMode = rtc.blurMode || 'off';
-    const buttons = group.querySelectorAll?.('[data-blur-mode]') ?? [];
-    for (const btn of buttons) {
-      const mode = btn.dataset?.blurMode;
-      btn.setAttribute('aria-pressed', String(mode === activeMode));
-    }
-  }
 
   bubblesHud = createWebcamBubblesHudController({
     strip,
@@ -184,39 +338,6 @@ export function createWebcamRuntime({
     computeRange,
   });
 
-  function renderSettingsUI() {
-    const active = settingsPreviewState === 'on';
-    const pending = settingsPreviewState === 'pending';
-    const errorText = settingsErrorKey ? t(settingsErrorKey) : '';
-    const statusText = pending
-      ? t('webcam.previewPending')
-      : active
-        ? t('webcam.previewActive')
-        : '';
-    if (webcamPreviewToggle) {
-      syncToggleButton(webcamPreviewToggle, {
-        pressed: active,
-        state: settingsPreviewState,
-        label: active ? t('arrival.stopCameraPreview') : t('arrival.testCamera'),
-        labelEl: webcamPreviewLabel,
-        ariaLabel: null,
-      });
-    }
-    if (webcamSettingsPreview) webcamSettingsPreview.hidden = !active;
-    if (webcamSettingsStatus) {
-      webcamSettingsStatus.hidden = !statusText;
-      webcamSettingsStatus.textContent = statusText;
-    }
-    if (webcamSettingsRecovery) {
-      webcamSettingsRecovery.hidden = !errorText;
-      webcamSettingsRecovery.textContent = errorText;
-    }
-    if (webcamLowBandwidthInput) {
-      webcamLowBandwidthInput.checked = Boolean(rtc.lowBandwidth);
-    }
-    renderBlurButtons();
-  }
-
   function stopSettingsPreviewBlur() {
     if (settingsPreviewBlurProcessor) {
       settingsPreviewBlurProcessor.stop();
@@ -232,9 +353,6 @@ export function createWebcamRuntime({
       settingsPreviewRawStream = null;
     }
     settingsPreviewStream = null;
-    if (webcamSettingsPreviewVideo) {
-      webcamSettingsPreviewVideo.srcObject = null;
-    }
     settingsPreviewState = 'off';
     if (clearError) settingsErrorKey = null;
     renderSettingsUI();
@@ -246,10 +364,7 @@ export function createWebcamRuntime({
     if (mode === 'off') {
       stopSettingsPreviewBlur();
       settingsPreviewStream = settingsPreviewRawStream;
-      if (webcamSettingsPreviewVideo) {
-        webcamSettingsPreviewVideo.srcObject = settingsPreviewStream;
-        void webcamSettingsPreviewVideo.play?.().catch(() => {});
-      }
+      renderSettingsUI();
       return;
     }
     if (settingsPreviewBlurProcessor && !settingsPreviewBlurProcessor.stopped) {
@@ -260,9 +375,12 @@ export function createWebcamRuntime({
       return;
     }
     try {
-      const { createWebcamBlurProcessor } = await import('./webcam-blur.js');
+      const createProcessor =
+        typeof loadBlurProcessor === 'function'
+          ? await loadBlurProcessor()
+          : (await import('./webcam-blur.js')).createWebcamBlurProcessor;
       if (myGen !== settingsPreviewGen || !settingsPreviewRawStream) return;
-      const processor = createWebcamBlurProcessor({
+      const processor = createProcessor({
         rawStream: settingsPreviewRawStream,
         blurMode: mode,
         lowBandwidth: rtc.lowBandwidth,
@@ -271,11 +389,6 @@ export function createWebcamRuntime({
           if (myGen !== settingsPreviewGen) return;
           stopSettingsPreviewBlur();
           settingsPreviewStream = settingsPreviewRawStream;
-          if (webcamSettingsPreviewVideo) {
-            webcamSettingsPreviewVideo.srcObject = settingsPreviewStream;
-          }
-          setSavedWebcamBlur?.('off');
-          void rtc.setBlurMode('off');
           settingsErrorKey = 'webcam.blurFallback';
           renderSettingsUI();
           announcer.announcePolite(t('webcam.blurFallback'), {
@@ -291,19 +404,11 @@ export function createWebcamRuntime({
       }
       settingsPreviewBlurProcessor = processor;
       settingsPreviewStream = processedStream;
-      if (webcamSettingsPreviewVideo) {
-        webcamSettingsPreviewVideo.srcObject = processedStream;
-        void webcamSettingsPreviewVideo.play?.().catch(() => {});
-      }
+      renderSettingsUI();
     } catch {
       if (myGen !== settingsPreviewGen) return;
       stopSettingsPreviewBlur();
       settingsPreviewStream = settingsPreviewRawStream;
-      if (webcamSettingsPreviewVideo) {
-        webcamSettingsPreviewVideo.srcObject = settingsPreviewStream;
-      }
-      setSavedWebcamBlur?.('off');
-      void rtc.setBlurMode('off');
       settingsErrorKey = 'webcam.blurFallback';
       renderSettingsUI();
       announcer.announcePolite(t('webcam.blurFallback'), {
@@ -318,24 +423,26 @@ export function createWebcamRuntime({
       stopSettingsPreview({ clearError: true });
       return;
     }
+    if (settingsPreviewSubscribers.size === 0) {
+      return;
+    }
     const myGen = ++settingsPreviewGen;
     settingsPreviewState = 'pending';
     settingsErrorKey = null;
     renderSettingsUI();
     if (rtc.enabled && rtc.localStream) {
       settingsPreviewState = 'on';
-      if (webcamSettingsPreviewVideo) {
-        webcamSettingsPreviewVideo.srcObject = rtc.localStream;
-        void webcamSettingsPreviewVideo.play?.().catch(() => {});
-      }
       renderSettingsUI();
       return;
     }
-    const res = await openWebcamStream({
+    const res = await openStream({
       deviceId: rtc.selectedDeviceId || getSavedCameraDeviceId?.() || '',
       lowBandwidth: rtc.lowBandwidth,
+      mediaDevices,
+      win,
+      nav,
     });
-    if (myGen !== settingsPreviewGen) {
+    if (myGen !== settingsPreviewGen || settingsPreviewSubscribers.size === 0) {
       if (res.stream) stopWebcamStream(res.stream);
       return;
     }
@@ -351,9 +458,6 @@ export function createWebcamRuntime({
     if (rtc.blurMode !== 'off') {
       await applyBlurToSettingsPreview(myGen);
       if (myGen !== settingsPreviewGen) return;
-    } else if (webcamSettingsPreviewVideo) {
-      webcamSettingsPreviewVideo.srcObject = settingsPreviewStream;
-      void webcamSettingsPreviewVideo.play?.().catch(() => {});
     }
     renderSettingsUI();
     void refreshCameraDevices?.();
@@ -364,7 +468,7 @@ export function createWebcamRuntime({
     setSavedWebcamBlur?.(normalized);
     settingsErrorKey = null;
     const res = await rtc.setBlurMode(normalized);
-    renderBlurButtons();
+    syncBlurGateUI();
     bubblesHud.sync();
     if (res.ok && settingsPreviewState === 'on' && !rtc.enabled) {
       await applyBlurToSettingsPreview(settingsPreviewGen);
@@ -388,8 +492,44 @@ export function createWebcamRuntime({
     renderSettingsUI();
   }
 
+  function keepCameraOff() {
+    rtc.disable({ notifyServer: true });
+    syncBlurGateUI();
+    renderSettingsUI();
+    announcer.announcePolite(t('webcam.cameraOffAnnounce'), { dedupeKey: 'camera-toggle' });
+  }
+
+  function streamWithoutBlur() {
+    setSavedWebcamBlur?.('off');
+    settingsErrorKey = null;
+    const res = rtc.confirmStreamWithoutBlur();
+    syncBlurGateUI();
+    renderSettingsUI();
+    if (res.ok) {
+      announcer.announcePolite(t('webcam.cameraOnAnnounce'), { dedupeKey: 'camera-toggle' });
+      void refreshCameraDevices?.();
+    }
+    return res;
+  }
+
+  if (blurGate?.keepOffBtn) {
+    blurGate.keepOffBtn.addEventListener('click', () => {
+      keepCameraOff();
+    });
+  }
+  if (blurGate?.closeBtn) {
+    blurGate.closeBtn.addEventListener('click', () => {
+      keepCameraOff();
+    });
+  }
+  if (blurGate?.streamRawBtn) {
+    blurGate.streamRawBtn.addEventListener('click', () => {
+      streamWithoutBlur();
+    });
+  }
+
   async function toggleCamera() {
-    if (!rtc.enabled && isCamerasLockedForSelf()) {
+    if (!rtc.enabled && !rtc.pending && !rtc.blurPaused && isCamerasLockedForSelf()) {
       onCameraLockedByHost?.();
       return;
     }
@@ -461,6 +601,10 @@ export function createWebcamRuntime({
     hideRecovery,
     stopSettingsPreview,
     toggleSettingsPreview,
+    getSettingsPreviewState,
+    subscribeSettingsPreview,
+    keepCameraOff,
+    streamWithoutBlur,
     toggleCamera,
     handleDeviceChange,
     handleBlurModeChange,
@@ -468,12 +612,14 @@ export function createWebcamRuntime({
     syncProximity,
     refreshLocale() {
       bubblesHud.refreshLocale();
+      syncBlurGateUI();
       renderSettingsUI();
     },
     reset({ notifyServer = false } = {}) {
       rtc.reset({ notifyServer });
       bubblesHud.reset();
       stopSettingsPreview({ clearError: true });
+      syncBlurGateUI();
       hideRecovery();
     },
   };

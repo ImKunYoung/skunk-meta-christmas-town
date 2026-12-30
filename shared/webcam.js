@@ -16,6 +16,7 @@ export const WEBCAM_MAX_REMOTE_DESKTOP = 4;
 export const WEBCAM_MAX_REMOTE_NARROW = 2;
 
 export const WEBCAM_BLUR_MODES = Object.freeze(['off', 'light', 'strong']);
+export const WEBCAM_BLUR_INIT_TIMEOUT_MS = 12_000;
 const WEBCAM_BLUR_MODE_SET = new Set(WEBCAM_BLUR_MODES);
 
 export function normalizeWebcamBlurMode(value) {

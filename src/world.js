@@ -1446,6 +1446,7 @@ export function createWorld(canvas, names, initialGraphics) {
       gothicCastle = m.buildGothicCastleRuntime(scene, gothicModuleDefs, {
         pointScale: getPointScale(),
         particleDensity: graphics.particleDensity,
+        cellSize: 48,
       });
       gothicCastle.updateLod(camera.position, graphics);
       return gothicCastle;
@@ -2170,6 +2171,7 @@ export function createWorld(canvas, names, initialGraphics) {
           { scene: city },
           {
             applyCityRim,
+            clearGothicCastleCorridor,
             optimizeInstancingAsync,
             applyAltitudeFogToCity,
             createCityFarLodController,
@@ -2183,6 +2185,7 @@ export function createWorld(canvas, names, initialGraphics) {
           disposeObjectSubtree(city);
           return;
         }
+        clearGothicCastleCorridor(city);
         report({ stage: 'optimize', ratio: 0.9 });
         cityPbr?.dispose();
         cityPbr = createCityPbrManager({

@@ -16,6 +16,9 @@ export const GOTHIC_MODULE_KINDS = Object.freeze([
   'clock-astronomy-tower',
   'gothic-staircase',
   'gothic-balcony',
+  'arched-viaduct',
+  'castle-courtyard',
+  'candlelit-hall',
 ]);
 
 const GOTHIC_CLEARANCE = {
@@ -249,12 +252,25 @@ function buildConicalTurret(def, { geometries, materials }) {
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
   const collector = createGothicCollector(boxGeo);
+  const foundationBase =
+    typeof def.foundationBase === 'number' &&
+    Number.isFinite(def.foundationBase) &&
+    def.foundationBase < floor
+      ? def.foundationBase
+      : floor;
+  const totalShaftH = deckFloor - foundationBase;
 
-  // Octagonal stone turret shaft & flared corbel crown.
-  collector.push(shaftGeo, stoneMat, [x, floor + shaftHeight * 0.5, z], {
+  // Octagonal stone turret shaft (grounded to foundationBase when elevated above abyss) & flared corbel crown.
+  collector.push(shaftGeo, stoneMat, [x, foundationBase + totalShaftH * 0.5, z], {
     rotation: [0, yaw, 0],
-    scale: [radius, shaftHeight, radius],
+    scale: [radius, totalShaftH, radius],
   });
+  if (foundationBase < floor) {
+    collector.push(shaftGeo, slateMat, [x, foundationBase + 0.9, z], {
+      rotation: [0, yaw, 0],
+      scale: [radius * 1.18, 1.8, radius * 1.18],
+    });
+  }
   collector.push(shaftGeo, stoneMat, [x, deckFloor - 0.25, z], {
     rotation: [0, yaw, 0],
     scale: [radius * 1.12, 0.5, radius * 1.12],
@@ -331,11 +347,24 @@ function buildConicalTurret(def, { geometries, materials }) {
     scale: [1.1, 1.4, 1.1],
   });
 
-  return {
+  const out = {
     id: def.id ?? 'conical-turret',
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
+  if (def.farLod === true) {
+    const far = createGothicCollector(boxGeo);
+    far.push(shaftGeo, stoneMat, [x, foundationBase + totalShaftH * 0.5, z], {
+      rotation: [0, yaw, 0],
+      scale: [radius, totalShaftH, radius],
+    });
+    far.push(spireGeo, slateMat, [x, spireBaseY + spireHeight * 0.5, z], {
+      rotation: [0, yaw, 0],
+      scale: [radius, spireHeight, radius],
+    });
+    out.farInstances = far.instances;
+  }
+  return out;
 }
 
 function buildPointedArchway(def, { geometries, materials }) {
@@ -713,17 +742,35 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
   const collector = createGothicCollector(boxGeo);
   const halfW = width * 0.5;
+  const foundationBase =
+    typeof def.foundationBase === 'number' &&
+    Number.isFinite(def.foundationBase) &&
+    def.foundationBase < floor
+      ? def.foundationBase
+      : floor;
+  const totalShaftH = deckFloor - foundationBase;
+  const spireHeight = positiveOr(def.spireHeight, 9.5);
 
-  // Main square tower shaft + 4 corner Gothic buttress pilasters.
-  collector.pushBox([x, floor + shaftHeight * 0.5, z], [width, shaftHeight, width], stoneMat, {
-    rotation: [0, yaw, 0],
-  });
+  // Main square tower shaft (grounded to foundationBase when spanning the abyss) + 4 corner Gothic buttress pilasters.
+  collector.pushBox(
+    [x, foundationBase + totalShaftH * 0.5, z],
+    [width, totalShaftH, width],
+    stoneMat,
+    {
+      rotation: [0, yaw, 0],
+    },
+  );
+  if (foundationBase < floor) {
+    collector.pushBox([x, foundationBase + 1.1, z], [width + 1.6, 2.2, width + 1.6], slateMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
   for (const sx of [-1, 1]) {
     for (const sn of [-1, 1]) {
       const [bx, bz] = toWorldXZ(sx * halfW, sn * halfW);
       collector.pushBox(
-        [bx, floor + shaftHeight * 0.5, bz],
-        [0.76, shaftHeight + 0.2, 0.76],
+        [bx, foundationBase + totalShaftH * 0.5, bz],
+        [0.76, totalShaftH + 0.2, 0.76],
         stoneMat,
         {
           rotation: [0, yaw, 0],
@@ -817,20 +864,44 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
     scale: [0.9, 4.0, 0.9],
     color: glassColor,
   });
-  collector.push(spireGeo, slateMat, [x, domeBaseY + 4.4, z], {
+  collector.push(spireGeo, slateMat, [x, domeBaseY + 2.1 + spireHeight * 0.5, z], {
     rotation: [0, yaw + Math.PI / 4, 0],
-    scale: [halfW * 0.85, 4.6, halfW * 0.85],
+    scale: [halfW * 0.85, spireHeight, halfW * 0.85],
   });
-  collector.push(finialGeo, ironMat, [x, domeBaseY + 7.1, z], {
+  collector.push(finialGeo, ironMat, [x, domeBaseY + 2.5 + spireHeight, z], {
     rotation: [0, yaw, 0],
     scale: [1.3, 1.8, 1.3],
   });
 
-  return {
+  const out = {
     id: def.id ?? 'clock-astronomy-tower',
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
+  if (def.farLod === true) {
+    const far = createGothicCollector(boxGeo);
+    far.pushBox([x, foundationBase + totalShaftH * 0.5, z], [width, totalShaftH, width], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    far.push(spireGeo, slateMat, [x, domeBaseY + 2.1 + spireHeight * 0.5, z], {
+      rotation: [0, yaw + Math.PI / 4, 0],
+      scale: [halfW * 0.88, spireHeight, halfW * 0.88],
+    });
+    // South & north luminous clock faces for crisp distant skyline readability.
+    for (const dir of [0, Math.PI]) {
+      const faceYaw = yaw + dir;
+      const fx = x + Math.sin(faceYaw) * (halfW + 0.08);
+      const fz = z + Math.cos(faceYaw) * (halfW + 0.08);
+      far.push(discGeo, glassMat, [fx, clockY, fz], {
+        rotation: [Math.PI / 2, faceYaw, 0],
+        order: 'YXZ',
+        scale: [clockScale, 1, clockScale],
+        color: clockGlow,
+      });
+    }
+    out.farInstances = far.instances;
+  }
+  return out;
 }
 
 function buildGothicStaircase(def, { geometries, materials }) {
@@ -1058,6 +1129,509 @@ function buildGothicBalcony(def, { geometries, materials }) {
   };
 }
 
+function buildArchedViaduct(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = Math.max(GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH, positiveOr(def.width, 6.8));
+  const length = positiveOr(def.length, 56.0);
+  const railThickness = positiveOr(def.railThickness, 0.48);
+  const parapetH = positiveOr(def.parapetHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
+  const pierBase = finiteOr(def.pierBase, -20.25);
+  const archBays = Math.max(2, Math.min(8, Math.round(positiveOr(def.archBays, 4))));
+  const lanternColor = parseHexColor(def.glassColor, DEFAULT_CLOCK_GLOW);
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const orbGeo = getGothicGeometry(geometries, 'lantern-orb');
+  const finialGeo = getGothicGeometry(geometries, 'spire-finial');
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
+  const ironMat = getGothicMaterial(materials, 'wrought-iron');
+  const glassMat = getGothicMaterial(materials, 'stained-glass');
+
+  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+
+  const halfW = width * 0.5;
+  const halfL = length * 0.5;
+  const totalDeckW = width + railThickness * 2;
+
+  // Flush stone viaduct deck slab + dark-slate side cornices.
+  collector.pushBox([x, floor - 0.28, z], [totalDeckW, 0.56, length], stoneMat, {
+    rotation: [0, yaw, 0],
+  });
+  collector.pushBox([x, floor - 0.62, z], [totalDeckW + 0.36, 0.16, length], slateMat, {
+    rotation: [0, yaw, 0],
+  });
+
+  // Flanking crenellated parapets + wrought-iron top rails + glowing guide lanterns.
+  const railOffset = halfW + railThickness * 0.5;
+  for (const side of [-1, 1]) {
+    const [rx, rz] = toWorldXZ(side * railOffset, 0);
+    collector.pushBox(
+      [rx, floor + parapetH * 0.45, rz],
+      [railThickness, parapetH * 0.9, length],
+      stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+    collector.pushBox([rx, floor + parapetH, rz], [railThickness + 0.12, 0.14, length], slateMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+
+  // Grounded stone piers extending cleanly to pierBase (abyss plane z = -20.25) + pointed stone arches.
+  const pierCount = archBays + 1;
+  const bayLen = length / archBays;
+  const pierTopY = floor - 0.68;
+  const pierH = Math.max(2.0, pierTopY - pierBase);
+  const pierThick = 1.9;
+  const pierW = totalDeckW + 0.6;
+
+  for (let i = 0; i < pierCount; i++) {
+    const ln = -halfL + 1.0 + (i / (pierCount - 1)) * (length - 2.0);
+    const [px, pz] = toWorldXZ(0, ln);
+    // Main grounded stone pier column + stepped abyss footing + upper capital.
+    collector.pushBox([px, pierBase + pierH * 0.5, pz], [pierW, pierH, pierThick], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    collector.pushBox([px, pierBase + 1.0, pz], [pierW + 1.1, 2.0, pierThick + 1.1], slateMat, {
+      rotation: [0, yaw, 0],
+    });
+    collector.pushBox([px, pierTopY - 0.35, pz], [pierW + 0.45, 0.7, pierThick + 0.45], slateMat, {
+      rotation: [0, yaw, 0],
+    });
+
+    // Twin lantern standards above every pier along both parapets.
+    for (const side of [-1, 1]) {
+      const [lx, lz] = toWorldXZ(side * railOffset, ln);
+      collector.pushBox(
+        [lx, floor + parapetH + 0.28, lz],
+        [railThickness + 0.18, 0.56, railThickness + 0.18],
+        slateMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+      collector.pushBox([lx, floor + parapetH + 1.45, lz], [0.12, 1.8, 0.12], ironMat, {
+        rotation: [0, yaw, 0],
+      });
+      collector.push(orbGeo, glassMat, [lx, floor + parapetH + 2.45, lz], {
+        scale: [1.3, 1.6, 1.3],
+        color: lanternColor,
+      });
+      collector.push(finialGeo, ironMat, [lx, floor + parapetH + 2.95, lz], {
+        rotation: [0, yaw, 0],
+        scale: [0.85, 0.85, 0.85],
+      });
+    }
+
+    // Pointed Gothic stone arch ribs spanning to the next pier.
+    if (i < pierCount - 1) {
+      const nextLn = -halfL + 1.0 + ((i + 1) / (pierCount - 1)) * (length - 2.0);
+      const span = nextLn - ln;
+      const midLn = (ln + nextLn) * 0.5;
+      const archRise = Math.min(6.4, span * 0.42);
+      const archSpringY = pierTopY - archRise;
+      const ribLen = Math.hypot(span * 0.5, archRise);
+      const ribPitch = Math.atan2(archRise, span * 0.5);
+
+      for (const dir of [-1, 1]) {
+        const armLn = midLn + dir * (span * 0.25);
+        const [ax, az] = toWorldXZ(0, armLn);
+        collector.pushBox(
+          [ax, archSpringY + archRise * 0.5, az],
+          [totalDeckW - 0.3, 0.72, ribLen],
+          stoneMat,
+          {
+            rotation: [-dir * ribPitch, yaw, 0],
+            order: 'YXZ',
+          },
+        );
+      }
+      // Spandrel infill wall above arch crown.
+      const [mx, mz] = toWorldXZ(0, midLn);
+      collector.pushBox(
+        [mx, pierTopY - 0.55, mz],
+        [totalDeckW - 0.6, 1.1, bayLen * 0.55],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    }
+  }
+
+  const out = {
+    id: def.id ?? 'arched-viaduct',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+  if (def.farLod === true) {
+    const far = createGothicCollector(boxGeo);
+    far.pushBox([x, floor - 0.28, z], [totalDeckW, 0.9, length], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    for (let i = 0; i < pierCount; i++) {
+      const ln = -halfL + 1.0 + (i / (pierCount - 1)) * (length - 2.0);
+      const [px, pz] = toWorldXZ(0, ln);
+      far.pushBox([px, pierBase + pierH * 0.5, pz], [pierW, pierH, pierThick], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
+    out.farInstances = far.instances;
+  }
+  return out;
+}
+
+function pushVisualSplitParapet(
+  collector,
+  toWorldXZ,
+  yaw,
+  axis,
+  fixedCoord,
+  spanHalf,
+  opening,
+  wallT,
+  floor,
+  parapetH,
+  stoneMat,
+  slateMat,
+) {
+  const halfOpen = opening > 0 ? Math.min(spanHalf - 0.4, opening * 0.5) : 0;
+  const segments =
+    halfOpen > 0
+      ? [
+          [-spanHalf, -halfOpen],
+          [halfOpen, spanHalf],
+        ]
+      : [[-spanHalf, spanHalf]];
+
+  for (const [a, b] of segments) {
+    const segLen = b - a;
+    if (segLen <= 0.1) continue;
+    const mid = (a + b) * 0.5;
+    const [wx, wz] = axis === 'x' ? toWorldXZ(mid, fixedCoord) : toWorldXZ(fixedCoord, mid);
+    const sx = axis === 'x' ? segLen : wallT;
+    const sz = axis === 'x' ? wallT : segLen;
+    collector.pushBox([wx, floor + parapetH * 0.45, wz], [sx, parapetH * 0.9, sz], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    collector.pushBox([wx, floor + parapetH, wz], [sx + 0.08, 0.14, sz + 0.08], slateMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+}
+
+function buildCastleCourtyard(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = Math.max(8.0, positiveOr(def.width, 36.0));
+  const depth = Math.max(8.0, positiveOr(def.depth, 40.0));
+  const wallT = positiveOr(def.wallThickness, 0.56);
+  const parapetH = positiveOr(def.parapetHeight, 1.35);
+  const pierBase = finiteOr(def.pierBase, -20.25);
+  const southOpening = Math.max(0, finiteOr(def.southOpening, 6.8));
+  const northOpening = Math.max(0, finiteOr(def.northOpening, 9.6));
+  const westOpening = Math.max(0, finiteOr(def.westOpening, 0));
+  const eastOpening = Math.max(0, finiteOr(def.eastOpening, 0));
+  const lanternColor = parseHexColor(def.glassColor, DEFAULT_CLOCK_GLOW);
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const orbGeo = getGothicGeometry(geometries, 'lantern-orb');
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
+  const ironMat = getGothicMaterial(materials, 'wrought-iron');
+  const glassMat = getGothicMaterial(materials, 'stained-glass');
+
+  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+
+  const halfW = width * 0.5;
+  const halfD = depth * 0.5;
+
+  // Grand courtyard stone deck + dark-slate undercroft cornice + central ceremonial runner.
+  collector.pushBox([x, floor - 0.45, z], [width + wallT * 2, 0.9, depth + wallT * 2], stoneMat, {
+    rotation: [0, yaw, 0],
+  });
+  collector.pushBox(
+    [x, floor - 1.0, z],
+    [width + wallT * 2 + 0.6, 0.24, depth + wallT * 2 + 0.6],
+    slateMat,
+    { rotation: [0, yaw, 0] },
+  );
+  collector.pushBox([x, floor + 0.015, z], [5.4, 0.03, depth - 1.2], slateMat, {
+    rotation: [0, yaw, 0],
+  });
+
+  // Grounded abyss foundation piers beneath the courtyard deck.
+  const pierTopY = floor - 1.1;
+  const pierH = Math.max(2.0, pierTopY - pierBase);
+  for (const sx of [-1, 0, 1]) {
+    for (const sn of [-1, 1]) {
+      const [px, pz] = toWorldXZ(sx * (halfW - 3.2), sn * (halfD - 3.2));
+      collector.pushBox([px, pierBase + pierH * 0.5, pz], [3.6, pierH, 3.6], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+      collector.pushBox([px, pierBase + 1.1, pz], [4.6, 2.2, 4.6], slateMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
+  }
+
+  // Perimeter crenellated parapet walls with cardinal portal openings.
+  pushVisualSplitParapet(
+    collector,
+    toWorldXZ,
+    yaw,
+    'x',
+    -halfD - wallT * 0.5,
+    halfW + wallT,
+    southOpening,
+    wallT,
+    floor,
+    parapetH,
+    stoneMat,
+    slateMat,
+  );
+  pushVisualSplitParapet(
+    collector,
+    toWorldXZ,
+    yaw,
+    'x',
+    halfD + wallT * 0.5,
+    halfW + wallT,
+    northOpening,
+    wallT,
+    floor,
+    parapetH,
+    stoneMat,
+    slateMat,
+  );
+  pushVisualSplitParapet(
+    collector,
+    toWorldXZ,
+    yaw,
+    'n',
+    -halfW - wallT * 0.5,
+    halfD,
+    westOpening,
+    wallT,
+    floor,
+    parapetH,
+    stoneMat,
+    slateMat,
+  );
+  pushVisualSplitParapet(
+    collector,
+    toWorldXZ,
+    yaw,
+    'n',
+    halfW + wallT * 0.5,
+    halfD,
+    eastOpening,
+    wallT,
+    floor,
+    parapetH,
+    stoneMat,
+    slateMat,
+  );
+
+  // Courtyard flanking lantern standards along the central ceremonial walkway.
+  for (const side of [-1, 1]) {
+    for (const ln of [-halfD * 0.55, 0, halfD * 0.55]) {
+      const [lx, lz] = toWorldXZ(side * 5.2, ln);
+      collector.pushBox([lx, floor + 0.35, lz], [0.7, 0.7, 0.7], slateMat, {
+        rotation: [0, yaw, 0],
+      });
+      collector.pushBox([lx, floor + 1.8, lz], [0.14, 2.2, 0.14], ironMat, {
+        rotation: [0, yaw, 0],
+      });
+      collector.push(orbGeo, glassMat, [lx, floor + 3.05, lz], {
+        scale: [1.35, 1.65, 1.35],
+        color: lanternColor,
+      });
+    }
+  }
+
+  const out = {
+    id: def.id ?? 'castle-courtyard',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+  if (def.farLod === true) {
+    const far = createGothicCollector(boxGeo);
+    far.pushBox([x, floor - 0.5, z], [width + wallT * 2, 1.4, depth + wallT * 2], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    for (const sx of [-1, 1]) {
+      for (const sn of [-1, 1]) {
+        const [px, pz] = toWorldXZ(sx * (halfW - 3.2), sn * (halfD - 3.2));
+        far.pushBox([px, pierBase + pierH * 0.5, pz], [3.8, pierH, 3.8], stoneMat, {
+          rotation: [0, yaw, 0],
+        });
+      }
+    }
+    out.farInstances = far.instances;
+  }
+  return out;
+}
+
+function buildCandlelitHall(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = Math.max(GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH, positiveOr(def.width, 10.0));
+  const length = positiveOr(def.length, 24.0);
+  const height = Math.max(GOTHIC_CLEARANCE.MIN_CORRIDOR_HEIGHT, positiveOr(def.height, 8.0));
+  const wallT = positiveOr(def.wallThickness, 0.56);
+  const pierBase = finiteOr(def.pierBase, -20.25);
+  const closeNorth = def.closeNorth !== false;
+  const primaryGlass = parseHexColor(def.glassColor, DEFAULT_GLASS_PRIMARY);
+  const secondaryGlass = parseHexColor(def.secondaryColor, DEFAULT_GLASS_SECONDARY);
+  const candleGlow = parseHexColor(def.candleColor, DEFAULT_CLOCK_GLOW);
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const orbGeo = getGothicGeometry(geometries, 'lantern-orb');
+  const discGeo = getGothicGeometry(geometries, 'clock-disc');
+  const ringGeo = getGothicGeometry(geometries, 'rose-ring');
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
+  const ironMat = getGothicMaterial(materials, 'wrought-iron');
+  const glassMat = getGothicMaterial(materials, 'stained-glass');
+
+  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+
+  const halfW = width * 0.5;
+  const halfL = length * 0.5;
+
+  // Stone hall floor slab + grounded undercroft foundation piers.
+  collector.pushBox([x, floor - 0.35, z], [width + wallT * 2, 0.7, length + wallT], stoneMat, {
+    rotation: [0, yaw, 0],
+  });
+  const pierTopY = floor - 0.7;
+  const pierH = Math.max(2.0, pierTopY - pierBase);
+  for (const sx of [-1, 1]) {
+    for (const sn of [-0.65, 0.65]) {
+      const [px, pz] = toWorldXZ(sx * (halfW - 0.8), sn * halfL);
+      collector.pushBox([px, pierBase + pierH * 0.5, pz], [2.4, pierH, 2.4], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
+  }
+
+  // Flanking stone nave walls with glowing stained-glass lancets.
+  const wallOffset = halfW + wallT * 0.5;
+  const bays = Math.max(3, Math.min(6, Math.round(length / 5.5)));
+  const bayLen = length / bays;
+  for (const side of [-1, 1]) {
+    const [wx, wz] = toWorldXZ(side * wallOffset, 0);
+    collector.pushBox([wx, floor + height * 0.5, wz], [wallT, height, length], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    for (let i = 0; i < bays; i++) {
+      const ln = -halfL + (i + 0.5) * bayLen;
+      const [gx, gz] = toWorldXZ(side * (halfW + 0.08), ln);
+      collector.pushBox(
+        [gx, floor + height * 0.54, gz],
+        [0.16, height * 0.48, bayLen * 0.42],
+        glassMat,
+        {
+          rotation: [0, yaw, 0],
+          color: i % 2 === 0 ? primaryGlass : secondaryGlass,
+        },
+      );
+    }
+  }
+
+  // Overhead Gothic transverse vault ribs & pitched dark-slate nave roof.
+  const pitchAngle = 0.52;
+  const roofSlopeW = halfW / Math.cos(pitchAngle) + 0.5;
+  for (const side of [-1, 1]) {
+    const [rx, rz] = toWorldXZ(side * (halfW * 0.52), 0);
+    collector.pushBox([rx, floor + height + 1.25, rz], [roofSlopeW, 0.34, length + 0.8], slateMat, {
+      rotation: [0, yaw, -side * pitchAngle],
+      order: 'YXZ',
+    });
+  }
+  for (let i = 0; i <= bays; i++) {
+    const ln = -halfL + i * bayLen;
+    for (const side of [-1, 1]) {
+      const [bx, bz] = toWorldXZ(side * (halfW * 0.5), ln);
+      collector.pushBox([bx, floor + height - 0.15, bz], [halfW * 1.05, 0.36, 0.42], stoneMat, {
+        rotation: [0, yaw, -side * 0.42],
+        order: 'YXZ',
+      });
+    }
+  }
+
+  // Floating enchanted candles suspended high above the nave (well above player eye height).
+  const candleRows = Math.max(4, bays + 1);
+  for (let i = 0; i < candleRows; i++) {
+    const ln = -halfL + 2.2 + (i / (candleRows - 1)) * (length - 4.4);
+    for (const side of [-1, 0, 1]) {
+      const lx = side * (halfW * 0.52);
+      const cy = floor + 4.1 + ((i + Math.abs(side)) % 3) * 0.55;
+      const [cx, cz] = toWorldXZ(lx, ln);
+      collector.pushBox([cx, cy, cz], [0.12, 0.48, 0.12], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+      collector.push(orbGeo, glassMat, [cx, cy + 0.34, cz], {
+        scale: [0.55, 0.85, 0.55],
+        color: candleGlow,
+      });
+    }
+  }
+
+  // North apse wall with glowing rose window medallion.
+  if (closeNorth) {
+    const [nx, nz] = toWorldXZ(0, halfL + wallT * 0.5);
+    collector.pushBox(
+      [nx, floor + height * 0.5, nz],
+      [width + wallT * 2, height, wallT],
+      stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+    const [rx, rz] = toWorldXZ(0, halfL - 0.05);
+    const roseY = floor + height * 0.58;
+    collector.push(discGeo, glassMat, [rx, roseY, rz], {
+      rotation: [Math.PI / 2, yaw, 0],
+      order: 'YXZ',
+      scale: [3.2, 1.2, 3.2],
+      color: primaryGlass,
+    });
+    collector.push(ringGeo, ironMat, [rx, roseY, rz], {
+      rotation: [0, yaw, 0],
+      scale: [3.3, 3.3, 1.2],
+    });
+  }
+
+  const out = {
+    id: def.id ?? 'candlelit-hall',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+  if (def.farLod === true) {
+    const far = createGothicCollector(boxGeo);
+    far.pushBox([x, floor + height * 0.5, z], [width + wallT * 2, height, length], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    far.pushBox([x, floor + height + 1.2, z], [width + 1.0, 2.2, length + 0.6], slateMat, {
+      rotation: [0, yaw, 0],
+    });
+    out.farInstances = far.instances;
+  }
+  return out;
+}
+
 export function createGothicCastleRegistry() {
   const builders = new Map([
     ['conical-turret', buildConicalTurret],
@@ -1068,6 +1642,9 @@ export function createGothicCastleRegistry() {
     ['clock-astronomy-tower', buildClockAstronomyTower],
     ['gothic-staircase', buildGothicStaircase],
     ['gothic-balcony', buildGothicBalcony],
+    ['arched-viaduct', buildArchedViaduct],
+    ['castle-courtyard', buildCastleCourtyard],
+    ['candlelit-hall', buildCandlelitHall],
   ]);
 
   return {
@@ -1734,9 +2311,14 @@ export function buildGothicCastleModules(
 export function buildGothicCastleRuntime(
   scene,
   moduleDefs = [],
-  { pointScale = 1, particleDensity = 1 } = {},
+  { pointScale = 1, particleDensity = 1, cellSize } = {},
 ) {
-  const castle = buildGothicCastleModules(scene, moduleDefs);
+  const castle = buildGothicCastleModules(
+    scene,
+    moduleDefs,
+    undefined,
+    cellSize === undefined ? {} : { cellSize },
+  );
   const candles = createGothicHallCandles(moduleDefs);
   candles.setScale(pointScale);
   candles.setDensity(particleDensity);
