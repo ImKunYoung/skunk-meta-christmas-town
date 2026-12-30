@@ -8,7 +8,7 @@ const DEFAULT_CROSS_FLOOR_PADDING = 24;
 const DEFAULT_CROSS_FLOOR_MAX_EXPANSIONS = 16000;
 const DEFAULT_MAX_SEARCH_LAYERS = 16;
 const DEFAULT_TILE_CELLS = 8;
-const DEFAULT_MAX_TILES = 256;
+const DEFAULT_MAX_TILES = 2048;
 
 const FLOOR_LEVEL_SIZE = 2;
 const FLOOR_MATCH_TOLERANCE = 0.35;
@@ -196,7 +196,6 @@ export function createLocalPathfinder({
   const tileCapacity = max(8, mathFloor(maxTiles));
 
   const tileCache = new Map();
-  let accessTick = 0;
   let lastDistrictVersion = typeof getDistrictVersion === 'function' ? getDistrictVersion() : null;
 
   // Persistent A* scratch buffers reused across findPath calls.
@@ -273,7 +272,6 @@ export function createLocalPathfinder({
     const version = getDistrictVersion();
     if (version !== lastDistrictVersion) {
       tileCache.clear();
-      accessTick = 0;
       activeSearchToken = null;
       lastDistrictVersion = version;
     }
@@ -292,19 +290,14 @@ export function createLocalPathfinder({
     const key = packTileKey(tx, tn, level);
     const existing = tileCache.get(key);
     if (existing !== undefined) {
-      accessTick += 1;
-      existing.u = accessTick;
+      if (tileCache.size >= tileCapacity) {
+        tileCache.delete(key);
+        tileCache.set(key, existing);
+      }
       return existing;
     }
     if (tileCache.size >= tileCapacity) {
-      let oldestKey;
-      let oldestTick = Infinity;
-      for (const [entryKey, entryTile] of tileCache) {
-        if (entryTile.u < oldestTick) {
-          oldestTick = entryTile.u;
-          oldestKey = entryKey;
-        }
-      }
+      const oldestKey = tileCache.keys().next().value;
       if (oldestKey !== undefined) {
         tileCache.delete(oldestKey);
       }
@@ -312,12 +305,10 @@ export function createLocalPathfinder({
     const cellCount = tileSize * tileSize;
     const f = new Float32Array(cellCount);
     f.fill(UNCOMPUTED);
-    accessTick += 1;
     const tile = {
       f,
       c: new Uint8Array(cellCount),
       p: new Uint8Array(cellCount),
-      u: accessTick,
     };
     tileCache.set(key, tile);
     return tile;
