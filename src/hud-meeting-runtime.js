@@ -128,6 +128,13 @@ export const MEETING_SLIDE_ANNOUNCE_KEY = 'meeting-slide';
 const MEETING_SLIDE_IMAGE_ANNOUNCE_KEY = 'meeting-slide-image';
 const MEETING_DECK_ANNOUNCE_KEY = 'meeting-deck';
 export const MEETING_PRESENTER_ANNOUNCE_KEY = 'meeting-presenter';
+const BOARD_ITEM_TYPE_LABEL_KEYS = {
+  sticky: 'meeting.boardToolSticky',
+  text: 'meeting.boardToolText',
+  rect: 'meeting.boardToolRect',
+  circle: 'meeting.boardToolCircle',
+  arrow: 'meeting.boardToolArrow',
+};
 export const MEETING_POLL_ANNOUNCE_KEY = 'meeting-poll';
 export const MEETING_TIMER_ANNOUNCE_KEY = 'meeting-timer';
 export const MEETING_NOTES_ANNOUNCE_KEY = 'meeting-notes';
@@ -1363,6 +1370,15 @@ export function createPrivateZoneHudController({
   let lastTimerResetDisabled = null;
   const pollOptionMap = new Map();
   let previousPollOptionKeys = [];
+  const boardItemNodeMap = new Map();
+  const boardArrowVisualMap = new Map();
+  let boardArrowsSvgEl = null;
+
+  function clearBoardItemNodes() {
+    boardItemNodeMap.clear();
+    boardArrowVisualMap.clear();
+    boardArrowsSvgEl = null;
+  }
   const hasCustomImageLoaderOpts =
     typeof getSessionToken === 'function' ||
     typeof fetchFn === 'function' ||
@@ -2779,6 +2795,25 @@ export function createPrivateZoneHudController({
     ];
   }
 
+  function setArrowSvgGeometry(visual, x1, y1, x2, y2, zoom) {
+    if (!visual) return;
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const headLen = Math.max(8, Math.min(20, 12 * zoom));
+    visual.line.setAttribute('x1', String(x1));
+    visual.line.setAttribute('y1', String(y1));
+    visual.line.setAttribute('x2', String(x2));
+    visual.line.setAttribute('y2', String(y2));
+    const p1x = x2 - headLen * Math.cos(angle - Math.PI / 6);
+    const p1y = y2 - headLen * Math.sin(angle - Math.PI / 6);
+    const p2x = x2 - headLen * Math.cos(angle + Math.PI / 6);
+    const p2y = y2 - headLen * Math.sin(angle + Math.PI / 6);
+    visual.head.setAttribute('points', `${x2},${y2} ${p1x},${p1y} ${p2x},${p2y}`);
+    visual.hit.setAttribute('x1', String(x1));
+    visual.hit.setAttribute('y1', String(y1));
+    visual.hit.setAttribute('x2', String(x2));
+    visual.hit.setAttribute('y2', String(y2));
+  }
+
   function renderBoardItems(
     zone,
     activePage,
@@ -2809,14 +2844,22 @@ export function createPrivateZoneHudController({
       boardItemsLayerEl.dataset.passthrough = String(isPassthrough);
     }
 
-    if (editingId && typeof boardItemsLayerEl.querySelector === 'function') {
-      const existingEditor = boardItemsLayerEl.querySelector('.meeting-board-item-editor');
-      if (
-        existingEditor &&
-        existingEditor.dataset?.itemId === editingId &&
-        items.some((item) => item.id === editingId)
-      ) {
-        return;
+    const activeEl = doc.activeElement ?? null;
+    let focusedItemId = null;
+    let wasFocusedInEditor = false;
+    if (activeEl) {
+      for (const [id, entry] of boardItemNodeMap) {
+        if (
+          entry.el === activeEl ||
+          (typeof entry.el.contains === 'function' && entry.el.contains(activeEl)) ||
+          entry.editorEl === activeEl ||
+          entry.editBtn === activeEl ||
+          entry.delBtn === activeEl
+        ) {
+          focusedItemId = id;
+          wasFocusedInEditor = Boolean(entry.editorEl && activeEl === entry.editorEl);
+          break;
+        }
       }
     }
 
@@ -2844,241 +2887,173 @@ export function createPrivateZoneHudController({
       return x + w >= visMinX && x <= visMaxX && y + h >= visMinY && y <= visMaxY;
     };
 
-    const nodes = [];
+    const desiredNodes = [];
     const arrowItems = items.filter((item) => item.type === 'arrow' && isItemVisible(item));
     if (arrowItems.length > 0 && typeof doc.createElementNS === 'function') {
       const SVG_NS = 'http://www.w3.org/2000/svg';
-      const svg = doc.createElementNS(SVG_NS, 'svg');
-      svg.setAttribute('class', 'meeting-board-arrows-svg');
-      svg.setAttribute('viewBox', `0 0 ${WHITEBOARD_EXPORT_WIDTH} ${WHITEBOARD_EXPORT_HEIGHT}`);
-      svg.setAttribute('preserveAspectRatio', 'none');
-      svg.setAttribute('aria-hidden', 'true');
+      if (!boardArrowsSvgEl) {
+        boardArrowsSvgEl = doc.createElementNS(SVG_NS, 'svg');
+        boardArrowsSvgEl.setAttribute('class', 'meeting-board-arrows-svg');
+        boardArrowsSvgEl.setAttribute(
+          'viewBox',
+          `0 0 ${WHITEBOARD_EXPORT_WIDTH} ${WHITEBOARD_EXPORT_HEIGHT}`,
+        );
+        boardArrowsSvgEl.setAttribute('preserveAspectRatio', 'none');
+        boardArrowsSvgEl.setAttribute('aria-hidden', 'true');
+      }
+      const nextArrowIds = new Set();
+      const desiredSvgChildren = [];
       for (const arrow of arrowItems) {
-        const [x1, y1] = worldToScreen(
-          arrow.x ?? 0,
-          arrow.y ?? 0,
-          cam,
-          WHITEBOARD_EXPORT_WIDTH,
-          WHITEBOARD_EXPORT_HEIGHT,
-        );
-        const [x2, y2] = worldToScreen(
-          arrow.x2 ?? arrow.x ?? 0,
-          arrow.y2 ?? arrow.y ?? 0,
-          cam,
-          WHITEBOARD_EXPORT_WIDTH,
-          WHITEBOARD_EXPORT_HEIGHT,
-        );
-        const angle = Math.atan2(y2 - y1, x2 - x1);
-        const headLen = Math.max(8, Math.min(20, 12 * cam.zoom));
+        nextArrowIds.add(arrow.id);
+        let visual = boardArrowVisualMap.get(arrow.id);
+        if (!visual) {
+          const line = doc.createElementNS(SVG_NS, 'line');
+          line.setAttribute('stroke-linecap', 'round');
+          const head = doc.createElementNS(SVG_NS, 'polygon');
+          const hit = doc.createElementNS(SVG_NS, 'line');
+          hit.setAttribute('class', 'meeting-board-arrow-hit');
+          visual = { line, head, hit, arrowId: arrow.id };
+          hit.addEventListener?.('pointerdown', (ev) => {
+            ev.stopPropagation?.();
+            onSelectBoardItem?.(visual.arrowId);
+          });
+          boardArrowVisualMap.set(arrow.id, visual);
+        }
+        visual.arrowId = arrow.id;
         const color = arrow.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
         const isSelected = selectedId === arrow.id;
-
-        const line = doc.createElementNS(SVG_NS, 'line');
-        line.setAttribute('x1', String(x1));
-        line.setAttribute('y1', String(y1));
-        line.setAttribute('x2', String(x2));
-        line.setAttribute('y2', String(y2));
-        line.setAttribute('stroke', color);
-        line.setAttribute('stroke-width', isSelected ? '3.5' : '2.5');
-        line.setAttribute('stroke-linecap', 'round');
-        svg.appendChild(line);
-
-        const head = doc.createElementNS(SVG_NS, 'polygon');
-        const p1x = x2 - headLen * Math.cos(angle - Math.PI / 6);
-        const p1y = y2 - headLen * Math.sin(angle - Math.PI / 6);
-        const p2x = x2 - headLen * Math.cos(angle + Math.PI / 6);
-        const p2y = y2 - headLen * Math.sin(angle + Math.PI / 6);
-        head.setAttribute('points', `${x2},${y2} ${p1x},${p1y} ${p2x},${p2y}`);
-        head.setAttribute('fill', color);
-        svg.appendChild(head);
-
-        const hit = doc.createElementNS(SVG_NS, 'line');
-        hit.setAttribute('x1', String(x1));
-        hit.setAttribute('y1', String(y1));
-        hit.setAttribute('x2', String(x2));
-        hit.setAttribute('y2', String(y2));
-        hit.setAttribute('class', 'meeting-board-arrow-hit');
-        hit.addEventListener?.('pointerdown', (ev) => {
-          ev.stopPropagation?.();
-          onSelectBoardItem?.(arrow.id);
-        });
-        svg.appendChild(hit);
+        visual.line.setAttribute('stroke', color);
+        visual.line.setAttribute('stroke-width', isSelected ? '3.5' : '2.5');
+        visual.head.setAttribute('fill', color);
+        if (!boardItemNodeMap.get(arrow.id)?.isDragging) {
+          const [x1, y1] = worldToScreen(
+            arrow.x ?? 0,
+            arrow.y ?? 0,
+            cam,
+            WHITEBOARD_EXPORT_WIDTH,
+            WHITEBOARD_EXPORT_HEIGHT,
+          );
+          const [x2, y2] = worldToScreen(
+            arrow.x2 ?? arrow.x ?? 0,
+            arrow.y2 ?? arrow.y ?? 0,
+            cam,
+            WHITEBOARD_EXPORT_WIDTH,
+            WHITEBOARD_EXPORT_HEIGHT,
+          );
+          setArrowSvgGeometry(visual, x1, y1, x2, y2, cam.zoom);
+        }
+        desiredSvgChildren.push(visual.line, visual.head, visual.hit);
       }
-      nodes.push(svg);
+      reconcileChildren(boardArrowsSvgEl, desiredSvgChildren, doc);
+      for (const [arrowId] of boardArrowVisualMap) {
+        if (!nextArrowIds.has(arrowId)) boardArrowVisualMap.delete(arrowId);
+      }
+      desiredNodes.push(boardArrowsSvgEl);
+    } else {
+      boardArrowVisualMap.clear();
     }
 
+    const nextVisibleIds = new Set();
     let editorToFocus = null;
     for (const item of items) {
       if (!isItemVisible(item)) continue;
+      nextVisibleIds.add(item.id);
       const isSelected = selectedId === item.id;
       const isEditing = editingId === item.id;
       const canDelete = !isLockedByOther && (item.authorId === selfId || canHostDelete);
 
-      const el = doc.createElement('div');
-      if (item.type === 'arrow') {
-        el.className = 'meeting-board-item meeting-board-item--arrow-handle';
-        const mx = ((item.x ?? 0) + (item.x2 ?? item.x ?? 0)) / 2;
-        const my = ((item.y ?? 0) + (item.y2 ?? item.y ?? 0)) / 2;
-        const [sxPct, syPct] = worldToScreen(mx, my, cam, 100, 100);
-        el.style.left = `${Math.max(-20, Math.min(110, sxPct - 4))}%`;
-        el.style.top = `${Math.max(-20, Math.min(110, syPct - 4))}%`;
-      } else {
-        el.className = `meeting-board-item meeting-board-item--${item.type}`;
-        const [leftPct, topPct] = worldToScreen(item.x ?? 0, item.y ?? 0, cam, 100, 100);
-        el.style.left = `${leftPct}%`;
-        el.style.top = `${topPct}%`;
-        el.style.width = `${(item.w ?? 0.18) * cam.zoom * 100}%`;
-        el.style.height = `${(item.h ?? 0.16) * cam.zoom * 100}%`;
-        if (item.type === 'rect' || item.type === 'circle') {
-          el.style.borderColor = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
-        }
-      }
-      if (el.dataset) {
-        el.dataset.itemId = item.id;
-        el.dataset.itemType = item.type;
-        el.dataset.color = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
-        el.dataset.selected = String(isSelected);
-        el.dataset.locked = String(isLockedByOther);
-      }
-      el.setAttribute('tabindex', '0');
-      el.setAttribute('role', 'button');
-      el.setAttribute('aria-label', `${item.type}${item.text ? `: ${item.text}` : ''}`);
-
-      if (isEditing) {
-        const editor = doc.createElement('textarea');
-        editor.className = 'meeting-board-item-editor';
-        if (editor.dataset) {
-          editor.dataset.itemId = item.id;
-        }
-        editor.value = item.text ?? '';
-        editor.setAttribute('maxlength', String(MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH));
-        editor.setAttribute('placeholder', translate('meeting.boardItemEditPlaceholder'));
-        editor.setAttribute('aria-label', translate('meeting.boardItemEditPlaceholder'));
-        let settled = false;
-        const commit = () => {
-          if (settled) return;
-          settled = true;
-          onCommitEditBoardItem?.(zone.id, item.id, editor.value);
+      let entry = boardItemNodeMap.get(item.id);
+      if (!entry) {
+        const el = doc.createElement('div');
+        el.setAttribute('tabindex', '0');
+        el.setAttribute('role', 'button');
+        const createdEntry = {
+          el,
+          authorEl: null,
+          textEl: null,
+          actionsEl: null,
+          editBtn: null,
+          delBtn: null,
+          editorEl: null,
+          zoneId: zone.id,
+          item,
+          cam,
+          isSelected,
+          isEditing,
+          isLockedByOther,
+          canDelete,
+          isDragging: false,
         };
-        const cancel = () => {
-          if (settled) return;
-          settled = true;
-          onCancelEditBoardItem?.();
-        };
-        editor.addEventListener?.('keydown', (ev) => {
-          ev.stopPropagation?.();
-          if (ev.key === 'Escape') {
-            ev.preventDefault?.();
-            cancel();
-          } else if (ev.key === 'Enter' && !ev.shiftKey) {
-            ev.preventDefault?.();
-            commit();
-          }
-        });
-        editor.addEventListener?.('pointerdown', (ev) => {
-          ev.stopPropagation?.();
-        });
-        editor.addEventListener?.('blur', () => {
-          commit();
-        });
-        el.appendChild(editor);
-        editorToFocus = editor;
-      } else {
-        if (item.type === 'sticky' && item.authorName) {
-          const authorEl = doc.createElement('span');
-          authorEl.className = 'meeting-board-item-author';
-          authorEl.style.color = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
-          authorEl.textContent = item.authorName;
-          el.appendChild(authorEl);
-        }
-        const textEl = doc.createElement('p');
-        textEl.className = 'meeting-board-item-text';
-        if (item.type === 'text') {
-          textEl.style.color = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
-        }
-        textEl.textContent = item.text || (item.type === 'arrow' ? '→' : '');
-        el.appendChild(textEl);
-      }
-
-      if (isSelected && canDelete) {
-        const delBtn = doc.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'meeting-board-item-delete';
-        delBtn.setAttribute('aria-label', translate('meeting.boardItemDeleteAria'));
-        delBtn.textContent = '×';
-        delBtn.addEventListener?.('pointerdown', (ev) => {
-          ev.stopPropagation?.();
-        });
-        delBtn.addEventListener?.('click', (ev) => {
-          ev.stopPropagation?.();
-          onDeleteBoardItem?.(zone.id, item.id);
-        });
-        el.appendChild(delBtn);
-      }
-
-      if (!isEditing) {
         el.addEventListener?.('dblclick', (ev) => {
+          if (createdEntry.isEditing) return;
           ev.stopPropagation?.();
-          if (isLockedByOther) return;
-          onStartEditBoardItem?.(item.id);
+          if (createdEntry.isLockedByOther) return;
+          onStartEditBoardItem?.(createdEntry.item.id);
         });
         el.addEventListener?.('keydown', (ev) => {
+          if (createdEntry.isEditing) return;
           if (ev.key === 'Escape') {
             ev.preventDefault?.();
             onSelectBoardItem?.(null);
             return;
           }
-          if (isLockedByOther) return;
+          if (ev.target && ev.target !== el) return;
+          if (createdEntry.isLockedByOther) return;
           if (ev.key === 'Enter' || ev.key === 'F2') {
             ev.preventDefault?.();
             ev.stopPropagation?.();
-            onStartEditBoardItem?.(item.id);
+            onStartEditBoardItem?.(createdEntry.item.id);
             return;
           }
           if (ev.key === 'Delete' || ev.key === 'Backspace') {
             ev.preventDefault?.();
             ev.stopPropagation?.();
-            onDeleteBoardItem?.(zone.id, item.id);
+            onDeleteBoardItem?.(createdEntry.zoneId, createdEntry.item.id);
             return;
           }
           const step = ev.shiftKey ? 0.05 : 0.02;
           if (ev.key === 'ArrowLeft') {
             ev.preventDefault?.();
             ev.stopPropagation?.();
-            onNudgeBoardItem?.(zone.id, item.id, -step, 0);
+            onNudgeBoardItem?.(createdEntry.zoneId, createdEntry.item.id, -step, 0);
           } else if (ev.key === 'ArrowRight') {
             ev.preventDefault?.();
             ev.stopPropagation?.();
-            onNudgeBoardItem?.(zone.id, item.id, step, 0);
+            onNudgeBoardItem?.(createdEntry.zoneId, createdEntry.item.id, step, 0);
           } else if (ev.key === 'ArrowUp') {
             ev.preventDefault?.();
             ev.stopPropagation?.();
-            onNudgeBoardItem?.(zone.id, item.id, 0, -step);
+            onNudgeBoardItem?.(createdEntry.zoneId, createdEntry.item.id, 0, -step);
           } else if (ev.key === 'ArrowDown') {
             ev.preventDefault?.();
             ev.stopPropagation?.();
-            onNudgeBoardItem?.(zone.id, item.id, 0, step);
+            onNudgeBoardItem?.(createdEntry.zoneId, createdEntry.item.id, 0, step);
           }
         });
         el.addEventListener?.('pointerdown', (ev) => {
+          if (createdEntry.isEditing) return;
           if (ev.button !== undefined && ev.button !== 0) return;
           ev.stopPropagation?.();
-          onSelectBoardItem?.(item.id);
-          if (isLockedByOther) return;
+          onSelectBoardItem?.(createdEntry.item.id);
+          if (createdEntry.isLockedByOther) return;
           const stageRect = boardCanvasEl?.getBoundingClientRect?.();
           if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) return;
+          const dragItem = createdEntry.item;
+          const dragZoneId = createdEntry.zoneId;
+          const dragCam = createdEntry.cam;
           const startClientX = ev.clientX;
           const startClientY = ev.clientY;
-          const origX = item.x ?? 0;
-          const origY = item.y ?? 0;
-          const origX2 = item.x2 ?? origX;
-          const origY2 = item.y2 ?? origY;
+          const origX = dragItem.x ?? 0;
+          const origY = dragItem.y ?? 0;
+          const origX2 = dragItem.x2 ?? origX;
+          const origY2 = dragItem.y2 ?? origY;
           let latestDx = 0;
           let latestDy = 0;
           let moved = false;
+          createdEntry.isDragging = true;
 
           const computeNextPatch = (dx, dy) => {
-            if (item.type === 'arrow') {
+            if (dragItem.type === 'arrow') {
               const minDx = MEETING_WHITEBOARD_WORLD_MIN - Math.min(origX, origX2);
               const maxDx = MEETING_WHITEBOARD_WORLD_MAX - Math.max(origX, origX2);
               const minDy = MEETING_WHITEBOARD_WORLD_MIN - Math.min(origY, origY2);
@@ -3094,11 +3069,11 @@ export function createPrivateZoneHudController({
             }
             const maxX = Math.max(
               MEETING_WHITEBOARD_WORLD_MIN,
-              MEETING_WHITEBOARD_WORLD_MAX - (item.w ?? 0.18),
+              MEETING_WHITEBOARD_WORLD_MAX - (dragItem.w ?? 0.18),
             );
             const maxY = Math.max(
               MEETING_WHITEBOARD_WORLD_MIN,
-              MEETING_WHITEBOARD_WORLD_MAX - (item.h ?? 0.16),
+              MEETING_WHITEBOARD_WORLD_MAX - (dragItem.h ?? 0.16),
             );
             return {
               x:
@@ -3112,23 +3087,53 @@ export function createPrivateZoneHudController({
             };
           };
 
+          const applyArrowPreview = (ax1, ay1, ax2, ay2) => {
+            const mx = (ax1 + ax2) / 2;
+            const my = (ay1 + ay2) / 2;
+            const [sxPct, syPct] = worldToScreen(mx, my, dragCam, 100, 100);
+            el.style.left = `${Math.max(-20, Math.min(110, sxPct - 4))}%`;
+            el.style.top = `${Math.max(-20, Math.min(110, syPct - 4))}%`;
+            const visual = boardArrowVisualMap.get(dragItem.id);
+            if (visual) {
+              const [sx1, sy1] = worldToScreen(
+                ax1,
+                ay1,
+                dragCam,
+                WHITEBOARD_EXPORT_WIDTH,
+                WHITEBOARD_EXPORT_HEIGHT,
+              );
+              const [sx2, sy2] = worldToScreen(
+                ax2,
+                ay2,
+                dragCam,
+                WHITEBOARD_EXPORT_WIDTH,
+                WHITEBOARD_EXPORT_HEIGHT,
+              );
+              setArrowSvgGeometry(visual, sx1, sy1, sx2, sy2, dragCam.zoom);
+            }
+          };
+
           const onMove = (moveEv) => {
-            const dx = (moveEv.clientX - startClientX) / (stageRect.width * cam.zoom);
-            const dy = (moveEv.clientY - startClientY) / (stageRect.height * cam.zoom);
-            if (!moved && Math.hypot(dx, dy) < 0.005 / cam.zoom) return;
+            const dx = (moveEv.clientX - startClientX) / (stageRect.width * dragCam.zoom);
+            const dy = (moveEv.clientY - startClientY) / (stageRect.height * dragCam.zoom);
+            if (!moved && Math.hypot(dx, dy) < 0.005 / dragCam.zoom) return;
             moved = true;
             latestDx = dx;
             latestDy = dy;
             const patch = computeNextPatch(dx, dy);
-            if (item.type !== 'arrow') {
-              const [nextLeftPct, nextTopPct] = worldToScreen(patch.x, patch.y, cam, 100, 100);
+            if (dragItem.type === 'arrow') {
+              applyArrowPreview(patch.x, patch.y, patch.x2, patch.y2);
+            } else {
+              const [nextLeftPct, nextTopPct] = worldToScreen(patch.x, patch.y, dragCam, 100, 100);
               el.style.left = `${nextLeftPct}%`;
               el.style.top = `${nextTopPct}%`;
             }
           };
 
-          const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+          const dragDoc = resolveDoc(el, boardItemsLayerEl, boardCanvasEl);
+          const win = dragDoc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
           const cleanup = () => {
+            createdEntry.isDragging = false;
             win?.removeEventListener?.('pointermove', onMove);
             win?.removeEventListener?.('pointerup', onUp);
             win?.removeEventListener?.('pointercancel', onCancel);
@@ -3136,30 +3141,244 @@ export function createPrivateZoneHudController({
           const onUp = () => {
             cleanup();
             if (moved) {
-              onMoveBoardItem?.(zone.id, item.id, computeNextPatch(latestDx, latestDy));
+              onMoveBoardItem?.(dragZoneId, dragItem.id, computeNextPatch(latestDx, latestDy));
             }
           };
           const onCancel = () => {
             cleanup();
-            if (moved && item.type !== 'arrow') {
-              const [origLeftPct, origTopPct] = worldToScreen(origX, origY, cam, 100, 100);
-              el.style.left = `${origLeftPct}%`;
-              el.style.top = `${origTopPct}%`;
+            if (moved) {
+              if (dragItem.type === 'arrow') {
+                applyArrowPreview(origX, origY, origX2, origY2);
+              } else {
+                const [origLeftPct, origTopPct] = worldToScreen(origX, origY, dragCam, 100, 100);
+                el.style.left = `${origLeftPct}%`;
+                el.style.top = `${origTopPct}%`;
+              }
             }
           };
           win?.addEventListener?.('pointermove', onMove);
           win?.addEventListener?.('pointerup', onUp);
           win?.addEventListener?.('pointercancel', onCancel);
         });
+        entry = createdEntry;
+        boardItemNodeMap.set(item.id, entry);
       }
 
-      nodes.push(el);
+      entry.zoneId = zone.id;
+      entry.item = item;
+      entry.cam = cam;
+      entry.isSelected = isSelected;
+      entry.isEditing = isEditing;
+      entry.isLockedByOther = isLockedByOther;
+      entry.canDelete = canDelete;
+
+      const { el } = entry;
+      const nextClassName =
+        item.type === 'arrow'
+          ? 'meeting-board-item meeting-board-item--arrow-handle'
+          : `meeting-board-item meeting-board-item--${item.type}`;
+      if (el.className !== nextClassName) el.className = nextClassName;
+
+      if (!entry.isDragging) {
+        if (item.type === 'arrow') {
+          const mx = ((item.x ?? 0) + (item.x2 ?? item.x ?? 0)) / 2;
+          const my = ((item.y ?? 0) + (item.y2 ?? item.y ?? 0)) / 2;
+          const [sxPct, syPct] = worldToScreen(mx, my, cam, 100, 100);
+          el.style.left = `${Math.max(-20, Math.min(110, sxPct - 4))}%`;
+          el.style.top = `${Math.max(-20, Math.min(110, syPct - 4))}%`;
+        } else {
+          const [leftPct, topPct] = worldToScreen(item.x ?? 0, item.y ?? 0, cam, 100, 100);
+          el.style.left = `${leftPct}%`;
+          el.style.top = `${topPct}%`;
+          el.style.width = `${(item.w ?? 0.18) * cam.zoom * 100}%`;
+          el.style.height = `${(item.h ?? 0.16) * cam.zoom * 100}%`;
+          if (item.type === 'rect' || item.type === 'circle') {
+            el.style.borderColor = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+          }
+        }
+      }
+
+      if (el.dataset) {
+        el.dataset.itemId = item.id;
+        el.dataset.itemType = item.type;
+        el.dataset.color = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+        el.dataset.selected = String(isSelected);
+        el.dataset.locked = String(isLockedByOther);
+      }
+
+      const typeLabelKey = BOARD_ITEM_TYPE_LABEL_KEYS[item.type];
+      const typeLabel = typeLabelKey ? translate(typeLabelKey) : item.type;
+      const itemAriaLabel = `${typeLabel}${item.text ? `: ${item.text}` : ''}`;
+      if (el.getAttribute?.('aria-label') !== itemAriaLabel) {
+        el.setAttribute('aria-label', itemAriaLabel);
+      }
+
+      const desiredItemChildren = [];
+      if (isEditing) {
+        if (!entry.editorEl) {
+          const editor = doc.createElement('textarea');
+          editor.className = 'meeting-board-item-editor';
+          if (editor.dataset) {
+            editor.dataset.itemId = item.id;
+          }
+          editor.value = item.text ?? '';
+          editor.setAttribute('maxlength', String(MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH));
+          editor.setAttribute('placeholder', translate('meeting.boardItemEditPlaceholder'));
+          editor.setAttribute('aria-label', translate('meeting.boardItemEditPlaceholder'));
+          let settled = false;
+          const commit = () => {
+            if (settled) return;
+            settled = true;
+            onCommitEditBoardItem?.(entry.zoneId, entry.item.id, editor.value);
+          };
+          const cancel = () => {
+            if (settled) return;
+            settled = true;
+            onCancelEditBoardItem?.();
+          };
+          editor.addEventListener?.('keydown', (ev) => {
+            ev.stopPropagation?.();
+            if (ev.key === 'Escape') {
+              ev.preventDefault?.();
+              cancel();
+            } else if (ev.key === 'Enter' && !ev.shiftKey) {
+              if (ev.isComposing || ev.keyCode === 229) return;
+              ev.preventDefault?.();
+              commit();
+            }
+          });
+          editor.addEventListener?.('pointerdown', (ev) => {
+            ev.stopPropagation?.();
+          });
+          editor.addEventListener?.('blur', () => {
+            commit();
+          });
+          entry.editorEl = editor;
+          editorToFocus = editor;
+        }
+        desiredItemChildren.push(entry.editorEl);
+      } else {
+        entry.editorEl = null;
+        if (item.type === 'sticky' && item.authorName) {
+          if (!entry.authorEl) {
+            entry.authorEl = doc.createElement('span');
+            entry.authorEl.className = 'meeting-board-item-author';
+          }
+          entry.authorEl.style.color = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+          if (entry.authorEl.textContent !== item.authorName) {
+            entry.authorEl.textContent = item.authorName;
+          }
+          desiredItemChildren.push(entry.authorEl);
+        }
+        if (!entry.textEl) {
+          entry.textEl = doc.createElement('p');
+          entry.textEl.className = 'meeting-board-item-text';
+        }
+        if (item.type === 'text') {
+          entry.textEl.style.color = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+        }
+        const nextText = item.text || (item.type === 'arrow' ? '→' : '');
+        if (entry.textEl.textContent !== nextText) {
+          entry.textEl.textContent = nextText;
+        }
+        desiredItemChildren.push(entry.textEl);
+      }
+
+      const showEdit = isSelected && !isLockedByOther && !isEditing;
+      const showDelete = isSelected && canDelete;
+      if (showEdit || showDelete) {
+        if (!entry.actionsEl) {
+          const actionsEl = doc.createElement('div');
+          actionsEl.className = 'meeting-board-item-actions';
+          actionsEl.addEventListener?.('pointerdown', (ev) => {
+            ev.stopPropagation?.();
+          });
+          actionsEl.addEventListener?.('dblclick', (ev) => {
+            ev.stopPropagation?.();
+          });
+          entry.actionsEl = actionsEl;
+        }
+        const desiredActionBtns = [];
+        if (showEdit) {
+          if (!entry.editBtn) {
+            const editBtn = doc.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'meeting-board-item-action meeting-board-item-edit';
+            editBtn.textContent = '✎';
+            editBtn.addEventListener?.('pointerdown', (ev) => {
+              ev.stopPropagation?.();
+            });
+            editBtn.addEventListener?.('dblclick', (ev) => {
+              ev.stopPropagation?.();
+            });
+            editBtn.addEventListener?.('click', (ev) => {
+              ev.stopPropagation?.();
+              if (entry.isLockedByOther) return;
+              onStartEditBoardItem?.(entry.item.id);
+            });
+            entry.editBtn = editBtn;
+          }
+          const editAria = translate('meeting.boardItemEditAria');
+          if (entry.editBtn.getAttribute?.('aria-label') !== editAria) {
+            entry.editBtn.setAttribute('aria-label', editAria);
+          }
+          desiredActionBtns.push(entry.editBtn);
+        }
+        if (showDelete) {
+          if (!entry.delBtn) {
+            const delBtn = doc.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'meeting-board-item-action meeting-board-item-delete';
+            delBtn.textContent = '×';
+            delBtn.addEventListener?.('pointerdown', (ev) => {
+              ev.stopPropagation?.();
+              ev.preventDefault?.();
+            });
+            delBtn.addEventListener?.('dblclick', (ev) => {
+              ev.stopPropagation?.();
+            });
+            delBtn.addEventListener?.('click', (ev) => {
+              ev.stopPropagation?.();
+              onDeleteBoardItem?.(entry.zoneId, entry.item.id);
+            });
+            entry.delBtn = delBtn;
+          }
+          const delAria = translate('meeting.boardItemDeleteAria');
+          if (entry.delBtn.getAttribute?.('aria-label') !== delAria) {
+            entry.delBtn.setAttribute('aria-label', delAria);
+          }
+          desiredActionBtns.push(entry.delBtn);
+        }
+        reconcileChildren(entry.actionsEl, desiredActionBtns, doc);
+        desiredItemChildren.push(entry.actionsEl);
+      }
+
+      reconcileChildren(el, desiredItemChildren, doc);
+      desiredNodes.push(el);
     }
 
-    if (typeof boardItemsLayerEl.replaceChildren === 'function') {
-      boardItemsLayerEl.replaceChildren(...nodes);
+    reconcileChildren(boardItemsLayerEl, desiredNodes, doc);
+    for (const [id] of boardItemNodeMap) {
+      if (!nextVisibleIds.has(id)) boardItemNodeMap.delete(id);
     }
-    editorToFocus?.focus?.();
+
+    if (editorToFocus) {
+      editorToFocus.focus?.();
+    } else if (focusedItemId) {
+      const focusedEntry = boardItemNodeMap.get(focusedItemId);
+      if (focusedEntry && !focusedEntry.isEditing) {
+        const currentActive = doc.activeElement ?? null;
+        const stillFocusedInItem = Boolean(
+          currentActive &&
+            (currentActive === focusedEntry.el ||
+              (typeof focusedEntry.el.contains === 'function' &&
+                focusedEntry.el.contains(currentActive))),
+        );
+        if (!stillFocusedInItem || wasFocusedInEditor) {
+          focusedEntry.el.focus?.({ preventScroll: true });
+        }
+      }
+    }
   }
 
   function renderBoardPages(zone, board, activePage, { isLockedByOther }) {
@@ -3464,8 +3683,11 @@ export function createPrivateZoneHudController({
       if (boardPagesTabsEl && typeof boardPagesTabsEl.replaceChildren === 'function') {
         boardPagesTabsEl.replaceChildren();
       }
-      if (boardItemsLayerEl && typeof boardItemsLayerEl.replaceChildren === 'function') {
-        boardItemsLayerEl.replaceChildren();
+      if (boardItemsLayerEl) {
+        clearBoardItemNodes();
+        if (typeof boardItemsLayerEl.replaceChildren === 'function') {
+          boardItemsLayerEl.replaceChildren();
+        }
       }
       if (boardCanvasEl) {
         resetBoardRenderCache();
@@ -5403,7 +5625,12 @@ export function createPrivateZoneHudController({
       }
       boardCanvasEl = elements.boardCanvasEl;
     }
-    if (elements.boardItemsLayerEl !== undefined) boardItemsLayerEl = elements.boardItemsLayerEl;
+    if (elements.boardItemsLayerEl !== undefined) {
+      if (elements.boardItemsLayerEl !== boardItemsLayerEl) {
+        clearBoardItemNodes();
+      }
+      boardItemsLayerEl = elements.boardItemsLayerEl;
+    }
     if (elements.boardZoomOutEl !== undefined) boardZoomOutEl = elements.boardZoomOutEl;
     if (elements.boardZoomLabelEl !== undefined) boardZoomLabelEl = elements.boardZoomLabelEl;
     if (elements.boardZoomInEl !== undefined) boardZoomInEl = elements.boardZoomInEl;
