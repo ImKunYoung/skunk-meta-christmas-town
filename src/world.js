@@ -7,6 +7,13 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
+  EYE_HEIGHT,
+  FLOOR_SMOOTH_EPSILON,
+  FLOOR_SMOOTH_RATE,
+  FLOOR_SMOOTH_SNAP_THRESHOLD,
+  SIT_EYE_HEIGHT,
+} from '../shared/movement-constants.js';
+import {
   alebrijes as alebrijeDefs,
   benches as benchDefs,
   canStand,
@@ -56,8 +63,6 @@ import {
   VOICE_HALO_OUTER_RADIUS,
 } from './voice-halo-config.js';
 
-const EYE_HEIGHT = 1.64;
-const SIT_EYE_HEIGHT = 1.12;
 const FIRST_PERSON_FOV = 65;
 const VISTA_FOV = 58;
 const START_PITCH = 0.045;
@@ -89,6 +94,27 @@ export function getDracoWorkerLimit(
 ) {
   const cores = Number.isFinite(hardwareConcurrency) ? Math.floor(hardwareConcurrency) : 2;
   return Math.max(2, Math.min(4, cores));
+}
+
+export function stepDisplayFloor(
+  currentFloor,
+  targetFloor,
+  dt,
+  {
+    reducedMotion = false,
+    rate = FLOOR_SMOOTH_RATE,
+    snapThreshold = FLOOR_SMOOTH_SNAP_THRESHOLD,
+    epsilon = FLOOR_SMOOTH_EPSILON,
+  } = {},
+) {
+  if (!Number.isFinite(targetFloor)) return currentFloor;
+  if (!Number.isFinite(currentFloor) || reducedMotion) return targetFloor;
+  const delta = targetFloor - currentFloor;
+  if (Math.abs(delta) > snapThreshold) return targetFloor;
+  const factor = expSmoothingFactor(dt, rate);
+  if (factor <= 0) return currentFloor;
+  const next = currentFloor + delta * factor;
+  return Math.abs(targetFloor - next) <= epsilon ? targetFloor : next;
 }
 
 function mergePresenceState(prev, next) {
@@ -1516,6 +1542,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let sitting = false;
   let riding = false;
   let eyeHeight = EYE_HEIGHT;
+  let displayFloor = null;
   let hadPlayer = false;
   const localAvatarUpdate = { x: 0, north: 0, floor: 0, angle: 0, sitting: false };
   let cameraMode = 'first-person';
@@ -2385,6 +2412,7 @@ export function createWorld(canvas, names, initialGraphics) {
       sitting = false;
       riding = false;
       eyeHeight = EYE_HEIGHT;
+      displayFloor = null;
       targetMood = 'outdoor';
       moodController?.reset(postProcessing?.bloomPass, graphics);
       armDistance = 0;
@@ -2542,9 +2570,13 @@ export function createWorld(canvas, names, initialGraphics) {
       if (player) {
         screens.setViewer(player);
         const { x, north, floor } = player;
+        displayFloor = stepDisplayFloor(displayFloor, floor, dt, {
+          reducedMotion: reducedMotionActive,
+        });
+        const visualFloor = Number.isFinite(displayFloor) ? displayFloor : floor;
         const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
         eyeHeight += (goalEye - eyeHeight) * expSmoothingFactor(dt, 7);
-        const eye = floor + eyeHeight;
+        const eye = visualFloor + eyeHeight;
         const targetBlend = cameraMode === 'third-person' ? 1 : 0;
         cameraBlend += (targetBlend - cameraBlend) * (1 - Math.exp(-dt * 9));
         if (Math.abs(cameraBlend - targetBlend) < 0.002) cameraBlend = targetBlend;
@@ -2557,7 +2589,7 @@ export function createWorld(canvas, names, initialGraphics) {
         const fpLookZ = -north - Math.cos(yaw) * horizontal;
 
         if (cameraBlend > 0.001) {
-          const pivotY = floor + (sitting ? 1.05 : 1.48);
+          const pivotY = visualFloor + (sitting ? 1.05 : 1.48);
           const zoomScale = zoomDistance / DEFAULT_CAMERA_ZOOM_DISTANCE;
           const baseDist =
             (selfieOrbit
@@ -2645,6 +2677,7 @@ export function createWorld(canvas, names, initialGraphics) {
         }
       } else {
         hadPlayer = false;
+        displayFloor = null;
         armDistance = 0;
         // Dramatic Landing Vista looking across the Marigold Bridge, soaring Trolley Arch Bridge, and glowing Coco spires!
         const p = ambientTime * 0.065;

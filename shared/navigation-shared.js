@@ -1,5 +1,6 @@
-export const WALK_SPEED = 3.25;
-export const RUN_SPEED = 5.1;
+import { RUN_SPEED, WALK_SPEED } from './movement-constants.js';
+
+export { RUN_SPEED, WALK_SPEED };
 
 export function quantizeMoveCoord(value) {
   const rounded = Math.round(value * 1000) / 1000;

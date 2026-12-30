@@ -14,6 +14,7 @@ import {
   findNearestSpot,
   stripInviteParams,
 } from '../shared/invite.js';
+import { HOLD_PITCH_SPEED, HOLD_YAW_SPEED } from '../shared/movement-constants.js';
 import {
   alebrijes,
   benches,
@@ -1360,8 +1361,6 @@ export function createHudSession(bridge) {
   const PAD_TAP_STEP = 1.2;
   const KEY_TAP_YAW = Math.PI / 36;
   const KEY_TAP_PITCH = Math.PI / 45;
-  const HOLD_YAW_SPEED = 1.65;
-  const HOLD_PITCH_SPEED = 1.2;
   const HOLD_DELAY_MS = 180;
   const navInput = {
     held: new Set(),
