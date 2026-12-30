@@ -1,3 +1,11 @@
+const SOFTWARE_WEBGL_RENDERER_RE =
+  /swiftshader|llvmpipe|softpipe|software|warp|microsoft basic render/i;
+
+export function isSoftwareWebglRenderer(rendererInfo) {
+  const name = typeof rendererInfo === 'string' ? rendererInfo : rendererInfo?.renderer;
+  return typeof name === 'string' && SOFTWARE_WEBGL_RENDERER_RE.test(name);
+}
+
 export function readWebglRendererInfo(gl) {
   try {
     if (!gl || typeof gl.getParameter !== 'function') {

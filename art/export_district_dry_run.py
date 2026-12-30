@@ -56,11 +56,79 @@ class _World:
         self.node_tree = _NodeTree()
 
 
+class _Image:
+    def __init__(self, name, width=4, height=4):
+        self.name = name
+        self.width = width
+        self.height = height
+        self.filepath = ''
+        self.colorspace_settings = types.SimpleNamespace(name='sRGB')
+
+
+class _ImageStore:
+    def __init__(self):
+        self._items = {}
+
+    def get(self, name):
+        return self._items.get(name)
+
+    def new(self, name, width=4, height=4):
+        img = _Image(name, width=width, height=height)
+        self._items[name] = img
+        return img
+
+    def load(self, filepath, check_existing=False):
+        name = Path(filepath).name
+        if check_existing and name in self._items:
+            return self._items[name]
+        img = _Image(name)
+        img.filepath = filepath
+        self._items[name] = img
+        return img
+
+    def __iter__(self):
+        return iter(self._items.values())
+
+
 class _Material:
     def __init__(self, name):
         self.name = name
         self.diffuse_color = None
         self.node_tree = _NodeTree(default_bsdf=True)
+        self._custom_props = {}
+
+    def __setitem__(self, key, value):
+        self._custom_props[key] = value
+
+    def __getitem__(self, key):
+        return self._custom_props[key]
+
+    def get(self, key, default=None):
+        return self._custom_props.get(key, default)
+
+
+class _UVLoop:
+    __slots__ = ('uv',)
+
+    def __init__(self):
+        self.uv = (0.0, 0.0)
+
+
+class _UVLayer:
+    def __init__(self, name, loop_count):
+        self.name = name
+        self.data = [_UVLoop() for _ in range(loop_count)]
+
+
+class _UVLayers(list):
+    def __init__(self, loop_count_fn):
+        super().__init__()
+        self._loop_count_fn = loop_count_fn
+
+    def new(self, name='UVMap'):
+        layer = _UVLayer(name, self._loop_count_fn())
+        self.append(layer)
+        return layer
 
 
 class _Polygons:
@@ -97,10 +165,13 @@ class _MeshData:
         self.materials = []
         self.polygons = _Polygons(0)
         self.vertices = []
+        self._loop_count = 0
+        self.uv_layers = _UVLayers(lambda: self._loop_count)
 
     def from_pydata(self, verts, _edges, faces):
         self.vertices = [_Vertex(v) for v in verts]
         self.polygons = _Polygons(len(faces))
+        self._loop_count = sum(len(f) for f in faces)
 
     def validate(self):
         return False
@@ -202,6 +273,7 @@ def install_bpy_stub():
     bpy.data = types.SimpleNamespace(
         worlds=_Store(_World),
         materials=_Store(_Material),
+        images=_ImageStore(),
         meshes=_Store(_MeshData),
         curves=_Store(_CurveData),
         lights=_Store(_LightData),
