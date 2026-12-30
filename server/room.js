@@ -4535,14 +4535,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function relayVoice(socket, peer, data) {
-      if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
+      if (
+        !peer?.player.mic ||
+        peer.player.afk ||
+        peer.player.status === 'away' ||
+        data.length !== VOICE_SAMPLES
+      ) {
+        return;
+      }
       if (micsLocked && !isRoomModerator(peer)) return;
       if (!consumeToken(peer.rateLimits.voice)) return;
       relayVoiceFrame(players, socket, peer, data, computeDirectionalVoiceVolume);
     }
 
     function handleVoiceCaption(socket, peer, message) {
-      if (!peer?.player.mic || peer.player.quietMode) return;
+      if (
+        !peer?.player.mic ||
+        peer.player.quietMode ||
+        peer.player.afk ||
+        peer.player.status === 'away'
+      ) {
+        return;
+      }
       if (micsLocked && !isRoomHost(peer)) return;
       if (!consumeToken(peer.rateLimits.voiceCaption)) return;
       const captionText = sanitizeVoiceCaptionText(message.text);
@@ -7307,6 +7321,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         if (!consumeToken(peer.rateLimits.status)) return;
         const becameAfk = !peer.player.afk && nextAfk;
+        const becameAway = peer.player.status !== 'away' && nextStatus === 'away';
         peer.player.status = nextStatus;
         peer.player.afk = nextAfk;
         peer.player.statusText = nextStatusText;
@@ -7322,6 +7337,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
           statusEmoji: peer.player.statusEmoji,
           statusExpiresAt: peer.player.statusExpiresAt,
         });
+        if ((becameAfk || becameAway) && (peer.player.mic || peer.player.speaking)) {
+          peer.player.mic = false;
+          peer.player.speaking = false;
+          broadcast({
+            type: 'voice',
+            id: peer.player.id,
+            mic: false,
+            speaking: false,
+          });
+        }
         if (becameAfk) {
           releasePresenterLocksForPeer(peer);
         }

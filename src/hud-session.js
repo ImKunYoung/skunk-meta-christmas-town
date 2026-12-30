@@ -139,6 +139,7 @@ import {
   applySinglePeerPresenceUpdate,
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  resolvePresenceAutoMute,
   syncPresenceSummary,
 } from './presence.js';
 import { createReconnectController } from './reconnect.js';
@@ -5544,6 +5545,7 @@ export function createHudSession(bridge) {
               notifyMicUnavailableInQuietMode,
               isRoomMicsLockedForSelf,
               notifyMicLockedByHost,
+              onBeforeUnmute: ensureActiveBeforeUnmute,
               hasActiveOrPendingClickToMove,
               cancelClickToMove,
               setTouchMode,
@@ -6585,12 +6587,61 @@ export function createHudSession(bridge) {
     }
   }
 
+  function ensureActiveBeforeUnmute() {
+    if (self?.status !== 'away') return;
+    sendPresenceStatus('active', false, { statusExpiresAt: null });
+  }
+
+  function autoMuteMicForPresence({ prevStatus, prevAfk, nextStatus, nextAfk }) {
+    const activeVoice = getVoice();
+    const plan = resolvePresenceAutoMute({
+      prevStatus,
+      prevAfk,
+      nextStatus,
+      nextAfk,
+      micMode: getSavedMicMode(),
+      micState,
+      transmitting: Boolean(activeVoice?.transmitting),
+      quietMode,
+    });
+    if (!plan.releasePtt && !plan.muteOpenMic) return;
+    if (plan.releasePtt) {
+      releaseTouchPttHold('all');
+      activeVoice?.setPushToTalk?.(false);
+    }
+    if (!plan.muteOpenMic) return;
+    localVoiceSpeaking = false;
+    if (activeVoice?.stopMic) {
+      activeVoice.stopMic();
+    } else if (micState !== 'off') {
+      showMic('off');
+    }
+    const titleKey =
+      plan.reason === 'away' ? 'presence.autoMuteAwayTitle' : 'presence.autoMuteAfkTitle';
+    const detailKey =
+      plan.reason === 'away' ? 'presence.autoMuteAwayDetail' : 'presence.autoMuteAfkDetail';
+    const title = t(titleKey);
+    const detail = t(detailKey);
+    showToast(title, detail, {
+      iconId: 'icon-mic-muted',
+      key: 'presence-auto-mute',
+      scope: 'session',
+      announce: false,
+    });
+    announcer.announcePolite(`${title}. ${detail}`, {
+      dedupeKey: 'presence-auto-mute',
+      forceRepeat: true,
+    });
+  }
+
   function sendPresenceStatus(
     nextStatus,
     nextAfk,
     { statusText, statusEmoji, statusExpiresAt, persist = true } = {},
   ) {
     if (!self) return;
+    const prevStatus = self.status;
+    const prevAfk = Boolean(self.afk);
     const status = normalizePresenceStatus(nextStatus);
     const afk = Boolean(nextAfk);
     const prevStatusText = normalizeCustomStatusText(self.statusText);
@@ -6643,6 +6694,12 @@ export function createHudSession(bridge) {
         }),
       );
     }
+    autoMuteMicForPresence({
+      prevStatus,
+      prevAfk,
+      nextStatus: status,
+      nextAfk: afk,
+    });
   }
 
   function announcePresenceStatus(effective) {
@@ -10210,6 +10267,9 @@ export function createHudSession(bridge) {
     } else if (isRoomMicsLockedForSelf()) {
       notifyMicLockedByHost();
     } else {
+      if (micState !== 'on' && micState !== 'pending') {
+        ensureActiveBeforeUnmute();
+      }
       requestMicToggle({ trigger: micButton });
     }
     releaseHudFocus(event);
@@ -10641,6 +10701,9 @@ export function createHudSession(bridge) {
         notifyMicLockedByHost();
         return;
       }
+      if (micState !== 'on' && micState !== 'pending') {
+        ensureActiveBeforeUnmute();
+      }
       requestMicToggle();
     },
     hasActiveAction: () => Boolean(activeAction),
@@ -10835,6 +10898,7 @@ export function createHudSession(bridge) {
       if (quietMode) {
         notifyMicUnavailableInQuietMode();
       } else {
+        ensureActiveBeforeUnmute();
         getVoice()?.setPushToTalk(true);
       }
       return true;
