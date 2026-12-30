@@ -1,5 +1,16 @@
 import { closeRoomSocketGracefully, openRoomWebSocket } from './room-occupancy.js';
 
+const KNOCK_NOTE_MAX_LENGTH = 120;
+
+function sanitizeKnockNote(value) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned.length > KNOCK_NOTE_MAX_LENGTH
+    ? cleaned.slice(0, KNOCK_NOTE_MAX_LENGTH).trimEnd()
+    : cleaned;
+}
+
 export function createKnockSession({
   openSocket = openRoomWebSocket,
   closeSocket = (socket) => closeRoomSocketGracefully(socket, false),
@@ -25,6 +36,7 @@ export function createKnockSession({
     roomId,
     name,
     passcode = '',
+    note = '',
     onAdmitted = null,
     onDenied = null,
     onExpired = null,
@@ -36,6 +48,7 @@ export function createKnockSession({
     sessionSeq += 1;
     const token = sessionSeq;
     const socket = openSocket(roomId);
+    const trimmedNote = sanitizeKnockNote(note);
 
     const cleanup = () => {
       socket.removeEventListener('open', onOpen);
@@ -59,6 +72,7 @@ export function createKnockSession({
       }
       const payload = { type: 'knock', name };
       if (passcode) payload.passcode = passcode;
+      if (trimmedNote) payload.note = trimmedNote;
       socket.send(JSON.stringify(payload));
     };
 
