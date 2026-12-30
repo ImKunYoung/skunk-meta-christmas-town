@@ -465,12 +465,13 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     stardust.update(time, reactionClock);
   }
 
-  function triggerSwoop(x, north, floor = 0) {
+  function triggerSwoop(x, north, floor = 0, options = {}) {
+    const reducedMotion = Boolean(options?.reducedMotion);
     let occupiedSlots = 0;
     for (let i = 0; i < flock.length; i++) {
       if (flock[i].swoop || flock[i].trailSwoop) occupiedSlots += 1;
     }
-    const maxNew = Math.min(2, MAX_SWOOP_SLOTS - occupiedSlots);
+    const maxNew = reducedMotion ? 2 : Math.min(2, MAX_SWOOP_SLOTS - occupiedSlots);
     if (maxNew <= 0) return [];
 
     const tz = -north;
@@ -478,13 +479,24 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     const ranked = [];
     for (let idx = 0; idx < flock.length; idx++) {
       const f = flock[idx];
-      if (f.swoop || f.trailSwoop) continue;
+      if (!reducedMotion && (f.swoop || f.trailSwoop)) continue;
       ranked.push({ idx, dist: Math.hypot(f.x - x, f.z - tz) });
     }
     if (ranked.length === 0) return [];
     ranked.sort((a, b) => a.dist - b.dist);
     const inRange = ranked.filter((r) => r.dist <= MAX_SWOOP_RANGE);
     const chosen = inRange.length > 0 ? inRange.slice(0, maxNew) : ranked.slice(0, 1);
+    if (reducedMotion) {
+      stardust.update(Number.isFinite(lastTime) ? lastTime : 0, reactionClock);
+      const triggered = [];
+      for (let k = 0; k < chosen.length; k++) {
+        const { idx } = chosen[k];
+        const f = flock[idx];
+        stardust.burst(f.x, f.y, f.z, f.s.colA, f.s.colB, 16);
+        triggered.push(f.s.id ?? idx);
+      }
+      return triggered;
+    }
     const startTime = Number.isFinite(lastTime) ? lastTime : 0;
     const triggered = [];
     for (let k = 0; k < chosen.length; k++) {
@@ -832,7 +844,7 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
       ? defs
       : [{ cx: 0, cy: 26, cz: -78, rx: 32, rz: 24, speed: 0.24, colA: 0x35fff4, colB: 0xff42cc }];
   const burstTiers = 8;
-  const burstsPerTier = 4;
+  const burstsPerTier = 16;
   const trailsPerBirdPerTier = 3;
   const burstCount = burstTiers * burstsPerTier;
   const perBird = burstTiers * trailsPerBirdPerTier;

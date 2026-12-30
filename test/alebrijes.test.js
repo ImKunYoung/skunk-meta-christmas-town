@@ -368,10 +368,10 @@ test('all 12 alebrijes in shared/district.json have unique IDs, valid archetypes
 
 test('src/world.js initializes alebrijes inside initDistrict() and triggers swoops on alebrije_swoop', () => {
   const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
-  assert.ok(
-    worldSrc.includes("if (kind === 'alebrije_swoop')") &&
-      worldSrc.includes('alebrijes?.triggerSwoop(x, north, floor)'),
-    'world.celebrate must invoke alebrijes.triggerSwoop on alebrije_swoop',
+  assert.match(
+    worldSrc,
+    /if \(kind === 'alebrije_swoop'\)\s*\{\s*alebrijes\?\.triggerSwoop\(x, north, floor,\s*\{\s*reducedMotion:\s*reducedMotionActive \|\| voiceRangeState\.reducedMotion,?\s*\}\);/,
+    'world.celebrate must invoke alebrijes.triggerSwoop with reducedMotion on alebrije_swoop',
   );
   assert.ok(
     worldSrc.includes('alebrijes?.setDensity(graphics.particleDensity)'),
@@ -1923,6 +1923,109 @@ test('Reduced Motion stardust burst advances uBurstTime under frozen ambientTime
   );
   assert.equal(posAttr.version, posVBurst);
   assert.equal(bodies.instanceMatrix.version, bodyV0);
+});
+
+test('Reduced Motion triggerSwoop emits immediate bursts under frozen ambientTime without occupying swoop slots or touching instanceMatrix', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const defs = alebrijes.getDefinitions();
+  const plaza = defs[0];
+
+  const [bodies, wings, tails] = scene.children.filter((c) => c.isInstancedMesh);
+  const uniforms = alebrijes.stardust.points.material.uniforms;
+  const posAttr = alebrijes.stardust.points.geometry.attributes.position;
+  const trailAttr = alebrijes.stardust.points.geometry.attributes.aTrail;
+  const getActiveSwoopSlots = () =>
+    [
+      uniforms.uSwoop0Meta.value.x,
+      uniforms.uSwoop1Meta.value.x,
+      uniforms.uSwoop2Meta.value.x,
+      uniforms.uSwoop3Meta.value.x,
+    ].filter((idx) => idx >= 0);
+
+  // Initial normal frame
+  alebrijes.update(12.0, 0.5);
+  assert.equal(uniforms.uTime.value, 12.0);
+  const bodyV0 = bodies.instanceMatrix.version;
+  const wingV0 = wings.instanceMatrix.version;
+  const tailV0 = tails.instanceMatrix.version;
+
+  let burstTimeWrites = 0;
+  let burstTimeVal = uniforms.uBurstTime.value;
+  Object.defineProperty(uniforms.uBurstTime, 'value', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return burstTimeVal;
+    },
+    set(v) {
+      burstTimeWrites += 1;
+      burstTimeVal = v;
+    },
+  });
+
+  // Idle frozen ticks before triggerSwoop
+  for (let i = 0; i < 4; i++) {
+    alebrijes.update(12.0, 0.5);
+  }
+  assert.equal(burstTimeWrites, 0);
+
+  const triggered = alebrijes.triggerSwoop(plaza.cx, -plaza.cz, 0, { reducedMotion: true });
+  assert.ok(
+    Array.isArray(triggered) && triggered.length >= 1 && triggered.length <= 2,
+    `Reduced Motion triggerSwoop must return 1-2 selected alebrije IDs, got ${JSON.stringify(triggered)}`,
+  );
+  assert.deepEqual(
+    getActiveSwoopSlots(),
+    [],
+    'Reduced Motion triggerSwoop must not occupy any GPU swoop uniform slots',
+  );
+  assert.equal(
+    alebrijes.stardust.hasActiveBurst(),
+    true,
+    'Reduced Motion triggerSwoop must immediately activate stardust bursts',
+  );
+  const spawnTime = trailAttr.array[0];
+  assert.equal(uniforms.uBurstTime.value, spawnTime, 'burst spawnTime must align with uBurstTime');
+
+  const posVBurst = posAttr.version;
+  const trailVBurst = trailAttr.version;
+
+  // Step frozen ambientTime with realDt until bursts expire (>= 2.7s)
+  for (let step = 0; step < 6; step++) {
+    alebrijes.update(12.0, 0.5);
+  }
+  assert.equal(uniforms.uTime.value, 12.0, 'uTime must remain frozen during Reduced Motion');
+  assert.ok(
+    uniforms.uBurstTime.value - spawnTime >= 2.7,
+    `uBurstTime must advance past max burst duration (>= 2.7s), got ${uniforms.uBurstTime.value - spawnTime}`,
+  );
+  assert.equal(alebrijes.stardust.hasActiveBurst(), false, 'bursts must expire within 3 seconds');
+  assert.equal(bodies.instanceMatrix.version, bodyV0, 'bodies must perform zero matrix uploads');
+  assert.equal(wings.instanceMatrix.version, wingV0, 'wings must perform zero matrix uploads');
+  assert.equal(tails.instanceMatrix.version, tailV0, 'tails must perform zero matrix uploads');
+  assert.equal(posAttr.version, posVBurst, 'frozen ticks must not re-upload position VBO');
+  assert.equal(trailAttr.version, trailVBurst, 'frozen ticks must not re-upload aTrail VBO');
+
+  // Post-expiry frozen ticks perform zero uBurstTime writes
+  const writesAfterExpiry = burstTimeWrites;
+  for (let i = 0; i < 5; i++) {
+    alebrijes.update(12.0, 0.5);
+  }
+  assert.equal(
+    burstTimeWrites,
+    writesAfterExpiry,
+    'post-expiry frozen ticks must perform zero uBurstTime uniform writes',
+  );
+
+  // Backward compatibility: 3-argument triggerSwoop defaults reducedMotion to false and allocates swoop slots
+  const normalTriggered = alebrijes.triggerSwoop(plaza.cx, -plaza.cz, 0);
+  assert.ok(normalTriggered.length >= 1, '3-arg triggerSwoop must still trigger normal swoops');
+  assert.equal(
+    getActiveSwoopSlots().length,
+    normalTriggered.length,
+    '3-arg triggerSwoop must allocate GPU swoop uniform slots',
+  );
 });
 
 test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to panned archetype audio and gates distant remote emotes', async () => {

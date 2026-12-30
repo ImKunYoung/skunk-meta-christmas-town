@@ -2228,7 +2228,9 @@ export function createWorld(canvas, names, initialGraphics) {
         fireworks.spawn(x, floor + 3.5, -north, 'confetti', 0.65);
       } else if (kind === 'concert_finale' || kind === 'alebrije_swoop') {
         if (kind === 'alebrije_swoop') {
-          alebrijes?.triggerSwoop(x, north, floor);
+          alebrijes?.triggerSwoop(x, north, floor, {
+            reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+          });
         }
         fireworks.spawn(x - 10, floor + 20, -north - 14, 'festive', 1.15);
         fireworks.spawn(x + 12, floor + 24, -north - 18, 'confetti', 1.15);
