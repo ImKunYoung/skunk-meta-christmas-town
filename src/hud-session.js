@@ -8373,6 +8373,25 @@ export function createHudSession(bridge) {
     return true;
   }
 
+  function applyChatLinkPreviewPacket(packet) {
+    if (!packet || typeof packet.messageId !== 'string' || !packet.messageId) return false;
+    const wasNearBottom = !chatBody.hidden && isChatNearBottom(chatLog);
+    const existingLine = !chatBody.hidden ? findRenderedChatLineById(packet.messageId) : null;
+    if (existingLine?.dataset?.editing === 'true') {
+      const result = chatChannels.setLinkPreview(packet.messageId, packet.linkPreview ?? null);
+      return result.updated;
+    }
+    const updated = applyChatLineMutationPacket(
+      packet,
+      (messageId) => chatChannels.setLinkPreview(messageId, packet.linkPreview ?? null),
+      { rerenderOnActiveQuery: true },
+    );
+    if (updated && wasNearBottom) {
+      scheduleChatScrollToBottom();
+    }
+    return updated;
+  }
+
   function applyChatEditPacket(packet) {
     let editResult = null;
     const updated = applyChatLineMutationPacket(
@@ -8519,6 +8538,7 @@ export function createHudSession(bridge) {
       deleted = false,
       deletedByHost = false,
       attachment = null,
+      linkPreview = null,
     },
     { fromHistory = false } = {},
   ) {
@@ -8545,6 +8565,7 @@ export function createHudSession(bridge) {
       deleted,
       deletedByHost,
       ...(attachment ? { attachment } : {}),
+      ...(linkPreview ? { linkPreview } : {}),
       isRemoteLive,
     };
     const storeResult = chatChannels.addMessage(payload, {
@@ -8804,6 +8825,12 @@ export function createHudSession(bridge) {
                 { messageId: e.messageId, reactions: e.reactions },
                 reactionBatch,
               );
+            }
+            if (e.linkPreview !== undefined && typeof applyChatLinkPreviewPacket === 'function') {
+              applyChatLinkPreviewPacket({
+                messageId: e.messageId,
+                linkPreview: e.linkPreview,
+              });
             }
           }
         }
@@ -10469,6 +10496,9 @@ export function createHudSession(bridge) {
           break;
         case 'chat_pin':
           applyChatPinPacket(packet);
+          break;
+        case 'chat_link_preview':
+          applyChatLinkPreviewPacket(packet);
           break;
         case 'typing':
           if (!packet.id || (self && packet.id === self.id) || blockedPeers.has(packet.id)) break;

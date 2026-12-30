@@ -11,6 +11,7 @@ import {
   normalizeChatAttachmentAlt,
   normalizeChatImageDimension,
 } from '../shared/chat-attachments.js';
+import { extractFirstExternalUrl, normalizeLinkPreview } from '../shared/chat-link-preview.js';
 import {
   CHAT_EDIT_WINDOW_MS,
   CHAT_PIN_LIMIT,
@@ -116,6 +117,7 @@ import {
   validateWebcamRtcSignal,
 } from '../shared/webcam.js';
 import { listenerAuthorities } from './addresses.js';
+import { createLinkPreviewService } from './link-preview.js';
 
 const CHAT_INTERVAL = 420;
 const CHAT_HISTORY_LIMIT = 30;
@@ -131,6 +133,10 @@ const CHAT_IMAGE_UPLOAD_INTERVAL = 1_500;
 const CHAT_IMAGE_UPLOAD_BURST = 3;
 const CHAT_IMAGE_MAX_UNATTACHED_PER_PEER = 1;
 const CHAT_IMAGE_MAX_ATTACHED_BYTES_PER_PEER = 4 * 1024 * 1024;
+const CHAT_LINK_PREVIEW_PEER_INTERVAL = 3_000;
+const CHAT_LINK_PREVIEW_PEER_BURST = 3;
+const CHAT_LINK_PREVIEW_ROOM_INTERVAL = 1_000;
+const CHAT_LINK_PREVIEW_ROOM_BURST = 8;
 const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
@@ -708,6 +714,38 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const meetingScreenSignalIntervalMs =
     options.meetingScreenSignalIntervalMs ?? MEETING_SCREEN_SIGNAL_INTERVAL;
   const meetingScreenSignalBurst = options.meetingScreenSignalBurst ?? MEETING_SCREEN_SIGNAL_BURST;
+  const chatLinkPreviewPeerIntervalMs =
+    options.chatLinkPreviewPeerIntervalMs ?? CHAT_LINK_PREVIEW_PEER_INTERVAL;
+  const chatLinkPreviewPeerBurst = Math.max(
+    1,
+    options.chatLinkPreviewPeerBurst ?? CHAT_LINK_PREVIEW_PEER_BURST,
+  );
+  const chatLinkPreviewRoomIntervalMs =
+    options.chatLinkPreviewRoomIntervalMs ?? CHAT_LINK_PREVIEW_ROOM_INTERVAL;
+  const chatLinkPreviewRoomBurst = Math.max(
+    1,
+    options.chatLinkPreviewRoomBurst ?? CHAT_LINK_PREVIEW_ROOM_BURST,
+  );
+  const ownedLinkPreviewService = !options.linkPreviewService;
+  const linkPreviewService =
+    options.linkPreviewService ?? createLinkPreviewService(options.linkPreviewOptions);
+  const knownSameOrigins = new Set();
+  if (publicOrigin?.origin) {
+    knownSameOrigins.add(publicOrigin.origin.toLowerCase());
+  }
+  function getSameOrigins() {
+    const origins = new Set(knownSameOrigins);
+    const addr = http.address?.();
+    if (addr && typeof addr === 'object' && addr.address && addr.port) {
+      for (const authority of listenerAuthorities({
+        localAddress: addr.address,
+        localPort: addr.port,
+      })) {
+        origins.add(`http://${authority}`.toLowerCase());
+      }
+    }
+    return origins;
+  }
   const meetingScreenAnnotationIntervalMs =
     options.meetingScreenAnnotationIntervalMs ?? MEETING_SCREEN_ANNOTATION_INTERVAL;
   const meetingScreenAnnotationBurst =
@@ -1085,6 +1123,43 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const dmChatById = new Map();
     const chatAssets = new Map();
     let chatAssetTotalBytes = 0;
+    const roomLinkPreviewRateLimit = createTokenBucket(
+      chatLinkPreviewRoomBurst,
+      chatLinkPreviewRoomIntervalMs,
+      performance.now(),
+    );
+
+    function scheduleChatLinkPreview(messageId, record, senderSocket, senderPeer, lineText) {
+      if (closed || disposed || !record || record.deleted) return;
+      const url = extractFirstExternalUrl(lineText, { sameOrigins: getSameOrigins() });
+      if (!url) return;
+      record.previewUrl = url;
+      const version = (record.previewVersion ?? 0) + 1;
+      record.previewVersion = version;
+
+      const isCached = Boolean(linkPreviewService.hasCached?.(url));
+      if (!isCached) {
+        if (!consumeToken(senderPeer.rateLimits.chatLinkPreview)) return;
+        if (!consumeToken(roomLinkPreviewRateLimit)) return;
+      }
+
+      void Promise.resolve(linkPreviewService.resolve(url))
+        .then((rawPreview) => {
+          if (closed || disposed || record.deleted || record.previewVersion !== version) return;
+          const preview = normalizeLinkPreview(rawPreview);
+          if (!preview) return;
+          record.linkPreview = preview;
+          if (record.scope === 'room' && record.entry) {
+            record.entry.linkPreview = preview;
+          }
+          deliverScopedChatUpdate(record, senderSocket, senderPeer, {
+            type: 'chat_link_preview',
+            messageId,
+            linkPreview: preview,
+          });
+        })
+        .catch(() => {});
+    }
 
     function deleteChatAsset(assetId) {
       if (typeof assetId !== 'string' || !assetId) return false;
@@ -4294,6 +4369,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           chatDelete: createTokenBucket(CHAT_DELETE_BURST, CHAT_DELETE_INTERVAL, now),
           chatPin: createTokenBucket(CHAT_PIN_BURST, CHAT_PIN_INTERVAL, now),
           chatUpload: createTokenBucket(CHAT_IMAGE_UPLOAD_BURST, CHAT_IMAGE_UPLOAD_INTERVAL, now),
+          chatLinkPreview: createTokenBucket(
+            chatLinkPreviewPeerBurst,
+            chatLinkPreviewPeerIntervalMs,
+            now,
+          ),
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
           roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
           hostModeration: createTokenBucket(HOST_MODERATION_BURST, HOST_MODERATION_INTERVAL, now),
@@ -7463,7 +7543,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const ts = Date.now();
           const dmAudienceIds = new Set([peer.player.id, target.peer.player.id]);
           const attachmentMeta = finalizeAttachment(messageId, 'dm', dmAudienceIds);
-          rememberScopedChat(messageId, {
+          const dmRecord = {
             scope: 'dm',
             id: peer.player.id,
             name: peer.player.name,
@@ -7476,7 +7556,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
             ...(attachmentMeta
               ? { attachmentAssetId: attachmentMeta.assetId, attachmentAlt: attachmentMeta.alt }
               : {}),
-          });
+          };
+          rememberScopedChat(messageId, dmRecord);
           const payload = JSON.stringify({
             type: 'chat',
             messageId,
@@ -7493,6 +7574,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           });
           send(socket, payload);
           send(target.socket, payload);
+          scheduleChatLinkPreview(messageId, dmRecord, socket, peer, line);
           return;
         }
         const scope = message.scope === 'nearby' ? 'nearby' : 'room';
@@ -7544,7 +7626,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           for (const target of nearbyTargets) {
             send(target, payload);
           }
-          rememberScopedChat(messageId, {
+          const nearbyRecord = {
             scope: 'nearby',
             id: peer.player.id,
             name: peer.player.name,
@@ -7557,7 +7639,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
             ...(attachmentMeta
               ? { attachmentAssetId: attachmentMeta.assetId, attachmentAlt: attachmentMeta.alt }
               : {}),
-          });
+          };
+          rememberScopedChat(messageId, nearbyRecord);
+          scheduleChatLinkPreview(messageId, nearbyRecord, socket, peer, line);
           return;
         }
         const attachmentMeta = finalizeAttachment(messageId, 'room', null);
@@ -7571,8 +7655,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
           ...(scopedReply.replyTo ? { replyTo: scopedReply.replyTo } : {}),
         };
-        chatHistory.push(entry);
-        roomChatById.set(messageId, {
+        const roomRecord = {
           scope: 'room',
           id: peer.player.id,
           ts: entry.ts,
@@ -7581,7 +7664,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
           deletedByHost: false,
           reactions: new Map(),
           ...(attachmentMeta ? { attachmentAssetId: attachmentMeta.assetId } : {}),
-        });
+        };
+        chatHistory.push(entry);
+        roomChatById.set(messageId, roomRecord);
         if (chatHistory.length > CHAT_HISTORY_LIMIT) {
           chatHistory.shift();
         }
@@ -7595,6 +7680,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           roomChatById.delete(oldestId);
         }
         broadcast({ type: 'chat', ...entry });
+        scheduleChatLinkPreview(messageId, roomRecord, socket, peer, line);
       }
       if (message.type === 'chat_react') {
         if (!consumeToken(peer.rateLimits.chatReact)) {
@@ -7700,6 +7786,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
 
+        const prevPreviewUrl = record.previewUrl ?? null;
+        const hadLinkPreview = Boolean(record.linkPreview);
+        const nextPreviewUrl = extractFirstExternalUrl(line, { sameOrigins: getSameOrigins() });
+        const previewUrlChanged = nextPreviewUrl !== prevPreviewUrl;
+        if (previewUrlChanged) {
+          record.previewVersion = (record.previewVersion ?? 0) + 1;
+          delete record.linkPreview;
+          delete record.previewUrl;
+          if (record.scope === 'room' && record.entry) {
+            delete record.entry.linkPreview;
+          }
+        }
+
         record.editedAt = nowMs;
         if (record.scope === 'room' && record.entry) {
           record.entry.text = line;
@@ -7718,6 +7817,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
           editedAt: nowMs,
         };
         deliverScopedChatUpdate(record, socket, peer, payload);
+        if (previewUrlChanged) {
+          if (hadLinkPreview) {
+            deliverScopedChatUpdate(record, socket, peer, {
+              type: 'chat_link_preview',
+              messageId,
+              linkPreview: null,
+            });
+          }
+          if (nextPreviewUrl) {
+            scheduleChatLinkPreview(messageId, record, socket, peer, line);
+          }
+        }
       }
       if (message.type === 'chat_delete') {
         const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
@@ -7763,6 +7874,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
         record.deleted = true;
         record.deletedByHost = isRoomHostModerator;
+        record.previewVersion = (record.previewVersion ?? 0) + 1;
+        delete record.linkPreview;
+        delete record.previewUrl;
         record.reactions.clear();
         if (record.attachmentAssetId) {
           deleteChatAsset(record.attachmentAssetId);
@@ -7776,6 +7890,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           record.entry.deletedByHost = isRoomHostModerator;
           delete record.entry.editedAt;
           delete record.entry.attachment;
+          delete record.entry.linkPreview;
           updateHistoryReplyQuotes(messageId, { deleted: true });
           wasPinned = removePinnedMessage(messageId);
         } else {
@@ -9316,6 +9431,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
       return;
     }
+    if (typeof origin === 'string' && origin) {
+      knownSameOrigins.add(origin.toLowerCase());
+    }
     wss.handleUpgrade(req, socket, head, (connection) =>
       wss.emit('connection', connection, ip, requestedRoomId),
     );
@@ -9332,6 +9450,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
     rooms.clear();
     globalResumeSessions.clear();
     socketToRoom.clear();
+    if (ownedLinkPreviewService) {
+      linkPreviewService.close?.();
+    }
     for (const socket of wss.clients) socket.terminate();
     wss.close();
   }

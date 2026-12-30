@@ -2983,7 +2983,7 @@ MEETING_SCREENS = [
     },
     {
         'spotId': 'meeting-mirador',
-        'x': 186,
+        'x': 184,
         'y': 10.65,
         'north': 186.64,
     },
@@ -3750,7 +3750,7 @@ EXPANSION_RUNTIME_BENCHES = [
     {
         'id': 'casa-belfry-bench',
         'name': 'Belfry Court Casa Bench',
-        'x': -8.8,
+        'x': -9.2,
         'north': 105,
         'floor': 2.7,
         'yaw': 3.1416,
@@ -3759,7 +3759,7 @@ EXPANSION_RUNTIME_BENCHES = [
     {
         'id': 'casa-balcony-bench',
         'name': 'Lantern Balcony Casa Reading Bench',
-        'x': -15.8,
+        'x': -15.6,
         'north': 56.6,
         'floor': 9,
         'yaw': 0,
@@ -3768,8 +3768,8 @@ EXPANSION_RUNTIME_BENCHES = [
     {
         'id': 'casa-arco-oeste-bench',
         'name': 'Arco de las Estrellas Casa Bench',
-        'x': -122.4,
-        'north': 350.9,
+        'x': -122.3,
+        'north': 350.6,
         'floor': 11.9335,
         'yaw': 0.3,
         'label': 'Sit & Rest',
@@ -3795,7 +3795,7 @@ EXPANSION_RUNTIME_BENCHES = [
     {
         'id': 'station-balcony-w-t3-bench',
         'name': 'Estación Central West Upper Gallery Bench',
-        'x': 103.2,
+        'x': 103.0,
         'north': 122.0,
         'floor': 11.1,
         'yaw': 1.5708,
@@ -3804,7 +3804,7 @@ EXPANSION_RUNTIME_BENCHES = [
     {
         'id': 'station-balcony-e-t3-bench',
         'name': 'Estación Central East Upper Gallery Bench',
-        'x': 140.8,
+        'x': 141.0,
         'north': 122.0,
         'floor': 11.1,
         'yaw': -1.5708,

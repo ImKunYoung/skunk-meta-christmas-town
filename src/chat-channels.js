@@ -16,6 +16,24 @@ export const CHAT_CHANNEL_BUFFER_LIMIT = CHAT_REACTION_RETENTION_LIMIT;
 
 const VALID_TABS = new Set(CHAT_CHANNEL_TABS);
 
+export function normalizeClientLinkPreview(p) {
+  if (!p || typeof p !== 'object' || typeof p.url !== 'string' || !/^https?:\/\//i.test(p.url)) {
+    return null;
+  }
+  const domain = typeof p.domain === 'string' ? p.domain.trim() : '';
+  const title = typeof p.title === 'string' ? p.title.trim() : '';
+  if (!domain || !title) return null;
+  const desc = typeof p.description === 'string' ? p.description.trim() : '';
+  const site = typeof p.siteName === 'string' ? p.siteName.trim() : '';
+  return {
+    url: p.url,
+    domain,
+    title,
+    ...(site ? { siteName: site } : {}),
+    ...(desc ? { description: desc } : {}),
+  };
+}
+
 export function resolveMessageChannel({ dm = false, scope = 'room' } = {}) {
   if (dm) return 'dm';
   if (scope === 'nearby') return 'nearby';
@@ -226,6 +244,8 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
       entry.name,
       entry.toName,
       entry.attachment?.alt,
+      entry.linkPreview?.title,
+      entry.linkPreview?.domain,
     ]);
   }
 
@@ -250,12 +270,14 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
       rawAtt.url.startsWith('/api/rooms/')
         ? { ...rawAtt }
         : null;
+    const linkPreview = !deleted ? normalizeClientLinkPreview(entry.linkPreview) : null;
     const stored = {
       ...entry,
       ...(messageId ? { messageId } : {}),
       ...(editedAt !== undefined ? { editedAt } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(attachment ? { attachment } : {}),
+      ...(linkPreview ? { linkPreview } : {}),
       text: deleted ? '' : (entry.text ?? ''),
       deleted,
       deletedByHost,
@@ -271,6 +293,9 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     }
     if (!attachment) {
       delete stored.attachment;
+    }
+    if (!linkPreview) {
+      delete stored.linkPreview;
     }
     const bucket = buffers[channel];
     bucket.push(stored);
@@ -327,9 +352,33 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     });
   }
 
+  function setLinkPreview(messageId, rawPreview) {
+    return mutateMessageById(messageId, (entry) => {
+      const next = rawPreview ? normalizeClientLinkPreview(rawPreview) : null;
+      const prev = entry.linkPreview ?? null;
+      if (
+        prev === next ||
+        (prev &&
+          next &&
+          prev.url === next.url &&
+          prev.domain === next.domain &&
+          prev.title === next.title &&
+          (prev.description ?? '') === (next.description ?? ''))
+      ) {
+        return false;
+      }
+      if (next) entry.linkPreview = next;
+      else delete entry.linkPreview;
+      return true;
+    });
+  }
+
   function editMessage(messageId, { text, editedAt } = {}) {
     const result = mutateMessageById(messageId, (entry) => {
       if (typeof text === 'string') {
+        if (entry.linkPreview && !/https?:\/\//i.test(text)) {
+          delete entry.linkPreview;
+        }
         entry.text = text;
       }
       entry.editedAt = Number.isFinite(editedAt) ? editedAt : Date.now();
@@ -362,6 +411,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
         delete entry.editedAt;
         delete entry.replyTo;
         delete entry.attachment;
+        delete entry.linkPreview;
       },
       { allowDeleted: true },
     );
@@ -610,6 +660,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     addHistoryBatch,
     applyReaction,
     applyReactionDelta,
+    setLinkPreview,
     editMessage,
     deleteMessage,
     setPinnedMessages,

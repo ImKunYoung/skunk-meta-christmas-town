@@ -145,8 +145,8 @@ const DEFAULT_MEETING_SCREEN_MOUNTS = [
   // Mount right in front of the back-wall screen frames inside BOTH Meeting Rooms!
   // Casa del Consejo: (154, 64, -3.6), d=13.5 -> back wall screen at north = 64 + 6.75 - 0.58 = 70.17, y = -3.6 + 2.55 = -1.05
   { spotId: 'meeting-consejo', x: 154, y: -1.05, north: 70.14 },
-  // Sala Mirador: (186, 182, 8.1), d=10.5 -> back wall screen at north = 182 + 5.25 - 0.58 = 186.67, y = 8.1 + 2.55 = 10.65
-  { spotId: 'meeting-mirador', x: 186, y: 10.65, north: 186.64 },
+  // Sala Mirador: (184, 182, 8.1), d=10.5 -> back wall screen at north = 182 + 5.25 - 0.58 = 186.67, y = 8.1 + 2.55 = 10.65
+  { spotId: 'meeting-mirador', x: 184, y: 10.65, north: 186.64 },
 ];
 
 export function createPresentationScreens(scene, mounts = meetingScreenDefs, opts = {}) {
