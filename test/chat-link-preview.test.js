@@ -8,6 +8,7 @@ import {
   extractHtmlMetadata,
   isBlockedHostname,
   isBlockedIp,
+  LINK_PREVIEW_MAX_CONCURRENT,
 } from '../server/link-preview.js';
 import { extractFirstExternalUrl, normalizeLinkPreview } from '../shared/chat-link-preview.js';
 import { createChatChannelStore } from '../src/chat-channels.js';
@@ -281,6 +282,195 @@ test('createLinkPreviewService enforces redirects, SSRF redirect blocking, conte
   const refreshed = await service.resolve('http://example.test/ok');
   assert.equal(refreshed?.title, 'Plaza PR #412');
   assert.equal(requestCount, countBeforeExpiry + 1);
+});
+
+test('createLinkPreviewService enforces global maxConcurrent cap, coalesces in-flight duplicates, and skips negative caching on drop', async (t) => {
+  let activeRequests = 0;
+  let peakConcurrent = 0;
+  let totalRequests = 0;
+  const pendingResponses = [];
+
+  const { port } = await startMockMetadataServer(t, (req, res) => {
+    totalRequests += 1;
+    activeRequests += 1;
+    peakConcurrent = Math.max(peakConcurrent, activeRequests);
+    const urlPath = req.url ?? '/';
+    const finish = () => {
+      activeRequests -= 1;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<html><head><title>Preview ${urlPath}</title></head><body></body></html>`);
+    };
+    if (urlPath === '/timeout') {
+      res.on('close', () => {
+        activeRequests = Math.max(0, activeRequests - 1);
+      });
+      return;
+    }
+    pendingResponses.push(finish);
+  });
+
+  const defaultService = createLinkPreviewService();
+  t.after(() => defaultService.close());
+  assert.equal(defaultService.maxConcurrent, LINK_PREVIEW_MAX_CONCURRENT);
+  assert.equal(defaultService.inFlightCount, 0);
+
+  const clampedZero = createLinkPreviewService({ maxConcurrent: 0 });
+  t.after(() => clampedZero.close());
+  assert.equal(clampedZero.maxConcurrent, 1);
+
+  const clampedNegative = createLinkPreviewService({ maxConcurrent: -5 });
+  t.after(() => clampedNegative.close());
+  assert.equal(clampedNegative.maxConcurrent, 1);
+
+  const service = createLinkPreviewService({
+    lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    httpRequest: createRoutedHttpRequest(port),
+    maxConcurrent: 3,
+    timeoutMs: 200,
+  });
+  t.after(() => service.close());
+  assert.equal(service.maxConcurrent, 3);
+
+  // Launch 3 unique URLs to saturate the global cap, plus 2 duplicates of /a and 3 excess unique URLs.
+  const pA1 = service.resolve('http://example.test/a');
+  const pB = service.resolve('http://example.test/b');
+  const pC = service.resolve('http://example.test/c');
+  const pA2 = service.resolve('http://example.test/a');
+  const pA3 = service.resolve('http://example.test/a');
+  const pDrop1 = service.resolve('http://example.test/drop-1');
+  const pDrop2 = service.resolve('http://example.test/drop-2');
+  const pDrop3 = service.resolve('http://example.test/drop-3');
+
+  assert.equal(service.inFlightCount, 3);
+
+  // Excess unique URLs drop immediately without negative caching.
+  assert.deepEqual(await Promise.all([pDrop1, pDrop2, pDrop3]), [null, null, null]);
+  assert.equal(service.hasCached('http://example.test/drop-1'), false);
+  assert.equal(service.hasCached('http://example.test/drop-2'), false);
+  assert.equal(service.hasCached('http://example.test/drop-3'), false);
+
+  // Wait for the 3 admitted HTTP requests to reach the mock server.
+  const deadline = Date.now() + 2_000;
+  while (pendingResponses.length < 3 && Date.now() < deadline) {
+    await delay(10);
+  }
+  assert.equal(pendingResponses.length, 3);
+  assert.equal(peakConcurrent, 3);
+  assert.equal(totalRequests, 3);
+
+  // Release all 3 admitted responses.
+  while (pendingResponses.length > 0) {
+    pendingResponses.shift()();
+  }
+
+  const [rA1, rA2, rA3, rB, rC] = await Promise.all([pA1, pA2, pA3, pB, pC]);
+  assert.equal(rA1?.title, 'Preview /a');
+  assert.deepEqual(rA2, rA1);
+  assert.deepEqual(rA3, rA1);
+  assert.equal(rB?.title, 'Preview /b');
+  assert.equal(rC?.title, 'Preview /c');
+  assert.equal(service.inFlightCount, 0);
+
+  // Dropped URL succeeds once slots free up.
+  const retryPromise = service.resolve('http://example.test/drop-1');
+  const retryDeadline = Date.now() + 2_000;
+  while (pendingResponses.length < 1 && Date.now() < retryDeadline) {
+    await delay(10);
+  }
+  assert.equal(pendingResponses.length, 1);
+  pendingResponses.shift()();
+  const retried = await retryPromise;
+  assert.equal(retried?.title, 'Preview /drop-1');
+  assert.equal(service.inFlightCount, 0);
+
+  // Timed-out fetch releases its slot cleanly.
+  assert.equal(await service.resolve('http://example.test/timeout'), null);
+  assert.equal(service.inFlightCount, 0);
+});
+
+test('server: global link preview concurrency cap bounds peak simultaneous fetches across 8 default rooms', async (t) => {
+  let activeRequests = 0;
+  let peakConcurrent = 0;
+  let totalRequests = 0;
+
+  const { port } = await startMockMetadataServer(t, (req, res) => {
+    totalRequests += 1;
+    activeRequests += 1;
+    peakConcurrent = Math.max(peakConcurrent, activeRequests);
+    const urlPath = req.url ?? '/';
+    const timer = setTimeout(() => {
+      activeRequests = Math.max(0, activeRequests - 1);
+      if (!res.writableEnded) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<html><head><title>Room Preview ${urlPath}</title></head><body></body></html>`);
+      }
+    }, 250);
+    timer.unref?.();
+    res.on('close', () => {
+      clearTimeout(timer);
+      if (!res.writableEnded) {
+        activeRequests = Math.max(0, activeRequests - 1);
+      }
+    });
+  });
+
+  const { origin } = await startRoomServer(t, {
+    maxPlayersPerIp: 64,
+    maxConnectionsPerIp: 64,
+    linkPreviewOptions: {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      httpRequest: createRoutedHttpRequest(port),
+    },
+  });
+
+  const roomIds = ['main', 'room-1', 'room-2', 'room-3', 'room-4', 'room-5', 'room-6', 'room-7'];
+  const clients = [];
+  let idx = 0;
+  for (const roomId of roomIds) {
+    for (let j = 0; j < 5; j += 1) {
+      idx += 1;
+      const client = await joinRoomClient(t, origin, `Visitor${idx}`, { roomId });
+      clients.push({ idx, roomId, client });
+    }
+  }
+  t.after(() => {
+    for (const entry of clients) {
+      entry.client.ws.close();
+    }
+  });
+
+  // Send 40 unique URLs simultaneously across the 8 default rooms.
+  for (const entry of clients) {
+    entry.client.send({
+      type: 'chat',
+      text: `Check http://preview.example.com/item/${entry.idx}`,
+    });
+  }
+
+  // Wait for the delayed mock fetches to finish.
+  await delay(500);
+
+  assert.ok(totalRequests >= 1, `expected at least 1 outbound request, got ${totalRequests}`);
+  assert.ok(
+    peakConcurrent <= LINK_PREVIEW_MAX_CONCURRENT,
+    `expected peakConcurrent (${peakConcurrent}) <= ${LINK_PREVIEW_MAX_CONCURRENT}`,
+  );
+  assert.ok(
+    totalRequests <= LINK_PREVIEW_MAX_CONCURRENT,
+    `expected burst totalRequests (${totalRequests}) <= ${LINK_PREVIEW_MAX_CONCURRENT}`,
+  );
+
+  // Verify no client received a chat_error and at least some previews were delivered.
+  let previewCount = 0;
+  for (const entry of clients) {
+    for (const packet of entry.client.inbox) {
+      assert.notEqual(packet.type, 'chat_error');
+      if (packet.type === 'chat_link_preview') {
+        previewCount += 1;
+      }
+    }
+  }
+  assert.ok(previewCount >= 1, 'expected admitted link previews to be delivered');
 });
 
 test('server: Room, Nearby, and DM chat unfurl previews, isolate audiences, handle edit/delete, and replay history', async (t) => {

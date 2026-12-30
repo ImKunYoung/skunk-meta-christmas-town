@@ -9,6 +9,7 @@ export const LINK_PREVIEW_TIMEOUT_MS = 3_000;
 export const LINK_PREVIEW_MAX_BODY_BYTES = 64 * 1024;
 export const LINK_PREVIEW_CACHE_MAX_ENTRIES = 256;
 export const LINK_PREVIEW_CACHE_TTL_MS = 15 * 60 * 1000;
+export const LINK_PREVIEW_MAX_CONCURRENT = 16;
 
 const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 const BLOCKED_HOSTNAMES = new Set([
@@ -279,10 +280,14 @@ export function createLinkPreviewService({
   maxBodyBytes = LINK_PREVIEW_MAX_BODY_BYTES,
   maxCacheEntries = LINK_PREVIEW_CACHE_MAX_ENTRIES,
   cacheTtlMs = LINK_PREVIEW_CACHE_TTL_MS,
+  maxConcurrent = LINK_PREVIEW_MAX_CONCURRENT,
   now = () => Date.now(),
   httpRequest = http.request,
   httpsRequest = https.request,
 } = {}) {
+  const concurrencyLimit = Number.isFinite(maxConcurrent)
+    ? Math.max(1, Math.floor(maxConcurrent))
+    : LINK_PREVIEW_MAX_CONCURRENT;
   const cache = new Map();
   const inFlight = new Map();
   const activeControllers = new Set();
@@ -530,6 +535,8 @@ export function createLinkPreviewService({
     const existing = inFlight.get(normalizedUrl);
     if (existing) return existing;
 
+    if (inFlight.size >= concurrencyLimit) return null;
+
     const promise = (async () => {
       const result = await fetchPreviewUncached(normalizedUrl);
       if (!closed) {
@@ -574,6 +581,12 @@ export function createLinkPreviewService({
     close,
     get cacheSize() {
       return cache.size;
+    },
+    get inFlightCount() {
+      return inFlight.size;
+    },
+    get maxConcurrent() {
+      return concurrencyLimit;
     },
   };
 }
