@@ -1376,6 +1376,8 @@ export function createHudSession(bridge) {
             others,
             blockedPeers,
             getSelf: () => self,
+            getChatChannel: () => (chatTarget ? 'dm' : chatScope),
+            t,
             isChatInputComposing: () => chatInputComposing,
             handleLocalChatInput,
             isChatScrollScheduled: () => chatScrollRafId !== null,
@@ -2282,6 +2284,9 @@ export function createHudSession(bridge) {
       }
     }
     renderChatScope();
+    if (typeof isMentionPopoverOpen === 'function' && isMentionPopoverOpen()) {
+      updateMentionAutocomplete();
+    }
   }
 
   function setChatTarget(player, { announce = false } = {}) {
@@ -8235,15 +8240,40 @@ export function createHudSession(bridge) {
       selfId: self?.id,
     });
     let messageHasSelfMention = false;
-    const handleLiveFeedback = (hasSelfMention) => {
-      messageHasSelfMention = Boolean(hasSelfMention);
-      if (!chatBody.hidden && (dm || hasSelfMention)) {
-        announcer.announcePolite(
-          t(dm ? 'chat.dmReceivedAnnounce' : 'chat.mentionAnnounce', { name: name ?? '' }),
-        );
+    let messageHasGroupMention = false;
+    let messageGroupMentionKind = null;
+    const handleLiveFeedback = (hasSelfMention, details = null) => {
+      const selfMention =
+        typeof hasSelfMention === 'object' && hasSelfMention !== null
+          ? Boolean(hasSelfMention.hasSelfMention)
+          : Boolean(hasSelfMention);
+      const groupMention = Boolean(
+        details?.hasGroupMention ??
+          (typeof hasSelfMention === 'object' && hasSelfMention !== null
+            ? hasSelfMention.hasGroupMention
+            : false),
+      );
+      const groupKind =
+        details?.groupMentionKind ??
+        (typeof hasSelfMention === 'object' && hasSelfMention !== null
+          ? hasSelfMention.groupMentionKind
+          : null);
+      messageHasSelfMention = selfMention;
+      messageHasGroupMention = groupMention;
+      messageGroupMentionKind = groupKind;
+      const isMentioned = selfMention || groupMention;
+      if (!chatBody.hidden && (dm || isMentioned)) {
+        const announceKey = dm
+          ? 'chat.dmReceivedAnnounce'
+          : selfMention
+            ? 'chat.mentionAnnounce'
+            : groupKind === 'nearby'
+              ? 'chat.groupMentionNearbyAnnounce'
+              : 'chat.groupMentionRoomAnnounce';
+        announcer.announcePolite(t(announceKey, { name: name ?? '' }));
       }
       if (chatAlertsEnabled && !quietMode && self?.status !== 'busy') {
-        const kind = dm ? 'dm' : hasSelfMention ? 'mention' : chatBody.hidden ? 'public' : null;
+        const kind = dm ? 'dm' : isMentioned ? 'mention' : chatBody.hidden ? 'public' : null;
         if (kind) cocoAudio.playChatAlert(kind);
       }
     };
@@ -8384,9 +8414,12 @@ export function createHudSession(bridge) {
       if (isRemoteLive) {
         const input = typeof text === 'string' ? text : '';
         const formatted = input.includes('@')
-          ? tokenizeChatText(input, { mentionNames: getMentionNames() })
-          : { hasSelfMention: false };
-        handleLiveFeedback(formatted.hasSelfMention);
+          ? tokenizeChatText(input, {
+              mentionNames: getMentionNames(),
+              channel: storeResult.channel,
+            })
+          : { hasSelfMention: false, hasGroupMention: false, groupMentionKind: null };
+        handleLiveFeedback(formatted.hasSelfMention, formatted);
       }
     }
 
@@ -8410,6 +8443,8 @@ export function createHudSession(bridge) {
         text: text ?? '',
         dm: Boolean(dm),
         hasSelfMention: messageHasSelfMention,
+        hasGroupMention: messageHasGroupMention,
+        groupMentionKind: messageGroupMentionKind,
         quietMode: Boolean(quietMode) || self?.status === 'busy',
         status: self?.status,
         chatAlertsEnabled,
