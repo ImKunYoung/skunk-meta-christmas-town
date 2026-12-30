@@ -623,3 +623,284 @@ test('createPrivateMeetingRuntime wires zone lock toggle, knock strip, and locke
     globalThis.document = prevDoc;
   }
 });
+
+test('meeting_zone_knock forwards optional sanitized note (120-char cap) and decline reason while omitting empty fields', async (t) => {
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    zoneKnockDenyCooldownMs: 0,
+  });
+  const host = await joinPeer(t, srv.origin, 'Diego', 'meeting-consejo', 'zone-note-room');
+  const outsider = await joinPeer(t, srv.origin, 'Marisol', OUTSIDE_SPOT_ID, 'zone-note-room');
+
+  host.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await host.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await outsider.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await teleportToSpot(outsider.client, 'meeting-consejo');
+
+  // 1. Knock with >120 char multi-line note -> truncated & single-line in request
+  const longNote = `  Quick\nquestion   on\tQ4 slides ${'z'.repeat(130)}  `;
+  outsider.client.send({
+    type: 'meeting_zone_knock',
+    spotId: 'meeting-consejo',
+    action: 'knock',
+    note: longNote,
+  });
+  const req1 = await host.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+  );
+  assert.equal(typeof req1.note, 'string');
+  assert.equal(req1.note.length, 120);
+  assert.equal(req1.note.includes('\n'), false);
+  assert.equal(req1.note.startsWith('Quick question on Q4 slides '), true);
+
+  // Decline with >120 char reason -> truncated in declined packet, resolved keeps reason: 'declined'
+  const longReason = `  Wrapping\tup in 5m ${'r'.repeat(130)}  `;
+  host.client.send({
+    type: 'meeting_zone_knock',
+    spotId: 'meeting-consejo',
+    action: 'decline',
+    knockId: req1.knockId,
+    reason: longReason,
+  });
+  const declined1 = await outsider.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'declined',
+  );
+  assert.equal(typeof declined1.reason, 'string');
+  assert.equal(declined1.reason.length, 120);
+  assert.equal(declined1.reason.startsWith('Wrapping up in 5m '), true);
+
+  const resolved1 = await host.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'resolved',
+  );
+  assert.equal(resolved1.reason, 'declined');
+
+  // 2. Empty/whitespace-only note and reason are omitted
+  outsider.client.send({
+    type: 'meeting_zone_knock',
+    spotId: 'meeting-consejo',
+    action: 'knock',
+    note: '   \n\t  ',
+  });
+  const req2 = await host.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+  );
+  assert.equal('note' in req2, false);
+
+  host.client.send({
+    type: 'meeting_zone_knock',
+    spotId: 'meeting-consejo',
+    action: 'decline',
+    knockId: req2.knockId,
+    reason: '   ',
+  });
+  const declined2 = await outsider.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'declined',
+  );
+  assert.equal('reason' in declined2, false);
+});
+
+test('createPrivateMeetingRuntime renders visitor knock notes, inline decline chips/input, and declined reasons', () => {
+  setLocale('en');
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-zone-knock-note"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-zone-knock-decline-bar"'));
+
+  const elements = new Map();
+  function makeEl(id = '', tag = 'div') {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      id,
+      tagName: tag.toUpperCase(),
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      value: '',
+      dataset: {},
+      children: [],
+      classList: {
+        add() {},
+        remove() {},
+        toggle() {},
+        contains() {
+          return false;
+        },
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      click() {
+        for (const fn of listeners.get('click') ?? []) {
+          fn({ currentTarget: el, preventDefault() {} });
+        }
+      },
+      emit(type, ev = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ currentTarget: el, preventDefault() {}, ...ev });
+        }
+      },
+      focus() {},
+      appendChild(child) {
+        this.children.push(child);
+        if (child.id) elements.set(child.id, child);
+        return child;
+      },
+      querySelector(sel) {
+        if (sel.startsWith('#')) return elements.get(sel.slice(1)) ?? null;
+        return null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      closest() {
+        return null;
+      },
+      contains() {
+        return false;
+      },
+    };
+    if (id) elements.set(id, el);
+    return el;
+  }
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    getElementById: (id) => elements.get(id) ?? null,
+    createElement: (tag) => makeEl('', tag),
+  };
+
+  try {
+    const readerEl = makeEl('meeting-slide-reader');
+    const knockStrip = makeEl('meeting-zone-knock-strip');
+    const knockText = makeEl('meeting-zone-knock-text');
+    const knockNoteText = makeEl('meeting-zone-knock-note-text');
+    const knockAdmitBtn = makeEl('meeting-zone-knock-admit', 'button');
+    const knockDeclineBtn = makeEl('meeting-zone-knock-decline', 'button');
+    const knockDeclineBar = makeEl('meeting-zone-knock-decline-bar');
+    knockDeclineBar.hidden = true;
+    const chipWrapping = makeEl('meeting-zone-knock-reason-wrapping', 'button');
+    chipWrapping.dataset.zoneKnockReasonKey = 'meeting.zoneKnockReasonWrappingUp';
+    const chipPrivate = makeEl('meeting-zone-knock-reason-private', 'button');
+    chipPrivate.dataset.zoneKnockReasonKey = 'meeting.zoneKnockReasonPrivate';
+    const chipBusy = makeEl('meeting-zone-knock-reason-busy', 'button');
+    chipBusy.dataset.zoneKnockReasonKey = 'meeting.zoneKnockReasonBusy';
+    const knockDeclineInput = makeEl('meeting-zone-knock-decline-input', 'input');
+    const knockDeclineSendBtn = makeEl('meeting-zone-knock-decline-send', 'button');
+    const lockedBanner = makeEl('meeting-zone-locked-banner');
+    const lockedTitle = makeEl('meeting-zone-locked-title');
+    const lockedDetail = makeEl('meeting-zone-locked-detail');
+    const knockNoteWrap = makeEl('meeting-zone-knock-note-wrap');
+    const knockNoteInput = makeEl('meeting-zone-knock-note', 'input');
+    const knockBtn = makeEl('meeting-zone-knock-btn', 'button');
+    const knockCancelBtn = makeEl('meeting-zone-knock-cancel-btn', 'button');
+
+    const sentPackets = [];
+    const activeZone = { id: 'meeting-consejo', name: 'Casa del Consejo' };
+    const runtime = createPrivateMeetingRuntime({
+      mountSlideReader: () => readerEl,
+      getElementById: (id) => elements.get(id) ?? null,
+      getActiveZone: () => activeZone,
+      getSelf: () => ({ id: 'peer-host' }),
+      getIsRoomHost: () => false,
+      getBlockedPeers: () => new Set(),
+      sendMeetingActionPacket: (type, spotId, payload) =>
+        sentPackets.push({ type, spotId, ...payload }),
+    });
+
+    runtime.setActiveZone(activeZone);
+
+    // Admitted host sees incoming knock with visitor note
+    runtime.applyPacket({
+      type: 'meeting_zone_lock',
+      spotId: 'meeting-consejo',
+      locked: true,
+      admitted: true,
+      admittedCount: 1,
+    });
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'request',
+      knockId: 'k-note',
+      requesterId: 'peer-marisol',
+      requesterName: 'Marisol',
+      note: 'Quick question on Q4 slides',
+    });
+    assert.equal(knockStrip.hidden, false);
+    assert.equal(knockNoteText.hidden, false);
+    assert.equal(knockNoteText.textContent, '“Quick question on Q4 slides”');
+    assert.ok(knockText.textContent.includes('Marisol'));
+    assert.ok(knockAdmitBtn);
+
+    // Clicking Decline expands inline bar; choosing preset chip and clicking Send decline sends reason
+    knockDeclineBtn.click();
+    assert.equal(knockDeclineBar.hidden, false);
+    assert.equal(knockDeclineBtn.getAttribute('aria-expanded'), 'true');
+    chipWrapping.click();
+    assert.equal(chipWrapping.getAttribute('aria-pressed'), 'true');
+    knockDeclineSendBtn.click();
+    assert.deepEqual(sentPackets.at(-1), {
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'decline',
+      knockId: 'k-note',
+      reason: 'Wrapping up in 5m',
+    });
+    assert.equal(knockDeclineBar.hidden, true);
+
+    // Switch to outsider view: enter note and knock
+    runtime.applyPacket({
+      type: 'meeting_zone_lock',
+      spotId: 'meeting-consejo',
+      locked: true,
+      admitted: false,
+      admittedCount: 1,
+    });
+    assert.equal(lockedBanner.hidden, false);
+    assert.ok(lockedTitle.textContent.includes('Casa del Consejo'));
+    assert.equal(knockNoteWrap.hidden, false);
+    knockNoteInput.value = 'Quick question on Q4 slides';
+    knockBtn.click();
+    assert.deepEqual(sentPackets.at(-1), {
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'knock',
+      note: 'Quick question on Q4 slides',
+    });
+    assert.equal(knockCancelBtn.hidden, true);
+
+    // Outsider receives declined with reason
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'declined',
+      knockId: 'k-note',
+      reason: 'Wrapping up in 5m',
+    });
+    assert.ok(lockedDetail.textContent.includes('Wrapping up in 5m'));
+
+    // Outsider receives declined without reason -> falls back to static copy
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'declined',
+      knockId: 'k-note-2',
+    });
+    assert.equal(lockedDetail.textContent, 'Your request to join Casa del Consejo was declined.');
+    assert.ok(chipPrivate);
+    assert.ok(chipBusy);
+    assert.ok(knockDeclineInput);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

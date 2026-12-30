@@ -48,6 +48,7 @@ import {
   validateMeetingNotesDraft,
   validateMeetingPointerCoords,
   validateMeetingScreenAction,
+  validateMeetingScreenAnnotation,
   validateMeetingScreenSignal,
   validateMeetingWhiteboardItem,
   validateMeetingWhiteboardItemPatch,
@@ -168,6 +169,8 @@ const MEETING_SCREEN_CONTROL_INTERVAL = 500;
 const MEETING_SCREEN_CONTROL_BURST = 4;
 const MEETING_SCREEN_SIGNAL_INTERVAL = 40;
 const MEETING_SCREEN_SIGNAL_BURST = 48;
+const MEETING_SCREEN_ANNOTATION_INTERVAL = 40;
+const MEETING_SCREEN_ANNOTATION_BURST = 24;
 const MEETING_NOTES_FEEDBACK_HALO = 4;
 const MEETING_SCREEN_VISIBILITY_HALO = 24;
 const MEETING_SPOT_FLOOR_TOLERANCE = PRIVATE_ZONE_FLOOR_TOLERANCE;
@@ -349,6 +352,18 @@ function sanitizeVoiceCaptionText(value) {
   return cleaned.length > VOICE_CAPTION_MAX_LENGTH
     ? cleaned.slice(0, VOICE_CAPTION_MAX_LENGTH).trimEnd()
     : cleaned;
+}
+
+const KNOCK_TEXT_MAX_LENGTH = 120;
+
+function sanitizeKnockText(value, maxLength = KNOCK_TEXT_MAX_LENGTH) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLength ? cleaned.slice(0, maxLength).trimEnd() : cleaned;
 }
 
 function sanitizePasscode(value) {
@@ -617,6 +632,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const meetingScreenSignalIntervalMs =
     options.meetingScreenSignalIntervalMs ?? MEETING_SCREEN_SIGNAL_INTERVAL;
   const meetingScreenSignalBurst = options.meetingScreenSignalBurst ?? MEETING_SCREEN_SIGNAL_BURST;
+  const meetingScreenAnnotationIntervalMs =
+    options.meetingScreenAnnotationIntervalMs ?? MEETING_SCREEN_ANNOTATION_INTERVAL;
+  const meetingScreenAnnotationBurst =
+    options.meetingScreenAnnotationBurst ?? MEETING_SCREEN_ANNOTATION_BURST;
 
   function refreshPeerVoiceZones(peer, isZoneAdmitted = null) {
     const candidate = resolvePrivateZone(peer.player, MEETING_SPOTS);
@@ -3127,6 +3146,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           knockId: knock.id,
           roomId: id,
           name: knock.name,
+          ...(knock.note ? { note: knock.note } : {}),
           pendingCount: pendingKnocks.size,
           expiresAt: knock.expiresAt,
         }),
@@ -3264,7 +3284,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return { ok: true, admissionToken, expiresAt };
     }
 
-    function denyPendingKnock(knock) {
+    function denyPendingKnock(knock, reason = '') {
       recordKnockDenyCooldown(knock.ip);
       if (knock.socket.readyState === WebSocket.OPEN) {
         send(
@@ -3273,6 +3293,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             type: 'knock_denied',
             knockId: knock.id,
             roomId: id,
+            ...(reason ? { reason } : {}),
           }),
         );
         knock.socket.close(1008, 'Entry declined by host');
@@ -3291,7 +3312,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
-    function addPendingKnock(socket, name, ip, verifiedPasscodeGeneration, onSettled = null) {
+    function addPendingKnock(
+      socket,
+      name,
+      ip,
+      verifiedPasscodeGeneration,
+      onSettled = null,
+      note = '',
+    ) {
       if (pendingKnocks.size >= maxPendingKnocksPerRoom) {
         return { ok: false, code: 'knock_queue_full' };
       }
@@ -3302,10 +3330,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
         expireKnock(knockId, 'expired');
       }, knockTtlMs);
       timer.unref?.();
+      const sanitizedNote = sanitizeKnockText(note);
       const knock = {
         id: knockId,
         socket,
         name,
+        note: sanitizedNote,
         ip,
         passcodeGeneration: verifiedPasscodeGeneration,
         createdAt: nowMs,
@@ -4027,6 +4057,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           meetingScreenSignal: createTokenBucket(
             meetingScreenSignalBurst,
             meetingScreenSignalIntervalMs,
+            now,
+          ),
+          meetingScreenAnnotation: createTokenBucket(
+            meetingScreenAnnotationBurst,
+            meetingScreenAnnotationIntervalMs,
             now,
           ),
           cameraState: createTokenBucket(CAMERA_STATE_BURST, CAMERA_STATE_INTERVAL, now),
@@ -6117,6 +6152,48 @@ export function attachRoom(http, publicOrigin, options = {}) {
       send(targetEntry.socket, JSON.stringify(relay));
     }
 
+    function handleMeetingScreenAnnotation(socket, peer, message) {
+      if (peer.riding || peer.player.afk) return;
+      const validated = validateMeetingScreenAnnotation(message);
+      if (!validated.ok) return;
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+      if (!isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)) return;
+      const active = findSpotScreenBySession(spot.id, validated.sessionId);
+      if (!active) return;
+      const senderId = peer.player.id;
+      if (senderId !== active.presenterId && !active.viewers.has(senderId)) return;
+      if (!consumeToken(peer.rateLimits.meetingScreenAnnotation)) return;
+
+      const relay = {
+        type: 'meeting_screen_annotation',
+        spotId: spot.id,
+        sessionId: active.sessionId,
+        action: validated.action,
+        authorId: senderId,
+        authorName: peer.player.name,
+      };
+      if (validated.action === 'pointer') {
+        relay.x = validated.x;
+        relay.y = validated.y;
+        relay.color = validated.color;
+      } else if (validated.action === 'stroke') {
+        relay.stroke = validated.stroke;
+        if (validated.strokeId) relay.strokeId = validated.strokeId;
+        relay.final = validated.final;
+      }
+      const encoded = JSON.stringify(relay);
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket === socket || targetSocket.readyState !== WebSocket.OPEN) continue;
+        const targetId = targetPeer.player.id;
+        if (targetId !== active.presenterId && !active.viewers.has(targetId)) continue;
+        if (targetPeer.riding || meetingSpotDistance(targetPeer.player, spot) === null) continue;
+        if (!isPeerAdmittedToMeetingSpot(spot.id, targetId)) continue;
+        if (peer.blockedIds.has(targetId) || targetPeer.blockedIds.has(senderId)) continue;
+        send(targetSocket, encoded);
+      }
+    }
+
     function canSeeCameraState(senderPeer, targetPeer) {
       const senderZone = senderPeer.privateVoiceZone ?? null;
       const targetZone = targetPeer.privateVoiceZone ?? null;
@@ -6419,6 +6496,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         const knockId = randomUUID();
+        const note = sanitizeKnockText(message.note);
         const expiresAt = nowMs + zoneKnockTtlMs;
         const timer = setTimeout(() => {
           expireZoneKnock(spot.id, knockId, 'expired');
@@ -6429,6 +6507,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           spotId: spot.id,
           requesterId: peer.player.id,
           requesterName: peer.player.name,
+          note,
           createdAt: nowMs,
           expiresAt,
           timer,
@@ -6453,6 +6532,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             knockId,
             requesterId: peer.player.id,
             requesterName: peer.player.name,
+            ...(note ? { note } : {}),
             expiresAt,
             pendingCount: lock.pendingKnocks.size,
           },
@@ -6524,6 +6604,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
 
       // action === 'decline'
+      const declineReason = sanitizeKnockText(message.reason);
       if (zoneKnockDenyCooldownMs > 0) {
         lock.denyCooldownByPeerId.set(knock.requesterId, Date.now() + zoneKnockDenyCooldownMs);
       }
@@ -6538,6 +6619,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             knockId,
             actorId: peer.player.id,
             actorName: peer.player.name,
+            ...(declineReason ? { reason: declineReason } : {}),
           }),
         );
       }
@@ -6568,6 +6650,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'meeting_screen') handleMeetingScreen(socket, peer, message);
       if (message.type === 'meeting_screen_signal') {
         handleMeetingScreenSignal(socket, peer, message);
+      }
+      if (message.type === 'meeting_screen_annotation') {
+        handleMeetingScreenAnnotation(socket, peer, message);
       }
       if (message.type === 'camera_state') {
         handleCameraState(socket, peer, message);
@@ -7717,7 +7802,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
             });
           }
         } else {
-          denyPendingKnock(knock);
+          const declineReason = sanitizeKnockText(message.reason);
+          denyPendingKnock(knock, declineReason);
           sendKnockResolvedToSocket(socket, knockId, 'denied');
           sendModerationResult(socket, 'knock_deny', {
             knockId,
@@ -8212,6 +8298,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             rejectJoin(socket, 1008, 'room_not_found', 'This room is no longer available.');
           };
           const passcode = sanitizePasscode(message.passcode);
+          const knockNote = sanitizeKnockText(message.note);
           const rejectRoomNotFoundTimingSafe = () => {
             if (!passcode) {
               rejectRoomNotFound();
@@ -8284,6 +8371,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
               () => {
                 if (activeKnock?.room === targetRoom) activeKnock = null;
               },
+              knockNote,
             );
             if (!added.ok) {
               rejectJoin(

@@ -450,11 +450,19 @@ function finalizeInstancingBuckets(root, ctx) {
     materialGroups,
   } = ctx;
   const buckets = [];
+  const supersededMaterials = new Set();
+  const createdMergedMaterials = new Set();
   for (const group of materialGroups.values()) {
     const isMerged = group.materialInfo.mergeable && group.sourceMaterials.size > 1;
     const mergedMaterial = isMerged
       ? createMergedBatchMaterial(group.allMeshes[0].material, group.materialInfo)
       : null;
+    if (mergedMaterial) {
+      createdMergedMaterials.add(mergedMaterial);
+      for (const srcMat of group.sourceMaterials) {
+        supersededMaterials.add(srcMat);
+      }
+    }
     const isEmissiveMerged = isMerged && group.materialInfo.emissiveMode === 'vcolor';
 
     if (
@@ -567,6 +575,8 @@ function finalizeInstancingBuckets(root, ctx) {
     tempColor4,
     materialCache,
     replaced,
+    supersededMaterials,
+    createdMergedMaterials,
   };
 }
 
@@ -715,12 +725,53 @@ export async function optimizeInstancingAsync(
     sliceStart = now();
   }
 
-  const { replaced } = state;
+  const { replaced, supersededMaterials, createdMergedMaterials } = state;
+  const geoRefCounts = new Map();
+  const matRefCounts = new Map();
+  const addRef = (map, resource) => {
+    if (resource) map.set(resource, (map.get(resource) ?? 0) + 1);
+  };
+  const decRef = (map, resource) => {
+    if (!resource) return;
+    const next = (map.get(resource) ?? 0) - 1;
+    if (next <= 0) map.delete(resource);
+    else map.set(resource, next);
+  };
+
+  root.traverse((node) => {
+    if (node.geometry) addRef(geoRefCounts, node.geometry);
+    const mat = node.material;
+    if (Array.isArray(mat)) {
+      for (let m = 0; m < mat.length; m++) addRef(matRefCounts, mat[m]);
+    } else if (mat) {
+      addRef(matRefCounts, mat);
+    }
+  });
+
+  const candidateGeometries = new Set();
   for (let i = 0; i < replaced.length; i++) {
-    detachReplacedMesh(replaced[i], root);
+    const mesh = replaced[i];
+    detachReplacedMesh(mesh, root);
+    if (mesh.geometry) {
+      candidateGeometries.add(mesh.geometry);
+      decRef(geoRefCounts, mesh.geometry);
+    }
+    if (mesh.material) {
+      decRef(matRefCounts, mesh.material);
+    }
     if ((i & 511) === 511 && i + 1 < replaced.length && now() - sliceStart >= budget) {
       await yieldFrame();
       sliceStart = now();
     }
+  }
+
+  for (const geo of candidateGeometries) {
+    if (!geoRefCounts.has(geo)) geo.dispose();
+  }
+  for (const mat of supersededMaterials) {
+    if (!matRefCounts.has(mat)) mat.dispose();
+  }
+  for (const mat of createdMergedMaterials) {
+    if (!matRefCounts.has(mat)) mat.dispose();
   }
 }
