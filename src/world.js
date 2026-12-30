@@ -1358,7 +1358,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const ensureVoiceRangeHalo = createSingleFlightLoader(() =>
     import('./voice-range-halo.js').then(({ createVoiceRangeHalo }) => {
       if (disposed) return null;
-      voiceRangeHalo = createVoiceRangeHalo();
+      voiceRangeHalo = createVoiceRangeHalo({ sampleFloor: floorAt });
       uiScene.add(voiceRangeHalo.group);
       return voiceRangeHalo;
     }),

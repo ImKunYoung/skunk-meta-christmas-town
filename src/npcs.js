@@ -65,7 +65,7 @@ const emMat = (color, emissive, emissiveIntensity, roughness, metalness = 0, ext
 function createNpcAssets() {
   const coneGeo = new THREE.ConeGeometry(0.11, 0.24, 8);
   const brimGeo = new THREE.CylinderGeometry(0.46, 0.48, 0.055, 12);
-  const crownGeo = new THREE.TorusGeometry(0.2, 0.055, 6, 12);
+  const crownGeo = new THREE.TorusGeometry(0.165, 0.045, 6, 12);
   const goldMat = emMat(0xf4b252, 0xd98e38, 0.45, 0.38, 0, {
     map: strawPbr.map,
     roughnessMap: strawPbr.roughnessMap,
@@ -111,7 +111,7 @@ function createNpcAssets() {
       [brimGeo, goldMat, 0, 0.34, 0, 1.05, 1, 1.05],
       [torsoGeo, coatMat, 0, 0.46, 0, 0.85, 0.42, 0.85],
     ],
-    crown: [[crownGeo, petalMat, 0, 0.35, 0, 1, 1, 1, null, PI / 2]],
+    crown: [[crownGeo, petalMat, 0, 0.3, 0, 1, 0.82, 1, null, PI / 2]],
     tophat: [
       [brimGeo, pantsMat, 0, 0.34, 0, 0.65, 1, 0.65],
       [torsoGeo, pantsMat, 0, 0.52, 0, 0.72, 0.65, 0.72],
@@ -128,11 +128,45 @@ function createNpcAssets() {
   };
 
   const armRProps = {
-    lantern: [boxGeo, lanternGlow, 0.04, -0.66, -0.06, 0.16, 0.24, 0.16],
-    marigold: [headGeo, petalMat, 0.03, -0.56, -0.1, 0.14, 0.14, 0.14],
-    coffee: [torsoGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32],
-    briefcase: [boxGeo, woodMat, 0.06, -0.64, 0, 0.1, 0.28, 0.38],
-    clipboard: [boxGeo, paperMat, 0.04, -0.52, -0.05, 0.22, 0.28, 0.03],
+    lantern: [
+      [boxGeo, lanternGlow, 0.04, -0.66, -0.06, 0.14, 0.22, 0.14],
+      [boxGeo, shoeMat, 0.04, -0.54, -0.06, 0.18, 0.03, 0.18],
+      [boxGeo, shoeMat, 0.04, -0.78, -0.06, 0.18, 0.03, 0.18],
+      [boxGeo, shoeMat, -0.035, -0.66, -0.135, 0.02, 0.24, 0.02],
+      [boxGeo, shoeMat, 0.115, -0.66, -0.135, 0.02, 0.24, 0.02],
+      [boxGeo, shoeMat, -0.035, -0.66, 0.015, 0.02, 0.24, 0.02],
+      [boxGeo, shoeMat, 0.115, -0.66, 0.015, 0.02, 0.24, 0.02],
+      [boxGeo, goldMat, 0.04, -0.49, -0.06, 0.12, 0.02, 0.02],
+      [boxGeo, goldMat, -0.015, -0.515, -0.06, 0.02, 0.06, 0.02],
+      [boxGeo, goldMat, 0.095, -0.515, -0.06, 0.02, 0.06, 0.02],
+    ],
+    marigold: [
+      [headGeo, petalMat, 0.03, -0.56, -0.1, 0.12, 0.11, 0.12],
+      [headGeo, goldMat, 0.03, -0.56, -0.16, 0.065, 0.065, 0.065],
+      [boxGeo, woodMat, 0.03, -0.52, -0.02, 0.024, 0.24, 0.024, null, 0.55],
+      [boxGeo, aquaMat, 0.06, -0.54, -0.06, 0.06, 0.02, 0.04, null, 0, 0.4, 0.35],
+    ],
+    coffee: [
+      [torsoGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32],
+      [torsoGeo, pantsMat, 0.03, -0.466, -0.08, 0.34, 0.04, 0.34],
+      [torsoGeo, goldMat, 0.03, -0.54, -0.08, 0.34, 0.11, 0.34],
+      [boxGeo, paperMat, 0.03, -0.5, -0.005, 0.022, 0.02, 0.065],
+      [boxGeo, paperMat, 0.03, -0.57, -0.005, 0.022, 0.02, 0.065],
+      [boxGeo, paperMat, 0.03, -0.535, 0.022, 0.022, 0.09, 0.02],
+    ],
+    briefcase: [
+      [boxGeo, woodMat, 0.06, -0.64, 0, 0.1, 0.28, 0.38],
+      [boxGeo, shoeMat, 0.06, -0.475, 0, 0.026, 0.024, 0.14],
+      [boxGeo, shoeMat, 0.06, -0.495, -0.06, 0.026, 0.05, 0.022],
+      [boxGeo, shoeMat, 0.06, -0.495, 0.06, 0.026, 0.05, 0.022],
+      [boxGeo, goldMat, 0.112, -0.54, -0.09, 0.012, 0.036, 0.036],
+      [boxGeo, goldMat, 0.112, -0.54, 0.09, 0.012, 0.036, 0.036],
+    ],
+    clipboard: [
+      [boxGeo, woodMat, 0.04, -0.52, -0.05, 0.22, 0.28, 0.024],
+      [boxGeo, paperMat, 0.04, -0.53, -0.065, 0.18, 0.23, 0.012],
+      [boxGeo, goldMat, 0.04, -0.395, -0.068, 0.09, 0.032, 0.024],
+    ],
   };
 
   const hatNameplateY = {};
@@ -406,7 +440,25 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
   if (prop === 'guitar') {
     const gMat = makePieceMatrix(0.05, 0.96, -0.24, 1, 1, 1, 0, 0, 0.48);
     addPiece(SLOT_BODY, headGeo, woodMat, 0, 0, 0, 0.2, 0.25, 0.07, gMat);
+    addPiece(SLOT_BODY, headGeo, eyeMat, 0, 0.02, -0.066, 0.065, 0.065, 0.012, gMat);
+    addPiece(SLOT_BODY, boxGeo, shoeMat, 0, -0.1, -0.068, 0.11, 0.025, 0.018, gMat);
     addPiece(SLOT_BODY, boxGeo, goldMat, 0, 0.35, 0, 0.06, 0.42, 0.04, gMat);
+    addPiece(SLOT_BODY, boxGeo, woodMat, 0, 0.59, 0, 0.095, 0.1, 0.045, gMat);
+    addPiece(
+      SLOT_BODY,
+      boxGeo,
+      shoeMat,
+      -0.06,
+      1.12,
+      -0.18,
+      0.045,
+      0.46,
+      0.025,
+      null,
+      0.12,
+      0,
+      -0.58,
+    );
   } else if (prop === 'violin') {
     const vMat = makePieceMatrix(-0.14, 1.28, -0.24, 1, 1, 1, 0.32, 0.38, 0.42);
     addPiece(SLOT_BODY, headGeo, woodMat, 0, 0, 0, 0.11, 0.18, 0.045, vMat);
@@ -424,9 +476,11 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
     addPiece(SLOT_ACCORDION, boxGeo, aquaMat, 0.19, 0, 0, 0.08, 0.34, 0.19);
   } else if (prop === 'maracas') {
     addPiece(SLOT_ARM_L, headGeo, fuchsiaMat, -0.02, -0.58, -0.1, 0.09, 0.11, 0.09);
+    addPiece(SLOT_ARM_L, boxGeo, woodMat, -0.02, -0.53, -0.04, 0.028, 0.14, 0.028, null, 0.65);
     addPiece(SLOT_ARM_R, headGeo, aquaMat, 0.02, -0.58, -0.1, 0.09, 0.11, 0.09);
+    addPiece(SLOT_ARM_R, boxGeo, woodMat, 0.02, -0.53, -0.04, 0.028, 0.14, 0.028, null, 0.65);
   } else if (armRProps[prop]) {
-    addPiece(SLOT_ARM_R, ...armRProps[prop]);
+    for (const p of armRProps[prop]) addPiece(SLOT_ARM_R, ...p);
   }
 
   return { pieces, hasAccordion };
