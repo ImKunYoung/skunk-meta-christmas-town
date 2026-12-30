@@ -1265,6 +1265,7 @@ export function createHudSession(bridge) {
                 updateLiveCaptionsUI();
               },
               onReleaseFocus: releaseHudFocus,
+              onRestoreFocus: focusWorld,
               onMountDrawer: (...els) => {
                 if (getLocale() !== 'en') {
                   for (const el of els) {

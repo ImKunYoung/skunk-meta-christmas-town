@@ -1022,3 +1022,259 @@ test('inline capture recovery renders fatal/backoff/unsupported notices in EN an
 
   session.capture.close();
 });
+
+test('transcript drawer sets role="log" aria-live="off" on list, syncs locale aria-label, and visually hides mobile labels without display: none', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../src/live-captions-hud.css', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../src/live-captions-hud.js', import.meta.url), 'utf8');
+
+  const mobileMatch = css.match(/@media\s*\(max-width:\s*640px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(mobileMatch, 'Expected @media (max-width: 640px) block in src/live-captions-hud.css');
+  const mobileBlock = mobileMatch[1];
+  assert.match(mobileBlock, /\.voice-transcript-lang-label/);
+  assert.match(mobileBlock, /\.voice-transcript-action-btn span/);
+  assert.match(mobileBlock, /clip-path:\s*inset\(50%\)/);
+  assert.equal(
+    /\.voice-transcript-(?:lang-label|action-btn\s+span)[^{]*\{[^}]*display:\s*none/.test(
+      mobileBlock,
+    ),
+    false,
+    'Mobile transcript labels must stay in the accessibility tree instead of using display: none',
+  );
+
+  assert.match(
+    js,
+    /<div id="voice-transcript-list"[^>]*role="log"[^>]*aria-live="off"/,
+    'Expected #voice-transcript-list to have role="log" and aria-live="off"',
+  );
+
+  const doc = createMockDoc();
+  const tray = createMockElement('div');
+  const list = createMockElement('div');
+  const drawer = createMockElement('section');
+  const drawerList = createMockElement('div');
+  let locale = 'en';
+  const hud = createLiveCaptionsHudController({
+    tray,
+    list,
+    drawer,
+    drawerList,
+    getSelf: () => ({ id: 'self-1', name: 'Alex', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    isEnabled: () => true,
+    t: (key) => {
+      if (key === 'captions.regionAria')
+        return locale === 'ko' ? '실시간 음성 자막' : 'Live voice captions';
+      if (key === 'captions.transcriptRegionAria') {
+        return locale === 'ko' ? '실시간 음성 자막 기록' : 'Live voice captions transcript';
+      }
+      return key;
+    },
+    getLocale: () => locale,
+    doc,
+  });
+
+  hud.refreshLocale();
+  assert.equal(drawer.getAttribute('aria-label'), 'Live voice captions transcript');
+  assert.equal(drawerList.getAttribute('aria-label'), 'Live voice captions transcript');
+
+  locale = 'ko';
+  hud.refreshLocale();
+  assert.equal(drawer.getAttribute('aria-label'), '실시간 음성 자막 기록');
+  assert.equal(drawerList.getAttribute('aria-label'), '실시간 음성 자막 기록');
+});
+
+test('transcript drawer preserves keyboard focus across open, close, clear, live-caption swap, disable, quiet mode, and reset transitions', () => {
+  function createFocusableDoc() {
+    const doc = {
+      activeElement: null,
+      elements: new Set(),
+      contains(target) {
+        return Boolean(target && doc.elements.has(target));
+      },
+      createElement(tag) {
+        return makeNode(tag);
+      },
+    };
+    function makeNode(tagName = 'div', id = '') {
+      const node = createMockElement(tagName);
+      node.id = id;
+      node.disabled = false;
+      node.inert = false;
+      node.isConnected = true;
+      node.parentElement = null;
+      node.ownerDocument = doc;
+      node.contains = (target) => {
+        let cur = target;
+        while (cur) {
+          if (cur === node) return true;
+          cur = cur.parentElement ?? null;
+        }
+        return false;
+      };
+      node.focus = () => {
+        doc.activeElement = node;
+      };
+      const origAppend = node.append;
+      node.append = (...children) => {
+        for (const child of children) {
+          if (child) child.parentElement = node;
+        }
+        origAppend(...children);
+      };
+      doc.elements.add(node);
+      return node;
+    }
+    return { doc, makeNode };
+  }
+
+  const { doc, makeNode } = createFocusableDoc();
+  const tray = makeNode('div', 'voice-captions-tray');
+  tray.hidden = true;
+  const list = makeNode('div', 'voice-captions-list');
+  const trayToggleBtn = makeNode('button', 'voice-captions-transcript-toggle');
+  const trayToggleCount = makeNode('span', 'voice-captions-transcript-count');
+  tray.append(list, trayToggleBtn, trayToggleCount);
+
+  const drawer = makeNode('section', 'voice-transcript-drawer');
+  drawer.hidden = true;
+  const drawerLanguageSelect = makeNode('select', 'voice-transcript-language');
+  const drawerCopyBtn = makeNode('button', 'voice-transcript-copy');
+  const drawerDownloadBtn = makeNode('button', 'voice-transcript-download');
+  const drawerClearBtn = makeNode('button', 'voice-transcript-clear');
+  const drawerCloseBtn = makeNode('button', 'voice-transcript-close');
+  const drawerList = makeNode('div', 'voice-transcript-list');
+  const drawerEmpty = makeNode('p', 'voice-transcript-empty');
+  const drawerInterim = makeNode('div', 'voice-transcript-interim');
+  drawerInterim.hidden = true;
+  drawer.append(
+    drawerLanguageSelect,
+    drawerCopyBtn,
+    drawerDownloadBtn,
+    drawerClearBtn,
+    drawerCloseBtn,
+    drawerList,
+    drawerEmpty,
+    drawerInterim,
+  );
+
+  const pillBtn = makeNode('button', 'voice-transcript-pill');
+  pillBtn.hidden = true;
+  const pillCount = makeNode('span', 'voice-transcript-pill-count');
+  pillBtn.append(pillCount);
+
+  const clock = createFakeClock(1_000);
+  const self = { id: 'self-1', name: 'Alex', color: '#ffffff', x: 0, north: 0, floor: 0 };
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'Marisol', color: '#ffb866', x: 1, north: 0, floor: 0 }],
+  ]);
+  let enabled = true;
+  let quietMode = false;
+  let restoreFocusCalls = 0;
+
+  const hud = createLiveCaptionsHudController({
+    tray,
+    list,
+    drawer,
+    drawerList,
+    drawerEmpty,
+    drawerInterim,
+    drawerCopyBtn,
+    drawerDownloadBtn,
+    drawerClearBtn,
+    drawerCloseBtn,
+    drawerLanguageSelect,
+    trayToggleBtn,
+    trayToggleCount,
+    pillBtn,
+    pillCount,
+    getSelf: () => self,
+    others,
+    isEnabled: () => enabled,
+    isQuietMode: () => quietMode,
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    onRestoreFocus: () => {
+      restoreFocusCalls += 1;
+      doc.activeElement = null;
+    },
+    doc,
+  });
+
+  // Initial sync shows pill when idle
+  hud.sync();
+  assert.equal(pillBtn.hidden, false);
+  assert.equal(drawer.hidden, true);
+  assert.equal(tray.hidden, true);
+
+  // 1. Opening drawer from pillBtn transfers focus to drawerCloseBtn
+  pillBtn.focus();
+  hud.setDrawerOpen(true);
+  assert.equal(drawer.hidden, false);
+  assert.equal(pillBtn.hidden, true);
+  assert.equal(doc.activeElement, drawerCloseBtn);
+
+  // 2. Closing drawer while idle transfers focus back to pillBtn
+  hud.setDrawerOpen(false);
+  assert.equal(drawer.hidden, true);
+  assert.equal(pillBtn.hidden, false);
+  assert.equal(doc.activeElement, pillBtn);
+
+  // 3. Live caption arrival while pillBtn is focused swaps focus to trayToggleBtn
+  hud.handleCaption({ id: 'p1', text: 'Hello from the plaza!', isFinal: true });
+  assert.equal(tray.hidden, false);
+  assert.equal(pillBtn.hidden, true);
+  assert.equal(doc.activeElement, trayToggleBtn);
+
+  // 4. Opening drawer from trayToggleBtn transfers focus to drawerCloseBtn
+  hud.setDrawerOpen(true);
+  assert.equal(drawer.hidden, false);
+  assert.equal(tray.hidden, true);
+  assert.equal(doc.activeElement, drawerCloseBtn);
+
+  // 5. Clearing transcript while drawerClearBtn is focused moves focus to drawerCloseBtn before disabling
+  assert.equal(drawerClearBtn.disabled, false);
+  drawerClearBtn.focus();
+  assert.equal(hud.clearTranscript(), true);
+  assert.equal(drawerClearBtn.disabled, true);
+  assert.equal(doc.activeElement, drawerCloseBtn);
+
+  // 6. Closing drawer while live caption is still active transfers focus to trayToggleBtn
+  hud.setDrawerOpen(false);
+  assert.equal(drawer.hidden, true);
+  assert.equal(tray.hidden, false);
+  assert.equal(doc.activeElement, trayToggleBtn);
+
+  // 7. Live caption expiry while trayToggleBtn is focused transfers focus to pillBtn
+  clock.advance(CAPTION_HOLD_MS);
+  assert.equal(tray.hidden, true);
+  assert.equal(pillBtn.hidden, false);
+  assert.equal(doc.activeElement, pillBtn);
+
+  // 8. Disabling captions while focused inside drawer invokes onRestoreFocus
+  hud.setDrawerOpen(true);
+  assert.equal(doc.activeElement, drawerCloseBtn);
+  enabled = false;
+  hud.sync();
+  assert.equal(drawer.hidden, true);
+  assert.equal(pillBtn.hidden, true);
+  assert.equal(restoreFocusCalls, 1);
+
+  // 9. Enabling quiet mode while focused inside drawer invokes onRestoreFocus
+  enabled = true;
+  hud.sync();
+  drawerCloseBtn.focus();
+  quietMode = true;
+  hud.sync();
+  assert.equal(drawer.hidden, true);
+  assert.equal(restoreFocusCalls, 2);
+
+  // 10. Calling reset() while focused inside drawer invokes onRestoreFocus
+  quietMode = false;
+  hud.sync();
+  drawerLanguageSelect.focus();
+  hud.reset();
+  assert.equal(drawer.hidden, true);
+  assert.equal(restoreFocusCalls, 3);
+});
