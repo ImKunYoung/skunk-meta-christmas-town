@@ -33,6 +33,8 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
     bloom: false,
     particleDensity: 0.25,
     drawDistance: 720,
+    overlayLodDistance: 180,
+    overlayCullDistance: 360,
     environmentIntensity: 0.55,
     anisotropy: 2,
   });
@@ -42,6 +44,8 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
     bloom: true,
     particleDensity: 0.5,
     drawDistance: 850,
+    overlayLodDistance: 280,
+    overlayCullDistance: 560,
     environmentIntensity: 0.8,
     anisotropy: 4,
   });
@@ -51,6 +55,8 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
     bloom: true,
     particleDensity: 1.0,
     drawDistance: 1400,
+    overlayLodDistance: 420,
+    overlayCullDistance: 900,
     environmentIntensity: 1.0,
     anisotropy: 8,
   });
@@ -60,6 +66,12 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
   assert.equal(GRAPHICS_PRESETS.low.drawDistance, 720);
   assert.equal(GRAPHICS_PRESETS.medium.drawDistance, 850);
   assert.equal(GRAPHICS_PRESETS.high.drawDistance, 1400);
+  assert.equal(GRAPHICS_PRESETS.low.overlayLodDistance, 180);
+  assert.equal(GRAPHICS_PRESETS.medium.overlayLodDistance, 280);
+  assert.equal(GRAPHICS_PRESETS.high.overlayLodDistance, 420);
+  assert.equal(GRAPHICS_PRESETS.low.overlayCullDistance, 360);
+  assert.equal(GRAPHICS_PRESETS.medium.overlayCullDistance, 560);
+  assert.equal(GRAPHICS_PRESETS.high.overlayCullDistance, 900);
   assert.equal(GRAPHICS_PRESETS.low.environmentIntensity, 0.55);
   assert.equal(GRAPHICS_PRESETS.medium.environmentIntensity, 0.8);
   assert.equal(GRAPHICS_PRESETS.high.environmentIntensity, 1.0);
@@ -93,6 +105,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 0.75,
     particleDensity: 0.25,
     drawDistance: 720,
+    overlayLodDistance: 180,
+    overlayCullDistance: 360,
     environmentIntensity: 0.55,
     anisotropy: 2,
     bloom: true,
@@ -102,6 +116,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
     drawDistance: 1400,
+    overlayLodDistance: 420,
+    overlayCullDistance: 900,
     environmentIntensity: 1.0,
     anisotropy: 8,
     bloom: false,
@@ -111,6 +127,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
     drawDistance: 1400,
+    overlayLodDistance: 420,
+    overlayCullDistance: 900,
     environmentIntensity: 1.0,
     anisotropy: 8,
     bloom: true,
@@ -127,6 +145,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
     drawDistance: 1400,
+    overlayLodDistance: 420,
+    overlayCullDistance: 900,
     environmentIntensity: 1.0,
     anisotropy: 8,
     bloom: true,
@@ -140,6 +160,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.0,
     particleDensity: 0.5,
     drawDistance: 850,
+    overlayLodDistance: 280,
+    overlayCullDistance: 560,
     environmentIntensity: 0.8,
     anisotropy: 4,
     bloom: false,
@@ -150,6 +172,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
     drawDistance: 1400,
+    overlayLodDistance: 420,
+    overlayCullDistance: 900,
     environmentIntensity: 1.0,
     anisotropy: 8,
     bloom: true,
@@ -159,6 +183,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 0.75,
     particleDensity: 0.25,
     drawDistance: 720,
+    overlayLodDistance: 180,
+    overlayCullDistance: 360,
     environmentIntensity: 0.55,
     anisotropy: 2,
     bloom: true,
@@ -177,6 +203,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
     drawDistance: 1400,
+    overlayLodDistance: 420,
+    overlayCullDistance: 900,
     environmentIntensity: 1.0,
     anisotropy: 8,
     bloom: true,
@@ -186,6 +214,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 0.75,
     particleDensity: 0.25,
     drawDistance: 720,
+    overlayLodDistance: 180,
+    overlayCullDistance: 360,
     environmentIntensity: 0.55,
     anisotropy: 2,
     bloom: true,

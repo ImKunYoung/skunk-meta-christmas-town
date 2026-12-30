@@ -3,6 +3,30 @@ import { benches as districtBenches } from '../shared/navigation.js';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
+import { GRAPHICS_PRESETS } from './graphics.js';
+
+export const OVERLAY_SPATIAL_CELL_SIZE = 140;
+export const OVERLAY_MAX_CHUNKS = 48;
+export const OVERLAY_MIN_CELL_INSTANCES = 16;
+export const OVERLAY_LOD_HYSTERESIS = 15;
+
+function resolveOverlayLodPreset(graphicsSettings) {
+  if (typeof graphicsSettings === 'string') {
+    return GRAPHICS_PRESETS[graphicsSettings] ?? GRAPHICS_PRESETS.high;
+  }
+  if (graphicsSettings && typeof graphicsSettings === 'object') {
+    if (
+      Number.isFinite(graphicsSettings.overlayLodDistance) &&
+      Number.isFinite(graphicsSettings.overlayCullDistance)
+    ) {
+      return graphicsSettings;
+    }
+    if (typeof graphicsSettings.preset === 'string') {
+      return GRAPHICS_PRESETS[graphicsSettings.preset] ?? GRAPHICS_PRESETS.high;
+    }
+  }
+  return GRAPHICS_PRESETS.high;
+}
 
 const DEFAULT_ACCENT = 0xffc845;
 const DEFAULT_SECONDARY = 0x45fff4;
@@ -947,10 +971,29 @@ export function buildExpansionOverlays(
   scene,
   overlayDefs = [],
   registry = createExpansionOverlayRegistry(),
+  options = {},
 ) {
+  const cellSize =
+    Number.isFinite(options?.cellSize) && options.cellSize > 0
+      ? options.cellSize
+      : OVERLAY_SPATIAL_CELL_SIZE;
+  const maxChunks =
+    Number.isFinite(options?.maxChunks) && options.maxChunks > 0
+      ? Math.trunc(options.maxChunks)
+      : OVERLAY_MAX_CHUNKS;
+  const minCellInstances =
+    Number.isFinite(options?.minCellInstances) && options.minCellInstances > 0
+      ? Math.trunc(options.minCellInstances)
+      : OVERLAY_MIN_CELL_INSTANCES;
+  const lodHysteresis =
+    Number.isFinite(options?.lodHysteresis) && options.lodHysteresis >= 0
+      ? options.lodHysteresis
+      : OVERLAY_LOD_HYSTERESIS;
+  const halfHysteresis = lodHysteresis * 0.5;
+
   const geometries = createResourcePool((factory) => factory());
-  const materials = createResourcePool((options, key) => {
-    const material = new THREE.MeshStandardMaterial(options);
+  const materials = createResourcePool((optionsArg, key) => {
+    const material = new THREE.MeshStandardMaterial(optionsArg);
     if (BATCHED_EMISSIVE_MATERIALS.has(key)) {
       applyBatchedEmissiveColorShader(material);
     }
@@ -963,51 +1006,195 @@ export function buildExpansionOverlays(
   const builtIds = new Set();
   const entries = [];
   const terraceBridges = [];
-  const buckets = new Map();
+  const rawCells = new Map();
+  const builtBuckets = new Map();
+  const spatialCells = [];
   const directMeshes = [];
   let drawCalls = 0;
   let totalInstances = 0;
+  let totalChunks = 0;
+  let nearChunks = 0;
+  let farChunks = 0;
+  let culledChunks = 0;
 
   const tempColor = new THREE.Color();
   const tempBox = new THREE.Box3();
 
-  function getOrCreateBucket(material, attrSig) {
-    const key = `${material.uuid}:${attrSig}`;
-    let bucket = buckets.get(key);
-    if (!bucket) {
-      bucket = {
-        material,
+  function addInstanceToRawCells(inst, tier) {
+    if (!inst?.geometry || !inst?.material || !inst?.matrix) return false;
+    const attrSig = geometryAttributeSignature(inst.geometry);
+    if (!attrSig) return false;
+
+    if (!inst.geometry.boundingBox) inst.geometry.computeBoundingBox();
+    const geoBox = inst.geometry.boundingBox;
+    let cx;
+    let cz;
+    let hasBounds = false;
+    if (geoBox && !geoBox.isEmpty()) {
+      tempBox.copy(geoBox).applyMatrix4(inst.matrix);
+      cx = (tempBox.min.x + tempBox.max.x) * 0.5;
+      cz = (tempBox.min.z + tempBox.max.z) * 0.5;
+      hasBounds = true;
+    } else {
+      cx = inst.matrix.elements[12];
+      cz = inst.matrix.elements[14];
+    }
+
+    const gx = Math.floor(cx / cellSize);
+    const gz = Math.floor(cz / cellSize);
+    const cellKey = `${gx},${gz}`;
+    let rawCell = rawCells.get(cellKey);
+    if (!rawCell) {
+      rawCell = {
+        gx,
+        gz,
+        totalInstances: 0,
+        buckets: new Map(),
+      };
+      rawCells.set(cellKey, rawCell);
+    }
+
+    const subKey = `${tier}|${inst.material.uuid}|${attrSig}`;
+    let rawBucket = rawCell.buckets.get(subKey);
+    if (!rawBucket) {
+      rawBucket = {
+        tier,
+        material: inst.material,
+        attrSig,
         geometries: [],
         matrices: [],
         colors: [],
         hasColor: false,
-        mesh: null,
+        bounds: new THREE.Box3().makeEmpty(),
+        revision: 0,
       };
-      buckets.set(key, bucket);
+      rawCell.buckets.set(subKey, rawBucket);
     }
-    return bucket;
+
+    rawBucket.geometries.push(inst.geometry);
+    rawBucket.matrices.push(inst.matrix.clone());
+    if (inst.color !== undefined && inst.color !== null) {
+      rawBucket.hasColor = true;
+      rawBucket.colors.push(inst.color instanceof THREE.Color ? inst.color.clone() : inst.color);
+    } else {
+      rawBucket.colors.push(null);
+    }
+    if (hasBounds) {
+      rawBucket.bounds.union(tempBox);
+    }
+    rawBucket.revision += 1;
+    rawCell.totalInstances += 1;
+    return true;
   }
 
-  function rebuildBucket(bucket) {
-    if (bucket.mesh) {
-      group.remove(bucket.mesh);
-      bucket.mesh.dispose();
-      bucket.mesh = null;
+  function computeSpatialCellKeys() {
+    let rawBucketCount = 0;
+    for (const rawCell of rawCells.values()) {
+      rawBucketCount += rawCell.buckets.size;
     }
-    const count = bucket.matrices.length;
-    if (count === 0) return;
 
-    const mesh = buildStaticBatchedMesh({
-      count,
-      material: bucket.material,
+    const cellKeyMap = new Map();
+    if (rawBucketCount <= maxChunks) {
+      for (const [key, rawCell] of rawCells) {
+        cellKeyMap.set(key, `${rawCell.gx},${rawCell.gz}`);
+      }
+      return cellKeyMap;
+    }
+
+    const coords = new Map();
+    for (const [key, rawCell] of rawCells) {
+      if (rawCell.totalInstances < minCellInstances) {
+        coords.set(key, {
+          kx: Math.floor(rawCell.gx / 2),
+          kz: Math.floor(rawCell.gz / 2),
+          level: 1,
+        });
+      } else {
+        coords.set(key, { kx: rawCell.gx, kz: rawCell.gz, level: 0 });
+      }
+    }
+
+    const formatCoordKey = (c) =>
+      c.level === 0 ? `${c.kx},${c.kz}` : `c${c.level}_${c.kx}_${c.kz}`;
+
+    const countMergedBuckets = () => {
+      const seen = new Set();
+      for (const [key, rawCell] of rawCells) {
+        const sKey = formatCoordKey(coords.get(key));
+        for (const subKey of rawCell.buckets.keys()) {
+          seen.add(`${sKey}|${subKey}`);
+        }
+      }
+      return seen.size;
+    };
+
+    let mergedCount = countMergedBuckets();
+    while (mergedCount > maxChunks) {
+      for (const c of coords.values()) {
+        c.kx = Math.floor(c.kx / 2);
+        c.kz = Math.floor(c.kz / 2);
+        c.level += 1;
+      }
+      const nextCount = countMergedBuckets();
+      if (nextCount >= mergedCount) break;
+      mergedCount = nextCount;
+    }
+
+    for (const [key, c] of coords) {
+      cellKeyMap.set(key, formatCoordKey(c));
+    }
+    return cellKeyMap;
+  }
+
+  function buildChunkMesh(spatialKey, tier, material, sourceBuckets) {
+    let totalCount = 0;
+    let hasColor = false;
+    const combinedBounds = new THREE.Box3().makeEmpty();
+    for (let i = 0; i < sourceBuckets.length; i++) {
+      const rb = sourceBuckets[i];
+      totalCount += rb.matrices.length;
+      if (rb.hasColor) hasColor = true;
+      if (!rb.bounds.isEmpty()) combinedBounds.union(rb.bounds);
+    }
+    if (totalCount === 0) return null;
+
+    let geoList;
+    let matList;
+    let colList;
+    if (sourceBuckets.length === 1) {
+      geoList = sourceBuckets[0].geometries;
+      matList = sourceBuckets[0].matrices;
+      colList = sourceBuckets[0].colors;
+    } else {
+      geoList = new Array(totalCount);
+      matList = new Array(totalCount);
+      colList = hasColor ? new Array(totalCount) : null;
+      let offset = 0;
+      for (let i = 0; i < sourceBuckets.length; i++) {
+        const rb = sourceBuckets[i];
+        const len = rb.matrices.length;
+        for (let j = 0; j < len; j++) {
+          geoList[offset] = rb.geometries[j];
+          matList[offset] = rb.matrices[j];
+          if (colList) colList[offset] = rb.colors[j];
+          offset += 1;
+        }
+      }
+    }
+
+    return buildStaticBatchedMesh({
+      count: totalCount,
+      material,
+      name: `Overlay_${spatialKey}_${tier}`,
       matrixAutoUpdate: false,
       assignBoundingBox: true,
+      precomputedBounds: combinedBounds.isEmpty() ? null : combinedBounds,
       scratchBox: tempBox,
-      getGeometry: (i) => bucket.geometries[i],
-      getMatrix: (i) => bucket.matrices[i],
-      getColor: bucket.hasColor
+      getGeometry: (i) => geoList[i],
+      getMatrix: (i) => matList[i],
+      getColor: hasColor
         ? (i) => {
-            const c = bucket.colors[i];
+            const c = colList[i];
             if (c instanceof THREE.Color) return c;
             if (typeof c === 'number' && Number.isFinite(c)) return tempColor.setHex(c);
             if (typeof c === 'string') return tempColor.set(c);
@@ -1015,16 +1202,257 @@ export function buildExpansionOverlays(
           }
         : null,
     });
+  }
 
-    if (mesh) {
-      bucket.mesh = mesh;
-      group.add(mesh);
+  function syncSpatialCells() {
+    const prevStates = new Map();
+    for (let i = 0; i < spatialCells.length; i++) {
+      prevStates.set(spatialCells[i].spatialKey, spatialCells[i].lodState);
     }
+
+    const cellMap = new Map();
+    for (const built of builtBuckets.values()) {
+      if (!built.mesh) continue;
+      let cell = cellMap.get(built.spatialKey);
+      if (!cell) {
+        cell = {
+          spatialKey: built.spatialKey,
+          bounds: new THREE.Box3().makeEmpty(),
+          nearMeshes: [],
+          farMeshes: [],
+        };
+        cellMap.set(built.spatialKey, cell);
+      }
+      if (built.mesh.boundingBox && !built.mesh.boundingBox.isEmpty()) {
+        cell.bounds.union(built.mesh.boundingBox);
+      }
+      if (built.tier === 'far') {
+        cell.farMeshes.push(built.mesh);
+      } else {
+        cell.nearMeshes.push(built.mesh);
+      }
+    }
+
+    spatialCells.length = 0;
+    totalChunks = 0;
+    nearChunks = 0;
+    farChunks = 0;
+    culledChunks = 0;
+
+    for (const cell of cellMap.values()) {
+      const hasNear = cell.nearMeshes.length > 0;
+      const hasFar = cell.farMeshes.length > 0;
+      let cx = 0;
+      let cz = 0;
+      let radiusXZ = 0;
+      if (!cell.bounds.isEmpty()) {
+        cx = (cell.bounds.min.x + cell.bounds.max.x) * 0.5;
+        cz = (cell.bounds.min.z + cell.bounds.max.z) * 0.5;
+        const hx = (cell.bounds.max.x - cell.bounds.min.x) * 0.5;
+        const hz = (cell.bounds.max.z - cell.bounds.min.z) * 0.5;
+        radiusXZ = Math.hypot(hx, hz);
+      }
+
+      let lodState = prevStates.get(cell.spatialKey);
+      if (lodState === 'near' && !hasNear) lodState = hasFar ? 'far' : 'culled';
+      else if (lodState === 'far' && !hasFar) lodState = hasNear ? 'near' : 'culled';
+      else if (!lodState) lodState = hasNear ? 'near' : 'far';
+
+      const showNear = lodState === 'near';
+      const showFar = lodState === 'far';
+      for (let i = 0; i < cell.nearMeshes.length; i++) {
+        cell.nearMeshes[i].visible = showNear;
+      }
+      for (let i = 0; i < cell.farMeshes.length; i++) {
+        cell.farMeshes[i].visible = showFar;
+      }
+
+      const cellChunkCount = cell.nearMeshes.length + cell.farMeshes.length;
+      totalChunks += cellChunkCount;
+      if (lodState === 'near') {
+        nearChunks += cell.nearMeshes.length;
+      } else if (lodState === 'far') {
+        farChunks += cell.farMeshes.length;
+      } else {
+        culledChunks += cellChunkCount;
+      }
+
+      spatialCells.push({
+        spatialKey: cell.spatialKey,
+        cx,
+        cz,
+        radiusXZ,
+        lodState,
+        hasNear,
+        hasFar,
+        nearMeshes: cell.nearMeshes,
+        farMeshes: cell.farMeshes,
+      });
+    }
+
+    drawCalls = nearChunks + farChunks + directMeshes.length;
+  }
+
+  function rebuildDirtyChunks() {
+    const cellKeyMap = computeSpatialCellKeys();
+    const desired = new Map();
+
+    for (const [rawKey, rawCell] of rawCells) {
+      const spatialKey = cellKeyMap.get(rawKey);
+      for (const [subKey, rawBucket] of rawCell.buckets) {
+        const fullKey = `${spatialKey}|${subKey}`;
+        let target = desired.get(fullKey);
+        if (!target) {
+          target = {
+            spatialKey,
+            tier: rawBucket.tier,
+            material: rawBucket.material,
+            attrSig: rawBucket.attrSig,
+            rawBuckets: [],
+            sigParts: [],
+          };
+          desired.set(fullKey, target);
+        }
+        target.rawBuckets.push(rawBucket);
+        target.sigParts.push(`${rawKey}:${rawBucket.revision}`);
+      }
+    }
+
+    for (const [fullKey, existing] of builtBuckets) {
+      if (!desired.has(fullKey)) {
+        if (existing.mesh) {
+          group.remove(existing.mesh);
+          existing.mesh.dispose();
+        }
+        builtBuckets.delete(fullKey);
+      }
+    }
+
+    for (const [fullKey, target] of desired) {
+      const signature = target.sigParts.join(',');
+      const existing = builtBuckets.get(fullKey);
+      if (existing && existing.signature === signature) {
+        continue;
+      }
+      if (existing?.mesh) {
+        group.remove(existing.mesh);
+        existing.mesh.dispose();
+      }
+      const mesh = buildChunkMesh(
+        target.spatialKey,
+        target.tier,
+        target.material,
+        target.rawBuckets,
+      );
+      if (mesh) {
+        group.add(mesh);
+        builtBuckets.set(fullKey, {
+          spatialKey: target.spatialKey,
+          tier: target.tier,
+          material: target.material,
+          attrSig: target.attrSig,
+          mesh,
+          signature,
+        });
+      } else {
+        builtBuckets.delete(fullKey);
+      }
+    }
+
+    syncSpatialCells();
+  }
+
+  function updateLod(cameraPosition, graphicsSettings) {
+    if (!cameraPosition || spatialCells.length === 0) return;
+    const camX = cameraPosition.x;
+    const camZ = cameraPosition.z;
+    if (!Number.isFinite(camX) || !Number.isFinite(camZ)) return;
+
+    const lodPreset = resolveOverlayLodPreset(graphicsSettings);
+    const cullDist = Number.isFinite(lodPreset.overlayCullDistance)
+      ? lodPreset.overlayCullDistance
+      : GRAPHICS_PRESETS.high.overlayCullDistance;
+    const rawLodDist = Number.isFinite(lodPreset.overlayLodDistance)
+      ? lodPreset.overlayLodDistance
+      : GRAPHICS_PRESETS.high.overlayLodDistance;
+    const lodDist = Math.min(rawLodDist, cullDist);
+
+    let nextNear = 0;
+    let nextFar = 0;
+    let nextCulled = 0;
+
+    for (let i = 0; i < spatialCells.length; i++) {
+      const cell = spatialCells[i];
+      const dx = cell.cx - camX;
+      const dz = cell.cz - camZ;
+      const distSq = dx * dx + dz * dz;
+      const r = cell.radiusXZ;
+      const toCull = cullDist + halfHysteresis + r;
+      const fromCull = cullDist - halfHysteresis + r;
+      const toCullSq = toCull > 0 ? toCull * toCull : 0;
+      const fromCullSq = fromCull > 0 ? fromCull * fromCull : 0;
+
+      let nextState = cell.lodState;
+      if (cell.hasNear && cell.hasFar) {
+        const nearToFar = lodDist + halfHysteresis + r;
+        const farToNear = lodDist - halfHysteresis + r;
+        const nearToFarSq = nearToFar > 0 ? nearToFar * nearToFar : 0;
+        const farToNearSq = farToNear > 0 ? farToNear * farToNear : 0;
+
+        if (nextState === 'near') {
+          if (distSq > toCullSq) nextState = 'culled';
+          else if (distSq > nearToFarSq) nextState = 'far';
+        } else if (nextState === 'far') {
+          if (distSq > toCullSq) nextState = 'culled';
+          else if (distSq < farToNearSq) nextState = 'near';
+        } else {
+          if (distSq < farToNearSq) nextState = 'near';
+          else if (distSq < fromCullSq) nextState = 'far';
+        }
+      } else if (cell.hasNear) {
+        if (nextState === 'near') {
+          if (distSq > toCullSq) nextState = 'culled';
+        } else if (distSq < fromCullSq) {
+          nextState = 'near';
+        }
+      } else if (cell.hasFar) {
+        if (nextState === 'far') {
+          if (distSq > toCullSq) nextState = 'culled';
+        } else if (distSq < fromCullSq) {
+          nextState = 'far';
+        }
+      }
+
+      if (nextState !== cell.lodState) {
+        cell.lodState = nextState;
+        const showNear = nextState === 'near';
+        const showFar = nextState === 'far';
+        for (let j = 0; j < cell.nearMeshes.length; j++) {
+          cell.nearMeshes[j].visible = showNear;
+        }
+        for (let j = 0; j < cell.farMeshes.length; j++) {
+          cell.farMeshes[j].visible = showFar;
+        }
+      }
+
+      if (nextState === 'near') {
+        nextNear += cell.nearMeshes.length;
+      } else if (nextState === 'far') {
+        nextFar += cell.farMeshes.length;
+      } else {
+        nextCulled += cell.nearMeshes.length + cell.farMeshes.length;
+      }
+    }
+
+    nearChunks = nextNear;
+    farChunks = nextFar;
+    culledChunks = nextCulled;
+    drawCalls = nextNear + nextFar + directMeshes.length;
   }
 
   function mount(defs) {
     if (!Array.isArray(defs) || defs.length === 0) return entries.length;
-    const dirtyBuckets = new Set();
+    let addedAnyInstance = false;
     for (const def of defs) {
       if (def?.kind === 'terrace-bridge' && !terraceBridges.includes(def)) {
         terraceBridges.push(def);
@@ -1039,28 +1467,28 @@ export function buildExpansionOverlays(
       const built = builder(def, { geometries, materials, terraceBridges });
       if (!built) continue;
       const hasInstances = Array.isArray(built.instances);
+      const hasFarInstances = Array.isArray(built.farInstances);
       const hasMeshes = Array.isArray(built.meshes);
-      if (!hasInstances && !hasMeshes) continue;
+      if (!hasInstances && !hasFarInstances && !hasMeshes) continue;
 
       builtIds.add(id);
       let addedInstances = 0;
 
       if (hasInstances) {
         for (const inst of built.instances) {
-          if (!inst?.geometry || !inst?.material || !inst?.matrix) continue;
-          const attrSig = geometryAttributeSignature(inst.geometry);
-          if (!attrSig) continue;
-          const bucket = getOrCreateBucket(inst.material, attrSig);
-          bucket.geometries.push(inst.geometry);
-          bucket.matrices.push(inst.matrix.clone());
-          if (inst.color !== undefined && inst.color !== null) {
-            bucket.hasColor = true;
-            bucket.colors.push(inst.color instanceof THREE.Color ? inst.color.clone() : inst.color);
-          } else {
-            bucket.colors.push(null);
+          if (addInstanceToRawCells(inst, 'near')) {
+            addedInstances += 1;
+            addedAnyInstance = true;
           }
-          dirtyBuckets.add(bucket);
-          addedInstances += 1;
+        }
+      }
+
+      if (hasFarInstances) {
+        for (const inst of built.farInstances) {
+          if (addInstanceToRawCells(inst, 'far')) {
+            addedInstances += 1;
+            addedAnyInstance = true;
+          }
         }
       }
 
@@ -1076,14 +1504,11 @@ export function buildExpansionOverlays(
       entries.push({ id, kind: def.kind });
     }
 
-    for (const bucket of dirtyBuckets) {
-      rebuildBucket(bucket);
+    if (addedAnyInstance) {
+      rebuildDirtyChunks();
+    } else {
+      drawCalls = nearChunks + farChunks + directMeshes.length;
     }
-    let activeBuckets = 0;
-    for (const bucket of buckets.values()) {
-      if (bucket.mesh) activeBuckets += 1;
-    }
-    drawCalls = activeBuckets + directMeshes.length;
     return entries.length;
   }
 
@@ -1093,6 +1518,7 @@ export function buildExpansionOverlays(
   return {
     group,
     mount,
+    updateLod,
     getStats() {
       return {
         overlays: entries.length,
@@ -1100,18 +1526,24 @@ export function buildExpansionOverlays(
         totalInstances,
         sharedGeometries: geometries.size(),
         sharedMaterials: materials.size(),
+        chunks: totalChunks,
+        nearChunks,
+        farChunks,
+        culledChunks,
       };
     },
     dispose() {
       scene.remove(group);
-      for (const bucket of buckets.values()) {
-        if (bucket.mesh) {
-          bucket.mesh.dispose();
-          group.remove(bucket.mesh);
-          bucket.mesh = null;
+      for (const built of builtBuckets.values()) {
+        if (built.mesh) {
+          built.mesh.dispose();
+          group.remove(built.mesh);
+          built.mesh = null;
         }
       }
-      buckets.clear();
+      builtBuckets.clear();
+      rawCells.clear();
+      spatialCells.length = 0;
       for (const mesh of directMeshes) {
         mesh.dispose?.();
         group.remove(mesh);
@@ -1128,6 +1560,10 @@ export function buildExpansionOverlays(
       terraceBridges.length = 0;
       drawCalls = 0;
       totalInstances = 0;
+      totalChunks = 0;
+      nearChunks = 0;
+      farChunks = 0;
+      culledChunks = 0;
     },
   };
 }

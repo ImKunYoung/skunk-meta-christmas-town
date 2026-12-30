@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import district from '../shared/district.json' with { type: 'json' };
@@ -12,7 +13,9 @@ import { getTrolleySpecs, normalizeTrolleySpecs } from '../shared/transit.js';
 import {
   buildExpansionOverlays,
   createExpansionOverlayRegistry,
+  OVERLAY_MAX_CHUNKS,
 } from '../src/expansion-overlays.js';
+import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import '../src/i18n.js';
 import { SPOT_EN } from '../src/locale-data-en.js';
 import { SPOT_KO } from '../src/locale-data-ko.js';
@@ -88,11 +91,14 @@ test('buildExpansionOverlays builds BatchedMesh pools with shared MeshStandardMa
 
   const stats = built.getStats();
   assert.equal(stats.overlays, overlays.length + 1);
-  assert.equal(
-    stats.drawCalls,
-    4,
-    `expected 4 per-material BatchedMesh draw calls, got ${stats.drawCalls}`,
+  assert.ok(
+    stats.drawCalls > 4 && stats.drawCalls <= OVERLAY_MAX_CHUNKS,
+    `expected spatially chunked BatchedMesh draw calls in (4, ${OVERLAY_MAX_CHUNKS}], got ${stats.drawCalls}`,
   );
+  assert.equal(stats.chunks, stats.drawCalls);
+  assert.equal(stats.nearChunks, stats.chunks);
+  assert.equal(stats.farChunks, 0);
+  assert.equal(stats.culledChunks, 0);
   assert.ok(stats.totalInstances >= 10);
   assert.ok(
     stats.sharedMaterials <= 4,
@@ -126,11 +132,15 @@ test('buildExpansionOverlays builds BatchedMesh pools with shared MeshStandardMa
   });
   built.mount([{ id: 'arch-1', kind: 'custom-arch' }]);
   assert.equal(built.getStats().overlays, stats.overlays + 1);
-  assert.equal(built.getStats().drawCalls, 5);
+  assert.equal(built.getStats().drawCalls, stats.drawCalls + 1);
 
   built.dispose();
   assert.equal(built.getStats().overlays, 0);
   assert.equal(built.getStats().drawCalls, 0);
+  assert.equal(built.getStats().chunks, 0);
+  assert.equal(built.getStats().nearChunks, 0);
+  assert.equal(built.getStats().farChunks, 0);
+  assert.equal(built.getStats().culledChunks, 0);
   assert.equal(built.getStats().totalInstances, 0);
   assert.equal(built.getStats().sharedGeometries, 0);
   assert.equal(built.getStats().sharedMaterials, 0);
@@ -166,13 +176,13 @@ test('buildExpansionOverlays pools lantern-pavilion and plaza-kiosk instances wi
     const built = buildExpansionOverlays(scene, defs);
     const stats = built.getStats();
     assert.equal(stats.overlays, pairs * 2);
-    assert.equal(
-      stats.drawCalls,
-      3,
-      `expected exactly 3 per-material BatchedMesh draw calls for ${pairs} pavilions + ${pairs} kiosks, got ${stats.drawCalls}`,
+    const expectedMaxDrawCalls = pairs <= 5 ? 6 : 12;
+    assert.ok(
+      stats.drawCalls >= 3 && stats.drawCalls <= expectedMaxDrawCalls,
+      `expected 3..${expectedMaxDrawCalls} spatially chunked BatchedMesh draw calls for ${pairs} pavilions + ${pairs} kiosks, got ${stats.drawCalls}`,
     );
     assert.equal(stats.totalInstances, pairs * (4 * 3 + 8 * 2 + 6));
-    assert.equal(built.group.children.length, 3);
+    assert.equal(built.group.children.length, stats.drawCalls);
 
     built.dispose();
     assert.equal(built.getStats().drawCalls, 0);
@@ -190,7 +200,7 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
       {
         id: 'kiosk-a',
         kind: 'plaza-kiosk',
-        x: 0,
+        x: 10,
         north: 10,
         floor: 0,
         accent: '#ff0000',
@@ -239,12 +249,12 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
   assert.equal(colorA.getHex(), 0xff0000);
   assert.equal(colorB.getHex(), 0x00ff00);
 
-  // Mounting a lantern-pavilion shares stone & trim buckets and adds only the lantern-glow bucket (3 total)
+  // Mounting a lantern-pavilion in the same 140m cell shares stone & trim buckets and adds only the lantern-glow bucket (3 total)
   built.mount([
     {
       id: 'pav-a',
       kind: 'lantern-pavilion',
-      x: -10,
+      x: 20,
       north: 30,
       floor: 0.9,
       lanternCount: 6,
@@ -397,10 +407,9 @@ test('station-stair and terrace-bridge overlays pool into bounded draw calls wit
     stats.sharedMaterials <= 4,
     `expected shared materials <= 4 across all overlays, got ${stats.sharedMaterials}`,
   );
-  assert.equal(
-    stats.drawCalls,
-    4,
-    `expected 4 per-material BatchedMesh draw calls for ${overlays.length} overlays, got ${stats.drawCalls}`,
+  assert.ok(
+    stats.drawCalls > 4 && stats.drawCalls <= OVERLAY_MAX_CHUNKS,
+    `expected spatially chunked BatchedMesh draw calls in (4, ${OVERLAY_MAX_CHUNKS}] for ${overlays.length} overlays, got ${stats.drawCalls}`,
   );
   assert.ok(stats.drawCalls <= stats.overlays * 6);
   assert.ok(
@@ -428,8 +437,8 @@ test('trolley-infill-station overlays build pooled instanced station decks, cano
   assert.equal(stats.overlays, infillDefs.length);
   assert.ok(stats.totalInstances >= 40, 'expected decks, canopies, lanterns, piers, and stairs');
   assert.ok(
-    stats.drawCalls > 0 && stats.drawCalls <= 6,
-    `expected <= 6 pooled draw calls, got ${stats.drawCalls}`,
+    stats.drawCalls > 0 && stats.drawCalls <= 24,
+    `expected <= 24 spatially chunked draw calls for infill stops, got ${stats.drawCalls}`,
   );
   assert.ok(
     stats.sharedMaterials <= 4,
@@ -477,10 +486,9 @@ test('buildExpansionOverlays pools cafe-terrace with lantern-pavilion and plaza-
   const built = buildExpansionOverlays(scene, defs);
   const stats = built.getStats();
   assert.equal(stats.overlays, 12);
-  assert.equal(
-    stats.drawCalls,
-    3,
-    `expected 3 per-material BatchedMesh draw calls across all 3 overlay kinds, got ${stats.drawCalls}`,
+  assert.ok(
+    stats.drawCalls >= 3 && stats.drawCalls <= 9,
+    `expected 3..9 spatially chunked BatchedMesh draw calls across all 3 overlay kinds, got ${stats.drawCalls}`,
   );
   assert.ok(stats.drawCalls <= stats.overlays * 6);
   assert.equal(stats.sharedMaterials, 3, 'cafe-terrace must reuse the 3 shared materials');
@@ -505,10 +513,9 @@ test('casa-hearth overlays furnish bridged upper terrace and mid-tier Casas usin
   const stats = built.getStats();
   assert.equal(stats.overlays, hearthDefs.length);
   assert.equal(stats.sharedMaterials, 3, 'casa-hearth must reuse the 3 shared materials');
-  assert.equal(
-    stats.drawCalls,
-    3,
-    `expected 3 per-material BatchedMesh draw calls for casa-hearth overlays, got ${stats.drawCalls}`,
+  assert.ok(
+    stats.drawCalls >= 3 && stats.drawCalls <= 24,
+    `expected 3..24 spatially chunked BatchedMesh draw calls for casa-hearth overlays, got ${stats.drawCalls}`,
   );
   assert.equal(
     stats.totalInstances,
@@ -585,12 +592,27 @@ test('all seven overlay builders produce exact transform matrices, instance coun
   const readBucketInstances = (built) => {
     const m = new THREE.Matrix4();
     const c = new THREE.Color();
-    return built.group.children.map((mesh) => {
+    const byMaterial = new Map();
+    for (const mesh of built.group.children) {
+      const matKey = mesh.material.uuid;
+      let entry = byMaterial.get(matKey);
       const count = mesh.isBatchedMesh ? mesh.instanceCount : mesh.count;
       const hasColor = mesh.isBatchedMesh
         ? mesh._colorsTexture !== null
         : mesh.instanceColor !== null;
-      const items = [];
+      if (!entry) {
+        entry = {
+          isBatchedMesh: Boolean(mesh.isBatchedMesh),
+          materialColor: mesh.material.color.getHex(),
+          hasColor,
+          count: 0,
+          items: [],
+        };
+        byMaterial.set(matKey, entry);
+      } else {
+        entry.hasColor = entry.hasColor || hasColor;
+      }
+      entry.count += count;
       for (let i = 0; i < count; i++) {
         mesh.getMatrixAt(i, m);
         let color = null;
@@ -598,16 +620,10 @@ test('all seven overlay builders produce exact transform matrices, instance coun
           mesh.getColorAt(i, c);
           color = c.getHex();
         }
-        items.push({ elements: Array.from(m.elements), color });
+        entry.items.push({ elements: Array.from(m.elements), color });
       }
-      return {
-        isBatchedMesh: Boolean(mesh.isBatchedMesh),
-        materialColor: mesh.material.color.getHex(),
-        hasColor,
-        count,
-        items,
-      };
-    });
+    }
+    return [...byMaterial.values()];
   };
 
   const assertMatrixEqual = (actual, expected, label) => {
@@ -1193,4 +1209,293 @@ test('pierFloor extends lantern-pavilion and trolley-infill-station piers to can
       `expected station collider bottom >= groundFloor (${stationDef.groundFloor}), got ${bottom}`,
     );
   }
+});
+
+test('spatially chunked runtime overlays produce compact bounding spheres (< 120m), cut visible triangles by >= 55%, and trigger zero per-frame _indirectTexture uploads', () => {
+  const scene = new THREE.Scene();
+  const built = buildExpansionOverlays(scene, overlays);
+
+  const batches = [];
+  built.group.traverse((obj) => {
+    if (obj.isBatchedMesh) batches.push(obj);
+  });
+
+  assert.ok(batches.length > 4, `expected spatially chunked buckets (> 4), got ${batches.length}`);
+
+  let maxRadius = 0;
+  for (const batch of batches) {
+    assert.equal(batch.frustumCulled, true);
+    assert.equal(batch.perObjectFrustumCulled, false);
+    assert.ok(batch.boundingSphere && batch.boundingSphere.radius > 0);
+    if (batch.boundingSphere.radius > maxRadius) {
+      maxRadius = batch.boundingSphere.radius;
+    }
+  }
+  assert.ok(
+    maxRadius < 120,
+    `expected spatial cell bounding sphere radii far smaller than prior 282.34m town-wide buckets, got max ${maxRadius.toFixed(2)}m`,
+  );
+
+  const initCam = new THREE.PerspectiveCamera(65, 16 / 9, 0.25, 1600);
+  initCam.position.set(0, 8, 20);
+  initCam.lookAt(0, 8, -100);
+  initCam.updateMatrixWorld(true);
+  const mockRenderer = {};
+
+  const batchTriangles = new Map();
+  let totalTriangles = 0;
+  for (const batch of batches) {
+    batch.onBeforeRender(mockRenderer, scene, initCam, batch.geometry, batch.material);
+    let tris = 0;
+    for (let i = 0; i < batch._multiDrawCount; i++) {
+      tris += batch._multiDrawCounts[i] / 3;
+    }
+    batchTriangles.set(batch, tris);
+    totalTriangles += tris;
+  }
+
+  // Consecutive moving and stationary camera frames must trigger zero _indirectTexture uploads
+  const initialVersions = batches.map((b) => b._indirectTexture.version);
+  for (let f = 0; f < 40; f++) {
+    initCam.position.x = Math.sin(f * 0.15) * 12;
+    initCam.updateMatrixWorld(true);
+    for (const batch of batches) {
+      batch.onBeforeRender(mockRenderer, scene, initCam, batch.geometry, batch.material);
+    }
+  }
+  for (let f = 0; f < 15; f++) {
+    for (const batch of batches) {
+      batch.onBeforeRender(mockRenderer, scene, initCam, batch.geometry, batch.material);
+    }
+  }
+  for (let i = 0; i < batches.length; i++) {
+    assert.equal(
+      batches[i]._indirectTexture.version - initialVersions[i],
+      0,
+      `expected zero _indirectTexture.version increments on ${batches[i].name}`,
+    );
+  }
+
+  // Frustum culling across interior and edge viewpoints must cut visible triangles by >= 55%
+  const projScreenMatrix = new THREE.Matrix4();
+  const frustum = new THREE.Frustum();
+  const viewpoints = [
+    { name: 'Zocalo South', pos: [0, 2.54, -65], look: [0, 2.54, 35], fov: 65 },
+    { name: 'East Alley', pos: [150, 4.34, -125], look: [250, 4.34, -125], fov: 65 },
+    { name: 'Starlight Summit North', pos: [0, 20.54, -474], look: [0, 20.54, -574], fov: 65 },
+    { name: 'West Plaza Looking West', pos: [-60, 4, -80], look: [-200, 4, -80], fov: 65 },
+  ];
+
+  for (const vp of viewpoints) {
+    const cam = new THREE.PerspectiveCamera(vp.fov, 16 / 9, 0.25, 1600);
+    cam.position.set(vp.pos[0], vp.pos[1], vp.pos[2]);
+    cam.lookAt(vp.look[0], vp.look[1], vp.look[2]);
+    cam.updateMatrixWorld(true);
+    projScreenMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projScreenMatrix);
+
+    let visibleTriangles = 0;
+    for (const batch of batches) {
+      if (batch.visible && frustum.intersectsObject(batch)) {
+        visibleTriangles += batchTriangles.get(batch);
+      }
+    }
+    const reduction = 1 - visibleTriangles / totalTriangles;
+    assert.ok(
+      reduction >= 0.55,
+      `expected >= 55% overlay triangle reduction in ${vp.name}, got ${(reduction * 100).toFixed(1)}% (${visibleTriangles} / ${totalTriangles})`,
+    );
+  }
+
+  built.dispose();
+});
+
+test('updateLod switches two-tier castle tower chunks between near, far, and culled with hysteresis across low/medium/high presets', () => {
+  const scene = new THREE.Scene();
+  const registry = createExpansionOverlayRegistry();
+  registry.register('gothic-tower', (def, { geometries, materials }) => {
+    const detailGeo = geometries.get(
+      'tower-detail',
+      () => new THREE.CylinderGeometry(2, 2.5, 24, 12),
+    );
+    const proxyGeo = geometries.get('tower-proxy', () => new THREE.BoxGeometry(4, 24, 4));
+    const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
+    const dummy = new THREE.Object3D();
+    dummy.position.set(def.x, 12, -def.north);
+    dummy.updateMatrix();
+    const mat = dummy.matrix.clone();
+    return {
+      id: def.id,
+      instances: [{ geometry: detailGeo, material: stoneMat, matrix: mat }],
+      farInstances: [{ geometry: proxyGeo, material: stoneMat, matrix: mat }],
+    };
+  });
+
+  const built = buildExpansionOverlays(
+    scene,
+    [
+      { id: 'castle-spire', kind: 'gothic-tower', x: 200, north: 500 },
+      { id: 'plaza-kiosk-only', kind: 'plaza-kiosk', x: -200, north: 500, floor: 0 },
+    ],
+    registry,
+  );
+
+  let stats = built.getStats();
+  assert.equal(stats.chunks, 4);
+  assert.equal(stats.nearChunks, 3);
+  assert.equal(stats.farChunks, 0);
+  assert.equal(stats.culledChunks, 0);
+
+  const towerNear = built.group.children.find(
+    (m) => m.name.endsWith('_near') && m.boundingBox.max.y > 20,
+  );
+  const towerFar = built.group.children.find((m) => m.name.endsWith('_far'));
+  assert.ok(
+    towerNear && towerFar,
+    'expected separate near and far BatchedMesh chunks for gothic-tower',
+  );
+  assert.equal(towerNear.visible, true);
+  assert.equal(towerFar.visible, false);
+
+  const towerCenterZ = (towerNear.boundingBox.min.z + towerNear.boundingBox.max.z) * 0.5;
+  const towerRadiusXZ = Math.hypot(
+    (towerNear.boundingBox.max.x - towerNear.boundingBox.min.x) * 0.5,
+    (towerNear.boundingBox.max.z - towerNear.boundingBox.min.z) * 0.5,
+  );
+
+  const lowLod = GRAPHICS_PRESETS.low.overlayLodDistance;
+  const lowCull = GRAPHICS_PRESETS.low.overlayCullDistance;
+
+  // At 100m away from tower edge -> near
+  built.updateLod({ x: 200, y: 5, z: towerCenterZ + towerRadiusXZ + 100 }, GRAPHICS_PRESETS.low);
+  assert.equal(towerNear.visible, true);
+  assert.equal(towerFar.visible, false);
+
+  // At lowLod + 5m (inside 7.5m hysteresis band) -> stays near (no flicker)
+  built.updateLod(
+    { x: 200, y: 5, z: towerCenterZ + towerRadiusXZ + lowLod + 5 },
+    GRAPHICS_PRESETS.low,
+  );
+  assert.equal(towerNear.visible, true);
+  assert.equal(towerFar.visible, false);
+
+  // Past lowLod + 8m -> swaps to far silhouette
+  built.updateLod(
+    { x: 200, y: 5, z: towerCenterZ + towerRadiusXZ + lowLod + 8 },
+    GRAPHICS_PRESETS.low,
+  );
+  assert.equal(towerNear.visible, false);
+  assert.equal(towerFar.visible, true);
+  stats = built.getStats();
+  assert.equal(stats.farChunks, 1);
+
+  // Moving back to lowLod - 5m (inside hysteresis band) -> stays far (no flicker)
+  built.updateLod(
+    { x: 200, y: 5, z: towerCenterZ + towerRadiusXZ + lowLod - 5 },
+    GRAPHICS_PRESETS.low,
+  );
+  assert.equal(towerNear.visible, false);
+  assert.equal(towerFar.visible, true);
+
+  // Moving closer than lowLod - 8m -> swaps back to near
+  built.updateLod(
+    { x: 200, y: 5, z: towerCenterZ + towerRadiusXZ + lowLod - 8 },
+    GRAPHICS_PRESETS.low,
+  );
+  assert.equal(towerNear.visible, true);
+  assert.equal(towerFar.visible, false);
+
+  // Moving past lowCull + 10m -> culled on low preset
+  built.updateLod(
+    { x: 200, y: 5, z: towerCenterZ + towerRadiusXZ + lowCull + 10 },
+    GRAPHICS_PRESETS.low,
+  );
+  assert.equal(towerNear.visible, false);
+  assert.equal(towerFar.visible, false);
+  stats = built.getStats();
+  assert.ok(
+    stats.culledChunks >= 2,
+    `expected tower chunks culled beyond low preset limit, got ${stats.culledChunks}`,
+  );
+
+  // Switching to medium preset (lod=280, cull=560) at same position (370m) -> far silhouette
+  built.updateLod(
+    { x: 200, y: 5, z: towerCenterZ + towerRadiusXZ + lowCull + 10 },
+    GRAPHICS_PRESETS.medium,
+  );
+  assert.equal(towerNear.visible, false);
+  assert.equal(towerFar.visible, true);
+
+  // Switching to high preset (lod=420, cull=900) at same position (370m) -> near detail
+  built.updateLod(
+    { x: 200, y: 5, z: towerCenterZ + towerRadiusXZ + lowCull + 10 },
+    GRAPHICS_PRESETS.high,
+  );
+  assert.equal(towerNear.visible, true);
+  assert.equal(towerFar.visible, false);
+
+  // Far away (> highCull + 50m) -> both tower and near-only kiosk are culled
+  const highCull = GRAPHICS_PRESETS.high.overlayCullDistance;
+  built.updateLod(
+    { x: 200, y: 5, z: towerCenterZ + towerRadiusXZ + highCull + 50 },
+    GRAPHICS_PRESETS.high,
+  );
+  stats = built.getStats();
+  assert.equal(stats.nearChunks, 0);
+  assert.equal(stats.farChunks, 0);
+  assert.equal(stats.culledChunks, 4);
+  assert.equal(stats.drawCalls, 0);
+
+  built.dispose();
+  assert.equal(built.getStats().chunks, 0);
+});
+
+test('buildExpansionOverlays merges sparse neighboring cells into coarse cells when total chunk count exceeds maxChunks', () => {
+  const scene = new THREE.Scene();
+  const defs = [];
+  for (let gx = 0; gx < 4; gx++) {
+    for (let gz = 0; gz < 4; gz++) {
+      defs.push({
+        id: `sparse-kiosk-${gx}-${gz}`,
+        kind: 'plaza-kiosk',
+        x: gx * 140 + 20,
+        north: gz * 140 + 20,
+        floor: 0,
+      });
+    }
+  }
+
+  const uncapped = buildExpansionOverlays(scene, defs, undefined, { maxChunks: 64 });
+  assert.equal(uncapped.getStats().chunks, 32);
+  uncapped.dispose();
+
+  const capped = buildExpansionOverlays(scene, defs, undefined, { maxChunks: 10 });
+  const cappedStats = capped.getStats();
+  assert.ok(
+    cappedStats.chunks > 0 && cappedStats.chunks <= 10,
+    `expected coarse cell merging to bound chunk count <= 10, got ${cappedStats.chunks}`,
+  );
+  assert.equal(cappedStats.totalInstances, 16 * 6);
+  capped.dispose();
+});
+
+test('src/world.js invokes expansionOverlays.updateLod in render loop and setGraphicsQuality', () => {
+  const worldSource = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const setQualityMatch = worldSource.match(
+    /setGraphicsQuality\([\s\S]*?return \{ \.\.\.graphics \};/,
+  );
+  assert.ok(setQualityMatch, 'expected setGraphicsQuality in src/world.js');
+  assert.ok(
+    setQualityMatch[0].includes('expansionOverlays?.updateLod?.(camera.position, graphics)'),
+    'expected setGraphicsQuality to immediately call expansionOverlays.updateLod',
+  );
+
+  const renderLoopIdx = worldSource.indexOf('renderScene(dt);');
+  const updateLodIdx = worldSource.lastIndexOf(
+    'expansionOverlays?.updateLod?.(camera.position, graphics);',
+  );
+  assert.ok(
+    renderLoopIdx !== -1 && updateLodIdx !== -1 && updateLodIdx < renderLoopIdx,
+    'expected frame loop in src/world.js to call expansionOverlays.updateLod before renderScene(dt)',
+  );
 });

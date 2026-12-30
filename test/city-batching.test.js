@@ -2345,7 +2345,7 @@ test('optimizeInstancingAsync wires emissive vColor shader for offline vertex-co
 
 test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and benches stay within combined draw-call and triangle ceilings', async () => {
   const STATIC_DRAW_CALL_CEILING = 331;
-  const OVERLAY_DRAW_CALL_CEILING = 10;
+  const OVERLAY_DRAW_CALL_CEILING = 48;
   const RUNTIME_BENCH_DRAW_CALLS = 1;
   const RUNTIME_DRAW_CALL_CEILING = OVERLAY_DRAW_CALL_CEILING + RUNTIME_BENCH_DRAW_CALLS;
   const COMBINED_DRAW_CALL_CEILING = STATIC_DRAW_CALL_CEILING + RUNTIME_DRAW_CALL_CEILING;

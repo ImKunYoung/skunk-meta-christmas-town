@@ -1402,6 +1402,7 @@ export function createWorld(canvas, names, initialGraphics) {
           disposeOverlays();
         };
         expansionOverlays = overlays;
+        expansionOverlays.updateLod?.(camera.position, graphics);
         mountRuntimeBenches(benchDefs);
         return expansionOverlays;
       }),
@@ -1798,6 +1799,7 @@ export function createWorld(canvas, names, initialGraphics) {
     syncExpansionOverlays(defs = overlayDefs) {
       const apply = (ov) => {
         ov?.mount(defs);
+        ov?.updateLod?.(camera.position, graphics);
         if (!runtimeBenches && hasRuntimeBenches()) mountRuntimeBenches();
         return ov;
       };
@@ -1828,6 +1830,7 @@ export function createWorld(canvas, names, initialGraphics) {
         camera.updateProjectionMatrix();
       }
       cityFarLod?.update(camera.position, graphics.preset, { force: true });
+      expansionOverlays?.updateLod?.(camera.position, graphics);
       if (!graphics.bloom) {
         disposePostProcessing();
       }
@@ -2580,6 +2583,7 @@ export function createWorld(canvas, names, initialGraphics) {
       altitudeFogStrength.value +=
         (fogTarget.altitudeStrength - altitudeFogStrength.value) * fogStep;
       cityFarLod?.update(camera.position, graphics.preset);
+      expansionOverlays?.updateLod?.(camera.position, graphics);
 
       zoneFill += (computeZoneFillFactor(player, targetMood) - zoneFill) * fogStep;
       syncZoneFill();
