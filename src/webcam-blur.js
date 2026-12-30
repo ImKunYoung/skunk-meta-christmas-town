@@ -4,6 +4,8 @@ import { getWebcamVideoProfile, stopWebcamStream } from './webcam.js';
 const SELFIE_SEGMENTATION_ASSET_BASE = '/assets/selfie-segmentation/';
 const SELFIE_SEGMENTATION_SCRIPT_URL = `${SELFIE_SEGMENTATION_ASSET_BASE}selfie_segmentation.js`;
 const INIT_TIMEOUT_MS = 12_000;
+const BLUR_CANVAS_SCALE = 0.25;
+const DUPLICATE_FRAME_RETRY_MS = 16;
 
 export const WEBCAM_BLUR_RADIUS_PX = Object.freeze({
   off: 0,
@@ -112,6 +114,12 @@ function waitForVideoReady(video, timeoutMs = 4000) {
   });
 }
 
+function readVideoCurrentTime(video) {
+  return typeof video?.currentTime === 'number' && Number.isFinite(video.currentTime)
+    ? video.currentTime
+    : null;
+}
+
 export function createWebcamBlurProcessor({
   rawStream,
   blurMode = 'light',
@@ -123,10 +131,19 @@ export function createWebcamBlurProcessor({
   win = typeof window !== 'undefined' ? window : null,
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
+  nowFn = null,
 } = {}) {
   let activeBlurMode = normalizeWebcamBlurMode(blurMode);
   if (activeBlurMode === 'off') activeBlurMode = 'light';
   let activeProfile = profile ? { ...profile } : getWebcamVideoProfile({ lowBandwidth });
+  const getNow =
+    typeof nowFn === 'function'
+      ? nowFn
+      : typeof win?.performance?.now === 'function'
+        ? () => win.performance.now()
+        : typeof performance?.now === 'function'
+          ? () => performance.now()
+          : () => Date.now();
 
   let segmenter = null;
   let sourceVideo = null;
@@ -136,7 +153,9 @@ export function createWebcamBlurProcessor({
   let blurCtx = null;
   let outputStream = null;
   let timerId = null;
-  let rafId = null;
+  let vfcId = null;
+  let lastFrameStartMs = null;
+  let lastSegmentedVideoTime = null;
   let stopped = false;
   let processingFrame = false;
   let firstFrameResolve = null;
@@ -177,8 +196,8 @@ export function createWebcamBlurProcessor({
       outputCanvas.height = height;
     }
     if (blurCanvas) {
-      blurCanvas.width = width;
-      blurCanvas.height = height;
+      blurCanvas.width = Math.max(1, Math.round(width * BLUR_CANVAS_SCALE));
+      blurCanvas.height = Math.max(1, Math.round(height * BLUR_CANVAS_SCALE));
     }
   }
 
@@ -189,6 +208,7 @@ export function createWebcamBlurProcessor({
     const image = results?.image ?? sourceVideo;
     const mask = results?.segmentationMask ?? null;
     const blurPx = WEBCAM_BLUR_RADIUS_PX[activeBlurMode] || WEBCAM_BLUR_RADIUS_PX.light;
+    const scaledBlurPx = blurPx * BLUR_CANVAS_SCALE;
 
     if (!image) return;
 
@@ -196,25 +216,33 @@ export function createWebcamBlurProcessor({
       outputCtx.save();
       outputCtx.clearRect(0, 0, width, height);
 
-      if (mask && blurCtx && blurCanvas) {
-        // 1. Draw blurred full frame onto offscreen blur canvas
+      if (blurCtx && blurCanvas) {
+        const blurWidth = Math.max(1, blurCanvas.width || Math.round(width * BLUR_CANVAS_SCALE));
+        const blurHeight = Math.max(1, blurCanvas.height || Math.round(height * BLUR_CANVAS_SCALE));
+
+        // 1. Draw blurred full frame onto quarter-scale offscreen blur canvas
         blurCtx.save();
-        blurCtx.clearRect(0, 0, width, height);
-        blurCtx.filter = `blur(${blurPx}px)`;
-        blurCtx.drawImage(image, 0, 0, width, height);
+        blurCtx.clearRect(0, 0, blurWidth, blurHeight);
+        blurCtx.filter = `blur(${scaledBlurPx}px)`;
+        blurCtx.drawImage(image, 0, 0, blurWidth, blurHeight);
         blurCtx.filter = 'none';
         blurCtx.restore();
 
-        // 2. Draw crisp foreground masked by person segmentation mask
-        outputCtx.drawImage(mask, 0, 0, width, height);
-        outputCtx.globalCompositeOperation = 'source-in';
-        outputCtx.drawImage(image, 0, 0, width, height);
+        if (mask) {
+          // 2. Draw crisp foreground masked by person segmentation mask
+          outputCtx.drawImage(mask, 0, 0, width, height);
+          outputCtx.globalCompositeOperation = 'source-in';
+          outputCtx.drawImage(image, 0, 0, width, height);
 
-        // 3. Fill background behind foreground with the blurred frame
-        outputCtx.globalCompositeOperation = 'destination-over';
-        outputCtx.drawImage(blurCanvas, 0, 0, width, height);
+          // 3. Fill background behind foreground with the upscaled blurred frame
+          outputCtx.globalCompositeOperation = 'destination-over';
+          outputCtx.drawImage(blurCanvas, 0, 0, width, height);
+        } else {
+          // Safe privacy fallback if a frame omits the mask: upscale quarter-scale blurred frame
+          outputCtx.drawImage(blurCanvas, 0, 0, width, height);
+        }
       } else {
-        // Safe privacy fallback if a frame omits the mask: blur the full frame rather than leaking raw room
+        // Defensive fallback if offscreen blur canvas is unavailable
         outputCtx.filter = `blur(${blurPx}px)`;
         outputCtx.drawImage(image, 0, 0, width, height);
         outputCtx.filter = 'none';
@@ -227,25 +255,70 @@ export function createWebcamBlurProcessor({
     }
   }
 
-  function scheduleNextFrame() {
-    if (stopped) return;
+  function clearScheduledCallbacks() {
+    if (timerId !== null) {
+      clearTimeoutFn(timerId);
+      timerId = null;
+    }
+    if (vfcId !== null) {
+      const handle = vfcId;
+      vfcId = null;
+      if (typeof sourceVideo?.cancelVideoFrameCallback === 'function') {
+        try {
+          sourceVideo.cancelVideoFrameCallback(handle);
+        } catch {
+          // Ignore cleanup errors.
+        }
+      }
+    }
+  }
+
+  function getFrameIntervalMs() {
     const fps = Math.max(1, Number(activeProfile.frameRate) || 24);
-    const intervalMs = Math.max(16, Math.round(1000 / fps));
+    return Math.max(16, Math.round(1000 / fps));
+  }
+
+  function getRemainingDelayMs(nowMs = getNow()) {
+    const intervalMs = getFrameIntervalMs();
+    if (lastFrameStartMs === null) return intervalMs;
+    const elapsedMs = Math.max(0, nowMs - lastFrameStartMs);
+    return Math.max(0, Math.round(intervalMs - elapsedMs));
+  }
+
+  function scheduleNextFrame({ skippedDuplicate = false } = {}) {
+    if (stopped) return;
+    clearScheduledCallbacks();
+
+    if (typeof sourceVideo?.requestVideoFrameCallback === 'function') {
+      vfcId = sourceVideo.requestVideoFrameCallback((now) => {
+        vfcId = null;
+        if (stopped) return;
+        const callbackNow = typeof now === 'number' && Number.isFinite(now) ? now : getNow();
+        const remainingMs = getRemainingDelayMs(callbackNow);
+        if (remainingMs > 0) {
+          timerId = setTimeoutFn(() => {
+            timerId = null;
+            if (stopped) return;
+            void processSingleFrame({ fromVideoFrameCallback: true });
+          }, remainingMs);
+          return;
+        }
+        void processSingleFrame({ fromVideoFrameCallback: true });
+      });
+      return;
+    }
+
+    const delayMs = skippedDuplicate
+      ? Math.min(getFrameIntervalMs(), DUPLICATE_FRAME_RETRY_MS)
+      : getRemainingDelayMs();
     timerId = setTimeoutFn(() => {
       timerId = null;
       if (stopped) return;
-      if (typeof win?.requestAnimationFrame === 'function') {
-        rafId = win.requestAnimationFrame(() => {
-          rafId = null;
-          void processSingleFrame();
-        });
-      } else {
-        void processSingleFrame();
-      }
-    }, intervalMs);
+      void processSingleFrame({ fromVideoFrameCallback: false });
+    }, delayMs);
   }
 
-  async function processSingleFrame() {
+  async function processSingleFrame({ fromVideoFrameCallback = false } = {}) {
     if (stopped || !segmenter || !sourceVideo) return;
     if (processingFrame) {
       scheduleNextFrame();
@@ -257,10 +330,24 @@ export function createWebcamBlurProcessor({
       return;
     }
     if (sourceVideo.readyState !== undefined && sourceVideo.readyState < 2) {
-      scheduleNextFrame();
+      scheduleNextFrame({ skippedDuplicate: true });
+      return;
+    }
+    const currentVideoTime = readVideoCurrentTime(sourceVideo);
+    if (
+      !fromVideoFrameCallback &&
+      currentVideoTime !== null &&
+      lastSegmentedVideoTime !== null &&
+      currentVideoTime === lastSegmentedVideoTime
+    ) {
+      scheduleNextFrame({ skippedDuplicate: true });
       return;
     }
     processingFrame = true;
+    lastFrameStartMs = getNow();
+    if (currentVideoTime !== null) {
+      lastSegmentedVideoTime = currentVideoTime;
+    }
     try {
       await segmenter.send({ image: sourceVideo });
     } catch (err) {
@@ -362,6 +449,11 @@ export function createWebcamBlurProcessor({
       }
       // Run the first segmentation pass and wait for the composited frame before exposing outputStream
       // so zero raw-room frames leak to previews or WebRTC peers.
+      lastFrameStartMs = getNow();
+      const initialVideoTime = readVideoCurrentTime(sourceVideo);
+      if (initialVideoTime !== null) {
+        lastSegmentedVideoTime = initialVideoTime;
+      }
       await segmenter.send({ image: sourceVideo });
       await firstFramePromise;
       clearTimeoutFn(initTimer);
@@ -400,14 +492,7 @@ export function createWebcamBlurProcessor({
   function stop() {
     if (stopped) return;
     stopped = true;
-    if (timerId !== null) {
-      clearTimeoutFn(timerId);
-      timerId = null;
-    }
-    if (rafId !== null && typeof win?.cancelAnimationFrame === 'function') {
-      win.cancelAnimationFrame(rafId);
-      rafId = null;
-    }
+    clearScheduledCallbacks();
     if (webglCanvasListenerTarget && webglContextLostHandler) {
       webglCanvasListenerTarget.removeEventListener?.(
         'webglcontextlost',

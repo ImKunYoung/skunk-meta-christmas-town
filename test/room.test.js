@@ -3143,6 +3143,98 @@ test('custom status text and emoji sanitize, reject invalid emojis, preserve on 
   );
 });
 
+test('visitor profile sanitizes role/bio/links on join, broadcasts live updates, preserves across reconnect resume, and rate limits bursts', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const a = await joinRoomClient(t, origin, 'Maya', {
+    joinPayload: {
+      profile: {
+        role: `  Product\u0000Designer ${'r'.repeat(60)}`,
+        bio: `  Building\t3D galleries ${'b'.repeat(160)}`,
+        links: [
+          { label: 'Bad', url: 'javascript:alert(1)' },
+          { label: 'Creds', url: 'https://user:secret@example.com' },
+          { label: 'Portfolio', url: 'https://maya.design' },
+          { label: 'GitHub', url: 'https://github.com/maya' },
+          { label: 'Overflow', url: 'https://third.example.com' },
+        ],
+      },
+    },
+  });
+  assert.equal(a.welcome.self.profile.role.length, 48);
+  assert.ok(a.welcome.self.profile.role.startsWith('Product Designer'));
+  assert.equal(a.welcome.self.profile.bio.length, 140);
+  assert.ok(a.welcome.self.profile.bio.startsWith('Building 3D galleries'));
+  assert.deepEqual(a.welcome.self.profile.links, [
+    { label: 'Portfolio', url: 'https://maya.design/' },
+    { label: 'GitHub', url: 'https://github.com/maya' },
+  ]);
+
+  // Existing and newly joining peers see Maya's normalized profile.
+  const b = await joinRoomClient(t, origin, 'Mateo');
+  await a.nextPacket('join');
+  const mayaInWelcome = b.welcome.players.find((p) => p.id === a.welcome.self.id);
+  assert.deepEqual(mayaInWelcome?.profile, a.welcome.self.profile);
+  assert.deepEqual(b.welcome.self.profile, { role: '', bio: '', links: [] });
+
+  // Malformed profile payloads are ignored without crashing or broadcasting.
+  a.send({ type: 'profile', profile: 'not-an-object' });
+  a.send({ type: 'profile', profile: ['bad'] });
+  a.send({ type: 'profile' });
+
+  // Live profile update broadcasts sanitized profile to all peers.
+  a.send({
+    type: 'profile',
+    profile: {
+      role: 'Spatial Engineer',
+      bio: 'Hosting Friday critiques near the plaza.',
+      links: [
+        { label: 'Site', url: 'https://coco.town' },
+        { label: 'Unsafe', url: 'data:text/html,hi' },
+      ],
+    },
+  });
+  const liveForB = await b.nextPacket('profile');
+  const liveForA = await a.nextPacket('profile');
+  assert.equal(liveForB.id, a.welcome.self.id);
+  assert.deepEqual(liveForB.profile, {
+    role: 'Spatial Engineer',
+    bio: 'Hosting Friday critiques near the plaza.',
+    links: [{ label: 'Site', url: 'https://coco.town/' }],
+  });
+  assert.deepEqual(liveForA, liveForB);
+
+  // Reconnecting with resumeToken preserves the updated profile.
+  const token = a.welcome.resumeToken;
+  const closed = once(a.ws, 'close');
+  a.ws.terminate();
+  await closed;
+  await b.nextPacket('leave');
+
+  const resumed = await joinRoomClient(t, origin, 'Maya', { resumeToken: token });
+  assert.equal(resumed.welcome.resumed, true);
+  assert.deepEqual(resumed.welcome.self.profile, liveForB.profile);
+  const rejoinForB = await b.nextPacket('join');
+  assert.deepEqual(rejoinForB.player.profile, liveForB.profile);
+
+  // Rapid profile updates are capped by the profile rate-limit burst (<= 4).
+  const spammer = await joinRoomClient(t, origin, 'Elena');
+  for (let i = 0; i < 8; i += 1) {
+    spammer.send({
+      type: 'profile',
+      profile: { role: `Role #${i}`, bio: '', links: [] },
+    });
+  }
+  await delay(80);
+  const spamReceived = b.inbox.filter(
+    (m) => m.type === 'profile' && m.id === spammer.welcome.self.id,
+  );
+  assert.ok(spamReceived.length >= 1, 'initial profile updates should broadcast');
+  assert.ok(
+    spamReceived.length <= 4,
+    `expected profile rate limit to cap burst <= 4, got ${spamReceived.length}`,
+  );
+});
+
 test('statusExpiresAt validates/clamps, auto-reverts on server timer to unblock rings, and clears expired resume sessions', async (t) => {
   const { origin } = await startRoomServer(t);
   const a = await joinRoomClient(t, origin, 'Marisol');
