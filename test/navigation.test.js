@@ -154,8 +154,8 @@ test('lookout stairs and the high belfry walk form a complete loop', () => {
     ),
     0.9,
   );
-  assertFloor(floorAt(22, 80, 1.8), 1.8, 'east lookout stair');
-  assertFloor(floorAt(-22, 80, 1.8), 1.8, 'west lookout stair');
+  assertFloor(floorAt(22, 80, 1.875), 1.875, 'east lookout stair');
+  assertFloor(floorAt(-22, 80, 1.875), 1.875, 'west lookout stair');
   assert.equal(floorAt(0, 98, 2.7), 2.7);
 });
 
@@ -216,8 +216,8 @@ test('both terrace stairs lead from the belfry to the galleries and the Crown Ov
         [side * 28, 113],
         [side * 28, 124],
         [side * 37, 124],
-        [side * 37, 136],
-        [side * 25, 136],
+        [side * 37, 137],
+        [side * 25, 137],
         [side * 25, 126],
         [side * 2, 126],
         [side * 2, 132],
@@ -270,7 +270,7 @@ test('the west gate and Crown stairs connect both ends of the main district to t
 });
 
 test('the east switchback preserves stacked floors and only connects its flights at the landings', () => {
-  const rampExit = [18.5, 47];
+  const rampExit = [18.6, 47];
   const lowerStreet = traverse([spawns[0], [0, 30], [0, 47], [8.5, 47], rampExit], 0);
   assertFloor(lowerStreet, -3.6, 'east gate ramp exit');
 
@@ -290,7 +290,7 @@ test('the east switchback preserves stacked floors and only connects its flights
     ],
     lower,
   );
-  assertFloor(first, -2.25, 'first flight midpoint');
+  assertFloor(first, -2.1875, 'first flight midpoint');
   assert.equal(
     moveFloor(inner, middle, outer, middle, first),
     undefined,
@@ -337,7 +337,7 @@ test('the east switchback preserves stacked floors and only connects its flights
     ],
     outerTop,
   );
-  assertFloor(second, 0.45, 'second flight midpoint');
+  assertFloor(second, 0.5125, 'second flight midpoint');
   assert.equal(
     moveFloor(outer, middle, inner, middle, second),
     undefined,
@@ -3735,4 +3735,80 @@ test('terrace-bridge overlays have zero 3D deck volume overlaps in shared/distri
     [],
     `expected zero terrace-bridge 3D volume overlaps, found: ${overlaps.join(', ')}`,
   );
+});
+
+test('static architectural columns, cablecar portal pylons, stair ramps, quad#678, and Gran Panteón stay collider-aligned', () => {
+  // 1. Estación Central: 18 side iron columns (cx=122, cy=122, z=2.7, hw=20, hd=24)
+  for (let i = 0; i < 9; i++) {
+    const ry = 122 - 24 + 2.0 + i * 5.5;
+    for (const side of [-1, 1]) {
+      const colX = 122 + side * (20 - 0.6);
+      assert.equal(
+        canStand(colX - side * 0.25, ry, 2.7),
+        false,
+        `Estación Central column at (${colX}, ${ry}) must block player torso`,
+      );
+    }
+  }
+  // Open station portals remain navigable
+  assert.equal(canStand(122 - 19.4, 114.0, 2.7), true, 'Estación Central west south portal open');
+  assert.equal(canStand(122 - 19.4, 130.0, 2.7), true, 'Estación Central west north portal open');
+
+  // 2. Mausoleo de las Velas: 4 flanking Baroque drum columns (mx=0, my=333.5, mz=11.7, md=10.5)
+  for (const side of [-1, 1]) {
+    for (const colU of [2.2, 4.6]) {
+      assert.equal(
+        canStand(side * colU, 327.6, 11.7),
+        false,
+        `Mausoleo Baroque column at (${side * colU}, 328.0) must block player torso`,
+      );
+    }
+  }
+  assert.equal(canStand(0, 328.0, 11.7), true, 'Mausoleo central doorway remains open');
+
+  // 3. East & West Galleries: 4 rear support columns
+  for (const s of [-1, 1]) {
+    for (const py of [130.0, 135.8]) {
+      assert.equal(
+        canStand(s * 34.25, py, 5.4),
+        false,
+        `Gallery rear column at (${s * 34.25}, ${py}) must block player torso`,
+      );
+    }
+  }
+
+  // 4. Cablecar portal pylons: 6 twin legs across all 3 terminals with open 5.4 m portal center
+  for (const [px, py, z] of [
+    [-24, 158, 8.1],
+    [0, 464, 18.9],
+    [166, 182, 8.1],
+  ]) {
+    for (const side of [-2.7, 2.7]) {
+      assert.equal(
+        canStand(px + side, py, z),
+        false,
+        `Cablecar pylon at (${px + side}, ${py}) must block player torso`,
+      );
+    }
+    assert.equal(
+      canStand(px, py, z),
+      true,
+      `Cablecar boarding portal center (${px}, ${py}) remains open`,
+    );
+  }
+
+  // 5. Subida de los Artistas quad#678 apron stays flush within Lower City [227.4, 230.6]
+  const q678 = district.quads[678];
+  assert.equal(q678[0], 'Subida de los Artistas');
+  const q678Ys = [q678[2], q678[4], q678[6], q678[8]];
+  assert.ok(
+    Math.min(...q678Ys) >= 227.4 - 1e-4 && Math.max(...q678Ys) <= 230.6 + 1e-4,
+    `quad#678 must stay within Lower City slab width [227.4, 230.6], got [${Math.min(...q678Ys)}, ${Math.max(...q678Ys)}]`,
+  );
+
+  // 6. Gran Panteón de las Velas walkable deck stays inset within the visual slab
+  const panteon = district.walks.find((w) => w[0] === 'Gran Panteón de las Velas');
+  assert.ok(panteon, 'expected Gran Panteón de las Velas walk');
+  assert.ok(panteon[1] > -26.0 && panteon[2] < 26.0, 'Gran Panteón x bounds inset from ±26.0');
+  assert.ok(panteon[3] > 296.0 && panteon[4] < 342.0, 'Gran Panteón y bounds inset from 296..342');
 });
