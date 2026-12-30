@@ -791,8 +791,9 @@ export default defineConfig({
             {
               name: 'three',
               // Intentionally matches core `three` plus `three/examples/jsm` (e.g. DRACOLoader),
-              // while trailing path separators exclude sibling packages such as `three-stdlib`.
-              test: /node_modules[\\/]three[\\/]/,
+              // while trailing path separators exclude sibling packages such as `three-stdlib`
+              // and lazy-loaded HDRLoader stays in its own async chunk.
+              test: /node_modules[\\/]three[\\/](?!examples[\\/]jsm[\\/]loaders[\\/]HDRLoader\.js)/,
             },
           ],
         },

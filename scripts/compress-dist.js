@@ -16,6 +16,7 @@ const COMPRESSIBLE_EXTENSIONS = new Set([
   '.wasm',
   '.glb',
   '.bin',
+  '.hdr',
 ]);
 const TEXT_EXTENSIONS = new Set(['.html', '.js', '.css', '.svg', '.json']);
 
