@@ -51,12 +51,15 @@ export function createChatImageController({
   let uploading = false;
   const blobCache = new Map();
   const inFlight = new Map();
+  const failedAssets = new Set();
   const trackedThumbs = new Set();
   const observedThumbs = new Set();
   const pendingFallback = new Set();
+  const thumbMeta = new WeakMap();
   let fallbackFlushScheduled = false;
   let cacheEpoch = 0;
   let activeLightboxMessageId = null;
+  let lightboxState = 'idle';
 
   // Mount staged preview strip dynamically above #chat-form
   let stagedEl = doc.getElementById('chat-staged-attachment');
@@ -87,16 +90,114 @@ export function createChatImageController({
     lightboxEl.setAttribute('aria-label', t('chat.lightboxAria'));
     lightboxEl.dataset.i18nAriaLabel = 'chat.lightboxAria';
     lightboxEl.hidden = true;
-    lightboxEl.innerHTML = `<div class="chat-lightbox-card"><button type="button" id="chat-lightbox-close" class="chat-lightbox-close target-min" aria-label="${t('chat.lightboxCloseAria')}" data-i18n-aria-label="chat.lightboxCloseAria" title="${t('chat.lightboxCloseAria')}" data-i18n-title="chat.lightboxCloseAria"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg></button><div class="chat-lightbox-media"><img id="chat-lightbox-img" class="chat-lightbox-img" alt="" /></div><div class="chat-lightbox-footer"><div class="chat-lightbox-meta"><span id="chat-lightbox-author" class="chat-lightbox-author"></span><span id="chat-lightbox-sep" class="chat-lightbox-sep" aria-hidden="true">·</span><span id="chat-lightbox-caption" class="chat-lightbox-caption"></span></div><time id="chat-lightbox-time" class="chat-lightbox-time"></time></div></div>`;
+    lightboxEl.innerHTML = `<div class="chat-lightbox-card"><button type="button" id="chat-lightbox-close" class="chat-lightbox-close target-min" aria-label="${t('chat.lightboxCloseAria')}" data-i18n-aria-label="chat.lightboxCloseAria" title="${t('chat.lightboxCloseAria')}" data-i18n-title="chat.lightboxCloseAria"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg></button><div id="chat-lightbox-media" class="chat-lightbox-media" data-state="idle"><img id="chat-lightbox-img" class="chat-lightbox-img" alt="" /><div id="chat-lightbox-loading" class="chat-lightbox-loading" hidden><span class="chat-image-spinner" aria-hidden="true"></span><span class="chat-lightbox-loading-text" data-i18n="chat.imageLoading">${t('chat.imageLoading')}</span></div><div id="chat-lightbox-error" class="chat-lightbox-error" hidden><svg class="chat-image-error-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><path d="M21 15l-5-5L5 21"></path><line x1="2" y1="2" x2="22" y2="22"></line></svg><p class="chat-lightbox-error-title" data-i18n="chat.imageLoadErrorTitle">${t('chat.imageLoadErrorTitle')}</p><p class="chat-lightbox-error-hint" data-i18n="chat.imageLoadErrorHint">${t('chat.imageLoadErrorHint')}</p><button type="button" id="chat-lightbox-retry" class="chat-lightbox-retry target-min" data-i18n="chat.imageRetry">${t('chat.imageRetry')}</button></div></div><div class="chat-lightbox-footer"><div class="chat-lightbox-meta"><span id="chat-lightbox-author" class="chat-lightbox-author"></span><span id="chat-lightbox-sep" class="chat-lightbox-sep" aria-hidden="true">·</span><span id="chat-lightbox-caption" class="chat-lightbox-caption"></span></div><time id="chat-lightbox-time" class="chat-lightbox-time"></time></div></div>`;
     hud.append(lightboxEl);
   }
   const lightboxClose = doc.getElementById('chat-lightbox-close');
+  const lightboxMedia = doc.getElementById('chat-lightbox-media');
   const lightboxImg = doc.getElementById('chat-lightbox-img');
+  const lightboxLoading = doc.getElementById('chat-lightbox-loading');
+  const lightboxError = doc.getElementById('chat-lightbox-error');
+  const lightboxRetry = doc.getElementById('chat-lightbox-retry');
   const lightboxAuthor = doc.getElementById('chat-lightbox-author');
   const lightboxSep = doc.getElementById('chat-lightbox-sep');
   const lightboxCaption = doc.getElementById('chat-lightbox-caption');
   const lightboxTime = doc.getElementById('chat-lightbox-time');
   const isLightboxOpen = () => Boolean(lightboxEl && !lightboxEl.hidden);
+
+  function getAssetState(assetUrl) {
+    if (typeof assetUrl !== 'string' || !assetUrl) return 'idle';
+    if (blobCache.has(assetUrl)) return 'loaded';
+    if (inFlight.has(assetUrl)) return 'loading';
+    if (failedAssets.has(assetUrl)) return 'error';
+    return 'idle';
+  }
+
+  function clearImageElementSrc(imgEl) {
+    if (!imgEl) return;
+    imgEl.removeAttribute?.('src');
+    if ('src' in imgEl && imgEl.src) imgEl.src = '';
+  }
+
+  function setThumbnailState(imgEl, state, src = '') {
+    if (!imgEl) return;
+    const meta = thumbMeta.get(imgEl);
+    if (meta) {
+      meta.state = state;
+      if (meta.mediaWrap?.dataset) {
+        meta.mediaWrap.dataset.state = state;
+      }
+      if (meta.loadingEl) {
+        meta.loadingEl.hidden = state !== 'loading';
+      }
+      if (meta.errorEl) {
+        if (state !== 'error' && doc.activeElement === meta.retryBtn && meta.thumbBtn) {
+          meta.thumbBtn.hidden = false;
+          meta.thumbBtn.focus?.({ preventScroll: true });
+        }
+        meta.errorEl.hidden = state !== 'error';
+      }
+      if (meta.thumbBtn) {
+        meta.thumbBtn.hidden = state === 'error';
+      }
+    }
+    if (state === 'loaded' && src) {
+      imgEl.src = src;
+    } else {
+      clearImageElementSrc(imgEl);
+    }
+  }
+
+  function setLightboxState(state, src = '') {
+    lightboxState = state;
+    if (lightboxMedia?.dataset) {
+      lightboxMedia.dataset.state = state;
+    }
+    if (state === 'loaded' && src) {
+      if (lightboxImg) {
+        lightboxImg.hidden = false;
+        lightboxImg.src = src;
+      }
+      if (lightboxLoading) lightboxLoading.hidden = true;
+      if (lightboxError) {
+        if (doc.activeElement === lightboxRetry) {
+          lightboxClose?.focus?.({ preventScroll: true });
+        }
+        lightboxError.hidden = true;
+      }
+      return;
+    }
+    clearImageElementSrc(lightboxImg);
+    if (lightboxImg && (lightboxLoading || lightboxError)) {
+      lightboxImg.hidden = state === 'loading' || state === 'error';
+    }
+    if (lightboxLoading) {
+      lightboxLoading.hidden = state !== 'loading';
+    }
+    if (lightboxError) {
+      if (state !== 'error' && doc.activeElement === lightboxRetry) {
+        lightboxClose?.focus?.({ preventScroll: true });
+      }
+      lightboxError.hidden = state !== 'error';
+    }
+  }
+
+  function syncAssetSurfaces(assetUrl, state, blobUrl = '') {
+    for (const img of [...trackedThumbs]) {
+      if (img.dataset?.assetUrl !== assetUrl) continue;
+      if (!isThumbnailConnected(img)) {
+        untrackThumb(img);
+        continue;
+      }
+      if (state === 'loaded' || state === 'loading' || state === 'error') {
+        unobserveThumb(img);
+      }
+      setThumbnailState(img, state, blobUrl);
+    }
+    if (lightboxImg?.dataset?.assetUrl === assetUrl) {
+      setLightboxState(state, blobUrl);
+    }
+  }
 
   function isThumbnailHidden(imgEl) {
     if (!imgEl) return true;
@@ -185,7 +286,8 @@ export function createChatImageController({
           untrackThumb(img);
           continue;
         }
-        if (hasImageSrc(img)) {
+        const meta = thumbMeta.get(img);
+        if (hasImageSrc(img) || meta?.state === 'loading' || meta?.state === 'error') {
           pendingFallback.delete(img);
           continue;
         }
@@ -196,7 +298,7 @@ export function createChatImageController({
         const assetUrl = img.dataset?.assetUrl;
         if (!assetUrl) continue;
         const resolved = loadAttachmentSrc(assetUrl, img);
-        if (resolved) img.src = resolved;
+        if (resolved) setThumbnailState(img, 'loaded', resolved);
       }
     });
   }
@@ -230,7 +332,7 @@ export function createChatImageController({
       const assetUrl = img.dataset?.assetUrl;
       if (!assetUrl) continue;
       const resolved = loadAttachmentSrc(assetUrl, img);
-      if (resolved) img.src = resolved;
+      if (resolved) setThumbnailState(img, 'loaded', resolved);
     }
   }
 
@@ -252,14 +354,14 @@ export function createChatImageController({
   function handleEvictedAsset(assetUrl, blobUrl) {
     URL.revokeObjectURL(blobUrl);
     blobCache.delete(assetUrl);
+    failedAssets.delete(assetUrl);
     for (const img of [...trackedThumbs]) {
       if (img.dataset?.assetUrl !== assetUrl) continue;
       if (!isThumbnailConnected(img)) {
         untrackThumb(img);
         continue;
       }
-      img.removeAttribute?.('src');
-      if ('src' in img && img.src) img.src = '';
+      setThumbnailState(img, 'idle');
       observeThumb(img);
     }
   }
@@ -303,12 +405,17 @@ export function createChatImageController({
         unobserveThumb(img);
         continue;
       }
+      const meta = thumbMeta.get(img);
+      if (meta?.state === 'loading' || meta?.state === 'error') {
+        unobserveThumb(img);
+        continue;
+      }
       if (isThumbnailHidden(img)) continue;
       const assetUrl = img.dataset?.assetUrl;
       if (!assetUrl) continue;
       const cached = touchBlobCache(assetUrl);
       if (cached) {
-        img.src = cached;
+        setThumbnailState(img, 'loaded', cached);
         unobserveThumb(img);
         continue;
       }
@@ -322,7 +429,7 @@ export function createChatImageController({
       } else {
         pendingFallback.delete(img);
         const resolved = loadAttachmentSrc(assetUrl, img);
-        if (resolved) img.src = resolved;
+        if (resolved) setThumbnailState(img, 'loaded', resolved);
       }
     }
   }
@@ -335,6 +442,7 @@ export function createChatImageController({
       blobCache.delete(assetUrl);
     }
     inFlight.delete(assetUrl);
+    failedAssets.delete(assetUrl);
   }
 
   function clearBlobCache() {
@@ -344,14 +452,28 @@ export function createChatImageController({
     }
     blobCache.clear();
     inFlight.clear();
+    failedAssets.clear();
   }
 
-  function loadAttachmentSrc(assetUrl, imgEl) {
+  function loadAttachmentSrc(assetUrl, imgEl, { forceRetry = false } = {}) {
     if (typeof assetUrl !== 'string' || !assetUrl) return '';
     const cached = touchBlobCache(assetUrl);
-    if (cached) return cached;
+    if (cached) {
+      failedAssets.delete(assetUrl);
+      syncAssetSurfaces(assetUrl, 'loaded', cached);
+      return cached;
+    }
     const token = getSessionToken?.();
-    if (!token || !fetchFn) return '';
+    if (!fetchFn) return '';
+    if (!token) {
+      if (forceRetry) {
+        failedAssets.add(assetUrl);
+        syncAssetSurfaces(assetUrl, 'error');
+      }
+      return '';
+    }
+    failedAssets.delete(assetUrl);
+    syncAssetSurfaces(assetUrl, 'loading');
     let pending = inFlight.get(assetUrl);
     if (!pending) {
       const requestEpoch = cacheEpoch;
@@ -360,32 +482,58 @@ export function createChatImageController({
           'X-Coco-Session-Token': token,
         },
       })
-        .then((res) => (res.ok ? res.blob() : null))
+        .then((res) => {
+          if (!res?.ok) throw new Error('attachment_fetch_failed');
+          return res.blob();
+        })
         .then((blob) => {
-          if (!blob) return null;
+          if (!blob) throw new Error('attachment_empty_blob');
           if (requestEpoch !== cacheEpoch || inFlight.get(assetUrl) !== pending) {
-            return null;
+            return { state: 'stale', blobUrl: '' };
           }
           const blobUrl = URL.createObjectURL(blob);
           setBlobCache(assetUrl, blobUrl);
-          return blobUrl;
+          failedAssets.delete(assetUrl);
+          return { state: 'loaded', blobUrl };
         })
-        .catch(() => null)
+        .catch(() => {
+          if (requestEpoch !== cacheEpoch || inFlight.get(assetUrl) !== pending) {
+            return { state: 'stale', blobUrl: '' };
+          }
+          failedAssets.add(assetUrl);
+          return { state: 'error', blobUrl: '' };
+        })
         .finally(() => {
           if (inFlight.get(assetUrl) === pending) {
             inFlight.delete(assetUrl);
           }
         });
       inFlight.set(assetUrl, pending);
-    }
-    pending.then((blobUrl) => {
-      if (blobUrl && imgEl && imgEl.dataset?.assetUrl === assetUrl) {
-        if (imgEl === lightboxImg || isThumbnailConnected(imgEl)) {
-          imgEl.src = blobUrl;
+      pending.then((result) => {
+        if (!result || result.state === 'stale') return;
+        if (result.state === 'loaded') {
+          syncAssetSurfaces(assetUrl, 'loaded', result.blobUrl);
+        } else {
+          syncAssetSurfaces(assetUrl, 'error');
         }
-      }
-    });
+      });
+    }
+    if (imgEl && imgEl !== lightboxImg && !trackedThumbs.has(imgEl)) {
+      pending.then((result) => {
+        if (result?.state === 'loaded' && imgEl.dataset?.assetUrl === assetUrl) {
+          if (isThumbnailConnected(imgEl)) {
+            imgEl.src = result.blobUrl;
+          }
+        }
+      });
+    }
     return '';
+  }
+
+  function retryAsset(assetUrl) {
+    if (typeof assetUrl !== 'string' || !assetUrl) return '';
+    failedAssets.delete(assetUrl);
+    return loadAttachmentSrc(assetUrl, null, { forceRetry: true });
   }
 
   function clearStaged({ announce = false } = {}) {
@@ -406,6 +554,7 @@ export function createChatImageController({
     if (stagedEl) stagedEl.hidden = true;
     if (chatAttachBtn) delete chatAttachBtn.dataset.staged;
     if (announce) {
+      clearChatStatus?.();
       announcer?.announcePolite(t('chat.stagedRemovedAnnounce'), {
         dedupeKey: 'chat-staged-removed',
         forceRepeat: true,
@@ -533,6 +682,9 @@ export function createChatImageController({
         if (response.status === 429 || errorCode === 'rate_limited') {
           return { ok: false, errorKey: 'chat.imageRateLimited' };
         }
+        if (response.status === 507 || errorCode === 'chat_storage_full') {
+          return { ok: false, errorKey: 'chat.imageStorageFull' };
+        }
         return { ok: false, errorKey: 'chat.imageUploadFailed' };
       }
       const data = await response.json();
@@ -567,10 +719,10 @@ export function createChatImageController({
       lightboxShell.close();
       activeLightboxMessageId = null;
       if (lightboxImg) {
-        lightboxImg.removeAttribute('src');
         delete lightboxImg.dataset.assetUrl;
         lightboxImg.alt = '';
       }
+      setLightboxState('idle');
       evictBlobCacheIfNeeded();
     }
   }
@@ -584,9 +736,9 @@ export function createChatImageController({
         normalizeChatAttachmentAlt(payload.attachment.alt) || t('chat.imageAltFallback');
       const resolvedSrc = loadAttachmentSrc(payload.attachment.url, lightboxImg);
       if (resolvedSrc) {
-        lightboxImg.src = resolvedSrc;
-      } else {
-        lightboxImg.removeAttribute('src');
+        setLightboxState('loaded', resolvedSrc);
+      } else if (!inFlight.has(payload.attachment.url)) {
+        setLightboxState(failedAssets.has(payload.attachment.url) ? 'error' : 'idle');
       }
     }
     if (lightboxAuthor) {
@@ -644,6 +796,12 @@ export function createChatImageController({
       overlayManager?.close('chat-lightbox', { reason: 'pointer' });
     }
   });
+  lightboxRetry?.addEventListener('click', (event) => {
+    event?.stopPropagation?.();
+    const assetUrl = lightboxImg?.dataset?.assetUrl;
+    if (!assetUrl) return;
+    retryAsset(assetUrl);
+  });
 
   async function submitStaged({
     text,
@@ -666,7 +824,11 @@ export function createChatImageController({
       const uploadResult = await uploadStaged();
       if (!uploadResult.ok) {
         const errMsg = t(uploadResult.errorKey);
-        showChatStatus?.(errMsg);
+        if (uploadResult.errorKey === 'chat.imageStorageFull') {
+          showChatStatus?.(errMsg, { persist: true });
+        } else {
+          showChatStatus?.(errMsg);
+        }
         announcer?.announcePolite(errMsg, {
           dedupeKey: 'chat-image-upload-error',
           forceRepeat: true,
@@ -737,10 +899,18 @@ export function createChatImageController({
     if (attachment.width) img.width = attachment.width;
     if (attachment.height) img.height = attachment.height;
     trackedThumbs.add(img);
-    const cachedSrc = touchBlobCache(attachment.url);
-    if (cachedSrc) {
-      img.src = cachedSrc;
-    }
+
+    const loadingEl = targetDoc.createElement('span');
+    loadingEl.className = 'chat-attachment-loading';
+    loadingEl.setAttribute('aria-hidden', 'true');
+    loadingEl.hidden = true;
+    const spinnerEl = targetDoc.createElement('span');
+    spinnerEl.className = 'chat-image-spinner';
+    const loadingText = targetDoc.createElement('span');
+    loadingText.className = 'chat-attachment-loading-text';
+    loadingText.dataset.i18n = 'chat.imageLoading';
+    loadingText.textContent = t('chat.imageLoading');
+    loadingEl.append(spinnerEl, loadingText);
 
     const expandBadge = targetDoc.createElement('span');
     expandBadge.className = 'chat-attachment-expand';
@@ -756,14 +926,81 @@ export function createChatImageController({
     expandIcon.append(useEl);
     expandBadge.append(expandIcon);
 
-    thumbBtn.append(img, expandBadge);
+    thumbBtn.append(img, loadingEl, expandBadge);
     thumbBtn.addEventListener('click', (event) => {
       event?.stopPropagation?.();
       openLightbox(payload, thumbBtn);
     });
-    mediaWrap.append(thumbBtn);
+
+    const errorEl = targetDoc.createElement('div');
+    errorEl.className = 'chat-attachment-error';
+    errorEl.hidden = true;
+    const errorIcon = mkSvg('svg');
+    errorIcon.setAttribute('class', 'chat-image-error-icon');
+    errorIcon.setAttribute('viewBox', '0 0 24 24');
+    errorIcon.setAttribute('fill', 'none');
+    errorIcon.setAttribute('stroke', 'currentColor');
+    errorIcon.setAttribute('stroke-width', '1.6');
+    errorIcon.setAttribute('stroke-linecap', 'round');
+    errorIcon.setAttribute('stroke-linejoin', 'round');
+    errorIcon.setAttribute('aria-hidden', 'true');
+    const errRect = mkSvg('rect');
+    errRect.setAttribute('x', '3');
+    errRect.setAttribute('y', '3');
+    errRect.setAttribute('width', '18');
+    errRect.setAttribute('height', '18');
+    errRect.setAttribute('rx', '2');
+    errRect.setAttribute('ry', '2');
+    const errCircle = mkSvg('circle');
+    errCircle.setAttribute('cx', '8.5');
+    errCircle.setAttribute('cy', '8.5');
+    errCircle.setAttribute('r', '1.5');
+    const errPath = mkSvg('path');
+    errPath.setAttribute('d', 'M21 15l-5-5L5 21');
+    const errSlash = mkSvg('line');
+    errSlash.setAttribute('x1', '2');
+    errSlash.setAttribute('y1', '2');
+    errSlash.setAttribute('x2', '22');
+    errSlash.setAttribute('y2', '22');
+    errorIcon.append(errRect, errCircle, errPath, errSlash);
+
+    const errorText = targetDoc.createElement('span');
+    errorText.className = 'chat-attachment-error-text';
+    errorText.dataset.i18n = 'chat.imageLoadErrorTitle';
+    errorText.textContent = t('chat.imageLoadErrorTitle');
+
+    const retryBtn = targetDoc.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'chat-attachment-retry target-min';
+    retryBtn.dataset.i18n = 'chat.imageRetry';
+    retryBtn.textContent = t('chat.imageRetry');
+    retryBtn.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      retryAsset(attachment.url);
+    });
+    errorEl.append(errorIcon, errorText, retryBtn);
+
+    thumbMeta.set(img, {
+      mediaWrap,
+      thumbBtn,
+      loadingEl,
+      errorEl,
+      retryBtn,
+      state: 'idle',
+    });
+
+    mediaWrap.append(thumbBtn, errorEl);
     if (!isSlot) container.append(mediaWrap);
-    if (!cachedSrc) {
+
+    const cachedSrc = touchBlobCache(attachment.url);
+    if (cachedSrc) {
+      setThumbnailState(img, 'loaded', cachedSrc);
+    } else if (inFlight.has(attachment.url)) {
+      setThumbnailState(img, 'loading');
+    } else if (failedAssets.has(attachment.url)) {
+      setThumbnailState(img, 'error');
+    } else {
+      setThumbnailState(img, 'idle');
       observeThumb(img);
     }
   }
@@ -773,11 +1010,14 @@ export function createChatImageController({
     isUploading: () => uploading,
     getBlobCacheSize: () => blobCache.size,
     getObservedCount: () => observedThumbs.size,
+    getAssetState,
+    getLightboxState: () => lightboxState,
     stageFile,
     clearStaged,
     uploadStaged,
     submitStaged,
     loadAttachmentSrc,
+    retryAsset,
     openLightbox,
     renderAttachment,
     unobserveContainer,

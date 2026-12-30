@@ -272,10 +272,16 @@ export const MESSAGES_KO_HUD = {
   'chat.imageUnsupportedType': 'PNG, JPEG, WebP 이미지만 지원됩니다.',
   'chat.imageTooLarge': '이미지는 2MB 이하여야 합니다.',
   'chat.imageRateLimited': '잠시 후에 다시 이미지를 업로드해 주세요.',
+  'chat.imageStorageFull':
+    '방 이미지 저장 공간(16MB)이 가득 찼습니다. 이전 이미지 메시지를 삭제하거나 텍스트만 보내 주세요.',
   'chat.imageUploadFailed': '이미지를 업로드할 수 없습니다. 다시 시도해 주세요.',
   'chat.imageOfflineRejected':
     '이미지를 보내려면 다시 연결해 주세요. 오프라인 대기열은 텍스트만 지원합니다.',
   'chat.imageUploading': '이미지 업로드 중…',
+  'chat.imageLoading': '이미지 불러오는 중…',
+  'chat.imageLoadErrorTitle': '이미지를 불러올 수 없습니다',
+  'chat.imageLoadErrorHint': '연결 상태를 확인한 뒤 다시 시도해 주세요.',
+  'chat.imageRetry': '다시 시도',
   'chat.rateLimited': '잠시 후에 다시 메시지를 보내 주세요.',
   'chat.dmTarget': '{name}에게 귓속말',
   'chat.dmInputPlaceholder': '{name}에게 메시지 입력…',
