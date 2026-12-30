@@ -16,9 +16,11 @@ import {
   buildGothicCastleModules,
   createGothicCastleRegistry,
   GOTHIC_DRAW_CALL_CEILING,
+  GOTHIC_LOD_HYSTERESIS,
   GOTHIC_MATERIAL_CEILING,
   GOTHIC_TRIANGLE_CEILING,
 } from '../src/gothic-castle-modules.js';
+import { GRAPHICS_PRESETS } from '../src/graphics.js';
 
 function createSampleCastleDistrict() {
   return [
@@ -250,9 +252,16 @@ test('buildGothicCastleModules builds all 8 primitive categories into pooled Bat
     countGroupTriangles(built.group),
     'getStats().triangles must match actual BatchedMesh triangle count',
   );
-  assert.equal(stats.visibleTriangles, stats.triangles);
-  assert.equal(stats.chunks, stats.drawCalls);
-  assert.equal(stats.nearChunks, stats.chunks);
+  assert.ok(
+    stats.visibleTriangles > 0 && stats.visibleTriangles < stats.triangles,
+    'expected visible near triangles strictly below total (near + far) triangles',
+  );
+  assert.ok(
+    stats.chunks > stats.drawCalls,
+    'expected hidden far chunks in addition to near draw calls',
+  );
+  assert.equal(stats.nearChunks, stats.drawCalls);
+  assert.equal(stats.farChunks, 0);
   assert.equal(stats.culledChunks, 0);
 
   // Verify every BatchedMesh uses MeshStandardMaterial with static flags and tight boundingSphere
@@ -267,7 +276,7 @@ test('buildGothicCastleModules builds all 8 primitive categories into pooled Bat
       assert.ok(obj.boundingSphere && obj.boundingSphere.radius > 0);
     }
   });
-  assert.equal(batchedCount, stats.drawCalls);
+  assert.equal(batchedCount, stats.chunks);
 
   // Duplicate mount is a no-op
   assert.equal(built.mount(defs), 11);
@@ -283,7 +292,7 @@ test('buildGothicCastleModules builds all 8 primitive categories into pooled Bat
   const restoredStats = built.getStats();
   assert.equal(restoredStats.drawCalls, stats.drawCalls);
   assert.equal(restoredStats.culledChunks, 0);
-  assert.equal(restoredStats.visibleTriangles, stats.triangles);
+  assert.equal(restoredStats.visibleTriangles, stats.visibleTriangles);
 
   // Clean disposal resets all stats and detaches group
   built.dispose();
@@ -960,7 +969,215 @@ test('live shared/district.json Gothic castle & viaduct provide continuous multi
   }
 });
 
-test('live Gothic castle chunks switch to far LOD silhouettes from southern plazas and cull on low preset within budgets', () => {
+test('landmark and structural Gothic builders emit farInstances while ground-level props omit them', () => {
+  const registry = createGothicCastleRegistry();
+  const defs = createSampleCastleDistrict();
+  const landmarkKinds = new Set([
+    'conical-turret',
+    'pointed-archway',
+    'ribbed-corridor',
+    'crenellated-parapet',
+    'stained-glass-window',
+    'clock-astronomy-tower',
+    'arched-viaduct',
+    'castle-courtyard',
+    'candlelit-hall',
+  ]);
+  const groundPropKinds = new Set(['gothic-staircase', 'gothic-balcony']);
+
+  const geoPool = new Map();
+  const matPool = new Map();
+  const geometries = {
+    get(key, factory) {
+      if (!geoPool.has(key)) geoPool.set(key, factory());
+      return geoPool.get(key);
+    },
+  };
+  const materials = {
+    get(key, opts) {
+      if (!matPool.has(key)) matPool.set(key, new THREE.MeshStandardMaterial(opts));
+      return matPool.get(key);
+    },
+  };
+
+  try {
+    for (const def of defs) {
+      const builder = registry.get(def.kind);
+      const built = builder(def, { geometries, materials });
+      if (landmarkKinds.has(def.kind)) {
+        assert.ok(
+          Array.isArray(built.farInstances) && built.farInstances.length > 0,
+          `expected non-empty farInstances for ${def.kind}`,
+        );
+        assert.ok(
+          built.farInstances.length < built.instances.length,
+          `expected fewer farInstances (${built.farInstances.length}) than near instances (${built.instances.length}) for ${def.kind}`,
+        );
+      } else if (groundPropKinds.has(def.kind)) {
+        assert.equal(
+          built.farInstances,
+          undefined,
+          `expected ground-level prop ${def.kind} to omit farInstances`,
+        );
+      }
+    }
+    assert.ok(
+      matPool.size <= GOTHIC_MATERIAL_CEILING,
+      `expected shared materials <= ${GOTHIC_MATERIAL_CEILING}, got ${matPool.size}`,
+    );
+  } finally {
+    for (const geo of geoPool.values()) geo.dispose();
+    for (const mat of matPool.values()) mat.dispose();
+  }
+});
+
+test('updateLod transitions Gothic modules near -> far -> culled -> near across low, medium, and high presets and keeps near-only cells culling at overlayCullDistance', () => {
+  const scene = new THREE.Scene();
+  const defs = createSampleCastleDistrict();
+  const built = buildGothicCastleModules(scene, defs);
+
+  try {
+    // Compute world center and horizontal radius of the sample district.
+    const bounds = new THREE.Box3();
+    built.group.traverse((obj) => {
+      if (obj.isBatchedMesh && obj.boundingBox) {
+        bounds.union(obj.boundingBox);
+      }
+    });
+    const centerX = (bounds.min.x + bounds.max.x) * 0.5;
+    const centerZ = (bounds.min.z + bounds.max.z) * 0.5;
+    const radiusXZ = Math.hypot(
+      (bounds.max.x - bounds.min.x) * 0.5,
+      (bounds.max.z - bounds.min.z) * 0.5,
+    );
+
+    built.updateLod(new THREE.Vector3(centerX, 5, centerZ), 'high');
+    const nearStats = built.getStats();
+    assert.ok(nearStats.nearChunks > 0);
+    assert.equal(nearStats.farChunks, 0);
+    assert.ok(nearStats.visibleTriangles > 0);
+    assert.ok(nearStats.drawCalls <= GOTHIC_DRAW_CALL_CEILING);
+    assert.ok(nearStats.sharedMaterials <= GOTHIC_MATERIAL_CEILING);
+
+    // Explicitly verify 450m on low preset (past 360m overlayCullDistance, inside 720m drawDistance).
+    built.updateLod(new THREE.Vector3(centerX, 5, centerZ + 450), 'low');
+    const low450 = built.getStats();
+    assert.ok(low450.farChunks > 0, 'expected farChunks > 0 at 450m on low preset');
+    assert.equal(low450.nearChunks, 0, 'expected nearChunks === 0 at 450m on low preset');
+    assert.ok(
+      low450.visibleTriangles > 0 && low450.visibleTriangles < nearStats.visibleTriangles,
+      `expected 0 < far visibleTriangles (${low450.visibleTriangles}) < near (${nearStats.visibleTriangles}) at 450m on low`,
+    );
+    assert.ok(low450.drawCalls <= GOTHIC_DRAW_CALL_CEILING);
+    assert.ok(low450.sharedMaterials <= GOTHIC_MATERIAL_CEILING);
+
+    // Test near -> far -> culled -> near across low, medium, and high presets.
+    for (const presetName of ['low', 'medium', 'high']) {
+      const preset = GRAPHICS_PRESETS[presetName];
+      const midDist = (preset.overlayLodDistance + preset.drawDistance) * 0.5;
+      const cullDist = preset.drawDistance + GOTHIC_LOD_HYSTERESIS + radiusXZ + 10;
+
+      // Start in near state
+      built.updateLod(new THREE.Vector3(centerX, 5, centerZ), presetName);
+      const startNear = built.getStats();
+      assert.ok(startNear.nearChunks > 0, `${presetName}: expected nearChunks > 0 close up`);
+      assert.equal(startNear.farChunks, 0, `${presetName}: expected farChunks === 0 close up`);
+
+      // Intermediate distance -> far silhouette
+      built.updateLod(new THREE.Vector3(centerX, 5, centerZ + radiusXZ + midDist), presetName);
+      const farState = built.getStats();
+      assert.ok(farState.farChunks > 0, `${presetName}: expected farChunks > 0 at ${midDist}m`);
+      assert.equal(
+        farState.nearChunks,
+        0,
+        `${presetName}: expected nearChunks === 0 at ${midDist}m`,
+      );
+      assert.ok(
+        farState.visibleTriangles > 0 && farState.visibleTriangles < startNear.visibleTriangles,
+        `${presetName}: expected far triangles (${farState.visibleTriangles}) < near (${startNear.visibleTriangles})`,
+      );
+      assert.ok(farState.drawCalls <= GOTHIC_DRAW_CALL_CEILING);
+      assert.ok(farState.sharedMaterials <= GOTHIC_MATERIAL_CEILING);
+
+      // Beyond drawDistance + hysteresis -> culled
+      built.updateLod(new THREE.Vector3(centerX, 5, centerZ + cullDist), presetName);
+      const culled = built.getStats();
+      assert.equal(culled.drawCalls, 0, `${presetName}: expected 0 drawCalls beyond drawDistance`);
+      assert.equal(
+        culled.visibleTriangles,
+        0,
+        `${presetName}: expected 0 visibleTriangles beyond drawDistance`,
+      );
+      assert.equal(culled.culledChunks, culled.chunks, `${presetName}: expected all chunks culled`);
+
+      // Return to intermediate distance -> far restored
+      built.updateLod(new THREE.Vector3(centerX, 5, centerZ + radiusXZ + midDist), presetName);
+      const restoredFar = built.getStats();
+      assert.ok(restoredFar.farChunks > 0, `${presetName}: expected farChunks restored`);
+      assert.equal(restoredFar.nearChunks, 0);
+
+      // Return close -> near restored
+      built.updateLod(new THREE.Vector3(centerX, 5, centerZ), presetName);
+      const restoredNear = built.getStats();
+      assert.equal(restoredNear.nearChunks, startNear.nearChunks);
+      assert.equal(restoredNear.farChunks, 0);
+      assert.equal(restoredNear.visibleTriangles, startNear.visibleTriangles);
+    }
+
+    // Custom gothicFarCullDistance override takes precedence over drawDistance.
+    built.updateLod(new THREE.Vector3(centerX, 5, centerZ + radiusXZ + 450), {
+      preset: 'low',
+      gothicFarCullDistance: 400,
+    });
+    assert.equal(built.getStats().drawCalls, 0, 'expected custom gothicFarCullDistance to cull');
+  } finally {
+    built.dispose();
+  }
+
+  // Near-only cell (ground props without farInstances) still culls early at overlayCullDistance.
+  const propScene = new THREE.Scene();
+  const propOnly = buildGothicCastleModules(propScene, [
+    {
+      id: 'isolated-stair',
+      kind: 'gothic-staircase',
+      x: 0,
+      north: 0,
+      floor: 0,
+      width: 2.8,
+      run: 7.2,
+      rise: 3.6,
+      landingDepth: 1.6,
+    },
+    {
+      id: 'isolated-balcony',
+      kind: 'gothic-balcony',
+      x: 0,
+      north: 6,
+      floor: 3.6,
+      width: 5.4,
+      depth: 2.8,
+    },
+  ]);
+  try {
+    propOnly.updateLod(new THREE.Vector3(0, 0, 0), 'low');
+    assert.ok(propOnly.getStats().nearChunks > 0);
+    assert.equal(propOnly.getStats().farChunks, 0);
+
+    // At 450m on low (> 360m overlayCullDistance, < 720m drawDistance), near-only cell culls early.
+    propOnly.updateLod(new THREE.Vector3(0, 0, 450), 'low');
+    const propCulled = propOnly.getStats();
+    assert.equal(
+      propCulled.drawCalls,
+      0,
+      'expected near-only cell to cull past overlayCullDistance',
+    );
+    assert.equal(propCulled.visibleTriangles, 0);
+  } finally {
+    propOnly.dispose();
+  }
+});
+
+test('live Gothic castle chunks switch to far LOD silhouettes from southern plazas and stay visible past overlayCullDistance on low preset within budgets', () => {
   const district = JSON.parse(
     readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
   );
@@ -976,7 +1193,8 @@ test('live Gothic castle chunks switch to far LOD silhouettes from southern plaz
     assert.ok(nearStats.sharedMaterials <= GOTHIC_MATERIAL_CEILING);
     assert.ok(nearStats.nearChunks > 0, 'expected near chunks active when standing inside castle');
 
-    // From southern town plaza (north = 60m -> z = -60m): high/medium switch distant towers to far LOD; low culls all chunks.
+    // From southern town plaza (north = 60m -> z = -60m, ~458-565m from castle):
+    // high, medium, and low all keep distant castle silhouettes visible in far LOD.
     const plazaCam = new THREE.Vector3(0, 5, -60);
     built.updateLod(plazaCam, 'high');
     const highPlaza = built.getStats();
@@ -990,8 +1208,23 @@ test('live Gothic castle chunks switch to far LOD silhouettes from southern plaz
 
     built.updateLod(plazaCam, 'low');
     const lowPlaza = built.getStats();
-    assert.equal(lowPlaza.drawCalls, 0, 'expected 0 castle draw calls from southern plaza on low');
-    assert.equal(lowPlaza.culledChunks, lowPlaza.chunks);
+    assert.ok(
+      lowPlaza.farChunks > 0,
+      'expected far LOD silhouettes to remain visible from southern plaza on low (past 360m overlayCullDistance)',
+    );
+    assert.equal(lowPlaza.nearChunks, 0, 'expected 0 near chunks from southern plaza on low');
+    assert.ok(
+      lowPlaza.visibleTriangles > 0 && lowPlaza.visibleTriangles < nearStats.visibleTriangles,
+      'expected reduced far visible triangles from southern plaza on low',
+    );
+    assert.ok(lowPlaza.drawCalls <= GOTHIC_DRAW_CALL_CEILING);
+
+    // Beyond low drawDistance (720m) + hysteresis, all chunks cull cleanly.
+    built.updateLod(new THREE.Vector3(0, 5, 300), 'low');
+    const lowCulled = built.getStats();
+    assert.equal(lowCulled.drawCalls, 0, 'expected 0 castle draw calls beyond low drawDistance');
+    assert.equal(lowCulled.visibleTriangles, 0);
+    assert.equal(lowCulled.culledChunks, lowCulled.chunks);
   } finally {
     built.dispose();
   }

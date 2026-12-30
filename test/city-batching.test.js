@@ -3277,10 +3277,12 @@ test('dedicated Gothic castle district module stays within isolated triangle, dr
   try {
     const stats = castle.getStats();
     let batchedDrawCalls = 0;
+    let totalBatchedChunks = 0;
     let batchedTriangles = 0;
     castle.group.traverse((obj) => {
       if (obj.isBatchedMesh) {
-        batchedDrawCalls += 1;
+        totalBatchedChunks += 1;
+        if (obj.visible) batchedDrawCalls += 1;
         for (let i = 0; i < obj.instanceCount; i++) {
           const range = obj.getGeometryRangeAt(obj.getGeometryIdAt(i));
           if (range) batchedTriangles += range.count / 3;
@@ -3290,6 +3292,7 @@ test('dedicated Gothic castle district module stays within isolated triangle, dr
 
     assert.equal(stats.modules, castleDefs.length);
     assert.equal(stats.drawCalls, batchedDrawCalls);
+    assert.equal(stats.chunks, totalBatchedChunks);
     assert.equal(stats.triangles, batchedTriangles);
     assert.ok(
       stats.sharedMaterials > 0 && stats.sharedMaterials <= GOTHIC_MATERIAL_CEILING,
