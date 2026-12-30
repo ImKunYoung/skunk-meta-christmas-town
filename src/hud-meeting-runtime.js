@@ -1082,6 +1082,7 @@ export function createPrivateZoneHudController({
   spotlightLabelEl = null,
   voiceRangeHintEl = null,
   slideReaderEl = null,
+  drawerTabsEl = null,
   lockBannerEl = null,
   lockBannerTextEl = null,
   slideToggleEl = null,
@@ -1541,15 +1542,51 @@ export function createPrivateZoneHudController({
     }
   }
 
+  function resolveDrawerTabsEl() {
+    return (
+      drawerTabsEl ??
+      slideToggleEl?.parentElement ??
+      slideReaderEl?.querySelector?.('#meeting-drawer-tabs') ??
+      null
+    );
+  }
+
+  function syncDrawerTabsOverflow() {
+    const tabsEl = resolveDrawerTabsEl();
+    if (!tabsEl) return 'none';
+    const scrollWidth = Number(tabsEl.scrollWidth) || 0;
+    const clientWidth = Number(tabsEl.clientWidth) || 0;
+    const maxScroll = scrollWidth - clientWidth;
+    let fade = 'none';
+    if (maxScroll > 1) {
+      const scrollLeft = Math.max(0, Number(tabsEl.scrollLeft) || 0);
+      const hasLeft = scrollLeft > 1;
+      const hasRight = scrollLeft < maxScroll - 1;
+      if (hasLeft && hasRight) fade = 'both';
+      else if (hasLeft) fade = 'left';
+      else if (hasRight) fade = 'right';
+    }
+    if (tabsEl.dataset) {
+      tabsEl.dataset.overflowFade = fade;
+    } else {
+      tabsEl.setAttribute?.('data-overflow-fade', fade);
+    }
+    return fade;
+  }
+
   function syncMeetingDrawerState() {
     const targetHud = resolveHudEl();
-    if (!targetHud) return;
+    if (!targetHud) {
+      syncDrawerTabsOverflow();
+      return;
+    }
     const isOpen = (isAnyMeetingTabExpanded() || deckPanelOpen) && !slideReaderEl?.hidden;
     if (targetHud.dataset) {
       targetHud.dataset.meetingDrawerOpen = String(isOpen);
     } else {
       targetHud.setAttribute?.('data-meeting-drawer-open', String(isOpen));
     }
+    syncDrawerTabsOverflow();
   }
 
   function syncDisclosurePanel(toggleEl, bodyEl, expanded) {
@@ -1609,6 +1646,9 @@ export function createPrivateZoneHudController({
                 ? notesBodyEl
                 : boardBodyEl;
     syncDisclosurePanel(toggleEl, bodyEl, nextExpanded);
+    if (nextExpanded) {
+      toggleEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
     syncTabRovingState();
     syncMeetingDrawerState();
     renderLockBanner();
@@ -5521,7 +5561,11 @@ export function createPrivateZoneHudController({
     syncPointer,
     getSlideBodyRect,
     invalidateSlideBodyRect,
-    refreshLocale: shell.refreshLocale,
+    syncDrawerTabsOverflow,
+    refreshLocale: () => {
+      shell.refreshLocale();
+      syncDrawerTabsOverflow();
+    },
     clearSlideImageCache,
     reset() {
       clearSlideImageCache();
@@ -7431,6 +7475,7 @@ export function createPrivateMeetingRuntime({
     applyStaticLocale?.(slideReaderEl);
   }
 
+  const drawerTabsEl = getElementById('meeting-drawer-tabs');
   const lockBannerEl = getElementById('meeting-lock-banner');
   const lockBannerTextEl = getElementById('meeting-lock-banner-text');
   const slideToggleEl = getElementById('meeting-slide-toggle');
@@ -7886,6 +7931,7 @@ export function createPrivateMeetingRuntime({
   controller = createPrivateZoneHudController({
     hudEl: hudEl ?? getElementById('hud'),
     slideReaderEl,
+    drawerTabsEl,
     lockBannerEl,
     lockBannerTextEl,
     slideToggleEl,
@@ -8682,16 +8728,34 @@ export function createPrivateMeetingRuntime({
         passive: true,
       });
     }
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('resize', () => controller.invalidateSlideBodyRect(), {
+    if (drawerTabsEl) {
+      drawerTabsEl.addEventListener?.('scroll', () => controller.syncDrawerTabsOverflow(), {
         passive: true,
       });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener(
+        'resize',
+        () => {
+          controller.invalidateSlideBodyRect();
+          controller.syncDrawerTabsOverflow();
+        },
+        {
+          passive: true,
+        },
+      );
     }
     if (typeof ResizeObserver === 'function' && slideBodyEl) {
       const slideBodyResizeObserver = new ResizeObserver(() => {
         controller.invalidateSlideBodyRect();
       });
       slideBodyResizeObserver.observe(slideBodyEl);
+    }
+    if (typeof ResizeObserver === 'function' && drawerTabsEl) {
+      const drawerTabsResizeObserver = new ResizeObserver(() => {
+        controller.syncDrawerTabsOverflow();
+      });
+      drawerTabsResizeObserver.observe(drawerTabsEl);
     }
     function updateLocalSlidePointer(spotId, rawX, rawY, { immediate = false } = {}) {
       const clampedX = Math.min(1, Math.max(0, rawX));
