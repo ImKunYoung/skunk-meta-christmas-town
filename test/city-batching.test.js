@@ -20,7 +20,15 @@ import {
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
 import district from '../shared/district.json' with { type: 'json' };
-import { createCityFarLodController, optimizeInstancingAsync } from '../src/city-batching.js';
+import {
+  CITY_TRIPLANAR_CACHE_KEY,
+  CITY_TRIPLANAR_QUALITY,
+  createCityFarLodController,
+  getCityTriplanarLuts,
+  optimizeInstancingAsync,
+  SHARED_CITY_TRIPLANAR_UNIFORMS,
+  syncCityTriplanarQuality,
+} from '../src/city-batching.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
 import {
   applyFresnelRimToObject,
@@ -3368,6 +3376,238 @@ test('pruneDegenerateTriangles and weldPositions drop collinear triangles and ci
     0,
     `expected 0 degenerate triangles in City_Static_Consolidated, found ${degenerateCount}`,
   );
+});
+
+test('getCityTriplanarLuts caches compact 256x256 mipmapped RepeatWrapping DataTextures under 1 MB', () => {
+  const first = getCityTriplanarLuts();
+  const second = getCityTriplanarLuts();
+
+  assert.equal(first, second, 'cached LUT bundle must be reused across calls');
+  assert.equal(first.noiseLut, second.noiseLut, 'noiseLut instance must be reused');
+  assert.equal(first.normalLut, second.normalLut, 'normalLut instance must be reused');
+  assert.equal(first.size, 256);
+
+  let totalBaseBytes = 0;
+  for (const tex of [first.noiseLut, first.normalLut]) {
+    assert.equal(tex.isDataTexture, true);
+    assert.equal(tex.image.width, 256);
+    assert.equal(tex.image.height, 256);
+    assert.equal(tex.wrapS, THREE.RepeatWrapping);
+    assert.equal(tex.wrapT, THREE.RepeatWrapping);
+    assert.equal(tex.generateMipmaps, true);
+    assert.equal(tex.minFilter, THREE.LinearMipmapLinearFilter);
+    assert.equal(tex.magFilter, THREE.LinearFilter);
+    assert.equal(tex.colorSpace, THREE.NoColorSpace);
+    assert.equal(tex.image.data.byteLength, 256 * 256 * 4);
+    totalBaseBytes += tex.image.data.byteLength;
+  }
+
+  // With full mipmap chain (~4/3x base), total GPU texture memory stays strictly under 1 MB.
+  const estimatedMipmappedBytes = Math.ceil((totalBaseBytes * 4) / 3);
+  assert.ok(
+    estimatedMipmappedBytes < 1024 * 1024,
+    `expected cached triplanar LUT memory < 1 MB, got ${estimatedMipmappedBytes} B`,
+  );
+});
+
+test('optimizeInstancingAsync injects shared triplanar shader on merged and single-material opaque batches, composes with emissiveVColor, and respects graphics presets', async () => {
+  const root = new THREE.Group();
+  const boxGeo = new THREE.BoxGeometry(2, 2, 2);
+  const vCount = boxGeo.getAttribute('position').count;
+  const colArr = new Uint16Array(vCount * 4).fill(65535);
+  boxGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 4, true));
+
+  // Merged diffuse pair
+  const stoneA = new THREE.MeshStandardMaterial({
+    name: 'stone-a',
+    color: 0xc8b89a,
+    roughness: 0.8,
+    metalness: 0,
+  });
+  const stoneB = new THREE.MeshStandardMaterial({
+    name: 'stone-b',
+    color: 0x9c8b70,
+    roughness: 0.8,
+    metalness: 0,
+  });
+
+  // Merged emissive pair
+  const lampA = new THREE.MeshStandardMaterial({
+    name: 'lamp-a',
+    color: 0xffaa22,
+    emissive: 0xffaa22,
+    emissiveIntensity: 2.0,
+    roughness: 0.3,
+    metalness: 0,
+  });
+  const lampB = new THREE.MeshStandardMaterial({
+    name: 'lamp-b',
+    color: 0x22ddcc,
+    emissive: 0x22ddcc,
+    emissiveIntensity: 1.5,
+    roughness: 0.3,
+    metalness: 0,
+  });
+
+  // Standalone opaque offline vertex-colored emissive material
+  const singleVColEmissive = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_Emissive_Double_r80_m0',
+    color: 0xffffff,
+    emissive: 0xffffff,
+    emissiveIntensity: 1.1,
+    roughness: 0.8,
+    metalness: 0,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
+  singleVColEmissive.userData = { offlineVertexColor: true, emissiveVColor: true, openSheet: true };
+
+  // Standalone transparent material must NOT receive triplanar hook
+  const glass = new THREE.MeshStandardMaterial({
+    name: 'glass',
+    color: 0x88ccff,
+    roughness: 0.2,
+    metalness: 0,
+    transparent: true,
+    opacity: 0.5,
+  });
+
+  root.add(
+    new THREE.Mesh(boxGeo, stoneA),
+    new THREE.Mesh(boxGeo, stoneB),
+    new THREE.Mesh(boxGeo, lampA),
+    new THREE.Mesh(boxGeo, lampB),
+    new THREE.Mesh(boxGeo, singleVColEmissive),
+    new THREE.Mesh(boxGeo, glass),
+  );
+
+  await optimizeInstancingAsync(root);
+
+  const batches = [];
+  root.traverse((obj) => {
+    if (obj.isBatchedMesh) batches.push(obj);
+  });
+  assert.equal(batches.length, 4, `expected 4 batches, got ${batches.length}`);
+
+  const mergedDiffuse = batches.find((b) => b.name.includes('Merged_PBR_Front'));
+  const mergedEmissive = batches.find((b) => b.name.includes('Merged_Emissive_Front'));
+  const singleEmissive = batches.find((b) => b.material === singleVColEmissive);
+  const glassBatch = batches.find((b) => b.material === glass);
+
+  assert.ok(mergedDiffuse && mergedEmissive && singleEmissive && glassBatch);
+
+  // Transparent batch stays untouched by triplanar hook
+  assert.equal(glassBatch.material.userData?.cityTriplanarShaderApplied, undefined);
+
+  // Shared deterministic cache key on all opaque batches
+  for (const batch of [mergedDiffuse, mergedEmissive, singleEmissive]) {
+    assert.equal(batch.material.userData?.cityTriplanarShaderApplied, true);
+    const cacheKey = batch.material.customProgramCacheKey();
+    assert.ok(
+      cacheKey.includes(CITY_TRIPLANAR_CACHE_KEY),
+      `expected ${CITY_TRIPLANAR_CACHE_KEY} in cache key "${cacheKey}"`,
+    );
+  }
+
+  // Verify full shader compilation hooks, shared LUT uniforms, FLAT_SHADED derivatives, and emissive composition
+  const luts = getCityTriplanarLuts();
+  for (const batch of [mergedDiffuse, mergedEmissive, singleEmissive]) {
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    batch.material.onBeforeCompile(shader, null);
+    assert.equal(shader.uniforms.uTriNoiseLut?.value, luts.noiseLut);
+    assert.equal(shader.uniforms.uTriNormalLut?.value, luts.normalLut);
+    assert.equal(
+      shader.uniforms.uTriDetailStrength,
+      SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength,
+    );
+    assert.equal(
+      shader.uniforms.uTriNormalStrength,
+      SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength,
+    );
+    assert.match(shader.vertexShader, /varying vec3 vTriWorldPos;/);
+    assert.match(shader.vertexShader, /batchingMatrix \* triWorldPos4/);
+    assert.match(
+      shader.fragmentShader,
+      /cross\( dFdx\( vTriWorldPos \), dFdy\( vTriWorldPos \) \)/,
+    );
+    assert.match(shader.fragmentShader, /triHorizMask/);
+    assert.match(shader.fragmentShader, /triMacroPos/);
+    assert.match(shader.fragmentShader, /triRoughnessDelta/);
+    assert.match(shader.fragmentShader, /uTriNormalLut/);
+
+    // Minimal mock shader must not throw
+    const minimalShader = { fragmentShader: '#include <emissivemap_fragment>' };
+    batch.material.onBeforeCompile(minimalShader, null);
+    if (batch === mergedEmissive || batch === singleEmissive) {
+      assert.ok(
+        minimalShader.fragmentShader.includes('totalEmissiveRadiance *= vColor.rgb * vColor.a;'),
+        'emissive vcolor hook must compose cleanly with triplanar hook on minimal shader',
+      );
+      assert.ok(
+        shader.fragmentShader.includes('totalEmissiveRadiance *= vColor.rgb * vColor.a;'),
+        'emissive vcolor hook must remain active alongside triplanar hook',
+      );
+    }
+  }
+
+  // Graphics preset syncing updates shared uniforms and LUT anisotropy without changing cache keys
+  const keyBefore = mergedDiffuse.material.customProgramCacheKey();
+  syncCityTriplanarQuality('low', 8);
+  assert.equal(
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value,
+    CITY_TRIPLANAR_QUALITY.low.detailStrength,
+  );
+  assert.equal(
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value,
+    CITY_TRIPLANAR_QUALITY.low.normalStrength,
+  );
+  assert.equal(luts.noiseLut.anisotropy, CITY_TRIPLANAR_QUALITY.low.anisotropy);
+  assert.equal(mergedDiffuse.material.customProgramCacheKey(), keyBefore);
+
+  syncCityTriplanarQuality('medium', 2);
+  assert.equal(luts.noiseLut.anisotropy, 2, 'anisotropy must clamp to renderer cap');
+  assert.equal(
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value,
+    CITY_TRIPLANAR_QUALITY.medium.detailStrength,
+  );
+
+  syncCityTriplanarQuality('high', 8, { softwareRenderer: true });
+  assert.equal(SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value, 0);
+  assert.equal(SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value, 0);
+  assert.equal(luts.noiseLut.anisotropy, 1);
+
+  syncCityTriplanarQuality('high', 8);
+  assert.equal(
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value,
+    CITY_TRIPLANAR_QUALITY.high.detailStrength,
+  );
+  assert.equal(luts.noiseLut.anisotropy, CITY_TRIPLANAR_QUALITY.high.anisotropy);
+
+  // Software-renderer bypass skips triplanar injection on both merged and single-material batches
+  const swRoot = new THREE.Group();
+  const swA = new THREE.MeshStandardMaterial({ name: 'sw-a', color: 0xc8b89a, roughness: 0.8 });
+  const swB = new THREE.MeshStandardMaterial({ name: 'sw-b', color: 0x9c8b70, roughness: 0.8 });
+  const swSingle = new THREE.MeshStandardMaterial({
+    name: 'sw-single',
+    color: 0xffffff,
+    roughness: 0.4,
+    metalness: 0.5,
+  });
+  swRoot.add(
+    new THREE.Mesh(boxGeo, swA),
+    new THREE.Mesh(boxGeo, swB),
+    new THREE.Mesh(boxGeo, swSingle),
+  );
+  await optimizeInstancingAsync(swRoot, { triplanar: false });
+  swRoot.traverse((obj) => {
+    if (obj.isBatchedMesh) {
+      assert.equal(obj.material.userData?.cityTriplanarShaderApplied, undefined);
+    }
+  });
 });
 
 test('getStaticWeldGridStep protects thin trim materials and ciudad.glb instances bridge petals, skull balusters, and Grand Central floor strips', () => {

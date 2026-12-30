@@ -849,7 +849,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
         lamp_color='aqua', sparse=True,
     )
-    # Station canopy arches, visible tram rails across platform & benches
+    # Station canopy arches, grounded columns/eaves beams, visible tram rails across platform & benches
     for tx in (-150.85, -149.15):
         mesh.box(tx, 123.0, 2.7 + 0.05, 0.12, 22.0, 0.06, 'gold')
     for ry in (115.0, 122.0, 129.0):
@@ -863,6 +863,12 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
                 mesh.spawn(mesh.archetypes.arch_columns['iron'], 'wsc', (ex, cy_col, 2.7), scale=(0.36, 0.44, 4.04))
             else:
                 mesh.box(ex, cy_col, 2.7 + 2.02, 0.36, 0.44, 4.04, 'iron')
+    # Framed backing board mounted onto the east eaves beam for ESTACION OESTE
+    mesh.box(-142.36, 122.0, 2.7 + 5.45, 0.22, 6.8, 1.05, 'indigo')
+    mesh.box(-142.36, 122.0, 2.7 + 6.02, 0.28, 7.0, 0.12, 'bronze')
+    mesh.box(-142.36, 122.0, 2.7 + 4.88, 0.28, 7.0, 0.12, 'bronze')
+    for sy_strut in (118.8, 125.2):
+        mesh.box(-142.28, sy_strut, 2.7 + 4.92, 0.22, 0.22, 1.10, 'iron')
     sign(collection, materials, 'ESTACION OESTE', -142.2, 122.0, 2.7 + 5.2, 0.62, 'aqua', rot_z=pi / 2)
     place_bench(inst_col, mesh.layout, archetypes, 'west-st-b1', 'West Station Bench South', -144.8, 115.5, 2.7, pi / 2, 'Sit & Wait for Trolley')
     place_bench(inst_col, mesh.layout, archetypes, 'west-st-b2', 'West Station Bench North', -144.8, 125.5, 2.7, pi / 2, 'Sit & Wait for Trolley')
@@ -1207,6 +1213,13 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     )
     meeting_center(mesh, collection, materials,
                    'meeting-mirador', 'Sala Mirador · 스카이 전망 회의실', 184.0, 182.0, 8.1, angle=0.0, big=False)
+    # Grounded twin-post sign portal and framed backing board for ESTACION ESTE (clear of east opening [212, 224])
+    for px_sign in (203.6, 207.6):
+        mesh.box(px_sign, 224.16, 8.1 + 2.98, 0.26, 0.26, 5.96, 'iron')
+        mesh.box(px_sign, 224.16, 8.1 + 0.24, 0.48, 0.48, 0.48, 'bronze')
+    mesh.box(206.5, 224.16, 8.1 + 5.45, 6.2, 0.22, 1.00, 'indigo')
+    mesh.box(206.5, 224.16, 8.1 + 6.00, 6.4, 0.28, 0.12, 'bronze')
+    mesh.box(206.5, 224.16, 8.1 + 4.90, 6.4, 0.28, 0.12, 'bronze')
     sign(collection, materials, 'ESTACION ESTE', 206.5, 224.0, 8.1 + 5.2, 0.58, 'fuchsia')
     place_bench(inst_col, mesh.layout, archetypes, 'east-sky-b1', 'East Sky Terminal Bench', 202.0, 212.0, 8.1, pi / 2, 'Sit & Wait for Trolley')
     place_bench(inst_col, mesh.layout, archetypes, 'east-sky-b2', 'Sky Meeting Patio Bench', 172.0, 174.0, 8.1, 0.0)
@@ -1341,12 +1354,21 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
         lamp_color='neon-gold', sparse=True,
     )
-    # Station canopy arches & visible tram rails oriented cleanly along the East-West trolley track (y=345)
+    # Station canopy arches, grounded columns/eaves beams & visible tram rails oriented cleanly along the East-West trolley track (y=345)
     for ty in (344.15, 345.85):
         mesh.box(92.0, ty, 11.7 + 0.05, 32.0, 0.12, 0.06, 'gold')
+    for sy_col in (-7.38, 7.38):
+        mesh.box(92.0, 345.0 + sy_col, 11.7 + 4.4, 16.6, 0.42, 0.34, 'iron')
     for rx in (84.0, 92.0, 100.0):
         arch(mesh, frame(rx, 345.0, pi / 2), 0, 11.7 + 4.4, 7.2, 4.2, 0.36, 0.44, 'iron', segs=12, base=11.7)
         arch(mesh, frame(rx, 345.0, pi / 2), 0, 11.7 + 4.4, 6.9, 3.9, 0.10, 0.14, 'neon-gold', segs=12)
+    # Grounded twin-post sign portal framing the west trolley opening [342.4, 347.6] for ESTACION NORTE
+    for py_sign in (341.4, 348.6):
+        mesh.box(76.36, py_sign, 11.7 + 2.98, 0.26, 0.26, 5.96, 'iron')
+        mesh.box(76.36, py_sign, 11.7 + 0.24, 0.48, 0.48, 0.48, 'bronze')
+    mesh.box(76.36, 345.0, 11.7 + 5.45, 0.22, 7.2, 1.05, 'indigo')
+    mesh.box(76.36, 345.0, 11.7 + 6.02, 0.28, 7.4, 0.12, 'bronze')
+    mesh.box(76.36, 345.0, 11.7 + 4.88, 0.28, 7.4, 0.12, 'bronze')
     sign(collection, materials, 'ESTACION NORTE', 76.2, 345.0, 11.7 + 5.2, 0.62, 'neon-gold', rot_z=-pi / 2)
     place_bench(inst_col, mesh.layout, archetypes, 'north-st-b1', 'North Station Bench', 82.0, 353.0, 11.7, 0.0, 'Sit & Wait for Trolley')
     fiesta_concert_stage(mesh, collection, inst_col, materials, archetypes, cx=118.0, cy=388.0, z=11.7)
@@ -1387,6 +1409,16 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     arch(mesh, frame(0, 482, 0), 0, 18.9 + 1.2, 8.5, 7.2, 0.75, 1.5, 'indigo', segs=16, base=18.9)
     arch(mesh, frame(0, 481.2, 0), 0, 18.9 + 1.2, 8.5, 7.2, 0.18, 0.22, 'neon-gold', segs=16, base=18.9)
     arch(mesh, frame(0, 481.2, 0), 0, 18.9 + 1.2, 7.8, 6.5, 0.16, 0.20, 'fuchsia', segs=16, base=18.9)
+    # Framed crest backing board anchored down onto the Wishing Arch extrados
+    mesh.box(0.0, 481.20, 18.9 + 9.55, 12.4, 0.30, 1.15, 'indigo')
+    mesh.box(0.0, 481.20, 18.9 + 10.18, 12.8, 0.38, 0.14, 'gold')
+    mesh.box(0.0, 481.20, 18.9 + 8.92, 12.8, 0.38, 0.14, 'gold')
+    mesh.box(0.0, 481.65, 18.9 + 9.10, 3.6, 0.80, 0.45, 'indigo')
+    for sx_strut in (-5.6, -2.8, 2.8, 5.6):
+        z_extrados = 18.9 + 1.2 + 7.95 * sqrt(max(0.0, 1.0 - (sx_strut / 9.25) ** 2))
+        z_board_bot = 18.9 + 8.95
+        sh = max(0.30, z_board_bot - (z_extrados - 0.20))
+        mesh.box(sx_strut, 481.65, (z_extrados - 0.20) + sh * 0.5, 0.34, 1.05, sh, 'iron')
     sign(collection, materials, 'MIRADOR DE LAS ESTRELLAS', 0, 481.0, 18.9 + 9.3, 0.72, 'cream')
     for bx in (-22.0, -10.0, 10.0, 22.0):
         place_bench(inst_col, mesh.layout, archetypes, f'summit-b-{int(bx+30)}', 'Starlight Summit Bench',
@@ -1582,7 +1614,11 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         openings={'east': [(155.0, 160.2)], 'south': [(-26.2, -21.8)]},
         lamp_color='aqua',
     )
-    sign(collection, materials, 'TELEFERICO', -24.5, 161.6, 8.1 + 4.4, 0.45, 'aqua')
+    # Framed backing board fixed directly between the Teleférico Corona gantry legs at (-24.0, 158.0)
+    mesh.box(-24.0, 158.14, 8.1 + 4.60, 5.4, 0.24, 0.86, 'indigo')
+    mesh.box(-24.0, 158.14, 8.1 + 5.06, 5.5, 0.30, 0.10, 'bronze')
+    mesh.box(-24.0, 158.14, 8.1 + 4.14, 5.5, 0.30, 0.10, 'bronze')
+    sign(collection, materials, 'TELEFERICO', -24.0, 158.0, 8.1 + 4.4, 0.45, 'aqua')
     place_bench(inst_col, mesh.layout, archetypes, 'cable-hub-b', 'Teleférico Waiting Bench', -28.2, 158.0, 8.1, -pi / 2, 'Sit & Watch Cable Cars')
     # Connect Teleférico Corona South (-24, 154, 8.1) -> Cenote Crystal Cave East (-72, 165, 5.4), clear of West Hills 162m AND Sendero del Cenote!
     winding_alley(
@@ -1649,23 +1685,44 @@ def build_transit_network(mesh):
                 mesh.box(mx, my, mz - 1.35, 2.3, 3.9, 0.14, 'amber', ang)
 
     # Iconic Wide-Span Belle-Époque Iron Arch Bridge soaring cleanly OVER the Marigold Bridge (grounded to piers!)
+    bridge_pts = sorted((p for p in pts if abs(p[0]) <= 24.0 and abs(p[1] - 12.0) <= 6.0), key=lambda p: p[0])
+
+    def _bridge_girder_bottom(x_pos):
+        for p0, p1 in zip(bridge_pts, bridge_pts[1:]):
+            if p0[0] <= x_pos <= p1[0] and p1[0] > p0[0]:
+                frac = (x_pos - p0[0]) / (p1[0] - p0[0])
+                return p0[2] + (p1[2] - p0[2]) * frac - 0.60
+        return 19.2 - 0.60
+
     for side in (-1, 1):
         px = side * 16.5
-        mesh.box(px, 12.0, -0.5, 2.4, 4.4, 39.2, 'iron')
-        mesh.box(px, 12.0, 18.8, 3.0, 5.0, 0.85, 'gold')
+        z_girder_bot = _bridge_girder_bottom(px)
+        cap_h = 0.80
+        cap_top = z_girder_bot + 0.04
+        shaft_bot = -20.1
+        shaft_top = cap_top - cap_h + 0.04
+        mesh.box(px, 12.0, (shaft_bot + shaft_top) * 0.5, 2.4, 4.4, shaft_top - shaft_bot, 'iron')
+        mesh.box(px, 12.0, cap_top - cap_h * 0.5, 3.0, 5.0, cap_h, 'gold')
         # Solid iron corbel abutments anchoring the arch feet directly into both piers!
         mesh.box(px - side * 0.9, 12.0, 5.2, 2.2, 4.4, 1.4, 'bronze')
         mesh.box(px - side * 0.6, 12.0, 5.2, 2.4, 4.6, 0.25, 'gold')
-    arch(mesh, frame(0.0, 12.0, 0.0), 0, 5.2, 15.6, 13.0, 0.95, 3.8, 'iron', segs=20)
+    arch_rx, arch_rz, arch_w = 15.6, 13.0, 0.95
+    arch(mesh, frame(0.0, 12.0, 0.0), 0, 5.2, arch_rx, arch_rz, arch_w, 3.8, 'iron', segs=20)
     arch(mesh, frame(0.0, 12.0, 0.0), 0, 5.2, 15.1, 12.5, 0.20, 4.0, 'neon-gold', segs=20)
-    # Graceful vertical Belle-Époque spandrel columns connecting the arch curve up to the viaduct deck!
+    # Graceful vertical Belle-Époque spandrel columns aligned to the true arch ellipse and viaduct girder underside!
+    rx_mid, rz_mid = arch_rx + arch_w * 0.5, arch_rz + arch_w * 0.5
+    rx_out, rz_out = arch_rx + arch_w, arch_rz + arch_w
     for u in (-12.5, -9.5, -6.5, -3.5, 3.5, 6.5, 9.5, 12.5):
-        t = max(0.0, 1.0 - (u / 16.0) ** 2)
-        z_arch = 5.2 + 13.4 * sqrt(t)
-        col_h = max(0.4, 18.8 - z_arch)
+        z_mid = 5.2 + rz_mid * sqrt(max(0.0, 1.0 - (u / rx_mid) ** 2))
+        z_out = 5.2 + rz_out * sqrt(max(0.0, 1.0 - (u / rx_out) ** 2))
+        z_top = _bridge_girder_bottom(u) + 0.04
+        col_h = z_top - z_mid
+        if col_h <= 0.12:
+            continue
         for sy in (-1.55, 1.55):
-            mesh.box(u, 12.0 + sy, z_arch + col_h * 0.5, 0.32, 0.32, col_h, 'iron')
-            mesh.box(u, 12.0 + sy, z_arch + col_h * 0.5, 0.14, 0.38, 0.24, 'gold')
+            mesh.box(u, 12.0 + sy, z_mid + col_h * 0.5, 0.32, 0.32, col_h, 'iron')
+            if z_top - z_out > 0.30:
+                mesh.box(u, 12.0 + sy, (z_out + z_top) * 0.5, 0.14, 0.38, 0.24, 'gold')
 
     # Find exact spline index (or explicit continuous t) for each of the 10 Trolley Stations
     station_defs = [

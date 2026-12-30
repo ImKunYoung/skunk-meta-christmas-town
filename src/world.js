@@ -1895,7 +1895,10 @@ export function createWorld(canvas, names, initialGraphics) {
         camera.far = graphics.drawDistance;
         camera.updateProjectionMatrix();
       }
-      cityFarLod?.update(camera.position, graphics.preset, { force: true });
+      cityFarLod?.update(camera.position, graphics.preset, {
+        force: true,
+        anisotropy: effectiveAnisotropy,
+      });
       expansionOverlays?.updateLod?.(camera.position, graphics);
       gothicCastle?.updateLod?.(camera.position, graphics);
       if (!graphics.bloom) {
@@ -2211,6 +2214,7 @@ export function createWorld(canvas, names, initialGraphics) {
           return;
         }
         await optimizeInstancingAsync(city, {
+          softwareRenderer,
           onProgress: ({ ratio }) => {
             report({ stage: 'optimize', ratio: 0.92 + 0.04 * ratio });
           },
@@ -2244,7 +2248,10 @@ export function createWorld(canvas, names, initialGraphics) {
         applyAltitudeFogToCity(city, altitudeFogStrength);
         syncDirectDithering();
         cityFarLod = createCityFarLodController(city);
-        cityFarLod.update(camera.position, graphics.preset, { force: true });
+        cityFarLod.update(camera.position, graphics.preset, {
+          force: true,
+          anisotropy: effectiveAnisotropy,
+        });
         cityStats = { batches, nodes };
         cityRoot = city;
         scene.add(city);

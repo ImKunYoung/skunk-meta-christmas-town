@@ -2,7 +2,26 @@ import * as THREE from 'three';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
 import { applyPbrWorldSpaceShader } from './city-pbr.js';
+import {
+  applyCityTriplanarShader,
+  CITY_TRIPLANAR_CACHE_KEY,
+  CITY_TRIPLANAR_QUALITY,
+  getCityTriplanarLuts,
+  isEligibleTriplanarMaterial,
+  SHARED_CITY_TRIPLANAR_UNIFORMS,
+  syncCityTriplanarQuality,
+} from './city-triplanar.js';
 import { applyFresnelRimToObject, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
+
+export {
+  applyCityTriplanarShader,
+  CITY_TRIPLANAR_CACHE_KEY,
+  CITY_TRIPLANAR_QUALITY,
+  getCityTriplanarLuts,
+  isEligibleTriplanarMaterial,
+  SHARED_CITY_TRIPLANAR_UNIFORMS,
+  syncCityTriplanarQuality,
+};
 
 export const applyCityRim = (city) =>
   applyFresnelRimToObject(city, FRESNEL_RIM_PRESETS.architecture);
@@ -263,7 +282,7 @@ function classifyStaticMaterial(material, materialCache) {
   return info;
 }
 
-function createMergedBatchMaterial(template, info) {
+function createMergedBatchMaterial(template, info, { triplanar = true } = {}) {
   const isEmissive = info.emissiveMode === 'vcolor';
   const sideTag = info.side === THREE.DoubleSide ? 'Double' : 'Front';
   const rTag = Math.round((template.roughness ?? 0) * 100);
@@ -305,6 +324,9 @@ function createMergedBatchMaterial(template, info) {
   if (isEmissive) {
     applyEmissiveVColorShader(material);
   }
+  if (triplanar) {
+    applyCityTriplanarShader(material);
+  }
   applyAtmosphericFogShader(material);
   return material;
 }
@@ -336,6 +358,8 @@ function createInstancingBucketContext(
     minMaterialTriangles = SPATIAL_BATCH_MIN_MATERIAL_TRIS,
     minCellTriangles = SPATIAL_BATCH_MIN_CELL_TRIS,
     minCoarseTriangles = SPATIAL_BATCH_MIN_COARSE_TRIS,
+    triplanar = true,
+    softwareRenderer = false,
   } = {},
 ) {
   const meshes = [];
@@ -349,6 +373,7 @@ function createInstancingBucketContext(
     minMaterialTriangles,
     minCellTriangles,
     minCoarseTriangles,
+    triplanar: triplanar && !softwareRenderer,
     meshBox: new THREE.Box3(),
     signatureCache: new Map(),
     materialCache: new Map(),
@@ -427,6 +452,7 @@ function finalizeInstancingBuckets(root, ctx) {
     minMaterialTriangles,
     minCellTriangles,
     minCoarseTriangles,
+    triplanar,
     materialCache,
     materialGroups,
   } = ctx;
@@ -436,12 +462,17 @@ function finalizeInstancingBuckets(root, ctx) {
   for (const group of materialGroups.values()) {
     const isMerged = group.materialInfo.mergeable && group.sourceMaterials.size > 1;
     const mergedMaterial = isMerged
-      ? createMergedBatchMaterial(group.allMeshes[0].material, group.materialInfo)
+      ? createMergedBatchMaterial(group.allMeshes[0].material, group.materialInfo, { triplanar })
       : null;
     if (mergedMaterial) {
       createdMergedMaterials.add(mergedMaterial);
       for (const srcMat of group.sourceMaterials) {
         supersededMaterials.add(srcMat);
+      }
+    } else if (triplanar) {
+      const singleMaterial = group.allMeshes[0]?.material;
+      if (isEligibleTriplanarMaterial(singleMaterial)) {
+        applyCityTriplanarShader(singleMaterial);
       }
     }
     const isEmissiveMerged = isMerged && group.materialInfo.emissiveMode === 'vcolor';
@@ -1027,7 +1058,10 @@ export function createCityFarLodController(root) {
   let culledCount = 0;
   const MOVE_THRESHOLD_SQ = 4; // 2 m hysteresis avoids per-frame churn
 
-  function update(cameraPosition, preset = 'high', { force = false } = {}) {
+  function update(cameraPosition, preset = 'high', { force = false, anisotropy = null } = {}) {
+    if (force || preset !== lastPreset) {
+      syncCityTriplanarQuality(preset, anisotropy);
+    }
     if (!cameraPosition || entries.length === 0) return { culled: 0, total: entries.length };
     const x = cameraPosition.x;
     const y = cameraPosition.y;
