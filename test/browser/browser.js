@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join as joinPath } from 'node:path';
+import { join as joinPath, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { RUN_SPEED, WALK_SPEED } from '../../shared/navigation.js';
@@ -19,6 +19,22 @@ const axeSource = await readFile(require.resolve('axe-core'), 'utf8');
 
 const saveEvidence = process.argv.includes('--save-evidence');
 const customEvidenceDir = process.env.EVIDENCE_DIR;
+const baselineArg = process.argv.find((arg) => arg.startsWith('--baseline='));
+const baselineFlagIndex = process.argv.indexOf('--baseline');
+const baselineDirRaw = baselineArg
+  ? baselineArg.slice('--baseline='.length)
+  : baselineFlagIndex !== -1 && process.argv[baselineFlagIndex + 1]
+    ? process.argv[baselineFlagIndex + 1]
+    : (process.env.BASELINE_DIR ?? '');
+const baselineDir = baselineDirRaw.trim() ? resolvePath(baselineDirRaw.trim()) : null;
+const maxBaselineDiff = Number.isFinite(Number(process.env.BASELINE_MAX_DIFF))
+  ? Number(process.env.BASELINE_MAX_DIFF)
+  : 0.18;
+const VIEWPOINT_GRID_W = 64;
+const VIEWPOINT_GRID_H = 36;
+const DEFAULT_MAX_DRAW_CALLS = 550;
+const MIN_LUMA_STD_DEV = 8;
+const MIN_LUMA_RANGE = 24;
 let screenshotDir;
 let cleanupScreenshotDir = false;
 if (customEvidenceDir) {
@@ -102,13 +118,146 @@ async function send(page, line) {
   await page.getByRole('button', { name: 'Send message' }).click();
 }
 
-async function shot(page, name) {
+async function analyzeCapturedFrame(page, jpegBuffer, baselineBuffer = null) {
+  const currentBase64 = jpegBuffer.toString('base64');
+  const baselineBase64 = baselineBuffer ? baselineBuffer.toString('base64') : null;
+  return page.evaluate(
+    async ([curB64, baseB64, gridW, gridH]) => {
+      const decodeGrid = async (b64) => {
+        const binary = atob(b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: 'image/jpeg' });
+        const bitmap = await createImageBitmap(blob);
+        const canvas = document.createElement('canvas');
+        canvas.width = gridW;
+        canvas.height = gridH;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(bitmap, 0, 0, gridW, gridH);
+        bitmap.close();
+        return ctx.getImageData(0, 0, gridW, gridH).data;
+      };
+
+      const cur = await decodeGrid(curB64);
+      const pixelCount = gridW * gridH;
+      let sum = 0;
+      let sumSq = 0;
+      let minLuma = 255;
+      let maxLuma = 0;
+      for (let i = 0; i < cur.length; i += 4) {
+        const luma = 0.2126 * cur[i] + 0.7152 * cur[i + 1] + 0.0722 * cur[i + 2];
+        sum += luma;
+        sumSq += luma * luma;
+        if (luma < minLuma) minLuma = luma;
+        if (luma > maxLuma) maxLuma = luma;
+      }
+      const meanLuma = sum / pixelCount;
+      const variance = Math.max(0, sumSq / pixelCount - meanLuma * meanLuma);
+      const stdDevLuma = Math.sqrt(variance);
+
+      let baselineMae = null;
+      if (baseB64) {
+        const base = await decodeGrid(baseB64);
+        let diffSum = 0;
+        for (let i = 0; i < cur.length; i += 4) {
+          diffSum +=
+            Math.abs(cur[i] - base[i]) +
+            Math.abs(cur[i + 1] - base[i + 1]) +
+            Math.abs(cur[i + 2] - base[i + 2]);
+        }
+        baselineMae = diffSum / (pixelCount * 3 * 255);
+      }
+
+      const location = document.querySelector('#location')?.textContent?.trim() ?? null;
+      const renderInfo = document.querySelector('#world')?.__renderInfo?.() ?? null;
+      return {
+        meanLuma,
+        stdDevLuma,
+        minLuma,
+        maxLuma,
+        baselineMae,
+        location,
+        renderInfo,
+      };
+    },
+    [currentBase64, baselineBase64, VIEWPOINT_GRID_W, VIEWPOINT_GRID_H],
+  );
+}
+
+async function shot(
+  page,
+  name,
+  {
+    verify = true,
+    expectedLocation = null,
+    maxDrawCalls = DEFAULT_MAX_DRAW_CALLS,
+    minLumaStdDev = MIN_LUMA_STD_DEV,
+    minLumaRange = MIN_LUMA_RANGE,
+  } = {},
+) {
+  const errorsBefore = errors.length;
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
   // The screenshot comes from the rendered page, not from the Blender viewport.
   const bytes = await page.screenshot({ type: 'jpeg', quality: 91 });
   await writeFile(screenshotPath(name), bytes);
+
+  if (!verify) return null;
+
+  let baselineBuffer = null;
+  if (baselineDir) {
+    const baselineFile = joinPath(baselineDir, `${name}.jpg`);
+    try {
+      await access(baselineFile);
+      baselineBuffer = await readFile(baselineFile);
+    } catch {
+      // Optional baseline JPEG not present for this viewpoint; skip diff comparison.
+    }
+  }
+
+  const metrics = await analyzeCapturedFrame(page, bytes, baselineBuffer);
+  assert.ok(
+    metrics.stdDevLuma >= minLumaStdDev,
+    `${name}: frame appears blank or flat (luma stdDev=${metrics.stdDevLuma.toFixed(2)} < ${minLumaStdDev})`,
+  );
+  assert.ok(
+    metrics.maxLuma - metrics.minLuma >= minLumaRange,
+    `${name}: frame dynamic range too narrow (${(metrics.maxLuma - metrics.minLuma).toFixed(2)} < ${minLumaRange})`,
+  );
+  if (expectedLocation !== null) {
+    if (expectedLocation instanceof RegExp) {
+      assert.match(
+        metrics.location ?? '',
+        expectedLocation,
+        `${name}: unexpected #location "${metrics.location}"`,
+      );
+    } else {
+      assert.equal(
+        metrics.location,
+        expectedLocation,
+        `${name}: expected #location "${expectedLocation}", got "${metrics.location}"`,
+      );
+    }
+  }
+  assert.ok(
+    metrics.renderInfo && metrics.renderInfo.calls > 0 && metrics.renderInfo.calls <= maxDrawCalls,
+    `${name}: expected #world __renderInfo draw calls in (0, ${maxDrawCalls}], got ${JSON.stringify(metrics.renderInfo)}`,
+  );
+  assert.equal(
+    errors.length,
+    errorsBefore,
+    `${name}: unexpected console/page errors during viewpoint capture: ${errors.slice(errorsBefore).join('; ')}`,
+  );
+  if (metrics.baselineMae !== null) {
+    assert.ok(
+      metrics.baselineMae <= maxBaselineDiff,
+      `${name}: baseline visual diff MAE=${metrics.baselineMae.toFixed(4)} exceeds threshold ${maxBaselineDiff}`,
+    );
+  }
+  return metrics;
 }
 
 async function runTo(page, key, attr, target, { decreasing = false, sprint = true } = {}) {
@@ -2581,7 +2730,9 @@ async function districtTour({ includeExtras = true } = {}) {
     .waitFor({ timeout });
   await noStorage(a);
   await noStorage(b);
-  await shot(a.page, '02-marigold-bridge-multiplayer');
+  await shot(a.page, '02-marigold-bridge-multiplayer', {
+    expectedLocation: 'Marigold Bridge',
+  });
   await a.page.keyboard.press('Escape');
   await runTo(a.page, 'ArrowUp', 'cy', 19);
   await visibleName(b.page, 'Sol').waitFor({ timeout });
@@ -2798,6 +2949,12 @@ async function districtTour({ includeExtras = true } = {}) {
     null,
     { timeout },
   );
+  const viaductMetrics = await shot(a.page, '09-viaduct-approach', {
+    expectedLocation: /^(Marigold Bridge|Arrival Gate)$/,
+  });
+  console.log(
+    `Architectural viewpoint [09-viaduct-approach]: location=${viaductMetrics.location}, lumaStdDev=${viaductMetrics.stdDevLuma.toFixed(1)}, drawCalls=${viaductMetrics.renderInfo.calls}.`,
+  );
   await runTo(a.page, 'ArrowUp', 'cy', 44);
   await query(a.page, '#location', 'Arrival Gate');
   const gateLangs = await a.page.evaluate(() => {
@@ -2862,27 +3019,39 @@ async function districtTour({ includeExtras = true } = {}) {
   await runTo(a.page, 'ArrowUp', 'cy', 73.2);
   await query(a.page, '#location', 'Plaza of Memories');
   await a.page.getByRole('button', { name: 'Hide chat' }).click();
-  await shot(a.page, '03-plaza-street-level');
+  await shot(a.page, '03-plaza-street-level', { expectedLocation: 'Plaza of Memories' });
   await runTo(a.page, 'ArrowUp', 'cy', 75.25, { sprint: false });
+  const courtyardMetrics = await shot(a.page, '10-courtyard-vista', {
+    expectedLocation: 'Plaza of Memories',
+  });
+  console.log(
+    `Architectural viewpoint [10-courtyard-vista]: location=${courtyardMetrics.location}, lumaStdDev=${courtyardMetrics.stdDevLuma.toFixed(1)}, drawCalls=${courtyardMetrics.renderInfo.calls}.`,
+  );
   await runTo(a.page, 'KeyD', 'cx', 9.15, { sprint: false });
   await runTo(a.page, 'ArrowUp', 'cy', 80.15, { sprint: false });
-  await shot(a.page, '07-plaza-alebrije');
+  await shot(a.page, '07-plaza-alebrije', { expectedLocation: 'Plaza of Memories' });
   await runTo(a.page, 'KeyD', 'cx', 27.69, { sprint: false });
   await query(a.page, '#location', 'East Lookout');
   await runTo(a.page, 'ArrowUp', 'cy', 86.12);
   await query(a.page, '#location', 'Belfry Walk');
-  await shot(a.page, '04-belfry-walk');
+  await shot(a.page, '04-belfry-walk', { expectedLocation: 'Belfry Walk' });
   await runTo(a.page, 'ArrowUp', 'cy', 103);
   await query(a.page, '#location', 'Terrace Stair');
   await runTo(a.page, 'ArrowUp', 'cy', 112.6);
   await query(a.page, '#location', 'Lantern Quarter');
   await runTo(a.page, 'KeyA', 'cx', 0.33, { decreasing: true });
   await runTo(a.page, 'ArrowUp', 'cy', 117.7);
-  await shot(a.page, '05-lantern-quarter');
+  await shot(a.page, '05-lantern-quarter', { expectedLocation: 'Lantern Quarter' });
   await runTo(a.page, 'ArrowUp', 'cy', 145.2);
   await query(a.page, '#location', 'Sky Stair');
   await runTo(a.page, 'ArrowUp', 'cy', 156.2);
   await query(a.page, '#location', 'Crown Overlook');
+  const skylineMetrics = await shot(a.page, '11-town-to-castle-skyline', {
+    expectedLocation: 'Crown Overlook',
+  });
+  console.log(
+    `Architectural viewpoint [11-town-to-castle-skyline]: location=${skylineMetrics.location}, lumaStdDev=${skylineMetrics.stdDevLuma.toFixed(1)}, drawCalls=${skylineMetrics.renderInfo.calls}.`,
+  );
   console.log(
     'Continuous first-person walk: marigold bridge → gate → plaza → Belfry Walk → Lantern Quarter → Crown Overlook.',
   );
@@ -2902,7 +3071,7 @@ async function districtTour({ includeExtras = true } = {}) {
   );
   await runTo(a.page, 'ArrowUp', 'cx', xBeforeLook + 1, { sprint: false });
   await a.page.keyboard.press('Escape');
-  await shot(a.page, '06-crown-overlook');
+  await shot(a.page, '06-crown-overlook', { expectedLocation: 'Crown Overlook' });
   console.log(
     `Desktop ${mouseLocked ? 'pointer lock' : 'drag fallback'} moved the view right; forward followed the new heading.`,
   );
@@ -2942,6 +3111,64 @@ async function districtTour({ includeExtras = true } = {}) {
   );
 }
 
+const ARCHITECTURAL_VIEWPOINTS = Object.freeze([
+  Object.freeze({
+    name: '09-viaduct-approach',
+    query: '?x=0&z=37&floor=0&yaw=0',
+    expectedLocation: /^(Marigold Bridge|Arrival Gate)$/,
+  }),
+  Object.freeze({
+    name: '10-courtyard-vista',
+    query: '?x=0&z=75.25&floor=0.9&yaw=0',
+    expectedLocation: 'Plaza of Memories',
+  }),
+  Object.freeze({
+    name: '11-town-to-castle-skyline',
+    query: '?x=0.33&z=156.2&floor=8.1&yaw=0',
+    expectedLocation: 'Crown Overlook',
+  }),
+]);
+
+async function architecturalViewpoints() {
+  const session = await visit();
+  try {
+    await joinVisitor(session.page, {
+      name: 'Sol',
+      joinReadyTimeout: timeout,
+      readyTimeout: timeout,
+    });
+    for (const vp of ARCHITECTURAL_VIEWPOINTS) {
+      await session.page.goto(`${server.origin}/${vp.query}`, { waitUntil: 'domcontentloaded' });
+      await joinVisitor(session.page, {
+        name: 'Sol',
+        joinReadyTimeout: timeout,
+        clickStrategy: 'dispatchEvent',
+        readyTimeout: timeout,
+      });
+      await session.page.waitForFunction(
+        (pattern) => {
+          const text = document.querySelector('#location')?.textContent?.trim() ?? '';
+          return pattern.isRegex ? new RegExp(pattern.source).test(text) : text === pattern.source;
+        },
+        vp.expectedLocation instanceof RegExp
+          ? { isRegex: true, source: vp.expectedLocation.source }
+          : { isRegex: false, source: vp.expectedLocation },
+        { timeout, polling: 130 },
+      );
+      const metrics = await shot(session.page, vp.name, {
+        expectedLocation: vp.expectedLocation,
+      });
+      const baselineSummary =
+        metrics.baselineMae !== null ? `, baselineMae=${metrics.baselineMae.toFixed(4)}` : '';
+      console.log(
+        `Architectural viewpoint [${vp.name}]: location=${metrics.location}, lumaStdDev=${metrics.stdDevLuma.toFixed(1)}, drawCalls=${metrics.renderInfo.calls}${baselineSummary}.`,
+      );
+    }
+  } finally {
+    await session.context.close();
+  }
+}
+
 try {
   server = await startCityServer();
   browser = await launchBrowser();
@@ -2963,6 +3190,9 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.argv.includes('--touch-targets')) {
     await coarseTouchTargets();
+    assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--viewpoints')) {
+    await architecturalViewpoints();
     assert.deepEqual(errors, []);
   } else if (responsiveArg) {
     await responsiveHud(responsiveArg.split('=')[1] || 'all');
