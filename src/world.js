@@ -723,7 +723,6 @@ export function firmament() {
     depthTest: true,
     depthWrite: false,
     depthFunc: THREE.LessEqualDepth,
-    toneMapped: false,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
   mesh.renderOrder = 1000;
@@ -906,7 +905,7 @@ function makePrng(seed) {
   };
 }
 
-function driftingPetals() {
+export function driftingPetals() {
   const size = 1800;
   const points = new Float32Array(size * 3);
   const seeds = new Float32Array(size);
@@ -945,6 +944,7 @@ function driftingPetals() {
       float l = length(gl_PointCoord-.5);
       vec3 col = mix(vec3(1.,.26,.02), vec3(1.,.82,.32), tint);
       gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity);
+      #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`,
     transparent: true,
