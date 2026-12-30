@@ -525,6 +525,11 @@ test('click-to-move controller cancels gracefully after stalling > 400ms against
 
 test('createGroundRing renders hover/destination rings and suppresses animation under reduced motion', () => {
   const ring = createGroundRing();
+  let meshCount = 0;
+  ring.group.traverse((obj) => {
+    if (obj.isMesh) meshCount += 1;
+  });
+  assert.equal(meshCount, 2, 'expected createGroundRing to allocate exactly 2 meshes');
   assert.equal(ring.getState().hoverVisible, false);
   assert.equal(ring.getState().targetVisible, false);
 

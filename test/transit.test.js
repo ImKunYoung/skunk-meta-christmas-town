@@ -72,8 +72,8 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
   const trolleyGroups = scene.children.filter((obj) => obj.isGroup);
   assert.equal(
     trolleyGroups.length,
-    trolleyCount,
-    `expected ${trolleyCount} trolley groups (stripe children only)`,
+    0,
+    'expected 0 standalone trolley groups now that stripes use InstancedMesh',
   );
 
   const allMeshes = [];
@@ -101,29 +101,25 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
     assert.ok(obj.geometry.attributes.position.count > 0, 'merged geometry must retain vertices');
   });
 
-  const expectedTrolleyInstanced = trolleyCount > 0 ? 8 : 0;
+  const expectedTrolleyInstanced = trolleyCount > 0 ? 9 : 0;
   const expectedGondolaShared = cableLineCount > 0 ? 4 : 0;
   const expectedGondolaAccent = cableLineCount;
   const expectedInstanced =
     expectedTrolleyInstanced + expectedGondolaShared + expectedGondolaAccent;
   const expectedGeometries = (trolleyCount > 0 ? 9 : 0) + (cableLineCount > 0 ? 5 : 0);
   const expectedMaterials =
-    expectedTrolleyInstanced + trolleyCount + expectedGondolaShared + expectedGondolaAccent;
+    expectedTrolleyInstanced + expectedGondolaShared + expectedGondolaAccent;
 
   assert.equal(
     instancedMeshes.length,
     expectedInstanced,
     `expected ${expectedInstanced} InstancedMesh objects (${expectedTrolleyInstanced} trolley + ${expectedGondolaShared + expectedGondolaAccent} gondola)`,
   );
-  assert.equal(
-    regularMeshes.length,
-    trolleyCount,
-    `expected ${trolleyCount} non-instanced trolley stripe meshes`,
-  );
+  assert.equal(regularMeshes.length, 0, 'expected 0 non-instanced trolley stripe meshes');
   assert.equal(
     allMeshes.length,
-    expectedInstanced + trolleyCount,
-    `expected ${expectedInstanced + trolleyCount} total draw calls`,
+    expectedInstanced,
+    `expected ${expectedInstanced} total draw calls`,
   );
   assert.equal(
     uniqueGeometries.size,
@@ -158,39 +154,29 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
     assert.equal(im.count, 2);
   }
 
-  // Verify each trolley group has only the emissive stripe mesh sharing the same stripe geometry
-  const stripeGeo = trolleyGroups[0].children[0].geometry;
-  for (let i = 0; i < trolleySpecs.length; i++) {
-    assert.equal(
-      trolleyGroups[i].children.length,
-      1,
-      'each trolley group must hold only its stripe mesh',
-    );
-    const stripeMesh = trolleyGroups[i].children[0];
-    assert.equal(
-      stripeMesh.geometry,
-      stripeGeo,
-      'all trolleys must share the stripe template geometry',
-    );
-    assert.equal(stripeMesh.material.color.getHex(), trolleySpecs[i].stripe);
-    assert.equal(stripeMesh.material.emissive.getHex(), trolleySpecs[i].stripe);
-    assert.equal(stripeMesh.material.emissiveIntensity, 0.65);
-    assert.equal(stripeMesh.material.roughness, 0.35);
-  }
-
-  // Verify tinted body & trim InstancedMesh buckets use white base materials and exact instanceColor values
+  // Verify tinted body, trim, and emissive stripe InstancedMesh buckets use white base materials and exact instanceColor values
   const tintedTrolleyMeshes = trolleyInstanced.filter((im) => im.instanceColor != null);
   assert.equal(
     tintedTrolleyMeshes.length,
-    2,
-    'expected 2 tinted trolley InstancedMesh buckets (body, trim)',
+    3,
+    'expected 3 tinted trolley InstancedMesh buckets (body, trim, stripe)',
   );
   const bodyInstanced = tintedTrolleyMeshes.find((im) => im.material.roughness === 0.52);
   const trimInstanced = tintedTrolleyMeshes.find((im) => im.material.roughness === 0.45);
+  const stripeInstanced = tintedTrolleyMeshes.find((im) => im.material.roughness === 0.35);
   assert.ok(bodyInstanced, 'expected tinted body InstancedMesh with roughness 0.52');
   assert.ok(trimInstanced, 'expected tinted trim InstancedMesh with roughness 0.45');
+  assert.ok(stripeInstanced, 'expected tinted emissive stripe InstancedMesh with roughness 0.35');
   assert.equal(bodyInstanced.material.color.getHex(), 0xffffff);
   assert.equal(trimInstanced.material.color.getHex(), 0xffffff);
+  assert.equal(stripeInstanced.material.color.getHex(), 0xffffff);
+  assert.equal(stripeInstanced.material.emissive.getHex(), 0xffffff);
+  assert.equal(stripeInstanced.material.emissiveIntensity, 0.65);
+
+  const stripeShader = { fragmentShader: '#include <emissivemap_fragment>' };
+  stripeInstanced.material.onBeforeCompile(stripeShader);
+  assert.match(stripeShader.fragmentShader, /USE_INSTANCING_COLOR/);
+  assert.match(stripeShader.fragmentShader, /totalEmissiveRadiance \*= vColor\.rgb/);
 
   const tmpColor = new THREE.Color();
   for (let i = 0; i < trolleySpecs.length; i++) {
@@ -198,10 +184,12 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
     assert.equal(tmpColor.getHex(), trolleySpecs[i].body);
     trimInstanced.getColorAt(i, tmpColor);
     assert.equal(tmpColor.getHex(), trolleySpecs[i].trim);
+    stripeInstanced.getColorAt(i, tmpColor);
+    assert.equal(tmpColor.getHex(), trolleySpecs[i].stripe);
   }
 
-  // Verify exact per-trolley triangle count (8 instanced buckets + 1 stripe bucket = 1,532)
-  const trolleyGeometries = new Set([stripeGeo, ...trolleyInstanced.map((im) => im.geometry)]);
+  // Verify exact per-trolley triangle count (9 instanced buckets = 1,532)
+  const trolleyGeometries = new Set(trolleyInstanced.map((im) => im.geometry));
   assert.equal(trolleyGeometries.size, 9, 'expected 9 unique template geometries per trolley');
   let trolleyTris = 0;
   for (const g of trolleyGeometries) {
@@ -392,10 +380,13 @@ test('transit vehicles and ETAs advance with simTime while decorative gondola sw
   sys.update(0, 0.016, null, frozenAmbientTime);
   scene.updateMatrixWorld(true);
 
-  const trolleyGroups = scene.children.filter((obj) => obj.isGroup);
+  const trolleyInstanced = scene.children.find((obj) => obj.isInstancedMesh && obj.count === 3);
   const gondolaInstanced = scene.children.find((obj) => obj.isInstancedMesh && obj.count === 4);
+  assert.ok(trolleyInstanced, 'expected trolley InstancedMesh with count 3');
   assert.ok(gondolaInstanced, 'expected shared gondola InstancedMesh with count 4');
-  const initialTrolleyPos = trolleyGroups[0].position.clone();
+  const trolleyMatrix = new THREE.Matrix4();
+  trolleyInstanced.getMatrixAt(0, trolleyMatrix);
+  const initialTrolleyPos = new THREE.Vector3().setFromMatrixPosition(trolleyMatrix);
   const cableMatrix = new THREE.Matrix4();
   gondolaInstanced.getMatrixAt(0, cableMatrix);
   const initialCablePos = new THREE.Vector3().setFromMatrixPosition(cableMatrix);
@@ -444,12 +435,14 @@ test('transit vehicles and ETAs advance with simTime while decorative gondola sw
   }
   scene.updateMatrixWorld(true);
 
+  trolleyInstanced.getMatrixAt(0, trolleyMatrix);
+  const finalTrolleyPos = new THREE.Vector3().setFromMatrixPosition(trolleyMatrix);
   gondolaInstanced.getMatrixAt(0, cableMatrix);
   const finalCablePos = new THREE.Vector3().setFromMatrixPosition(cableMatrix);
   const finalCableEuler = new THREE.Euler(0, 0, 0, 'XYZ').setFromRotationMatrix(cableMatrix);
 
   assert.ok(
-    trolleyGroups[0].position.distanceTo(initialTrolleyPos) > 1,
+    finalTrolleyPos.distanceTo(initialTrolleyPos) > 1,
     'trolley must advance along track while ambientTime is frozen',
   );
   assert.ok(
@@ -480,12 +473,17 @@ test('transit vehicles, gondola sway, and station chimes stay frozen when simTim
   }
   scene.updateMatrixWorld(true);
 
-  const trolleyGroups = scene.children.filter((obj) => obj.isGroup);
+  const trolleyInstanced = scene.children.find((obj) => obj.isInstancedMesh && obj.count === 3);
   const gondolaInstanced = scene.children.find((obj) => obj.isInstancedMesh && obj.count === 4);
-  assert.equal(trolleyGroups.length, 3, 'expected 3 trolley groups');
+  assert.ok(trolleyInstanced, 'expected trolley InstancedMesh with count 3');
   assert.ok(gondolaInstanced, 'expected shared gondola InstancedMesh with count 4');
 
-  const pausedTrolleyPositions = trolleyGroups.map((g) => g.position.clone());
+  const trolleyMatrix = new THREE.Matrix4();
+  const pausedTrolleyPositions = [];
+  for (let i = 0; i < 3; i++) {
+    trolleyInstanced.getMatrixAt(i, trolleyMatrix);
+    pausedTrolleyPositions.push(new THREE.Vector3().setFromMatrixPosition(trolleyMatrix));
+  }
   const cableMatrix = new THREE.Matrix4();
   const pausedCableStates = [];
   for (let i = 0; i < 4; i++) {
@@ -505,9 +503,11 @@ test('transit vehicles, gondola sway, and station chimes stay frozen when simTim
   scene.updateMatrixWorld(true);
 
   assert.equal(chimes.length, 0, 'station chimes must not fire while transit simulation is paused');
-  for (let i = 0; i < trolleyGroups.length; i++) {
+  for (let i = 0; i < 3; i++) {
+    trolleyInstanced.getMatrixAt(i, trolleyMatrix);
+    const pos = new THREE.Vector3().setFromMatrixPosition(trolleyMatrix);
     assert.ok(
-      trolleyGroups[i].position.distanceTo(pausedTrolleyPositions[i]) < 1e-9,
+      pos.distanceTo(pausedTrolleyPositions[i]) < 1e-9,
       `trolley ${i} position must remain frozen while simDt is 0`,
     );
   }
@@ -535,8 +535,10 @@ test('transit vehicles, gondola sway, and station chimes stay frozen when simTim
   sys.update(simTime, 0.05, onStationChime, ambientTime);
   scene.updateMatrixWorld(true);
 
-  for (let i = 0; i < trolleyGroups.length; i++) {
-    const stepDist = trolleyGroups[i].position.distanceTo(pausedTrolleyPositions[i]);
+  for (let i = 0; i < 3; i++) {
+    trolleyInstanced.getMatrixAt(i, trolleyMatrix);
+    const pos = new THREE.Vector3().setFromMatrixPosition(trolleyMatrix);
+    const stepDist = pos.distanceTo(pausedTrolleyPositions[i]);
     assert.ok(
       stepDist < 2,
       `trolley ${i} must resume smoothly without jumping (moved ${stepDist})`,
@@ -559,9 +561,15 @@ test('transit vehicles, gondola sway, and station chimes stay frozen when simTim
   }
   scene.updateMatrixWorld(true);
 
-  const anyTrolleyMoved = trolleyGroups.some(
-    (g, i) => g.position.distanceTo(pausedTrolleyPositions[i]) > 1,
-  );
+  let anyTrolleyMoved = false;
+  for (let i = 0; i < 3; i++) {
+    trolleyInstanced.getMatrixAt(i, trolleyMatrix);
+    const pos = new THREE.Vector3().setFromMatrixPosition(trolleyMatrix);
+    if (pos.distanceTo(pausedTrolleyPositions[i]) > 1) {
+      anyTrolleyMoved = true;
+      break;
+    }
+  }
   assert.ok(anyTrolleyMoved, 'trolleys must resume advancing once simDt is positive again');
 
   let anyCableMoved = false;
@@ -1079,11 +1087,11 @@ test('createTransitSystem dirty-gates instanceMatrix uploads during reduced moti
   scene.traverse((obj) => {
     if (obj.isInstancedMesh) instancedMeshes.push(obj);
   });
-  assert.equal(instancedMeshes.length, 14);
+  assert.equal(instancedMeshes.length, 15);
   const trolleyMeshes = instancedMeshes.filter((im) => im.count === 3);
   const gondolaMeshes = instancedMeshes.filter((im) => im.count !== 3);
 
-  // Initial warmup frame uploads all 14 instanced meshes once
+  // Initial warmup frame uploads all 15 instanced meshes once
   sys.update(0, 0, null, 0, true);
   const afterWarmupVersions = instancedMeshes.map((im) => im.instanceMatrix.version);
   assert.ok(

@@ -5716,3 +5716,137 @@ test('every trolley station and casa-hearth overlay has local NPC coverage and m
     `musical NPC count (${musicalCount}) must stay strictly below SPARK_PULSE_GROUP_COUNT (${SPARK_PULSE_GROUP_COUNT})`,
   );
 });
+
+test('NPC crowns hug the skull ellipsoid, multi-part props reuse existing <=28 instanced buckets, and musician/waving arms swing forward toward -Z', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer);
+    const agents = sys.getAgents();
+
+    // Verify draw-call budget stayed at <= 28 InstancedMesh buckets
+    const buckets = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) buckets.push(obj);
+    });
+    assert.ok(
+      buckets.length > 0 && buckets.length <= 28,
+      `expected <= 28 InstancedMesh buckets after multi-part prop upgrades, got ${buckets.length}`,
+    );
+
+    // 1. Crown inner torus ring hugs the skull ellipsoid (rx=0.20, ry=0.22, rz=0.16 at y=0.16)
+    const crownAgents = agents.filter((a) => a.def.hat === 'crown');
+    assert.ok(crownAgents.length > 0, 'expected crowned NPCs');
+    const crownPiece = crownAgents[0].pieces.find(
+      (p) => p.slot === 6 && buckets[p.bucketIndex].geometry.type === 'TorusGeometry',
+    );
+    assert.ok(crownPiece, 'expected TorusGeometry crown piece on SLOT_HEAD');
+    const torusParams = buckets[crownPiece.bucketIndex].geometry.parameters;
+    const crownPos = new THREE.Vector3();
+    const crownQuat = new THREE.Quaternion();
+    const crownScale = new THREE.Vector3();
+    crownPiece.localMatrix.decompose(crownPos, crownQuat, crownScale);
+    const dy = crownPos.y - 0.16;
+    const radialFactor = Math.sqrt(Math.max(0, 1 - (dy / 0.22) ** 2));
+    const skullRxAtCrown = 0.2 * radialFactor;
+    const skullRzAtCrown = 0.16 * radialFactor;
+    const innerRadius = torusParams.radius - torusParams.tube;
+    const crownInnerX = innerRadius * crownScale.x;
+    const crownInnerZ = innerRadius * crownScale.y; // rx = PI/2 maps torus local Y -> head Z
+    assert.ok(
+      crownInnerX <= skullRxAtCrown,
+      `expected crown inner X (${crownInnerX.toFixed(4)}m) <= skull rx (${skullRxAtCrown.toFixed(4)}m)`,
+    );
+    assert.ok(
+      crownInnerZ <= skullRzAtCrown,
+      `expected crown inner Z (${crownInnerZ.toFixed(4)}m) <= skull rz (${skullRzAtCrown.toFixed(4)}m)`,
+    );
+
+    // 2. Multi-part handheld props and instruments have multiple constituent pieces
+    const minArmRPieces = {
+      lantern: 2 + 10,
+      marigold: 2 + 4,
+      coffee: 2 + 6,
+      briefcase: 2 + 6,
+      clipboard: 2 + 3,
+    };
+    for (const [prop, expectedMin] of Object.entries(minArmRPieces)) {
+      const agent = agents.find((a) => a.def.prop === prop);
+      assert.ok(agent, `expected NPC with prop ${prop}`);
+      const armRCount = agent.pieces.filter((p) => p.slot === 4).length;
+      assert.ok(
+        armRCount >= expectedMin,
+        `expected ${prop} NPC to have >= ${expectedMin} SLOT_ARM_R pieces, got ${armRCount}`,
+      );
+    }
+
+    const guitarAgent = agents.find((a) => a.def.prop === 'guitar');
+    assert.ok(guitarAgent, 'expected guitar NPC');
+    assert.ok(
+      guitarAgent.pieces.filter((p) => p.slot === 0).length >= 3 + 6,
+      'expected multi-part guitar assembly (body, soundhole, bridge, neck, headstock, strap) on SLOT_BODY',
+    );
+
+    const maracasAgent = agents.find((a) => a.def.prop === 'maracas');
+    assert.ok(maracasAgent, 'expected maracas NPC');
+    assert.ok(
+      maracasAgent.pieces.filter((p) => p.slot === 3).length >= 4 &&
+        maracasAgent.pieces.filter((p) => p.slot === 4).length >= 4,
+      'expected maracas gourds + wooden handles on both SLOT_ARM_L and SLOT_ARM_R',
+    );
+
+    // 3. Musician and waving right-hand world positions swing forward toward local -Z (in front of torso)
+    const handBucketIndices = new Set(
+      buckets
+        .map((im, idx) => (im.geometry.type === 'SphereGeometry' ? idx : -1))
+        .filter((idx) => idx >= 0),
+    );
+    const checkForwardHands = (agent, label) => {
+      const camera = new THREE.PerspectiveCamera(65, 16 / 9, 0.1, 500);
+      camera.position.set(agent.x, agent.floor + 1.6, -agent.north + 5);
+      camera.lookAt(agent.x, agent.floor + 1.2, -agent.north);
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+
+      sys.update(1.2, 0.016, camera, 1280, 720);
+      // Local forward vector in world space for body yaw = agent.yaw is (-sin(yaw), 0, -cos(yaw))
+      const fwdX = -Math.sin(agent.yaw);
+      const fwdZ = -Math.cos(agent.yaw);
+      const tmp = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      let maxForwardDot = -Infinity;
+      for (const idx of handBucketIndices) {
+        const im = buckets[idx];
+        for (let k = 0; k < im.count; k++) {
+          im.getMatrixAt(k, tmp);
+          pos.setFromMatrixPosition(tmp);
+          const dx = pos.x - agent.x;
+          const dz = pos.z - -agent.north;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < 1.0 && pos.y > agent.floor + 0.5 && pos.y < agent.floor + 1.9) {
+            const dot = dx * fwdX + dz * fwdZ;
+            if (dot > maxForwardDot) maxForwardDot = dot;
+          }
+        }
+      }
+      assert.ok(
+        maxForwardDot > 0.18,
+        `expected ${label} hands in front of torso (forward dot > 0.18m), got ${maxForwardDot.toFixed(3)}m`,
+      );
+    };
+
+    for (const prop of ['guitar', 'violin', 'trumpet', 'accordion', 'maracas']) {
+      const musician = agents.find((a) => a.def.prop === prop);
+      assert.ok(musician, `expected musician with ${prop}`);
+      checkForwardHands(musician, prop);
+    }
+
+    const waver = agents.find(
+      (a) => !['guitar', 'violin', 'trumpet', 'accordion', 'maracas'].includes(a.def.prop),
+    );
+    assert.ok(waver, 'expected non-instrument NPC for wave test');
+    waver.waveTimer = 1.5;
+    checkForwardHands(waver, 'waving NPC');
+
+    sys.dispose();
+  });
+});
