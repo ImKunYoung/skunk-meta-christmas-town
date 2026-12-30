@@ -861,10 +861,15 @@ export const MESSAGES_KO_HUD = {
   'meeting.boardClearConfirm': '지우기 확인',
   'meeting.boardClearCancel': '취소',
   'meeting.boardExportPng': 'PNG 저장',
-  'meeting.boardCanvasAria': '공유 회의 화이트보드 캔버스',
+  'meeting.boardCanvasAria':
+    '공유 회의 화이트보드 캔버스. 방향키로 커서 이동, Shift+방향키로 미세 이동, Home으로 중앙 이동, Space 또는 Enter로 그리기, Escape로 취소할 수 있습니다.',
   'meeting.boardItemDeleteAria': '보드 항목 삭제',
   'meeting.boardItemEditPlaceholder': '메모나 라벨 입력…',
-  'meeting.boardKeyboardHint': 'Enter로 추가 · 방향키로 이동',
+  'meeting.boardKeyboardHint': '방향키로 이동 · Space/Enter로 그리기 · Esc로 취소',
+  'meeting.boardKeyboardStrokeStartedAnnounce':
+    '그리기를 시작했습니다. 방향키로 그리고 Space 또는 Enter로 완료하거나 Escape로 취소하세요.',
+  'meeting.boardKeyboardStrokeCommittedAnnounce': '화이트보드 선 그리기를 완료했습니다.',
+  'meeting.boardKeyboardStrokeCancelledAnnounce': '화이트보드 선 그리기를 취소했습니다.',
   'meeting.boardLockedNotice': '발표자 잠금 중 ({name}). 보드는 읽기 전용입니다.',
   'meeting.boardLockedHostNotice':
     '발표자 잠금 중 ({name}). 그리기가 잠겨 있지만 호스트는 잠금 해제 또는 지우기가 가능합니다.',
@@ -892,7 +897,7 @@ export const MESSAGES_KO_HUD = {
   'meeting.pointerToggle': '포인터',
   'meeting.pointerToggleAria': '동기화된 슬라이드 레이저 포인터 전환',
   'meeting.pointerEnabledAnnounce':
-    '슬라이드 포인터가 켜졌습니다. 슬라이드 위를 움직여 가리키세요.',
+    '슬라이드 포인터가 켜졌습니다. 슬라이드 위를 움직이거나 슬라이드에 포커스한 뒤 방향키, Shift+방향키 미세 이동, Home 중앙 이동, Escape 숨기기를 사용하세요.',
   'meeting.pointerDisabledAnnounce': '슬라이드 포인터가 꺼졌습니다.',
   'meeting.pointerActiveAnnounce': '{name}님이 슬라이드를 가리키고 있습니다.',
   'meeting.screenLabel': '화면',
