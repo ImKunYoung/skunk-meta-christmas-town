@@ -1970,3 +1970,251 @@ test('resolveChatLandmarkWarp intercepts unmodified primary clicks on same-room 
     );
   }
 });
+
+test('tokenizeChatText matches @everyone and @here in room, @nearby in nearby, and falls back to plain text on mismatched channels', () => {
+  const roomEveryone = tokenizeChatText('@everyone Standup starts in 2 minutes!', {
+    selfName: 'Alex',
+    activeNames: ['Elena'],
+    channel: 'room',
+  });
+  assert.equal(roomEveryone.hasGroupMention, true);
+  assert.equal(roomEveryone.groupMentionKind, 'everyone');
+  assert.equal(roomEveryone.hasSelfMention, false);
+  assert.equal(roomEveryone.tokens[0].type, 'mention');
+  assert.equal(roomEveryone.tokens[0].isGroup, true);
+  assert.equal(roomEveryone.tokens[0].groupKind, 'everyone');
+
+  const roomHere = tokenizeChatText('Ping **@HERE** for coffee', {
+    selfName: 'Alex',
+    activeNames: ['Elena'],
+    channel: 'room',
+  });
+  assert.equal(roomHere.hasGroupMention, true);
+  assert.equal(roomHere.groupMentionKind, 'here');
+
+  const roomNearby = tokenizeChatText('@nearby can you hear me?', {
+    selfName: 'Alex',
+    activeNames: ['Elena'],
+    channel: 'room',
+  });
+  assert.equal(roomNearby.hasGroupMention, false);
+  assert.equal(roomNearby.groupMentionKind, null);
+  assert.equal(roomNearby.hasMention, false);
+
+  const nearbyMatch = tokenizeChatText('Hey @nearby gather round!', {
+    selfName: 'Alex',
+    activeNames: ['Elena'],
+    channel: 'nearby',
+  });
+  assert.equal(nearbyMatch.hasGroupMention, true);
+  assert.equal(nearbyMatch.groupMentionKind, 'nearby');
+
+  const nearbyMismatch = tokenizeChatText('@everyone and @here', {
+    selfName: 'Alex',
+    activeNames: ['Elena'],
+    channel: 'nearby',
+  });
+  assert.equal(nearbyMismatch.hasGroupMention, false);
+  assert.equal(nearbyMismatch.groupMentionKind, null);
+
+  const dmMismatch = tokenizeChatText('@everyone @here @nearby', {
+    selfName: 'Alex',
+    activeNames: ['Elena'],
+    channel: 'dm',
+  });
+  assert.equal(dmMismatch.hasGroupMention, false);
+  assert.equal(dmMismatch.groupMentionKind, null);
+
+  // Visitor named "everyone" matches group on room, and falls back to visitor on dm / nearby
+  const roomCollision = tokenizeChatText('Hi @everyone!', {
+    selfName: 'Alex',
+    activeNames: ['everyone'],
+    channel: 'room',
+  });
+  assert.equal(roomCollision.hasGroupMention, true);
+  assert.equal(roomCollision.groupMentionKind, 'everyone');
+
+  const dmCollision = tokenizeChatText('Hi @everyone!', {
+    selfName: 'everyone',
+    activeNames: ['Elena'],
+    channel: 'dm',
+  });
+  assert.equal(dmCollision.hasGroupMention, false);
+  assert.equal(dmCollision.hasSelfMention, true);
+
+  const nearbyCollision = tokenizeChatText('Hi @everyone!', {
+    selfName: 'everyone',
+    activeNames: ['Elena'],
+    channel: 'nearby',
+  });
+  assert.equal(nearbyCollision.hasGroupMention, false);
+  assert.equal(nearbyCollision.hasSelfMention, true);
+});
+
+test('renderChatTokens and populateChatLine style group mention pills and forward group feedback metadata', () => {
+  const doc = createFakeDocument();
+  const line = doc.createElement('li');
+  const feedbackCalls = [];
+
+  const formatted = populateChatLine(
+    line,
+    {
+      id: 'peer-2',
+      name: 'Elena',
+      color: '#4ad8c8',
+      text: '@everyone Standup at the Plaza Stage!',
+      timestamp: 1_700_000_000_000,
+      scope: 'room',
+      isRemoteLive: true,
+    },
+    {
+      selfId: 'self-1',
+      selfName: 'Alex',
+      others: new Map([['peer-2', { id: 'peer-2', name: 'Elena' }]]),
+      blockedPeers: new Set(),
+      t: (key) => key,
+      formatChatTime: () => '2:03 PM',
+      onFeedback: (hasSelfMention, details) => feedbackCalls.push({ hasSelfMention, details }),
+      doc,
+    },
+  );
+
+  assert.equal(formatted.hasGroupMention, true);
+  assert.equal(formatted.groupMentionKind, 'everyone');
+  assert.deepEqual(feedbackCalls, [
+    {
+      hasSelfMention: false,
+      details: {
+        hasSelfMention: false,
+        hasGroupMention: true,
+        groupMentionKind: 'everyone',
+      },
+    },
+  ]);
+
+  const groupPills = line.querySelectorAll('.chat-mention-group');
+  assert.equal(groupPills.length, 1);
+  assert.equal(groupPills[0].className, 'chat-mention chat-mention-group');
+  assert.equal(groupPills[0].dataset.mentionGroup, 'everyone');
+  assert.equal(groupPills[0].dataset.mentionSelf, 'false');
+  assert.equal(groupPills[0].children[0].text, '@everyone');
+
+  // Nearby scope matches @nearby and ignores @everyone
+  const nearbyLine = doc.createElement('li');
+  const nearbyFormatted = populateChatLine(
+    nearbyLine,
+    {
+      id: 'peer-2',
+      name: 'Elena',
+      color: '#4ad8c8',
+      text: '@nearby and @everyone',
+      timestamp: 1_700_000_000_000,
+      scope: 'nearby',
+      isRemoteLive: false,
+    },
+    {
+      selfId: 'self-1',
+      selfName: 'Alex',
+      others: new Map([['peer-2', { id: 'peer-2', name: 'Elena' }]]),
+      blockedPeers: new Set(),
+      t: (key) => key,
+      formatChatTime: () => '2:04 PM',
+      doc,
+    },
+  );
+  assert.equal(nearbyFormatted.hasGroupMention, true);
+  assert.equal(nearbyFormatted.groupMentionKind, 'nearby');
+  const nearbyPills = nearbyLine.querySelectorAll('.chat-mention-group');
+  assert.equal(nearbyPills.length, 1);
+  assert.equal(nearbyPills[0].dataset.mentionGroup, 'nearby');
+  assert.equal(nearbyPills[0].children[0].text, '@nearby');
+});
+
+test('filterMentionCandidates, renderMentionSuggestions, and updateMentionActiveOption support scoped group suggestions', () => {
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'Elena', color: '#4ad8c8' }],
+    ['p2', { id: 'p2', name: 'Mateo', color: '#f6ba70' }],
+  ]);
+  const dict = {
+    'chat.mentionEveryoneDesc': 'Notify everyone in room',
+    'chat.mentionHereDesc': 'Notify active visitors in room',
+    'chat.mentionNearbyDesc': 'Notify visitors nearby',
+  };
+  const t = (key) => dict[key] ?? key;
+
+  const roomMatches = filterMentionCandidates(others, 'e', {
+    selfId: 'self-1',
+    channel: 'room',
+    t,
+  });
+  assert.deepEqual(
+    roomMatches.map((c) => ({
+      name: c.name,
+      kind: c.kind ?? 'visitor',
+      desc: c.description ?? '',
+    })),
+    [
+      { name: 'everyone', kind: 'group', desc: 'Notify everyone in room' },
+      { name: 'here', kind: 'group', desc: 'Notify active visitors in room' },
+      { name: 'Elena', kind: 'visitor', desc: '' },
+      { name: 'Mateo', kind: 'visitor', desc: '' },
+    ],
+  );
+
+  const nearbyMatches = filterMentionCandidates(others, '', {
+    selfId: 'self-1',
+    channel: 'nearby',
+    t,
+  });
+  assert.deepEqual(
+    nearbyMatches.map((c) => c.name),
+    ['nearby', 'Elena', 'Mateo'],
+  );
+  assert.equal(nearbyMatches[0].description, 'Notify visitors nearby');
+
+  const dmMatches = filterMentionCandidates(others, '', {
+    selfId: 'self-1',
+    channel: 'dm',
+    t,
+  });
+  assert.deepEqual(
+    dmMatches.map((c) => c.name),
+    ['Elena', 'Mateo'],
+  );
+
+  // Solo room (no other visitors) still surfaces scoped group mentions
+  const soloRoomMatches = filterMentionCandidates(new Map(), 'ev', {
+    selfId: 'self-1',
+    channel: 'room',
+    t,
+  });
+  assert.deepEqual(
+    soloRoomMatches.map((c) => c.name),
+    ['everyone'],
+  );
+
+  const doc = createFakeDocument();
+  const popover = doc.createElement('div');
+  const activeId = renderMentionSuggestions(popover, roomMatches, 0, doc);
+  assert.equal(activeId, 'chat-mention-option-0');
+  assert.equal(
+    popover.children[0].className,
+    'chat-mention-option chat-mention-option-group is-active',
+  );
+  assert.equal(popover.children[0].dataset.mentionGroup, 'everyone');
+  assert.equal(popover.children[0].children[1].children[0].text, '@everyone');
+  assert.equal(popover.children[0].children[2].className, 'chat-mention-desc');
+  assert.equal(popover.children[0].children[2].children[0].text, 'Notify everyone in room');
+  assert.equal(popover.children[0].children[3].tagName, 'kbd');
+
+  // Arrow navigation preserves chat-mention-option-group on both deactivated and newly active group rows
+  updateMentionActiveOption(popover, 0, 1, doc);
+  assert.equal(popover.children[0].className, 'chat-mention-option chat-mention-option-group');
+  assert.equal(
+    popover.children[1].className,
+    'chat-mention-option chat-mention-option-group is-active',
+  );
+  updateMentionActiveOption(popover, 1, 2, doc);
+  assert.equal(popover.children[1].className, 'chat-mention-option chat-mention-option-group');
+  assert.equal(popover.children[2].className, 'chat-mention-option is-active');
+});

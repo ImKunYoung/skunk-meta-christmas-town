@@ -466,9 +466,94 @@ test('Settings General panel markup, storage key, and EN/KO i18n keys are wired 
     'hud.desktopAlertsDismissed',
     'notify.dmTitle',
     'notify.mentionTitle',
+    'notify.groupMentionRoomTitle',
+    'notify.groupMentionNearbyTitle',
     'notify.ringBodyFallback',
   ]) {
     assert.ok(MESSAGES.en[key], `Missing EN key ${key}`);
     assert.ok(MESSAGES.ko[key], `Missing KO key ${key}`);
   }
+});
+
+test('recordBackgroundChat dispatches localized group mention desktop notifications and respects DND, mute, and blocklist', () => {
+  setLocale('en');
+  const h = createHarness({ permission: 'granted', initialSaved: 'on', hidden: true });
+
+  // Room group mention (@everyone / @here)
+  h.controller.recordBackgroundChat({
+    id: 'peer-1',
+    name: 'Elena',
+    text: '@everyone Standup at the Plaza Stage!',
+    dm: false,
+    hasSelfMention: false,
+    hasGroupMention: true,
+    groupMentionKind: 'everyone',
+    quietMode: false,
+    status: 'active',
+    chatAlertsEnabled: true,
+  });
+  assert.equal(h.notifications.length, 1);
+  assert.equal(h.notifications[0].title, 'Elena mentioned everyone in the room');
+  assert.equal(h.notifications[0].options.body, '@everyone Standup at the Plaza Stage!');
+  assert.equal(h.notifications[0].options.tag, 'coco-group-mention-peer-1');
+
+  // Nearby group mention (@nearby) in Korean locale
+  setLocale('ko');
+  h.controller.recordBackgroundChat({
+    id: 'peer-2',
+    name: '민수',
+    text: '@nearby 여기로 모여 주세요!',
+    dm: false,
+    hasSelfMention: false,
+    hasGroupMention: true,
+    groupMentionKind: 'nearby',
+    quietMode: false,
+    status: 'active',
+    chatAlertsEnabled: true,
+  });
+  assert.equal(h.notifications.length, 2);
+  assert.equal(h.notifications[1].title, '민수님이 주변 방문자를 언급했습니다');
+  assert.equal(h.notifications[1].options.tag, 'coco-group-mention-peer-2');
+
+  // Self-mention takes precedence over group mention when both are present
+  setLocale('en');
+  h.controller.recordBackgroundChat({
+    id: 'peer-3',
+    name: 'Mateo',
+    text: '@everyone and @Luna',
+    dm: false,
+    hasSelfMention: true,
+    hasGroupMention: true,
+    groupMentionKind: 'everyone',
+    quietMode: false,
+    status: 'active',
+    chatAlertsEnabled: true,
+  });
+  assert.equal(h.notifications.length, 3);
+  assert.equal(h.notifications[2].title, 'Mateo mentioned you');
+  assert.equal(h.notifications[2].options.tag, 'coco-mention-peer-3');
+
+  // Suppressed under quietMode, busy status, chatAlertsEnabled: false, or blocked sender
+  for (const suppressed of [
+    { quietMode: true },
+    { status: 'busy' },
+    { chatAlertsEnabled: false },
+    { isBlocked: true },
+  ]) {
+    h.controller.recordBackgroundChat({
+      id: 'peer-4',
+      name: 'Sora',
+      text: '@everyone suppressed',
+      dm: false,
+      hasSelfMention: false,
+      hasGroupMention: true,
+      groupMentionKind: 'everyone',
+      quietMode: false,
+      status: 'active',
+      chatAlertsEnabled: true,
+      isBlocked: false,
+      ...suppressed,
+    });
+  }
+  assert.equal(h.notifications.length, 3);
 });

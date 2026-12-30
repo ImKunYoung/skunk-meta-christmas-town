@@ -549,6 +549,7 @@ export function createHudSession(bridge) {
   const presenceCard = get('presence-menu') ?? hudRoomSwitcher;
   const presenceSummary = presenceCard?.querySelector('summary') ?? hudRoomSummary;
   const hudInviteButton = get('hud-invite-btn');
+  const quickJumpTrigger = get('quick-jump-trigger');
   let soloWelcomeBanner = null;
   let soloWelcomeInvite = null;
   let soloWelcomeMap = null;
@@ -1371,6 +1372,8 @@ export function createHudSession(bridge) {
             others,
             blockedPeers,
             getSelf: () => self,
+            getChatChannel: () => (chatTarget ? 'dm' : chatScope),
+            t,
             isChatInputComposing: () => chatInputComposing,
             handleLocalChatInput,
             isChatScrollScheduled: () => chatScrollRafId !== null,
@@ -2277,6 +2280,9 @@ export function createHudSession(bridge) {
       }
     }
     renderChatScope();
+    if (typeof isMentionPopoverOpen === 'function' && isMentionPopoverOpen()) {
+      updateMentionAutocomplete();
+    }
   }
 
   function setChatTarget(player, { announce = false } = {}) {
@@ -5923,12 +5929,14 @@ export function createHudSession(bridge) {
   const quickJumpModal = registerLazyModalOverlay({
     id: 'quick-jump',
     controlsId: 'quick-jump-modal',
-    trigger: canvas,
-    getSyncTriggers: () => [],
-    getLoaderTriggers: () => [],
+    trigger: quickJumpTrigger ?? canvas,
+    triggers: [quickJumpTrigger],
+    expandedTriggers: [quickJumpTrigger],
+    getSyncTriggers: () => [quickJumpTrigger],
+    getLoaderTriggers: () => [quickJumpTrigger],
     logLabel: 'quick jump',
     errorPrefix: 'quickJump',
-    retryOpener: canvas,
+    retryOpener: quickJumpTrigger ?? canvas,
     loadModal: ({ isOpen, onClose }) =>
       Promise.all([
         import('./hud-modal-chrome.css'),
@@ -5948,6 +5956,20 @@ export function createHudSession(bridge) {
           getWayfinding: () => wayfinding,
           getRoomSummary,
           getActiveRoomId,
+          getSavedRooms: () => {
+            savedRoomsState = loadSavedRooms(getLocalStorage());
+            return savedRoomsState;
+          },
+          getLocalOccupancy: () =>
+            self
+              ? {
+                  players: 1 + others.size,
+                  occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
+                    .filter((name) => typeof name === 'string' && name.trim())
+                    .slice(0, 4),
+                }
+              : null,
+          getRoomSettings: () => roomSettings,
           formatRoomName,
           districtOf,
           projectVisitorAvailability,
@@ -8214,15 +8236,40 @@ export function createHudSession(bridge) {
       selfId: self?.id,
     });
     let messageHasSelfMention = false;
-    const handleLiveFeedback = (hasSelfMention) => {
-      messageHasSelfMention = Boolean(hasSelfMention);
-      if (!chatBody.hidden && (dm || hasSelfMention)) {
-        announcer.announcePolite(
-          t(dm ? 'chat.dmReceivedAnnounce' : 'chat.mentionAnnounce', { name: name ?? '' }),
-        );
+    let messageHasGroupMention = false;
+    let messageGroupMentionKind = null;
+    const handleLiveFeedback = (hasSelfMention, details = null) => {
+      const selfMention =
+        typeof hasSelfMention === 'object' && hasSelfMention !== null
+          ? Boolean(hasSelfMention.hasSelfMention)
+          : Boolean(hasSelfMention);
+      const groupMention = Boolean(
+        details?.hasGroupMention ??
+          (typeof hasSelfMention === 'object' && hasSelfMention !== null
+            ? hasSelfMention.hasGroupMention
+            : false),
+      );
+      const groupKind =
+        details?.groupMentionKind ??
+        (typeof hasSelfMention === 'object' && hasSelfMention !== null
+          ? hasSelfMention.groupMentionKind
+          : null);
+      messageHasSelfMention = selfMention;
+      messageHasGroupMention = groupMention;
+      messageGroupMentionKind = groupKind;
+      const isMentioned = selfMention || groupMention;
+      if (!chatBody.hidden && (dm || isMentioned)) {
+        const announceKey = dm
+          ? 'chat.dmReceivedAnnounce'
+          : selfMention
+            ? 'chat.mentionAnnounce'
+            : groupKind === 'nearby'
+              ? 'chat.groupMentionNearbyAnnounce'
+              : 'chat.groupMentionRoomAnnounce';
+        announcer.announcePolite(t(announceKey, { name: name ?? '' }));
       }
       if (chatAlertsEnabled && !quietMode && self?.status !== 'busy') {
-        const kind = dm ? 'dm' : hasSelfMention ? 'mention' : chatBody.hidden ? 'public' : null;
+        const kind = dm ? 'dm' : isMentioned ? 'mention' : chatBody.hidden ? 'public' : null;
         if (kind) cocoAudio.playChatAlert(kind);
       }
     };
@@ -8363,9 +8410,12 @@ export function createHudSession(bridge) {
       if (isRemoteLive) {
         const input = typeof text === 'string' ? text : '';
         const formatted = input.includes('@')
-          ? tokenizeChatText(input, { mentionNames: getMentionNames() })
-          : { hasSelfMention: false };
-        handleLiveFeedback(formatted.hasSelfMention);
+          ? tokenizeChatText(input, {
+              mentionNames: getMentionNames(),
+              channel: storeResult.channel,
+            })
+          : { hasSelfMention: false, hasGroupMention: false, groupMentionKind: null };
+        handleLiveFeedback(formatted.hasSelfMention, formatted);
       }
     }
 
@@ -8389,6 +8439,8 @@ export function createHudSession(bridge) {
         text: text ?? '',
         dm: Boolean(dm),
         hasSelfMention: messageHasSelfMention,
+        hasGroupMention: messageHasGroupMention,
+        groupMentionKind: messageGroupMentionKind,
         quietMode: Boolean(quietMode) || self?.status === 'busy',
         status: self?.status,
         chatAlertsEnabled,
@@ -10566,6 +10618,10 @@ export function createHudSession(bridge) {
     overlayManager.open('invite-share', { opener });
   };
   hudInviteButton?.addEventListener('click', handleInviteClick);
+  quickJumpTrigger?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    overlayManager.open('quick-jump', { opener: quickJumpTrigger });
+  });
   mapToggle.addEventListener('click', (event) => {
     event.stopPropagation();
     overlayManager.open('district-map', { opener: mapToggle });

@@ -63,7 +63,7 @@ function makeSyntheticBlockedNpcs() {
   ];
 }
 
-test('createNpcSystem batches all 100 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
+test('createNpcSystem batches all 100 NPCs into <= 28 InstancedMeshes with 0 uninstanced Meshes', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer);
@@ -101,8 +101,8 @@ test('createNpcSystem batches all 100 NPCs into <= 27 InstancedMeshes with 0 uni
     });
 
     assert.ok(
-      instancedMeshes > 0 && instancedMeshes <= 27,
-      `expected 1..27 InstancedMesh objects, got ${instancedMeshes}`,
+      instancedMeshes > 0 && instancedMeshes <= 28,
+      `expected 1..28 InstancedMesh objects, got ${instancedMeshes}`,
     );
     assert.equal(uninstancedMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
     assert.equal(groups, 0, 'expected 0 THREE.Group objects');
@@ -1267,7 +1267,7 @@ test('talk() pauses moving NPC advancement and holds facing until talkTimer expi
   });
 });
 
-test('SLOT_HEAD rotates skull/face/hat pieces independently during talkTimer while keeping <= 27 InstancedMeshes', () => {
+test('SLOT_HEAD rotates skull/face/hat pieces independently during talkTimer while keeping <= 28 InstancedMeshes', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
@@ -1281,8 +1281,8 @@ test('SLOT_HEAD rotates skull/face/hat pieces independently during talkTimer whi
       }
     });
     assert.ok(
-      instancedMeshes > 0 && instancedMeshes <= 27,
-      `expected <= 27 InstancedMeshes with SLOT_HEAD, got ${instancedMeshes}`,
+      instancedMeshes > 0 && instancedMeshes <= 28,
+      `expected <= 28 InstancedMeshes with SLOT_HEAD, got ${instancedMeshes}`,
     );
 
     const npc = sys.getAgents().find((a) => a.def.hat === 'sombrero');
@@ -1755,7 +1755,7 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
     scene.traverse((obj) => {
       if (obj.isInstancedMesh) batches.push(obj);
     });
-    assert.ok(batches.length > 0 && batches.length <= 27, `expected <= 27 InstancedMeshes`);
+    assert.ok(batches.length > 0 && batches.length <= 28, `expected <= 28 InstancedMeshes`);
 
     const agents = sys.getAgents();
     const extractSlotEuler = (agent, slot, expectedLocalPos) => {
@@ -1890,7 +1890,7 @@ test('moving singer and marigold-prop maracas musicians animate rhythmic arm pos
     scene.traverse((obj) => {
       if (obj.isInstancedMesh) batches.push(obj);
     });
-    assert.ok(batches.length > 0 && batches.length <= 27, 'expected <= 27 InstancedMeshes');
+    assert.ok(batches.length > 0 && batches.length <= 28, 'expected <= 28 InstancedMeshes');
 
     const agents = sys.getAgents();
     const extractSlotEuler = (agent, slot, expectedLocalPos) => {
@@ -2151,8 +2151,8 @@ test('passive head tracking glances toward nearby same-floor player, respects bo
       if (obj.isInstancedMesh) instancedMeshes += 1;
     });
     assert.ok(
-      instancedMeshes > 0 && instancedMeshes <= 27,
-      `expected <= 27 InstancedMeshes, got ${instancedMeshes}`,
+      instancedMeshes > 0 && instancedMeshes <= 28,
+      `expected <= 28 InstancedMeshes, got ${instancedMeshes}`,
     );
 
     const npc = sys.getAgents().find((a) => !a.isMoving && !a.isMusical);
@@ -2573,7 +2573,7 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
     scene.traverse((obj) => {
       if (obj.isInstancedMesh) batches.push(obj);
     });
-    assert.ok(batches.length > 0 && batches.length <= 27, 'expected <= 27 InstancedMeshes');
+    assert.ok(batches.length > 0 && batches.length <= 28, 'expected <= 28 InstancedMeshes');
 
     const agents = sys.getAgents();
     const extractSlotTransform = (agent, slot, expectedLocalPos) => {
@@ -2720,7 +2720,7 @@ test('singers (marigold and lantern) and marigold maracas percussionists relax p
     scene.traverse((obj) => {
       if (obj.isInstancedMesh) batches.push(obj);
     });
-    assert.ok(batches.length > 0 && batches.length <= 27, 'expected <= 27 InstancedMeshes');
+    assert.ok(batches.length > 0 && batches.length <= 28, 'expected <= 28 InstancedMeshes');
 
     const agents = sys.getAgents();
     const extractSlotEuler = (agent, slot, expectedLocalPos) => {
@@ -3728,7 +3728,7 @@ test('reduced-motion ticks (ambientDt === 0, interactionDt > 0) decay talk/wave 
     scene.traverse((obj) => {
       if (obj.isInstancedMesh) batches.push(obj);
     });
-    assert.ok(batches.length > 0 && batches.length <= 27, 'expected <= 27 InstancedMeshes');
+    assert.ok(batches.length > 0 && batches.length <= 28, 'expected <= 28 InstancedMeshes');
 
     const mover = sys.getAgents().find((a) => a.isMoving && !a.hasInstrument);
     assert.ok(mover, 'expected a moving non-instrument NPC');
@@ -4450,14 +4450,14 @@ test('forward-cone polite yield: turn-to-face, early release, anti-deadlock cool
       npcs: synthDefs,
     });
 
-    // Verify <= 27 InstancedMesh buckets
+    // Verify <= 28 InstancedMesh buckets
     let instancedMeshes = 0;
     scene.traverse((obj) => {
       if (obj.isInstancedMesh) instancedMeshes += 1;
     });
     assert.ok(
-      instancedMeshes > 0 && instancedMeshes <= 27,
-      `expected <= 27 InstancedMeshes, got ${instancedMeshes}`,
+      instancedMeshes > 0 && instancedMeshes <= 28,
+      `expected <= 28 InstancedMeshes, got ${instancedMeshes}`,
     );
 
     const [walker, musician, peer] = sys.getAgents();
@@ -4683,7 +4683,7 @@ test('beat-locked ENSEMBLE_TEMPO matches 0.45s audio beat period, instrument str
     scene.traverse((obj) => {
       if (obj.isInstancedMesh) batches.push(obj);
     });
-    assert.ok(batches.length <= 27, `expected <= 27 InstancedMesh buckets, got ${batches.length}`);
+    assert.ok(batches.length <= 28, `expected <= 28 InstancedMesh buckets, got ${batches.length}`);
 
     const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
     const rightArmPos = new THREE.Vector3(0.23, 1.22, 0);
@@ -4901,6 +4901,54 @@ test('all six newly populated hearth casas host a standable interior NPC and bot
       assert.ok(
         conductor.reactTimer > 0,
         `expected ${expectedNpcId} to react on trolley arrival at ${stationId}`,
+      );
+    }
+  });
+});
+
+test('NPCs place a grounded SLOT_ROOT contact-shadow disc at y = floor + 0.016 without walk bob', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+
+    const mover = sys.getAgents().find((a) => a.isMoving);
+    assert.ok(mover, 'expected a moving NPC');
+    const shadowPiece = mover.pieces.find((p) => p.slot === 7);
+    assert.ok(shadowPiece, 'expected SLOT_ROOT (slot 7) contact-shadow piece on NPC');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    const mat = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+
+    // Advance several walking frames and verify contact shadow stays grounded at floor + 0.016
+    for (let step = 0; step < 5; step++) {
+      camera.position.set(mover.x, mover.floor + 2, -mover.north + 6);
+      camera.lookAt(mover.x, mover.floor + 1, -mover.north);
+      camera.updateMatrixWorld();
+      sys.update(step * 0.15, 0.15, camera, 1440, 900);
+
+      const shadowBatch = batches[shadowPiece.bucketIndex];
+      assert.ok(shadowBatch && shadowBatch.count > 0, 'expected active contact-shadow batch');
+      let matched = false;
+      for (let i = 0; i < shadowBatch.count; i++) {
+        shadowBatch.getMatrixAt(i, mat);
+        pos.setFromMatrixPosition(mat);
+        if (
+          Math.abs(pos.x - mover.x) < 1e-3 &&
+          Math.abs(pos.z - -mover.north) < 1e-3 &&
+          Math.abs(pos.y - (mover.floor + 0.016)) < 1e-4
+        ) {
+          matched = true;
+          break;
+        }
+      }
+      assert.ok(
+        matched,
+        `expected contact shadow at floor (${mover.floor}) + 0.016 without walk bob`,
       );
     }
   });
