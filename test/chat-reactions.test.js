@@ -9,6 +9,8 @@ import {
   applyReactionDelta,
   CHAT_REACTION_EMOJIS,
   CHAT_REACTION_RETENTION_LIMIT,
+  computeReactionAudio,
+  computeReactionPan,
   getNpcEmojiReactionProfile,
   isValidChatReactionEmoji,
   NPC_EMOJI_REACTION_PROFILES,
@@ -2318,4 +2320,87 @@ test('reaction updates defer scroll pinning to rAF with zero post-write scrollHe
     assert.equal(h.counters.scrollTopWrites, 0);
     assert.equal(h.getScrollTop(), 50);
   }
+});
+
+test('computeReactionAudio rejects stacked cross-floor pairs, attenuates smoothly on the same floor, and falls back to 2D when floor is omitted', () => {
+  // Real stacked district pairs with |delta floor| >= 3.0 m within 24 m horizontal range:
+  // 1) npc-hector (floor 0) under Estación Puerta Sur (floor 19.2)
+  assert.equal(
+    computeReactionAudio({ x: -1.4, north: 18.5, floor: 19.2 }, { x: 1.8, north: 8, floor: 0 }, 0),
+    null,
+    'npc-hector under Estación Puerta Sur must be culled',
+  );
+  // 2) npc-mariachi-1 (floor 0.9) under Lantern Balcony (floor 9.0)
+  assert.equal(
+    computeReactionAudio(
+      { x: -11.465, north: 67.1, floor: 9.0 },
+      { x: -4.5, north: 73.5, floor: 0.9 },
+      0,
+    ),
+    null,
+    'npc-mariachi-1 under Lantern Balcony must be culled',
+  );
+  // 3) npc-customs (floor 0) above Gate Stair (floor -3.6)
+  assert.equal(
+    computeReactionAudio(
+      { x: -14, north: 47.05, floor: -3.6 },
+      { x: -3.5, north: 45, floor: 0 },
+      0,
+    ),
+    null,
+    'npc-customs above Gate Stair must be culled',
+  );
+
+  // Exact threshold |delta floor| === 3.0 is rejected; 2.5 m is still audible with verticalWeight=2.0
+  assert.equal(
+    computeReactionAudio({ x: 0, north: 0, floor: 3.0 }, { x: 2, north: 0, floor: 0 }, 0),
+    null,
+  );
+  const nearStair = computeReactionAudio(
+    { x: 0, north: 0, floor: 2.5 },
+    { x: 2, north: 0, floor: 0 },
+    0,
+  );
+  assert.ok(nearStair, 'expected |delta floor| < 3.0 m to remain audible');
+  assert.ok(
+    nearStair.gainScale > 0 && nearStair.gainScale < 1,
+    `expected verticalWeight=2.0 to attenuate 2.5 m floor gap, got ${nearStair.gainScale}`,
+  );
+  assert.ok(Math.abs(nearStair.pan - 0.75) < 1e-6);
+
+  // Same-floor smooth power-law attenuation across 0..24 m
+  const at0 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 0, north: 0, floor: 0 }, 0);
+  const at4 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 4, north: 0, floor: 0 }, 0);
+  const at10 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 10, north: 0, floor: 0 }, 0);
+  const at14 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 14, north: 0, floor: 0 }, 0);
+  const at20 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 20, north: 0, floor: 0 }, 0);
+  const at24 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 24, north: 0, floor: 0 }, 0);
+
+  assert.equal(at0.gainScale, 1);
+  assert.equal(at0.pan, 0);
+  assert.equal(at4.gainScale, 1);
+  assert.ok(at10.gainScale < at4.gainScale && at10.gainScale > at14.gainScale);
+  assert.ok(at14.gainScale > 0.15 && at14.gainScale < 0.35);
+  assert.ok(at20.gainScale >= 0.03 && at20.gainScale < at14.gainScale);
+  assert.equal(at24, null, '24 m remote emote must be silent');
+
+  // Safe 2D fallback when listener.floor or target.floor is omitted or non-finite
+  const noListenerFloor = computeReactionAudio(
+    { x: 0, north: 0 },
+    { x: 14, north: 0, floor: 9.0 },
+    0,
+  );
+  const noTargetFloor = computeReactionAudio(
+    { x: 0, north: 0, floor: 19.2 },
+    { x: 14, north: 0 },
+    0,
+  );
+  assert.ok(noListenerFloor && Math.abs(noListenerFloor.gainScale - at14.gainScale) < 1e-6);
+  assert.ok(noTargetFloor && Math.abs(noTargetFloor.gainScale - at14.gainScale) < 1e-6);
+
+  // Backward-compatible computeReactionPan remains unchanged
+  assert.ok(
+    Math.abs(computeReactionPan({ x: 0, north: 0 }, { x: 8, north: 0 }, 0, 24) - 0.75) < 1e-6,
+  );
+  assert.equal(computeReactionPan({ x: 0, north: 0 }, { x: 25, north: 0 }, 0, 24), null);
 });

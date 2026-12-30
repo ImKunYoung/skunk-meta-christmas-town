@@ -9,6 +9,7 @@ import { parseRoomSearch } from '../shared/rooms.js';
 import { syncToggleButton } from './audio-check-ui.js';
 import { resolveMessageChannel } from './chat-channels.js';
 import { CHAT_MAX_LENGTH, GROUP_MENTIONS_BY_CHANNEL } from './chat-mention-autocomplete.js';
+import { setFieldErrorState } from './field-error.js';
 import {
   findAdjacentEntry,
   isFocusableElement,
@@ -801,6 +802,22 @@ function formatReplyQuoteVisibleLabel(name, text) {
   return author ? `${author} ${snippet}`.trim() : snippet;
 }
 
+function makeChatEditErrorId(messageId) {
+  const safe = String(messageId ?? '').replace(
+    /[^A-Za-z0-9_-]/g,
+    (ch) => `_${ch.codePointAt(0).toString(16)}_`,
+  );
+  return `chat-edit-error-${safe || 'msg'}`;
+}
+
+export function setChatEditError(input, errorEl, message, errorKey = null, announcer = null) {
+  if (errorEl) {
+    if (message && errorKey) errorEl.dataset.errorKey = errorKey;
+    else delete errorEl.dataset.errorKey;
+  }
+  setFieldErrorState({ input, errorEl, message: message || null, announcer });
+}
+
 export function populateChatLine(line, payload, ctx) {
   const {
     messageId,
@@ -844,6 +861,7 @@ export function populateChatLine(line, payload, ctx) {
     onEdit,
     onDelete,
     renderAttachment,
+    announcer = null,
     doc = document,
   } = ctx;
 
@@ -1116,7 +1134,16 @@ export function populateChatLine(line, payload, ctx) {
         cancelBtn.className = 'chat-edit-cancel target-min';
         cancelBtn.textContent = t('chat.editCancel');
 
+        const editError = doc.createElement('p');
+        editError.className = 'chat-edit-error';
+        editError.id = makeChatEditErrorId(messageId);
+        editError.hidden = true;
+
+        const setErr = (msg, key = null) =>
+          setChatEditError(editInput, editError, msg, key, announcer);
+
         const restoreLine = ({ focusEdit = false } = {}) => {
+          setErr(null);
           delete line.dataset.editing;
           populateChatLine(line, { ...payload, isRemoteLive: false }, ctx);
           if (focusEdit) {
@@ -1133,6 +1160,7 @@ export function populateChatLine(line, payload, ctx) {
         const submitEdit = () => {
           const nextText = typeof editInput.value === 'string' ? editInput.value.trim() : '';
           if (!nextText) {
+            setErr(t('chat.editEmpty'), 'chat.editEmpty');
             editInput.focus?.();
             return;
           }
@@ -1140,12 +1168,17 @@ export function populateChatLine(line, payload, ctx) {
             restoreLine({ focusEdit: true });
             return;
           }
-          const sent = onEdit(messageId, nextText);
-          if (sent === false) {
+          const result = onEdit(messageId, nextText);
+          if (result === false || typeof result === 'string' || result?.ok === false) {
             line.dataset.editing = 'true';
+            const errorKey = typeof result?.errorKey === 'string' ? result.errorKey : null;
+            const errorMsg =
+              typeof result === 'string' ? result : result?.error || (errorKey ? t(errorKey) : '');
+            if (errorMsg) setErr(errorMsg, errorKey);
             editInput.focus?.();
             return;
           }
+          setErr(null);
           delete line.dataset.editing;
         };
 
@@ -1153,6 +1186,11 @@ export function populateChatLine(line, payload, ctx) {
           submitEvent?.preventDefault?.();
           submitEvent?.stopPropagation?.();
           submitEdit();
+        });
+        editInput.addEventListener('input', () => {
+          if (!editError.hidden || editInput.getAttribute?.('aria-invalid') === 'true') {
+            setErr(null);
+          }
         });
         editInput.addEventListener('keydown', (keyEvent) => {
           keyEvent?.stopPropagation?.();
@@ -1169,7 +1207,7 @@ export function populateChatLine(line, payload, ctx) {
           restoreLine({ focusEdit: true });
         });
 
-        editForm.append(editInput, saveBtn, cancelBtn);
+        editForm.append(editInput, saveBtn, cancelBtn, editError);
         line.replaceChildren(editForm);
         editInput.focus?.();
         editInput.select?.();
@@ -1475,6 +1513,12 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   }
   for (const cancelBtn of chatLog.querySelectorAll('.chat-edit-cancel')) {
     cancelBtn.textContent = t('chat.editCancel');
+  }
+  for (const editError of chatLog.querySelectorAll('.chat-edit-error')) {
+    const errorKey = editError.dataset?.errorKey;
+    if (!editError.hidden && errorKey) {
+      editError.textContent = t(errorKey);
+    }
   }
   for (const confirmBtn of chatLog.querySelectorAll('.chat-delete-confirm-btn')) {
     confirmBtn.textContent = t('chat.deleteConfirm');

@@ -57,6 +57,8 @@ export function createActiveSpeakerHudController({
   localizeSpot = (spot) => ({ name: spot?.name ?? '' }),
   zones = DEFAULT_PRIVATE_VOICE_ZONES,
   spotlightZones = DEFAULT_SPOTLIGHT_VOICE_ZONES,
+  getSpotlightSpeakerIds = null,
+  isPeerModerator = null,
   holdMs = SPEAKER_HOLD_MS,
   now = () => Date.now(),
   setTimer = (fn, delay) => setTimeout(fn, delay),
@@ -121,22 +123,37 @@ export function createActiveSpeakerHudController({
   }
 
   function buildSpeakerChip(entry) {
-    const { peer, spotlightZone } = entry;
+    const { peer, spotlightZone, spotlightSource } = entry;
     const btn = doc.createElement('button');
     btn.type = 'button';
     btn.className = 'active-speaker-chip target-min reflow-btn';
     btn.dataset.peerId = peer.id;
     const displayName = String(peer.name ?? '');
-    const venueName = spotlightZone ? String(localizeSpot(spotlightZone)?.name ?? '') : '';
-    const spotlightTag = spotlightZone ? t('activeSpeakers.spotlightTag', { name: venueName }) : '';
-    const locateLabel = spotlightZone
+    const isHostBroadcast = spotlightSource === 'megaphone' || spotlightSource === 'spotlight';
+    const isSpotlight = isHostBroadcast || Boolean(spotlightZone);
+    const venueName =
+      !isHostBroadcast && spotlightZone ? String(localizeSpot(spotlightZone)?.name ?? '') : '';
+    const spotlightTag =
+      spotlightSource === 'megaphone'
+        ? t('activeSpeakers.megaphoneTag')
+        : spotlightSource === 'spotlight'
+          ? t('activeSpeakers.guestSpotlightTag')
+          : spotlightZone
+            ? t('activeSpeakers.spotlightTag', { name: venueName })
+            : '';
+    const locateLabel = isSpotlight
       ? t('activeSpeakers.locateSpotlightAria', { name: displayName, tag: spotlightTag })
       : t('activeSpeakers.locateAria', { name: displayName });
     btn.setAttribute('aria-label', locateLabel);
     btn.title = locateLabel;
-    if (spotlightZone) {
+    if (isSpotlight) {
       btn.dataset.spotlight = 'true';
-      btn.dataset.spotlightZoneId = spotlightZone.id;
+      if (spotlightSource) {
+        btn.dataset.spotlightSource = spotlightSource;
+      }
+      if (!isHostBroadcast && spotlightZone) {
+        btn.dataset.spotlightZoneId = spotlightZone.id;
+      }
     }
 
     const dot = doc.createElement('span');
@@ -153,14 +170,14 @@ export function createActiveSpeakerHudController({
     nameEl.textContent = displayName;
 
     btn.append(dot, icon, nameEl);
-    if (spotlightZone) {
+    if (isSpotlight) {
       const stageEl = doc.createElement('span');
       stageEl.className = 'active-speaker-spotlight';
       stageEl.textContent = spotlightTag;
       btn.append(stageEl);
     }
     btn.addEventListener('click', () => {
-      onLocateVisitor(peer.id);
+      onLocateVisitor(peer.id, btn);
     });
     return btn;
   }
@@ -195,7 +212,7 @@ export function createActiveSpeakerHudController({
     const renderKey = `${locale}|${overflowCount}|${visible
       .map(
         (entry) =>
-          `${entry.peer.id}:${entry.peer.name ?? ''}:${entry.peer.color ?? ''}:${entry.spotlightZone?.id ?? ''}`,
+          `${entry.peer.id}:${entry.peer.name ?? ''}:${entry.peer.color ?? ''}:${entry.spotlightSource ?? ''}:${entry.spotlightZone?.id ?? ''}`,
       )
       .join(',')}`;
 
@@ -262,7 +279,15 @@ export function createActiveSpeakerHudController({
       if (selfZone === undefined) {
         selfZone = resolvePrivateVoiceZone(self, zones);
         selfSpotlight = resolveSpotlightVoiceZone(self, spotlightZones);
-        rangeOpts = { zones, selfZone, spotlightZones, selfSpotlight };
+        const spotlightSpeakerIds = getSpotlightSpeakerIds?.() ?? null;
+        rangeOpts = {
+          zones,
+          selfZone,
+          spotlightZones,
+          selfSpotlight,
+          spotlightSpeakerIds,
+          isPeerModerator,
+        };
       }
       return computePeerVoiceRange(self, peer, rangeOpts);
     };
@@ -313,12 +338,13 @@ export function createActiveSpeakerHudController({
         continue;
       }
       const spotlightZone = range.isSpotlight ? range.peerSpotlightZone : null;
+      const spotlightSource = range.isSpotlight ? (range.spotlightSource ?? 'podium') : null;
 
       const isActivelySpeaking = peer.mic === true && peer.speaking === true;
       if (isActivelySpeaking) {
         state.speaking = true;
         state.holdUntil = null;
-        activeEntries.push({ peer, state, spotlightZone });
+        activeEntries.push({ peer, state, spotlightZone, spotlightSource });
         continue;
       }
 
@@ -336,7 +362,7 @@ export function createActiveSpeakerHudController({
           nextExpiryAt = state.holdUntil;
         }
       }
-      activeEntries.push({ peer, state, spotlightZone });
+      activeEntries.push({ peer, state, spotlightZone, spotlightSource });
     }
 
     scheduleExpiryTimer(nextExpiryAt, currentNow);

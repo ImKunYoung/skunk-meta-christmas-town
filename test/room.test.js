@@ -3143,6 +3143,98 @@ test('custom status text and emoji sanitize, reject invalid emojis, preserve on 
   );
 });
 
+test('visitor profile sanitizes role/bio/links on join, broadcasts live updates, preserves across reconnect resume, and rate limits bursts', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const a = await joinRoomClient(t, origin, 'Maya', {
+    joinPayload: {
+      profile: {
+        role: `  Product\u0000Designer ${'r'.repeat(60)}`,
+        bio: `  Building\t3D galleries ${'b'.repeat(160)}`,
+        links: [
+          { label: 'Bad', url: 'javascript:alert(1)' },
+          { label: 'Creds', url: 'https://user:secret@example.com' },
+          { label: 'Portfolio', url: 'https://maya.design' },
+          { label: 'GitHub', url: 'https://github.com/maya' },
+          { label: 'Overflow', url: 'https://third.example.com' },
+        ],
+      },
+    },
+  });
+  assert.equal(a.welcome.self.profile.role.length, 48);
+  assert.ok(a.welcome.self.profile.role.startsWith('Product Designer'));
+  assert.equal(a.welcome.self.profile.bio.length, 140);
+  assert.ok(a.welcome.self.profile.bio.startsWith('Building 3D galleries'));
+  assert.deepEqual(a.welcome.self.profile.links, [
+    { label: 'Portfolio', url: 'https://maya.design/' },
+    { label: 'GitHub', url: 'https://github.com/maya' },
+  ]);
+
+  // Existing and newly joining peers see Maya's normalized profile.
+  const b = await joinRoomClient(t, origin, 'Mateo');
+  await a.nextPacket('join');
+  const mayaInWelcome = b.welcome.players.find((p) => p.id === a.welcome.self.id);
+  assert.deepEqual(mayaInWelcome?.profile, a.welcome.self.profile);
+  assert.deepEqual(b.welcome.self.profile, { role: '', bio: '', links: [] });
+
+  // Malformed profile payloads are ignored without crashing or broadcasting.
+  a.send({ type: 'profile', profile: 'not-an-object' });
+  a.send({ type: 'profile', profile: ['bad'] });
+  a.send({ type: 'profile' });
+
+  // Live profile update broadcasts sanitized profile to all peers.
+  a.send({
+    type: 'profile',
+    profile: {
+      role: 'Spatial Engineer',
+      bio: 'Hosting Friday critiques near the plaza.',
+      links: [
+        { label: 'Site', url: 'https://coco.town' },
+        { label: 'Unsafe', url: 'data:text/html,hi' },
+      ],
+    },
+  });
+  const liveForB = await b.nextPacket('profile');
+  const liveForA = await a.nextPacket('profile');
+  assert.equal(liveForB.id, a.welcome.self.id);
+  assert.deepEqual(liveForB.profile, {
+    role: 'Spatial Engineer',
+    bio: 'Hosting Friday critiques near the plaza.',
+    links: [{ label: 'Site', url: 'https://coco.town/' }],
+  });
+  assert.deepEqual(liveForA, liveForB);
+
+  // Reconnecting with resumeToken preserves the updated profile.
+  const token = a.welcome.resumeToken;
+  const closed = once(a.ws, 'close');
+  a.ws.terminate();
+  await closed;
+  await b.nextPacket('leave');
+
+  const resumed = await joinRoomClient(t, origin, 'Maya', { resumeToken: token });
+  assert.equal(resumed.welcome.resumed, true);
+  assert.deepEqual(resumed.welcome.self.profile, liveForB.profile);
+  const rejoinForB = await b.nextPacket('join');
+  assert.deepEqual(rejoinForB.player.profile, liveForB.profile);
+
+  // Rapid profile updates are capped by the profile rate-limit burst (<= 4).
+  const spammer = await joinRoomClient(t, origin, 'Elena');
+  for (let i = 0; i < 8; i += 1) {
+    spammer.send({
+      type: 'profile',
+      profile: { role: `Role #${i}`, bio: '', links: [] },
+    });
+  }
+  await delay(80);
+  const spamReceived = b.inbox.filter(
+    (m) => m.type === 'profile' && m.id === spammer.welcome.self.id,
+  );
+  assert.ok(spamReceived.length >= 1, 'initial profile updates should broadcast');
+  assert.ok(
+    spamReceived.length <= 4,
+    `expected profile rate limit to cap burst <= 4, got ${spamReceived.length}`,
+  );
+});
+
 test('statusExpiresAt validates/clamps, auto-reverts on server timer to unblock rings, and clears expired resume sessions', async (t) => {
   const { origin } = await startRoomServer(t);
   const a = await joinRoomClient(t, origin, 'Marisol');
@@ -6293,4 +6385,103 @@ test('overhead emoji reactions render in .avatar-reaction above active chat bubb
       globalThis.document = previousDocument;
     }
   }
+});
+
+test('server clears mic and speaking on AFK or Away and suppresses voice frames and captions until active', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const speaker = await joinRoomClient(t, origin, 'Marisol');
+  const listener = await joinRoomClient(t, origin, 'Mateo');
+  await speaker.nextPacket('join');
+
+  // Enable mic and speaking on speaker
+  speaker.send({ type: 'mic', enabled: true });
+  const micOn = await listener.nextPacket('voice');
+  assert.equal(micOn.id, speaker.welcome.self.id);
+  assert.equal(micOn.mic, true);
+  speaker.send({ type: 'speaking', speaking: true });
+  const speakingOn = await listener.nextPacket('voice');
+  assert.equal(speakingOn.speaking, true);
+
+  // Transition to AFK clears mic & speaking and broadcasts voice update
+  speaker.send({ type: 'status', afk: true });
+  const afkStatus = await listener.nextPacket('status');
+  assert.equal(afkStatus.afk, true);
+  const afkVoiceOff = await listener.nextPacket('voice');
+  assert.deepEqual(afkVoiceOff, {
+    type: 'voice',
+    id: speaker.welcome.self.id,
+    mic: false,
+    speaking: false,
+  });
+
+  // Even if a client sends mic: true while AFK, relayVoice and handleVoiceCaption suppress output
+  speaker.send({ type: 'mic', enabled: true });
+  await listener.nextPacket('voice');
+  const heardWhileAfk = [];
+  const onBinary = (data, isBinary) => {
+    if (isBinary) heardWhileAfk.push(data);
+  };
+  listener.ws.on('message', onBinary);
+  speaker.ws.send(Buffer.alloc(VOICE_SAMPLES, 0x41));
+  speaker.send({ type: 'voice_caption', text: 'Should be suppressed while AFK', isFinal: true });
+  await delay(80);
+  assert.equal(heardWhileAfk.length, 0, 'voice frames must be suppressed while AFK');
+  assert.equal(
+    listener.inbox.filter((m) => m.type === 'voice_caption').length,
+    0,
+    'voice captions must be suppressed while AFK',
+  );
+
+  // Returning from AFK keeps mic muted until explicit unmute; re-enabling while Active restores relay
+  speaker.send({ type: 'mic', enabled: false });
+  await listener.nextPacket('voice');
+  speaker.send({ type: 'status', afk: false });
+  const activeAgain = await listener.nextPacket('status');
+  assert.equal(activeAgain.afk, false);
+
+  speaker.send({ type: 'mic', enabled: true });
+  await listener.nextPacket('voice');
+  speaker.ws.send(Buffer.alloc(VOICE_SAMPLES, 0x42));
+  speaker.send({ type: 'voice_caption', text: 'Back and audible', isFinal: true });
+  const captionActive = await listener.nextPacket('voice_caption');
+  assert.equal(captionActive.text, 'Back and audible');
+  await delay(60);
+  assert.ok(heardWhileAfk.length >= 1, 'voice frames should relay once active and unmuted');
+
+  // Use a fresh speaker to verify Away clears mic & speaking and suppresses relay without hitting mic burst limits
+  const awaySpeaker = await joinRoomClient(t, origin, 'Elena');
+  await listener.nextPacket('join');
+  const beforeAwayCount = heardWhileAfk.length;
+  awaySpeaker.send({ type: 'mic', enabled: true });
+  await listener.nextPacket('voice');
+  awaySpeaker.send({ type: 'speaking', speaking: true });
+  await listener.nextPacket('voice');
+  awaySpeaker.send({ type: 'status', status: 'away', afk: false });
+  const awayStatus = await listener.nextPacket('status');
+  assert.equal(awayStatus.status, 'away');
+  const awayVoiceOff = await listener.nextPacket('voice');
+  assert.deepEqual(awayVoiceOff, {
+    type: 'voice',
+    id: awaySpeaker.welcome.self.id,
+    mic: false,
+    speaking: false,
+  });
+
+  // Even if mic: true is sent while Away, relayVoice and handleVoiceCaption suppress output
+  awaySpeaker.send({ type: 'mic', enabled: true });
+  await listener.nextPacket('voice');
+  awaySpeaker.ws.send(Buffer.alloc(VOICE_SAMPLES, 0x43));
+  awaySpeaker.send({
+    type: 'voice_caption',
+    text: 'Should be suppressed while Away',
+    isFinal: true,
+  });
+  await delay(80);
+  assert.equal(heardWhileAfk.length, beforeAwayCount, 'voice frames must be suppressed while Away');
+  assert.equal(
+    listener.inbox.filter((m) => m.type === 'voice_caption' && m.text.includes('Away')).length,
+    0,
+    'voice captions must be suppressed while Away',
+  );
+  listener.ws.off('message', onBinary);
 });

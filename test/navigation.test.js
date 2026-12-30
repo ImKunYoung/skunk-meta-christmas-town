@@ -10,6 +10,7 @@ import {
   floorAt,
   isIndexed,
   moveFloor,
+  RUN_SPEED,
   regionAt,
   resolveSlidingStep,
   spawns,
@@ -1613,9 +1614,9 @@ test('flat walks, sloped walks, and convex quads execute the interior fast path 
 
 test('resolveSlidingStep handles unobstructed steps, X-before-N diagonal fallback, full blocks, and cardinal blocks', () => {
   const angle = Math.atan2(3, 4); // sin = 0.6, cos = 0.8
-  const distance = 5; // dx = 3, dn = 4
+  const distance = 0.04; // single sub-step (<= 0.04m)
 
-  // 1. Unobstructed diagonal step (including falsy floor 0) calls moveFloor once
+  // 1. Unobstructed single sub-step (including falsy floor 0) calls moveFloor once
   {
     const calls = [];
     const mockMove = (x0, n0, x1, n1, floor) => {
@@ -1625,10 +1626,10 @@ test('resolveSlidingStep handles unobstructed steps, X-before-N diagonal fallbac
     const res = resolveSlidingStep(1, 2, 0, angle, distance, mockMove);
     assert.equal(calls.length, 1);
     assert.ok(res);
-    assert.ok(Math.abs(res.x - 4) < 1e-9);
-    assert.ok(Math.abs(res.north - 6) < 1e-9);
+    assert.ok(Math.abs(res.x - (1 + 0.024)) < 1e-9);
+    assert.ok(Math.abs(res.north - (2 + 0.032)) < 1e-9);
     assert.equal(res.floor, 0);
-    assert.ok(Math.abs(res.moved - 5) < 1e-9);
+    assert.ok(Math.abs(res.moved - distance) < 1e-9);
   }
 
   // 2. Diagonal blocked -> X-only slide succeeds (strict X-before-N priority even if N-only would also succeed)
@@ -1640,13 +1641,15 @@ test('resolveSlidingStep handles unobstructed steps, X-before-N diagonal fallbac
       return floor + 0.25;
     };
     const res = resolveSlidingStep(1, 2, 1.0, angle, distance, mockMove);
-    assert.equal(calls.length, 2, 'must stop after X-only succeeds without probing N-only');
-    assert.equal(calls[1][3], 2, 'second probe must clamp north to original north');
+    const nOnlyCalls = calls.filter(([x0, n0, x1, n1]) => x1 === x0 && n1 !== n0);
+    assert.equal(nOnlyCalls.length, 0, 'must stop after X-only succeeds without probing N-only');
+    const lastCall = calls.at(-1);
+    assert.equal(lastCall[3], 2, 'final slide probe must clamp north to original north');
     assert.ok(res);
-    assert.ok(Math.abs(res.x - 4) < 1e-9);
+    assert.ok(Math.abs(res.x - (1 + 0.024)) < 1e-9);
     assert.equal(res.north, 2);
     assert.equal(res.floor, 1.25);
-    assert.ok(Math.abs(res.moved - 3) < 1e-9);
+    assert.ok(Math.abs(res.moved - 0.024) < 1e-9);
   }
 
   // 3. Diagonal and X-only blocked -> N-only slide succeeds
@@ -1658,29 +1661,31 @@ test('resolveSlidingStep handles unobstructed steps, X-before-N diagonal fallbac
       return floor + 0.5;
     };
     const res = resolveSlidingStep(1, 2, 1.0, angle, distance, mockMove);
-    assert.equal(calls.length, 3, 'must probe diagonal, then X-only, then N-only');
-    assert.equal(calls[1][3], 2, 'second probe must be X-only');
-    assert.equal(calls[2][2], 1, 'third probe must be N-only');
+    const xOnlyCalls = calls.filter(([x0, n0, x1, n1]) => x1 !== x0 && n1 === n0);
+    const nOnlyCalls = calls.filter(([x0, n0, x1, n1]) => x1 === x0 && n1 !== n0);
+    assert.equal(xOnlyCalls.length, 1, 'must probe X-only before N-only');
+    assert.equal(nOnlyCalls.length, 1, 'must probe N-only after X-only fails');
     assert.ok(res);
     assert.equal(res.x, 1);
-    assert.ok(Math.abs(res.north - 6) < 1e-9);
+    assert.ok(Math.abs(res.north - (2 + 0.032)) < 1e-9);
     assert.equal(res.floor, 1.5);
-    assert.ok(Math.abs(res.moved - 4) < 1e-9);
+    assert.ok(Math.abs(res.moved - 0.032) < 1e-9);
   }
 
-  // 4. Full diagonal block returns null after probing diagonal, X-only, and N-only
+  // 4. Full diagonal block returns null and breaks after first blocked sub-step
   {
     const calls = [];
     const mockMove = (...args) => {
       calls.push(args);
       return undefined;
     };
-    const res = resolveSlidingStep(1, 2, 0, angle, distance, mockMove);
+    const res = resolveSlidingStep(1, 2, 0, angle, 0.5, mockMove);
     assert.equal(res, null);
-    assert.equal(calls.length, 3);
+    // 1 full + 6 diagonal clamp + 1 X + 1 N + 6 X clamp + 6 N clamp = 21 calls (breaks on sub-step 0)
+    assert.equal(calls.length, 21);
   }
 
-  // 5. Cardinal block (x === x1) and zero-distance block skip axis fallback
+  // 5. Cardinal block skips orthogonal axis fallback; zero/negative/non-finite distance returns null immediately
   {
     const calls = [];
     const mockMove = (...args) => {
@@ -1688,25 +1693,144 @@ test('resolveSlidingStep handles unobstructed steps, X-before-N diagonal fallbac
       return undefined;
     };
     assert.equal(resolveSlidingStep(1, 2, 0, 0, 1.5, mockMove), null);
-    assert.equal(calls.length, 1, 'cardinal north block must not run axis fallback');
+    // 1 full north + 6 binary-search north clamp = 7 calls, no X probes
+    assert.equal(calls.length, 7, 'cardinal north block must not run orthogonal axis fallback');
+    assert.ok(
+      calls.every(([x0, , x1]) => x0 === x1),
+      'cardinal north probes must keep x unchanged',
+    );
 
     calls.length = 0;
     assert.equal(resolveSlidingStep(1, 2, 0, angle, 0, mockMove), null);
-    assert.equal(calls.length, 1, 'zero-distance block must not run axis fallback');
+    assert.equal(resolveSlidingStep(1, 2, 0, angle, -1, mockMove), null);
+    assert.equal(resolveSlidingStep(1, 2, 0, angle, Number.NaN, mockMove), null);
+    assert.equal(
+      calls.length,
+      0,
+      'non-positive or non-finite distance must return null without probing',
+    );
   }
 
-  // 6. Real moveFloor integration: pushing diagonally into a north edge slides along X
+  // 6. Real moveFloor integration: pushing diagonally into a north edge clamps to boundary (~3.67) and slides along X
   {
     const nav = createNavigation({
       walks: [['Corridor', 0, 10, 0, 4, 0]],
       quads: [],
     });
     const res = nav.resolveSlidingStep(5, 3.6, 0, Math.PI / 4, 1.0);
-    assert.ok(res, 'should slide along X at north boundary');
+    assert.ok(res, 'should clamp and slide along X at north boundary');
     assert.ok(res.x > 5.5, `expected X slide past 5.5, got ${res.x}`);
-    assert.equal(res.north, 3.6, 'north should remain clamped at 3.6');
+    assert.ok(
+      Math.abs(res.north - 3.67) < 0.002,
+      `north should clamp within 0.002m of standable boundary 3.67, got ${res.north}`,
+    );
     assert.equal(res.floor, 0);
-    assert.ok(Math.abs(res.moved - (res.x - 5)) < 1e-9);
+    assert.ok(res.moved >= Math.hypot(res.x - 5, res.north - 3.6) - 1e-9);
+    assert.ok(res.moved <= 1.0 + 1e-9);
+  }
+});
+
+test('resolveSlidingStep sub-steps large distances, caps sub-step count, clamps contacts via binary search, and stays within server MAX_CREDIT', () => {
+  // 1. Sub-step count splits distances > 0.04m and caps pathological inputs at 32 sub-steps
+  {
+    let callCount = 0;
+    const mockMove = () => {
+      callCount += 1;
+      return 0;
+    };
+    const resNormal = resolveSlidingStep(0, 0, 0, 0, 0.2, mockMove);
+    assert.ok(resNormal);
+    assert.equal(callCount, 5, '0.2m distance should split into 5 sub-steps of 0.04m');
+    assert.ok(Math.abs(resNormal.north - 0.2) < 1e-9);
+    assert.ok(Math.abs(resNormal.moved - 0.2) < 1e-9);
+
+    callCount = 0;
+    const resCapped = resolveSlidingStep(0, 0, 0, 0, 100, mockMove);
+    assert.ok(resCapped);
+    assert.equal(callCount, 32, 'pathological distance must be capped at 32 sub-steps');
+    assert.ok(Math.abs(resCapped.north - 100) < 1e-9);
+    assert.ok(Math.abs(resCapped.moved - 100) < 1e-9);
+  }
+
+  // 2. Binary-search contact clamping advances to within 0.01m of Marigold Bridge rail across 120Hz..5Hz
+  {
+    const nav = createNavigation(district);
+    for (const hz of [120, 60, 30, 10, 5]) {
+      let x = 0;
+      let north = 10;
+      let floor = nav.floorAt(x, north, 0);
+      const dt = 1 / hz;
+      const steps = Math.round(2.0 * hz);
+      for (let i = 0; i < steps; i++) {
+        const res = nav.resolveSlidingStep(x, north, floor, Math.PI / 2, dt * RUN_SPEED);
+        if (res) {
+          x = res.x;
+          north = res.north;
+          floor = res.floor;
+        }
+      }
+      const gap = 3.87 - x;
+      assert.ok(
+        gap >= -1e-6 && gap < 0.01,
+        `Marigold Bridge rail standoff gap at ${hz}Hz must be < 0.01m, got ${gap.toFixed(6)}m (x=${x.toFixed(6)})`,
+      );
+    }
+  }
+
+  // 3. Single 0.21s frame step at RUN_SPEED stays within server MAX_CREDIT (1.15m) and passes moveFloor
+  {
+    const nav = createNavigation(district);
+    const [sx, sn] = spawns[0];
+    const sf = nav.floorAt(sx, sn, 0);
+    const frameDist = 0.21 * RUN_SPEED;
+    const res = nav.resolveSlidingStep(sx, sn, sf, 0, frameDist);
+    assert.ok(res, '0.21s run step from spawn 0 must succeed');
+    const displacement = Math.hypot(res.x - sx, res.north - sn);
+    assert.ok(
+      displacement <= 1.15,
+      `displacement ${displacement} must stay within MAX_CREDIT 1.15`,
+    );
+    assert.notEqual(
+      nav.moveFloor(sx, sn, res.x, res.north, sf),
+      undefined,
+      'server moveFloor validation must accept the resolved 0.21s step',
+    );
+  }
+
+  // 4. 60Hz vs 120Hz trajectory divergence stays under 0.05m on critical corner spawns (Spawn 2 @ 2.56 rad, Spawn 19 @ 1.77 rad)
+  {
+    const nav = createNavigation(district);
+    const sim = (sx, sn, sf, angle, hz) => {
+      let x = sx;
+      let north = sn;
+      let floor = sf;
+      const dt = 1 / hz;
+      const steps = Math.round(2.0 * hz);
+      for (let i = 0; i < steps; i++) {
+        const res = nav.resolveSlidingStep(x, north, floor, angle, dt * RUN_SPEED);
+        if (res) {
+          x = res.x;
+          north = res.north;
+          floor = res.floor;
+        }
+      }
+      return { x, north };
+    };
+
+    for (const [spawnIdx, angle] of [
+      [2, 0.2 + 3 * (Math.PI / 4)],
+      [19, 0.2 + 2 * (Math.PI / 4)],
+    ]) {
+      const [sx, sn] = spawns[spawnIdx];
+      const sf = nav.floorAt(sx, sn, 0);
+      const r60 = sim(sx, sn, sf, angle, 60);
+      const r120 = sim(sx, sn, sf, angle, 120);
+      const drift = Math.hypot(r60.x - r120.x, r60.north - r120.north);
+      assert.ok(
+        drift < 0.05,
+        `Spawn ${spawnIdx} (angle ${angle.toFixed(2)}) 60Hz vs 120Hz drift must be < 0.05m, got ${drift.toFixed(4)}m`,
+      );
+    }
   }
 });
 

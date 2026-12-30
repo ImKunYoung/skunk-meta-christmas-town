@@ -868,6 +868,18 @@ export const MEETING_SCREEN_ICE_CANDIDATE_MAX_LENGTH = 2_048;
 export const MEETING_SCREEN_SESSION_ID_MAX_LENGTH = 64;
 export const MEETING_SCREEN_ACTIONS = Object.freeze(['start', 'stop', 'watch', 'unwatch']);
 export const MEETING_SCREEN_SIGNAL_TYPES = Object.freeze(['offer', 'answer', 'ice']);
+export const MEETING_SCREEN_ANNOTATION_ACTIONS = Object.freeze([
+  'pointer',
+  'pointer_hide',
+  'stroke',
+]);
+export const MEETING_SCREEN_ANNOTATION_MODES = Object.freeze(['off', 'pointer', 'draw']);
+export const MEETING_SCREEN_ANNOTATION_POINTER_THROTTLE_MS = 50;
+export const MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS = 2_000;
+export const MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS = 4_000;
+export const MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT = 32;
+export const MEETING_SCREEN_ANNOTATION_DEFAULT_POINTER_COLOR = '#fabc45';
+export const MEETING_SCREEN_ANNOTATION_DEFAULT_STROKE_COLOR = MEETING_WHITEBOARD_DEFAULT_COLOR;
 export const DEFAULT_MEETING_ICE_SERVERS = Object.freeze([
   Object.freeze({ urls: 'stun:stun.l.google.com:19302' }),
   Object.freeze({ urls: 'stun:stun1.l.google.com:19302' }),
@@ -875,6 +887,7 @@ export const DEFAULT_MEETING_ICE_SERVERS = Object.freeze([
 
 const MEETING_SCREEN_ACTION_SET = new Set(MEETING_SCREEN_ACTIONS);
 const MEETING_SCREEN_SIGNAL_TYPE_SET = new Set(MEETING_SCREEN_SIGNAL_TYPES);
+const MEETING_SCREEN_ANNOTATION_ACTION_SET = new Set(MEETING_SCREEN_ANNOTATION_ACTIONS);
 const SAFE_ICE_URL_RE = /^(?:stuns?|turns?):[^\s]{1,256}$/i;
 
 function normalizeBoundedId(value, maxLength = MEETING_SCREEN_SESSION_ID_MAX_LENGTH) {
@@ -989,6 +1002,72 @@ export function validateMeetingScreenSignal(message) {
       sdpMid,
       sdpMLineIndex,
     },
+  };
+}
+
+export function validateMeetingScreenAnnotation(message) {
+  if (!message || typeof message !== 'object') {
+    return { ok: false, error: 'annotation_invalid' };
+  }
+  const sessionId = normalizeBoundedId(message.sessionId);
+  if (!sessionId) {
+    return { ok: false, error: 'annotation_session_invalid' };
+  }
+  const action = message.action;
+  if (typeof action !== 'string' || !MEETING_SCREEN_ANNOTATION_ACTION_SET.has(action)) {
+    return { ok: false, error: 'annotation_action_invalid' };
+  }
+  if (action === 'pointer_hide') {
+    return { ok: true, action: 'pointer_hide', sessionId };
+  }
+  if (action === 'pointer') {
+    const coords = validateMeetingPointerCoords(message);
+    if (!coords.ok) {
+      return { ok: false, error: coords.error };
+    }
+    let color = MEETING_SCREEN_ANNOTATION_DEFAULT_POINTER_COLOR;
+    if (message.color !== undefined) {
+      if (typeof message.color !== 'string') {
+        return { ok: false, error: 'annotation_color_invalid' };
+      }
+      const lowered = message.color.trim().toLowerCase();
+      if (!MEETING_WHITEBOARD_COLOR_SET.has(lowered)) {
+        return { ok: false, error: 'annotation_color_invalid' };
+      }
+      color = lowered;
+    }
+    return {
+      ok: true,
+      action: 'pointer',
+      sessionId,
+      x: coords.x,
+      y: coords.y,
+      color,
+    };
+  }
+  const validatedStroke = validateMeetingWhiteboardStroke(message.stroke);
+  if (!validatedStroke.ok) {
+    return validatedStroke;
+  }
+  if (validatedStroke.stroke.tool !== 'pen') {
+    return { ok: false, error: 'stroke_tool_invalid' };
+  }
+  let strokeId = null;
+  if (message.strokeId !== undefined && message.strokeId !== null) {
+    const normalizedStrokeId = normalizeBoundedId(message.strokeId, 64);
+    if (!normalizedStrokeId) {
+      return { ok: false, error: 'annotation_stroke_id_invalid' };
+    }
+    strokeId = normalizedStrokeId;
+  }
+  const final = message.final === undefined ? true : Boolean(message.final);
+  return {
+    ok: true,
+    action: 'stroke',
+    sessionId,
+    strokeId,
+    final,
+    stroke: validatedStroke.stroke,
   };
 }
 

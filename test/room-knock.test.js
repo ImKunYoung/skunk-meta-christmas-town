@@ -1729,11 +1729,21 @@ test('EN and KO knock-to-enter translations are present and interpolated cleanly
     ['arrival.knockCancel', null],
     ['knock.waitingStatus', { room: 'team-fiesta' }],
     ['knock.deniedStatus', { room: 'team-fiesta' }],
+    ['knock.deniedWithReasonStatus', { room: 'team-fiesta', reason: 'Wrapping up in 5m' }],
+    ['knock.noteLabel', null],
+    ['knock.notePlaceholder', null],
     ['knock.expiredStatus', { room: 'team-fiesta' }],
     ['knock.roomClosedStatus', { room: 'team-fiesta' }],
     ['knock.cancelledStatus', null],
     ['knock.toastTitle', { name: 'Marisol' }],
     ['knock.toastDetail', { room: 'team-fiesta' }],
+    ['knock.toastDetailWithNote', { room: 'team-fiesta', note: 'Quick question on Q4 slides' }],
+    ['knock.reasonWrappingUp', null],
+    ['knock.reasonPrivate', null],
+    ['knock.reasonBusy', null],
+    ['knock.reasonPlaceholder', null],
+    ['knock.sendDeclineAction', null],
+    ['knock.sendDeclineActionAria', { name: 'Marisol' }],
     ['knock.admitAction', null],
     ['knock.denyAction', null],
     ['room.knockPromptTitle', { room: 'team-fiesta' }],
@@ -1749,4 +1759,323 @@ test('EN and KO knock-to-enter translations are present and interpolated cleanly
     }
   }
   setLocale('en');
+});
+
+test('room knock forwards sanitized note (truncated to 120 chars) and knock_decision forwards optional decline reason', async (t) => {
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    knockDenyCooldownMs: 0,
+  });
+  const { host } = await createLockedRoom(t, srv, 'note-lodge');
+
+  // 1. Knock with multi-line >120 char note -> sanitized, single-line, truncated to 120 chars
+  const guest1 = connectRoomClient(t, srv.origin, { roomId: 'note-lodge' });
+  t.after(() => guest1.close(false));
+  await guest1.ready();
+  const longNote = `  Quick\nquestion   on\tQ4 slides ${'a'.repeat(130)}  `;
+  guest1.send({ type: 'knock', name: 'Marisol', note: longNote });
+
+  const req1 = await host.nextPacket((p) => p.type === 'knock_request' && p.name === 'Marisol');
+  assert.equal(typeof req1.note, 'string');
+  assert.equal(req1.note.length, 120);
+  assert.equal(req1.note.includes('\n'), false);
+  assert.equal(req1.note.startsWith('Quick question on Q4 slides '), true);
+
+  // Host declines with >120 char reason -> truncated to 120 chars in knock_denied
+  const longReason = `  Wrapping\tup in 5m ${'b'.repeat(130)}  `;
+  host.send({
+    type: 'knock_decision',
+    knockId: req1.knockId,
+    decision: 'deny',
+    reason: longReason,
+  });
+  const denied1 = await guest1.nextPacket((p) => p.type === 'knock_denied');
+  assert.equal(denied1.knockId, req1.knockId);
+  assert.equal(typeof denied1.reason, 'string');
+  assert.equal(denied1.reason.length, 120);
+  assert.equal(denied1.reason.startsWith('Wrapping up in 5m '), true);
+
+  // 2. Empty/whitespace-only note and reason are omitted for backward compatibility
+  const guest2 = connectRoomClient(t, srv.origin, { roomId: 'note-lodge' });
+  t.after(() => guest2.close(false));
+  await guest2.ready();
+  guest2.send({ type: 'knock', name: 'Mateo', note: '   \n\t  ' });
+
+  const req2 = await host.nextPacket((p) => p.type === 'knock_request' && p.name === 'Mateo');
+  assert.equal('note' in req2, false);
+
+  host.send({
+    type: 'knock_decision',
+    knockId: req2.knockId,
+    decision: 'deny',
+    reason: '   \n  ',
+  });
+  const denied2 = await guest2.nextPacket((p) => p.type === 'knock_denied');
+  assert.equal('reason' in denied2, false);
+});
+
+test('createArrivalKnockController sends optional note and renders decline reason or fallback status', () => {
+  const prevWs = globalThis.WebSocket;
+  const prevWindow = globalThis.window;
+  const sockets = [];
+  class FakeWS {
+    static OPEN = 1;
+    static CLOSED = 3;
+    constructor(url) {
+      this.url = url;
+      this.readyState = FakeWS.OPEN;
+      this.listeners = new Map();
+      this.sent = [];
+      sockets.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    }
+    send(data) {
+      this.sent.push(JSON.parse(data));
+    }
+    close() {
+      this.readyState = FakeWS.CLOSED;
+    }
+    emit(type, event = {}) {
+      for (const fn of [...(this.listeners.get(type) ?? [])]) fn(event);
+    }
+  }
+  globalThis.WebSocket = FakeWS;
+  globalThis.window = {
+    location: { href: 'http://127.0.0.1:8080/', protocol: 'http:', host: '127.0.0.1:8080' },
+  };
+  try {
+    setLocale('en');
+    const statuses = [];
+    const entryButton = { disabled: false, focus() {} };
+    const entryStatus = {
+      classList: {
+        classes: new Set(),
+        add(c) {
+          this.classes.add(c);
+        },
+        remove(c) {
+          this.classes.delete(c);
+        },
+      },
+    };
+    const knockCancelButton = { hidden: true, focus() {} };
+    const ctrl = createArrivalKnockController({
+      entryButton,
+      entryStatus,
+      knockCancelButton,
+      roomPasscodeField: null,
+      roomPasscodeInput: null,
+      roomPasscodeError: null,
+      announcer: { announcePolite() {} },
+      formatRoomName: (id) => `Room ${id}`,
+      setEntryStatus: (key, vars) => statuses.push({ key, vars, text: t(key, vars) }),
+      isWorldLoaded: () => true,
+      fetchRoomOccupancy: () => {},
+      onAdmitted: () => {},
+      onRoomUnlocked: () => {},
+    });
+
+    ctrl.start({ roomId: 'alcove', name: 'Marisol', note: 'Quick question on Q4 slides' });
+    sockets[0].emit('open');
+    assert.deepEqual(sockets[0].sent[0], {
+      type: 'knock',
+      name: 'Marisol',
+      note: 'Quick question on Q4 slides',
+    });
+
+    // Denied with reason -> uses knock.deniedWithReasonStatus
+    sockets[0].emit('message', {
+      data: JSON.stringify({ type: 'knock_denied', reason: 'Private 1:1' }),
+    });
+    assert.equal(statuses.at(-1).key, 'knock.deniedWithReasonStatus');
+    assert.ok(statuses.at(-1).text.includes('Private 1:1'));
+
+    // Denied without reason -> falls back to knock.deniedStatus
+    ctrl.start({ roomId: 'alcove', name: 'Marisol' });
+    sockets[1].emit('message', {
+      data: JSON.stringify({ type: 'knock_denied' }),
+    });
+    assert.equal(statuses.at(-1).key, 'knock.deniedStatus');
+  } finally {
+    setLocale('en');
+    globalThis.WebSocket = prevWs;
+    globalThis.window = prevWindow;
+  }
+});
+
+test('createHudToastController supports inline declinePrompt preset chips and custom reason submission', () => {
+  setLocale('en');
+  function makeNode(tag) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const classes = new Set();
+    const node = {
+      tagName: tag.toUpperCase(),
+      hidden: false,
+      value: '',
+      children: [],
+      classList: {
+        add: (...cs) => {
+          for (const c of cs) classes.add(c);
+        },
+        remove: (...cs) => {
+          for (const c of cs) classes.delete(c);
+        },
+        toggle: (c, force) => {
+          const next = force === undefined ? !classes.has(c) : Boolean(force);
+          if (next) classes.add(c);
+          else classes.delete(c);
+          return next;
+        },
+        contains: (c) => classes.has(c),
+      },
+      get className() {
+        return [...classes].join(' ');
+      },
+      set className(val) {
+        classes.clear();
+        for (const c of String(val).split(/\s+/).filter(Boolean)) classes.add(c);
+      },
+      textContent: '',
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      click() {
+        for (const fn of listeners.get('click') ?? []) {
+          fn({ stopPropagation() {}, preventDefault() {} });
+        }
+      },
+      emit(type, ev = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ stopPropagation() {}, preventDefault() {}, ...ev });
+        }
+      },
+      append(...items) {
+        for (const item of items) {
+          if (typeof item === 'object' && item) item.parentElement = node;
+          this.children.push(item);
+        }
+      },
+      replaceChildren(...items) {
+        this.children = [];
+        this.append(...items);
+      },
+      querySelector(sel) {
+        const match = (n) => {
+          if (!n || typeof n !== 'object') return false;
+          if (sel.startsWith('.')) return n.classList?.contains?.(sel.slice(1));
+          return false;
+        };
+        const walk = (n) => {
+          for (const child of n.children ?? []) {
+            if (match(child)) return child;
+            const found = walk(child);
+            if (found) return found;
+          }
+          return null;
+        };
+        return walk(node);
+      },
+      querySelectorAll(sel) {
+        const results = [];
+        const walk = (n) => {
+          for (const child of n.children ?? []) {
+            if (child && typeof child === 'object') {
+              if (sel.startsWith('.') && child.classList?.contains?.(sel.slice(1))) {
+                results.push(child);
+              }
+              walk(child);
+            }
+          }
+        };
+        walk(node);
+        return results;
+      },
+      contains() {
+        return false;
+      },
+      focus() {},
+    };
+    return node;
+  }
+
+  const doc = {
+    activeElement: null,
+    createElement: (tag) => makeNode(tag),
+    createTextNode: (str) => ({ textContent: str }),
+  };
+  const interactiveToast = makeNode('div');
+  const statusToast = makeNode('div');
+  const controller = createHudToastController({
+    statusToast,
+    interactiveToast,
+    doc,
+    announcer: { announcePolite() {} },
+    t,
+    buildLangNodes: (segs) =>
+      segs.map((s) => doc.createTextNode(typeof s === 'string' ? s : s.text)),
+    segmentText: (str) => [String(str ?? '')],
+    createVoiceIcon: () => makeNode('svg'),
+    restoreFocusBeforeHide: () => false,
+    isTrackableToastReturnFocus: () => false,
+    focusWorld: () => {},
+  });
+
+  const submitted = [];
+  controller.showToast('Marisol is knocking', 'Waiting to enter Alcove 2 · “Quick question”', {
+    key: 'knock:k1',
+    actions: [
+      { label: 'Admit', onAction: () => submitted.push(['admit']) },
+      {
+        label: 'Deny',
+        secondary: true,
+        declinePrompt: {
+          presets: ['Wrapping up in 5m', 'Private 1:1', 'Busy right now'],
+          placeholder: 'Or type a short reason…',
+          sendLabel: 'Send decline',
+          onSubmit: (reason) => submitted.push(['deny', reason]),
+        },
+      },
+    ],
+  });
+
+  const actionBtns = interactiveToast.querySelectorAll('.event-toast-action');
+  const denyBtn = actionBtns.find((b) => b.textContent === 'Deny');
+  const declineRow = interactiveToast.querySelector('.event-toast-decline-row');
+  assert.ok(denyBtn);
+  assert.equal(declineRow.hidden, true);
+
+  // Clicking Deny expands the inline decline row without dismissing the toast
+  denyBtn.click();
+  assert.equal(declineRow.hidden, false);
+  assert.equal(denyBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(interactiveToast.hidden, false);
+
+  // Select a preset chip and submit
+  const chips = interactiveToast.querySelectorAll('.event-toast-reason-chip');
+  assert.equal(chips.length, 3);
+  chips[0].click();
+  assert.equal(chips[0].getAttribute('aria-pressed'), 'true');
+
+  const sendBtn = interactiveToast.querySelector('.event-toast-decline-send');
+  sendBtn.click();
+  assert.deepEqual(submitted, [['deny', 'Wrapping up in 5m']]);
+  assert.equal(interactiveToast.hidden, true);
 });

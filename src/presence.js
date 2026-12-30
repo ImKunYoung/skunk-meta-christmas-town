@@ -254,3 +254,29 @@ export function applySinglePeerPresenceUpdate({
   }
   return true;
 }
+
+export function resolvePresenceAutoMute({
+  prevStatus = 'active',
+  prevAfk = false,
+  nextStatus = 'active',
+  nextAfk = false,
+  micMode = 'toggle',
+  micState = 'off',
+  transmitting = false,
+  quietMode = false,
+} = {}) {
+  const becameAfk = !prevAfk && Boolean(nextAfk);
+  const becameAway = prevStatus !== 'away' && nextStatus === 'away';
+  if (!becameAfk && !becameAway) {
+    return { releasePtt: false, muteOpenMic: false, reason: null };
+  }
+  const openMicActive =
+    !quietMode &&
+    micMode === 'toggle' &&
+    (micState === 'on' || micState === 'pending' || Boolean(transmitting));
+  return {
+    releasePtt: true,
+    muteOpenMic: openMicActive,
+    reason: openMicActive ? (becameAway ? 'away' : 'afk') : null,
+  };
+}

@@ -2202,6 +2202,115 @@ test('playNpcTalkChime synthesizes all 13 NPC sound kinds and releases pooled pa
   });
 });
 
+test('playNpcTalkChime scales peak gains across all 13 sound kinds, clamps edge gainScale inputs, and skips allocation at zero gain', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  const allKinds = [
+    'guitar',
+    'violin',
+    'trumpet',
+    'accordion',
+    'singer',
+    'maracas',
+    'coffee',
+    'conductor',
+    'market',
+    'crystal',
+    'lantern',
+    'coach',
+    'meeting',
+  ];
+
+  withMockWindow(({ nodes, panners, scheduled, pannerUsageEvents, advanceTo }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const extractPeakGains = (addedNodes) =>
+      addedNodes
+        .filter((n) => n.kind === 'GainNode')
+        .flatMap((n) =>
+          n.gain.events.filter((e) => e.method === 'linearRampToValueAtTime').map((e) => e.value),
+        );
+
+    let time = 0;
+
+    // Zero and negative gainScale return early before allocating nodes or pooled panners
+    const nodesBeforeZero = nodes.length;
+    const schedBeforeZero = scheduled.length;
+    const panBeforeZero = pannerUsageEvents.length;
+    for (const kind of ['guitar', 'maracas', 'coffee', 'coach']) {
+      audio.playNpcTalkChime(kind, 0.25, 0);
+      audio.playNpcTalkChime(kind, -0.25, -0.5);
+    }
+    assert.equal(nodes.length, nodesBeforeZero, 'zero/negative gainScale must allocate zero nodes');
+    assert.equal(
+      scheduled.length,
+      schedBeforeZero,
+      'zero/negative gainScale must schedule zero sources',
+    );
+    assert.equal(
+      pannerUsageEvents.length,
+      panBeforeZero,
+      'zero/negative gainScale must not acquire panners',
+    );
+    assert.equal(panners.length, 0, 'zero/negative gainScale must not allocate pooled panners');
+
+    // Verify proportional peak gain scaling across all 13 sound kinds
+    for (const kind of allKinds) {
+      const fullStart = nodes.length;
+      audio.playNpcTalkChime(kind, 0.25, 1);
+      const fullPeaks = extractPeakGains(nodes.slice(fullStart));
+      assert.ok(fullPeaks.length > 0, `expected gain envelopes for ${kind}`);
+      time += 2.5;
+      advanceTo(time, { fireEnded: true });
+
+      const scaledStart = nodes.length;
+      audio.playNpcTalkChime(kind, 0.25, 0.4);
+      const scaledPeaks = extractPeakGains(nodes.slice(scaledStart));
+      assert.equal(scaledPeaks.length, fullPeaks.length, `same envelope count for ${kind}`);
+      for (let i = 0; i < fullPeaks.length; i++) {
+        assert.ok(
+          Math.abs(scaledPeaks[i] - fullPeaks[i] * 0.4) < 1e-6,
+          `${kind} peak[${i}] expected ${fullPeaks[i] * 0.4}, got ${scaledPeaks[i]}`,
+        );
+      }
+      time += 2.5;
+      advanceTo(time, { fireEnded: true });
+    }
+
+    // Clamping (>1 -> 1) and non-finite fallback (NaN, +/-Infinity, undefined -> 1)
+    const refStart = nodes.length;
+    audio.playNpcTalkChime('coffee', 0.1, 1);
+    const refPeaks = extractPeakGains(nodes.slice(refStart));
+    time += 2.5;
+    advanceTo(time, { fireEnded: true });
+
+    for (const edgeScale of [
+      2.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      undefined,
+    ]) {
+      const start = nodes.length;
+      audio.playNpcTalkChime('coffee', 0.1, edgeScale);
+      const peaks = extractPeakGains(nodes.slice(start));
+      assert.equal(peaks.length, refPeaks.length);
+      for (let i = 0; i < refPeaks.length; i++) {
+        assert.ok(Number.isFinite(peaks[i]), `peak[${i}] must be finite for ${edgeScale}`);
+        assert.ok(
+          Math.abs(peaks[i] - refPeaks[i]) < 1e-6,
+          `edge gainScale=${edgeScale} must resolve to 1`,
+        );
+      }
+      time += 2.5;
+      advanceTo(time, { fireEnded: true });
+    }
+
+    // Sequential chimes across all 13 kinds + edge cases must reuse a single pooled panner
+    assert.equal(panners.length, 1, 'sequential chimes must reuse a single pooled panner');
+  });
+});
+
 test('playAlebrijeSwoop pans wing sweep + celesta glide and cleans up nodes on ended', () => {
   const { withMockWindow } = createMockAudioEnv();
   withMockWindow(({ nodes, panners, scheduled, pannerUsageEvents, advanceTo }) => {

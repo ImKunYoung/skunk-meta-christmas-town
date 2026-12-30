@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CHAT_EDIT_WINDOW_MS } from '../shared/chat-reactions.js';
@@ -1180,6 +1181,7 @@ test('populateChatLine submitEdit keeps form open and focused when onEdit return
 test('chat edit and delete error localization keys exist in EN and KO', () => {
   const prevLocale = getLocale();
   const keys = [
+    'chat.editEmpty',
     'chat.editOffline',
     'chat.editRateLimited',
     'chat.editExpired',
@@ -1205,4 +1207,272 @@ test('chat edit and delete error localization keys exist in EN and KO', () => {
   } finally {
     setLocale(prevLocale);
   }
+});
+
+test('populateChatLine inline edit shows accessible error on empty submit and clears on input, cancel, and retry', () => {
+  const prevLocale = getLocale();
+  setLocale('en');
+  try {
+    const doc = createFakeDom();
+    const announced = [];
+    const resetKeys = [];
+    const announcer = {
+      announceAssertive(message, opts) {
+        announced.push({ message, opts });
+      },
+      resetKey(key) {
+        resetKeys.push(key);
+      },
+    };
+    const edits = [];
+    const ctx = {
+      selfId: 'self-1',
+      selfName: 'Alice',
+      others: new Map(),
+      blockedPeers: new Set(),
+      isHost: false,
+      now: 10_000,
+      t: realT,
+      formatChatTime: () => '12:00',
+      onEdit: (id, text) => {
+        edits.push({ id, text });
+        return true;
+      },
+      announcer,
+      doc,
+    };
+
+    const line = doc.createElement('li');
+    populateChatLine(
+      line,
+      {
+        messageId: 'msg-empty-1',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'Original message',
+        timestamp: 5_000,
+        scope: 'room',
+      },
+      ctx,
+    );
+
+    line.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
+    const editForm = line.querySelectorAll('.chat-edit-form')[0];
+    const editInput = line.querySelectorAll('.chat-edit-input')[0];
+    const editError = line.querySelectorAll('.chat-edit-error')[0];
+    assert.ok(editError, 'expected hidden .chat-edit-error paragraph in .chat-edit-form');
+    assert.equal(editError.hidden, true);
+    assert.equal(editError.id, 'chat-edit-error-msg-empty-1');
+    assert.equal(editInput.getAttribute('aria-invalid'), null);
+    assert.equal(editInput.getAttribute('aria-describedby'), null);
+
+    // Submit empty whitespace text
+    editInput.value = '   ';
+    editInput.focused = false;
+    editForm.listeners.submit({ preventDefault() {}, stopPropagation() {} });
+
+    assert.equal(edits.length, 0);
+    assert.equal(editInput.focused, true);
+    assert.equal(editInput.getAttribute('aria-invalid'), 'true');
+    assert.equal(editInput.getAttribute('aria-describedby'), editError.id);
+    assert.equal(editError.hidden, false);
+    assert.equal(editError.textContent, realT('chat.editEmpty'));
+    assert.equal(editError.dataset.errorKey, 'chat.editEmpty');
+    assert.equal(announced.length, 1);
+    assert.equal(announced[0].message, realT('chat.editEmpty'));
+    assert.equal(announced[0].opts.dedupeKey, editError.id);
+    assert.equal(announced[0].opts.forceRepeat, true);
+
+    // Typing clears the inline error
+    editInput.value = 'Updated text';
+    editInput.listeners.input({});
+    assert.equal(editInput.getAttribute('aria-invalid'), null);
+    assert.equal(editInput.getAttribute('aria-describedby'), null);
+    assert.equal(editError.hidden, true);
+    assert.equal(editError.textContent, '');
+    assert.equal(editError.dataset.errorKey, undefined);
+    assert.deepEqual(resetKeys, [editError.id]);
+
+    // Trigger empty error again, then cancel clears error and restores line
+    editInput.value = '';
+    editForm.listeners.submit({ preventDefault() {}, stopPropagation() {} });
+    assert.equal(editError.hidden, false);
+    line.querySelectorAll('.chat-edit-cancel')[0].listeners.click({ stopPropagation() {} });
+    assert.equal(line.dataset.editing, undefined);
+    assert.equal(line.querySelectorAll('.chat-edit-form').length, 0);
+    assert.equal(resetKeys.length, 2);
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('populateChatLine inline edit renders offline/object/string errors, re-translates on locale change, and clears on retry', () => {
+  const prevLocale = getLocale();
+  setLocale('en');
+  try {
+    const doc = createFakeDom();
+    let mode = 'offline';
+    const ctx = {
+      selfId: 'self-1',
+      selfName: 'Alice',
+      others: new Map(),
+      blockedPeers: new Set(),
+      isHost: false,
+      now: 10_000,
+      t: realT,
+      formatChatTime: () => '12:00',
+      onEdit: () => {
+        if (mode === 'offline') {
+          return { ok: false, errorKey: 'chat.editOffline', error: realT('chat.editOffline') };
+        }
+        if (mode === 'string') {
+          return 'Custom edit error';
+        }
+        return true;
+      },
+      doc,
+    };
+
+    const chatLog = doc.createElement('ul');
+    const line = doc.createElement('li');
+    chatLog.append(line);
+    populateChatLine(
+      line,
+      {
+        messageId: 'msg-offline-err',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'Initial',
+        timestamp: 5_000,
+        scope: 'room',
+      },
+      ctx,
+    );
+
+    line.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
+    const editInput = line.querySelectorAll('.chat-edit-input')[0];
+    const editError = line.querySelectorAll('.chat-edit-error')[0];
+    editInput.value = 'Edited offline';
+    editInput.listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+
+    assert.equal(line.dataset.editing, 'true');
+    assert.equal(editInput.getAttribute('aria-invalid'), 'true');
+    assert.equal(editInput.getAttribute('aria-describedby'), editError.id);
+    assert.equal(editError.hidden, false);
+    assert.equal(editError.textContent, realT('chat.editOffline'));
+    assert.equal(editError.dataset.errorKey, 'chat.editOffline');
+
+    // Locale switch re-translates visible .chat-edit-error via dataset.errorKey
+    setLocale('ko');
+    refreshChatLogLocale(chatLog, { t: realT, formatChatTime: () => '12:00' });
+    assert.equal(editError.textContent, realT('chat.editOffline'));
+
+    // String return from onEdit sets custom error and clears errorKey
+    mode = 'string';
+    editInput.listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    assert.equal(editError.hidden, false);
+    assert.equal(editError.textContent, 'Custom edit error');
+    assert.equal(editError.dataset.errorKey, undefined);
+
+    // Successful retry clears inline error and editing flag
+    mode = 'ok';
+    editInput.listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    assert.equal(line.dataset.editing, undefined);
+    assert.equal(editError.hidden, true);
+    assert.equal(editError.textContent, '');
+    assert.equal(editInput.getAttribute('aria-invalid'), null);
+    assert.equal(editInput.getAttribute('aria-describedby'), null);
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('populateChatLine sanitizes messageId into unique .chat-edit-error IDs across open editors', () => {
+  const prevLocale = getLocale();
+  setLocale('en');
+  try {
+    const doc = createFakeDom();
+    const ctx = {
+      selfId: 'self-1',
+      selfName: 'Alice',
+      others: new Map(),
+      blockedPeers: new Set(),
+      isHost: false,
+      now: 10_000,
+      t: realT,
+      formatChatTime: () => '12:00',
+      onEdit: () => true,
+      doc,
+    };
+
+    const lineA = doc.createElement('li');
+    const lineB = doc.createElement('li');
+    populateChatLine(
+      lineA,
+      {
+        messageId: 'room:1/a b',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'First',
+        timestamp: 5_000,
+        scope: 'room',
+      },
+      ctx,
+    );
+    populateChatLine(
+      lineB,
+      {
+        messageId: 'room/1:a b',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'Second',
+        timestamp: 5_000,
+        scope: 'room',
+      },
+      ctx,
+    );
+
+    lineA.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
+    lineB.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
+    const errA = lineA.querySelectorAll('.chat-edit-error')[0];
+    const errB = lineB.querySelectorAll('.chat-edit-error')[0];
+    assert.match(errA.id, /^chat-edit-error-[A-Za-z0-9_-]+$/);
+    assert.match(errB.id, /^chat-edit-error-[A-Za-z0-9_-]+$/);
+    assert.notEqual(errA.id, errB.id);
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('hud-session wires persistent terminal edit errors, inline rate-limit/offline errors, and announcer', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSrc,
+    /function showChatStatus\(message = t\('chat\.rateLimited'\), \{\s*persist\s*=\s*false\s*\}\s*=\s*\{\}\)/,
+    'showChatStatus should accept a { persist = false } option',
+  );
+  assert.match(
+    hudSrc,
+    /function sendChatEdit\([\s\S]*?errorKey:\s*'chat\.editOffline'/,
+    'sendChatEdit should return an inline offline error object instead of auto-clearing #chat-status',
+  );
+  assert.match(
+    hudSrc,
+    /showChatStatus\(t\(editErrorKey\),\s*\{\s*persist:\s*true\s*\}\)/,
+    'terminal edit errors should persist in #chat-status',
+  );
+  assert.match(
+    hudSrc,
+    /packet\.code === 'edit_rate_limited'[\s\S]*?chat\.editRateLimited[\s\S]*?setChatEditError\(editInput, editError,/,
+    'edit_rate_limited should link error via setChatEditError on active .chat-edit-input/.chat-edit-error',
+  );
+  assert.match(
+    hudSrc,
+    /function makeChatCtx\(\)\s*\{[\s\S]*?announcer:/,
+    'makeChatCtx should pass announcer for inline field error announcements',
+  );
 });

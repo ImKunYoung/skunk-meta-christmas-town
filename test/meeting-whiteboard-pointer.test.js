@@ -2353,3 +2353,266 @@ test('keyboard 2D surface controller draws, erases, cancels, renders focus retic
   assert.match(t('meeting.boardKeyboardStrokeCancelledAnnounce'), /[가-힣]/);
   setLocale('en');
 });
+
+test('slide pointer CSS disables vertical touch panning only while pointer mode is active', () => {
+  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  assert.match(css, /\.meeting-slide-body\s*\{[^}]*touch-action:\s*pan-y;/s);
+  assert.match(
+    css,
+    /\.meeting-slide-body\[data-pointer-active="true"\]\s*\{[^}]*touch-action:\s*none;/s,
+  );
+});
+
+test('slide pointer captures touch drags, cleans up on pointerup and pointercancel, and preserves mouse hover', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { byId, getElementById } = createFakeMeetingDom();
+
+  const slideBody = byId.get('meeting-slide-body');
+  const pointerToggle = byId.get('meeting-slide-pointer-toggle');
+  const pointerOverlay = byId.get('meeting-slide-pointer-overlay');
+  const pointerCursor = byId.get('meeting-slide-pointer-cursor');
+
+  const capturedIds = [];
+  const releasedIds = [];
+  slideBody.setPointerCapture = (id) => {
+    capturedIds.push(id);
+  };
+  slideBody.releasePointerCapture = (id) => {
+    releasedIds.push(id);
+  };
+
+  let nowMs = 10_000;
+  const sentPointer = [];
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    nowFn: () => nowMs,
+    setTimeoutFn: () => 1,
+    clearTimeoutFn: () => {},
+    triggerMeetingPointerAction: (spotId, payload) => {
+      sentPointer.push({ spotId, ...payload });
+      return true;
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-slide-toggle').click();
+  pointerToggle.click();
+  assert.equal(slideBody.dataset.pointerActive, 'true');
+
+  // Touch pointerdown captures pointerId, prevents default pan, and emits immediately
+  let prevented = false;
+  slideBody.dispatchEvent({
+    type: 'pointerdown',
+    pointerType: 'touch',
+    pointerId: 7,
+    clientX: 240,
+    clientY: 67.5,
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(capturedIds, [7]);
+  assert.equal(sentPointer.length, 1);
+  assert.deepEqual(sentPointer[0], { spotId: consejo.id, action: 'move', x: 0.5, y: 0.25 });
+  assert.equal(pointerOverlay.hidden, false);
+
+  // Secondary finger is ignored while primary touch pointer is captured
+  nowMs += MEETING_POINTER_THROTTLE_MS + 10;
+  slideBody.dispatchEvent({
+    type: 'pointerdown',
+    pointerType: 'touch',
+    pointerId: 8,
+    clientX: 48,
+    clientY: 27,
+  });
+  slideBody.dispatchEvent({
+    type: 'pointermove',
+    pointerType: 'touch',
+    pointerId: 8,
+    clientX: 48,
+    clientY: 27,
+  });
+  assert.deepEqual(capturedIds, [7]);
+  assert.equal(sentPointer.length, 1);
+
+  // Vertical touch drag emits continuous updates and ignores pointerleave while captured
+  slideBody.dispatchEvent({
+    type: 'pointermove',
+    pointerType: 'touch',
+    pointerId: 7,
+    clientX: 240,
+    clientY: 202.5,
+  });
+  assert.equal(sentPointer.length, 2);
+  assert.deepEqual(sentPointer[1], { spotId: consejo.id, action: 'move', x: 0.5, y: 0.75 });
+  assert.equal(
+    pointerCursor.style.transform,
+    'translate3d(240px, 202.5px, 0) translate(-6px, -6px)',
+  );
+
+  slideBody.dispatchEvent({ type: 'pointerleave' });
+  assert.equal(pointerOverlay.hidden, false);
+  assert.equal(sentPointer.length, 2);
+
+  // pointerup releases capture, clears local pointer, and emits hide
+  slideBody.dispatchEvent({ type: 'pointerup', pointerType: 'touch', pointerId: 7 });
+  assert.deepEqual(releasedIds, [7]);
+  assert.equal(pointerOverlay.hidden, true);
+  assert.deepEqual(sentPointer[2], { spotId: consejo.id, action: 'hide' });
+
+  // Touch pointercancel releases capture, clears local pointer, and emits hide
+  nowMs += 10;
+  slideBody.dispatchEvent({
+    type: 'pointerdown',
+    pointerType: 'touch',
+    pointerId: 9,
+    clientX: 120,
+    clientY: 135,
+  });
+  assert.deepEqual(capturedIds, [7, 9]);
+  assert.equal(pointerOverlay.hidden, false);
+  assert.equal(sentPointer.length, 4);
+  assert.deepEqual(sentPointer[3], { spotId: consejo.id, action: 'move', x: 0.25, y: 0.5 });
+
+  slideBody.dispatchEvent({ type: 'pointercancel', pointerType: 'touch', pointerId: 9 });
+  assert.deepEqual(releasedIds, [7, 9]);
+  assert.equal(pointerOverlay.hidden, true);
+  assert.deepEqual(sentPointer[4], { spotId: consejo.id, action: 'hide' });
+
+  // Mouse hover tracking continues without pointer capture and mouse pointerup does not hide it
+  nowMs += MEETING_POINTER_THROTTLE_MS + 10;
+  slideBody.dispatchEvent({
+    type: 'pointerdown',
+    pointerType: 'mouse',
+    pointerId: 1,
+    clientX: 240,
+    clientY: 135,
+  });
+  assert.deepEqual(capturedIds, [7, 9]);
+  slideBody.dispatchEvent({
+    type: 'pointermove',
+    pointerType: 'mouse',
+    pointerId: 1,
+    clientX: 240,
+    clientY: 135,
+  });
+  assert.equal(pointerOverlay.hidden, false);
+  slideBody.dispatchEvent({ type: 'pointerup', pointerType: 'mouse', pointerId: 1 });
+  assert.equal(pointerOverlay.hidden, false);
+  slideBody.dispatchEvent({ type: 'pointerleave', pointerType: 'mouse', pointerId: 1 });
+  assert.equal(pointerOverlay.hidden, true);
+});
+
+test('slide pointer anchors vertical coordinates to scrollTop and scrollHeight and preserves un-scrolled parity', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { byId, getElementById } = createFakeMeetingDom();
+
+  const slideBody = byId.get('meeting-slide-body');
+  const pointerToggle = byId.get('meeting-slide-pointer-toggle');
+  const pointerOverlay = byId.get('meeting-slide-pointer-overlay');
+  const pointerCursor = byId.get('meeting-slide-pointer-cursor');
+
+  const nowMs = 20_000;
+  const sentPointer = [];
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    nowFn: () => nowMs,
+    setTimeoutFn: () => 1,
+    clearTimeoutFn: () => {},
+    triggerMeetingPointerAction: (spotId, payload) => {
+      sentPointer.push({ spotId, ...payload });
+      return true;
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-slide-toggle').click();
+  pointerToggle.click();
+
+  // Scrolled tall slide: viewport height 150, total scrollable content height 600, scrolled 300px down
+  slideBody._rect = { left: 10, top: 100, width: 480, height: 150 };
+  slideBody.scrollHeight = 600;
+  slideBody.scrollTop = 300;
+  slideBody.dispatchEvent({ type: 'scroll' });
+
+  // Point at vertical midpoint of visible viewport (clientY = 175 -> contentY = 375 -> y = 0.625)
+  slideBody.dispatchEvent({
+    type: 'pointermove',
+    pointerType: 'mouse',
+    clientX: 250,
+    clientY: 175,
+  });
+  assert.equal(sentPointer.length, 1);
+  assert.deepEqual(sentPointer[0], { spotId: consejo.id, action: 'move', x: 0.5, y: 0.625 });
+  assert.equal(pointerOverlay.hidden, false);
+  assert.equal(pointerOverlay.style.height, '600px');
+  assert.equal(pointerCursor.style.transform, 'translate3d(240px, 375px, 0) translate(-6px, -6px)');
+
+  // Attendee scrolled to a different scrollTop renders the remote pointer at the same content coordinate
+  pointerToggle.click();
+  assert.equal(pointerOverlay.hidden, true);
+  assert.equal(pointerOverlay.style.height, '');
+
+  slideBody.scrollTop = 120;
+  slideBody.dispatchEvent({ type: 'scroll' });
+  runtime.applyPacket({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: consejo.id,
+    presenterId: 'other-2',
+    presenterName: 'Carlos',
+    x: 0.5,
+    y: 0.625,
+  });
+  assert.equal(pointerOverlay.hidden, false);
+  assert.equal(pointerOverlay.style.height, '600px');
+  assert.equal(pointerCursor.style.transform, 'translate3d(240px, 375px, 0) translate(-6px, -6px)');
+
+  // Non-overflowing slide (scrollTop === 0 and scrollHeight === rect.height) matches prior pixel math
+  slideBody._rect = { left: 0, top: 0, width: 480, height: 270 };
+  slideBody.scrollHeight = 270;
+  slideBody.scrollTop = 0;
+  slideBody.dispatchEvent({ type: 'scroll' });
+  runtime.applyPacket({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: consejo.id,
+    presenterId: 'other-2',
+    presenterName: 'Carlos',
+    x: 0.5,
+    y: 0.5,
+  });
+  assert.equal(pointerOverlay.style.height, '');
+  assert.equal(pointerCursor.style.transform, 'translate3d(240px, 135px, 0) translate(-6px, -6px)');
+});

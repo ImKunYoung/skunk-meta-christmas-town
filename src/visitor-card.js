@@ -4,6 +4,7 @@ import {
   projectVisitorAvailability,
   resolveEffectivePresence,
 } from '../shared/presence.js';
+import { normalizeVisitorProfile } from '../shared/profile.js';
 import { syncToggleButton } from './audio-check-ui.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
 import { t as defaultTranslate } from './i18n-core.js';
@@ -18,6 +19,8 @@ export function syncRosterRowActionControls(
     blocked = false,
     canLocate = false,
     canFollow = false,
+    canInviteFollow = false,
+    followInviteCooldownMs = 0,
     followingPeer = false,
     canJump = false,
     canMessage = false,
@@ -39,6 +42,8 @@ export function syncRosterRowActionControls(
   const locateHidden = !canLocate;
   const followHidden = !canLocate;
   const followDisabled = !canFollow && !followingPeer;
+  const inviteFollowHidden = Boolean(blocked);
+  const inviteFollowDisabled = !canInviteFollow || followInviteCooldownMs > 0;
   const jumpHidden = Boolean(blocked);
   const jumpDisabled = !canJump;
   const messageHidden = Boolean(blocked);
@@ -61,6 +66,10 @@ export function syncRosterRowActionControls(
   if (row.followBtn) {
     if (!followHidden) setElementHidden(row.followBtn, false, { doc: rowDoc });
     if (!followDisabled) setElementDisabled(row.followBtn, false, { doc: rowDoc });
+  }
+  if (row.inviteFollowBtn) {
+    if (!inviteFollowHidden) setElementHidden(row.inviteFollowBtn, false, { doc: rowDoc });
+    if (!inviteFollowDisabled) setElementDisabled(row.inviteFollowBtn, false, { doc: rowDoc });
   }
   if (row.jumpBtn) {
     if (!jumpHidden) setElementHidden(row.jumpBtn, false, { doc: rowDoc });
@@ -85,6 +94,7 @@ export function syncRosterRowActionControls(
   const peerCandidates = [
     row.locateBtn,
     row.followBtn,
+    row.inviteFollowBtn,
     row.jumpBtn,
     row.messageBtn,
     row.ringBtn,
@@ -125,6 +135,22 @@ export function syncRosterRowActionControls(
     }
     if (followDisabled) {
       setElementDisabled(row.followBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+  }
+  if (row.inviteFollowBtn) {
+    if (inviteFollowHidden) {
+      setElementHidden(row.inviteFollowBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+    if (inviteFollowDisabled) {
+      setElementDisabled(row.inviteFollowBtn, true, {
         doc: rowDoc,
         candidates: peerCandidates,
         fallback: focusWorld,
@@ -323,6 +349,14 @@ export function createVisitorActionRows(
     followBtn.setAttribute('aria-label', t('follow.actionAria', { name: playerName }));
   }
 
+  const inviteFollowBtn = doc.createElement('button');
+  inviteFollowBtn.type = 'button';
+  inviteFollowBtn.className = 'roster-action roster-invite-follow';
+  inviteFollowBtn.textContent = t('followInvite.action');
+  if (playerName != null) {
+    inviteFollowBtn.setAttribute('aria-label', t('followInvite.actionAria', { name: playerName }));
+  }
+
   const jumpBtn = doc.createElement('button');
   jumpBtn.type = 'button';
   jumpBtn.className = 'roster-action roster-jump';
@@ -351,7 +385,7 @@ export function createVisitorActionRows(
     ringBtn.setAttribute('aria-label', t('roster.ringAria', { name: playerName }));
   }
 
-  socialActionsRow.append(locateBtn, followBtn, jumpBtn, messageBtn, ringBtn);
+  socialActionsRow.append(locateBtn, followBtn, inviteFollowBtn, jumpBtn, messageBtn, ringBtn);
 
   const quietNote = doc.createElement('p');
   quietNote.className = 'roster-quiet-note';
@@ -388,6 +422,19 @@ export function createVisitorActionRows(
   hostMuteButton.textContent = t('moderation.muteMic');
   if (playerName != null) {
     hostMuteButton.setAttribute('aria-label', t('moderation.muteMicAria', { name: playerName }));
+  }
+
+  const hostSpotlightButton = doc.createElement('button');
+  hostSpotlightButton.type = 'button';
+  hostSpotlightButton.className = 'roster-action roster-host-spotlight';
+  hostSpotlightButton.setAttribute('aria-pressed', 'false');
+  hostSpotlightButton.dataset.spotlight = 'false';
+  hostSpotlightButton.textContent = t('moderation.spotlightSpeaker');
+  if (playerName != null) {
+    hostSpotlightButton.setAttribute(
+      'aria-label',
+      t('moderation.spotlightSpeakerAria', { name: playerName }),
+    );
   }
 
   const hostLowerHandButton = doc.createElement('button');
@@ -447,6 +494,7 @@ export function createVisitorActionRows(
 
   hostActionsRow.append(
     hostMuteButton,
+    hostSpotlightButton,
     hostLowerHandButton,
     hostCoHostButton,
     hostTransferButton,
@@ -464,6 +512,7 @@ export function createVisitorActionRows(
     blockButton,
     hostActionsRow,
     hostMuteButton,
+    hostSpotlightButton,
     hostLowerHandButton,
     hostCoHostButton,
     hostTransferButton,
@@ -471,6 +520,7 @@ export function createVisitorActionRows(
     hostBanButton,
     locateBtn,
     followBtn,
+    inviteFollowBtn,
     jumpBtn,
     messageBtn,
     ringBtn,
@@ -582,6 +632,10 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
 
   nameRow.append(nameEl, hostBadge, coHostBadge, presenceBadge, blockedBadge);
 
+  const roleEl = doc.createElement('span');
+  roleEl.className = 'visitor-card-role';
+  roleEl.hidden = true;
+
   const customStatusEl = doc.createElement('span');
   customStatusEl.className = 'roster-custom-status';
   customStatusEl.hidden = true;
@@ -589,7 +643,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
   const areaEl = doc.createElement('span');
   areaEl.className = 'roster-district';
 
-  info.append(nameRow, customStatusEl, areaEl);
+  info.append(nameRow, roleEl, customStatusEl, areaEl);
   identity.append(dot, info);
 
   const headerMeta = doc.createElement('div');
@@ -599,6 +653,22 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     createVisitorBadges(doc, { t, createVoiceIcon, createVoiceIconGroup });
 
   headerMeta.append(handBadge, quietBadge, rangeBadge, voiceBadge);
+
+  const profileSection = doc.createElement('div');
+  profileSection.className = 'visitor-card-profile';
+  profileSection.hidden = true;
+
+  const bioEl = doc.createElement('p');
+  bioEl.className = 'visitor-card-bio';
+  bioEl.hidden = true;
+
+  const linksEl = doc.createElement('div');
+  linksEl.className = 'visitor-card-links';
+  linksEl.setAttribute('role', 'group');
+  linksEl.setAttribute('aria-label', t('visitorCard.linksAria'));
+  linksEl.hidden = true;
+
+  profileSection.append(bioEl, linksEl);
 
   const closeBtn = doc.createElement('button');
   closeBtn.id = 'visitor-card-close';
@@ -619,6 +689,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     blockButton,
     hostActionsRow,
     hostMuteButton,
+    hostSpotlightButton,
     hostLowerHandButton,
     hostCoHostButton,
     hostTransferButton,
@@ -626,6 +697,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     hostBanButton,
     locateBtn,
     followBtn,
+    inviteFollowBtn,
     jumpBtn,
     messageBtn,
     ringBtn,
@@ -643,7 +715,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     volumeClassName: 'visitor-card-volume',
   });
 
-  card.append(header, headerMeta, actions, volumeRow);
+  card.append(header, headerMeta, profileSection, actions, volumeRow);
 
   return {
     item: card,
@@ -669,6 +741,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     blockButton,
     hostActionsRow,
     hostMuteButton,
+    hostSpotlightButton,
     hostLowerHandButton,
     hostCoHostButton,
     hostTransferButton,
@@ -676,6 +749,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     hostBanButton,
     locateBtn,
     followBtn,
+    inviteFollowBtn,
     jumpBtn,
     messageBtn,
     ringBtn,
@@ -685,7 +759,117 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     volumeValue,
     volumeReset,
     closeBtn,
+    roleEl,
+    profileSection,
+    bioEl,
+    linksEl,
   };
+}
+
+export function updateVisitorCardProfile(
+  card,
+  player,
+  { blocked = false, t = defaultTranslate, doc = null, createVoiceIcon = null } = {},
+) {
+  if (!card) return false;
+  const profile = normalizeVisitorProfile(player?.profile);
+  const hidePrivateFields = Boolean(blocked);
+  let changed = false;
+
+  if (card.roleEl) {
+    const nextRole = profile.role;
+    const nextHidden = !nextRole;
+    if (card.roleEl.textContent !== nextRole) {
+      card.roleEl.textContent = nextRole;
+      changed = true;
+    }
+    if (card.roleEl.hidden !== nextHidden) {
+      card.roleEl.hidden = nextHidden;
+      changed = true;
+    }
+  }
+
+  if (card.bioEl) {
+    const nextBio = hidePrivateFields ? '' : profile.bio;
+    const nextHidden = !nextBio;
+    if (card.bioEl.textContent !== nextBio) {
+      card.bioEl.textContent = nextBio;
+      changed = true;
+    }
+    if (card.bioEl.hidden !== nextHidden) {
+      card.bioEl.hidden = nextHidden;
+      changed = true;
+    }
+  }
+
+  if (card.linksEl) {
+    const visibleLinks = hidePrivateFields ? [] : profile.links;
+    const linksAria = t('visitorCard.linksAria');
+    if (card.linksEl.getAttribute?.('aria-label') !== linksAria) {
+      card.linksEl.setAttribute?.('aria-label', linksAria);
+    }
+    const nextKey = visibleLinks.map((link) => `${link.label}\0${link.url}`).join('\n');
+    const prevKey = card.linksEl.dataset?.profileLinksKey ?? '';
+    if (prevKey !== nextKey) {
+      if (card.linksEl.dataset) card.linksEl.dataset.profileLinksKey = nextKey;
+      const targetDoc =
+        doc ??
+        card.linksEl.ownerDocument ??
+        card.item?.ownerDocument ??
+        (typeof document !== 'undefined' ? document : null);
+      if (typeof card.linksEl.replaceChildren === 'function') {
+        card.linksEl.replaceChildren();
+      } else if (Array.isArray(card.linksEl.children)) {
+        card.linksEl.children.length = 0;
+      }
+      if (targetDoc && visibleLinks.length > 0) {
+        for (const link of visibleLinks) {
+          const anchor = targetDoc.createElement('a');
+          anchor.className = 'visitor-card-link';
+          anchor.href = link.url;
+          anchor.setAttribute('href', link.url);
+          anchor.target = '_blank';
+          anchor.setAttribute('target', '_blank');
+          anchor.rel = 'noopener noreferrer';
+          anchor.setAttribute('rel', 'noopener noreferrer');
+          anchor.setAttribute(
+            'aria-label',
+            t('visitorCard.linkOpensNewTabAria', { label: link.label }),
+          );
+          const labelSpan = targetDoc.createElement('span');
+          labelSpan.className = 'visitor-card-link-label';
+          labelSpan.textContent = link.label;
+          if (typeof createVoiceIcon === 'function') {
+            anchor.append(labelSpan, createVoiceIcon('icon-link', 'visitor-card-link-icon'));
+          } else {
+            const arrowSpan = targetDoc.createElement('span');
+            arrowSpan.className = 'visitor-card-link-icon';
+            arrowSpan.setAttribute('aria-hidden', 'true');
+            arrowSpan.textContent = '↗';
+            anchor.append(labelSpan, arrowSpan);
+          }
+          card.linksEl.append(anchor);
+        }
+      }
+      changed = true;
+    }
+    const nextHidden = visibleLinks.length === 0;
+    if (card.linksEl.hidden !== nextHidden) {
+      card.linksEl.hidden = nextHidden;
+      changed = true;
+    }
+  }
+
+  if (card.profileSection) {
+    const sectionHidden =
+      Boolean(card.bioEl?.hidden ?? true) && Boolean(card.linksEl?.hidden ?? true);
+    if (card.profileSection.hidden !== sectionHidden) {
+      card.profileSection.hidden = sectionHidden;
+      changed = true;
+    }
+  }
+
+  return changed;
 }
 
 function clearHostConfirmDataset(button) {
@@ -791,8 +975,11 @@ export function syncVisitorHostActions(
     isModerator = Boolean(isHost),
     targetIsHost = false,
     targetIsCoHost = false,
+    targetIsSpotlight = false,
     coHostCount = 0,
     maxCoHosts = 5,
+    spotlightCount = 0,
+    maxSpotlightSpeakers = 3,
     blocked = false,
     refreshStatic = false,
     translate = defaultTranslate,
@@ -816,6 +1003,7 @@ export function syncVisitorHostActions(
       row.hostActionsRow.setAttribute('aria-label', translate('moderation.hostControlsAria'));
     }
     const muteDisabled = !player?.mic;
+    const spotlightAtLimit = !targetIsSpotlight && spotlightCount >= maxSpotlightSpeakers;
     const lowerHandHidden = !player?.handRaised;
     const ownerOnlyHidden = !isHost;
     const coHostAtLimit = !targetIsCoHost && coHostCount >= maxCoHosts;
@@ -823,6 +1011,14 @@ export function syncVisitorHostActions(
     // Enable or reveal controls first so they are focusable candidates before hiding/disabling siblings.
     if (row.hostMuteButton && !muteDisabled) {
       setElementDisabled(row.hostMuteButton, false, { doc: rowDoc });
+    }
+    if (
+      row.hostSpotlightButton &&
+      !spotlightAtLimit &&
+      row.hostSpotlightButton.dataset.limitDisabled === 'true'
+    ) {
+      delete row.hostSpotlightButton.dataset.limitDisabled;
+      setElementDisabled(row.hostSpotlightButton, false, { doc: rowDoc });
     }
     if (row.hostLowerHandButton && !lowerHandHidden) {
       setElementHidden(row.hostLowerHandButton, false, { doc: rowDoc });
@@ -859,6 +1055,41 @@ export function syncVisitorHostActions(
       row.hostMuteButton.textContent = translate('moderation.muteMic');
       row.hostMuteButton.setAttribute('aria-label', hostMuteAria);
       row.hostMuteButton.title = hostMuteAria;
+    }
+    if (row.hostSpotlightButton) {
+      if (spotlightAtLimit) {
+        row.hostSpotlightButton.dataset.limitDisabled = 'true';
+        setElementDisabled(row.hostSpotlightButton, true, {
+          doc: rowDoc,
+          candidates: [
+            row.hostMuteButton,
+            row.hostLowerHandButton,
+            row.hostCoHostButton,
+            row.hostTransferButton,
+            row.hostKickButton,
+            row.hostBanButton,
+            row.blockButton,
+            row.muteButton,
+            row.closeBtn,
+          ],
+          fallback: focusWorld,
+        });
+      }
+      const activeSpotlight = Boolean(targetIsSpotlight);
+      row.hostSpotlightButton.dataset.spotlight = String(activeSpotlight);
+      row.hostSpotlightButton.setAttribute('aria-pressed', String(activeSpotlight));
+      const spotlightLabel = translate(
+        activeSpotlight ? 'moderation.endSpotlight' : 'moderation.spotlightSpeaker',
+      );
+      const spotlightAria = translate(
+        activeSpotlight ? 'moderation.endSpotlightAria' : 'moderation.spotlightSpeakerAria',
+        { name: player.name },
+      );
+      row.hostSpotlightButton.textContent = spotlightLabel;
+      row.hostSpotlightButton.setAttribute('aria-label', spotlightAria);
+      row.hostSpotlightButton.title = spotlightAtLimit
+        ? translate('moderation.spotlightLimitReached', { max: maxSpotlightSpeakers })
+        : spotlightAria;
     }
     if (row.hostLowerHandButton) {
       if (lowerHandHidden) {
@@ -976,6 +1207,7 @@ export function bindVisitorControlHandlers(
     isFollowing,
     locateVisitor,
     toggleFollowVisitor,
+    requestFollowInvite = null,
     requestTeleport,
     startDirectMessage,
     requestRing,
@@ -983,12 +1215,14 @@ export function bindVisitorControlHandlers(
     setPeerBlocked,
     syncVisitorVolume,
     requestHostMutePeer = null,
+    requestHostSetSpotlight = null,
     requestHostLowerHand = null,
     requestHostSetCoHost = null,
     requestHostTransfer = null,
     requestHostKickPeer = null,
     requestHostBanPeer = null,
     isPlayerRoomCoHost = null,
+    isPlayerSpotlighted = null,
     onBeforeJump,
     onAfterMessage,
     onBeforeTransferHost = null,
@@ -1013,6 +1247,13 @@ export function bindVisitorControlHandlers(
       return;
     }
     toggleFollowVisitor(id);
+  });
+  controls.inviteFollowBtn?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const live = others.get(id);
+    if (!live || !projectVisitorAvailability(live, { blockedPeers }).canRing) return;
+    requestFollowInvite?.(id);
   });
   controls.jumpBtn.addEventListener('click', () => {
     const id = getPeerId();
@@ -1046,6 +1287,15 @@ export function bindVisitorControlHandlers(
   controls.hostMuteButton?.addEventListener('click', () => {
     const id = getPeerId();
     if (id) requestHostMutePeer?.(id);
+  });
+  controls.hostSpotlightButton?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const currentlySpotlighted =
+      typeof isPlayerSpotlighted === 'function'
+        ? Boolean(isPlayerSpotlighted(id))
+        : controls.hostSpotlightButton.dataset.spotlight === 'true';
+    requestHostSetSpotlight?.(id, !currentlySpotlighted);
   });
   controls.hostLowerHandButton?.addEventListener('click', () => {
     const id = getPeerId();
@@ -1180,7 +1430,16 @@ export function updateVisitorRowPresence(row, player, { presenceLabelFor, t = de
 export function updateVisitorRowRange(
   row,
   player,
-  { self, blockedPeers, voice, t = defaultTranslate, locale, precomputedRange = undefined },
+  {
+    self,
+    blockedPeers,
+    voice,
+    t = defaultTranslate,
+    locale,
+    precomputedRange = undefined,
+    spotlightSpeakerIds = null,
+    isPeerModerator = null,
+  },
 ) {
   const range = syncRosterRowRange({
     row,
@@ -1190,6 +1449,8 @@ export function updateVisitorRowRange(
     t,
     locale,
     range: precomputedRange,
+    spotlightSpeakerIds,
+    isPeerModerator,
   });
   syncRosterRowVoiceState({
     row,
@@ -1199,6 +1460,8 @@ export function updateVisitorRowRange(
     voice,
     t,
     range,
+    spotlightSpeakerIds,
+    isPeerModerator,
   });
 }
 
@@ -1214,10 +1477,14 @@ export function updateVisitorRowVoice(
     activeVoiceRangeSnapshot = null,
     isPlayerRoomHost,
     isPlayerRoomCoHost = null,
+    isPlayerSpotlighted = null,
+    getSpotlightSpeakerIds = null,
     isHostInCustomRoom,
     isModeratorInCustomRoom = null,
     getCoHostCount = null,
+    getSpotlightCount = null,
     isFollowing,
+    getFollowInviteCooldownRemaining = null,
     focusWorld,
   },
 ) {
@@ -1225,6 +1492,11 @@ export function updateVisitorRowVoice(
   const availability = projectVisitorAvailability(player, { own, blockedPeers });
   const { blocked, quiet, unavailableReason, canLocate, canFollow, canJump, canMessage, canRing } =
     availability;
+  const canInviteFollow = canRing;
+  const followInviteCooldownMs =
+    typeof getFollowInviteCooldownRemaining === 'function'
+      ? Math.max(0, Number(getFollowInviteCooldownRemaining(player.id)) || 0)
+      : 0;
   const unavailableTitle =
     unavailableReason === 'quiet'
       ? t('quiet.unavailableTitle')
@@ -1232,6 +1504,9 @@ export function updateVisitorRowVoice(
         ? t('presence.busyUnavailableTitle')
         : '';
   const refreshStatic = row.staticLocale !== locale || row.staticName !== player.name;
+  const spotlightSpeakerIds =
+    typeof getSpotlightSpeakerIds === 'function' ? getSpotlightSpeakerIds() : null;
+  const isPeerModerator = (id) => Boolean(isPlayerRoomHost?.(id) || isPlayerRoomCoHost?.(id));
   const range = syncRosterRowRange({
     row,
     player,
@@ -1240,6 +1515,8 @@ export function updateVisitorRowVoice(
     t,
     locale,
     range: activeVoiceRangeSnapshot?.get(player.id),
+    spotlightSpeakerIds,
+    isPeerModerator,
   });
   const { state } = syncRosterRowVoiceState({
     row,
@@ -1249,6 +1526,8 @@ export function updateVisitorRowVoice(
     voice,
     t,
     range,
+    spotlightSpeakerIds,
+    isPeerModerator,
   });
   const blockedStr = String(blocked);
   if (row.item.dataset.blocked !== blockedStr) row.item.dataset.blocked = blockedStr;
@@ -1305,6 +1584,8 @@ export function updateVisitorRowVoice(
       blocked,
       canLocate,
       canFollow,
+      canInviteFollow,
+      followInviteCooldownMs,
       followingPeer,
       canJump,
       canMessage,
@@ -1340,13 +1621,16 @@ export function updateVisitorRowVoice(
   }
   const selfIsHost = Boolean(isHostInCustomRoom());
   const selfIsModerator = isModeratorInCustomRoom ? Boolean(isModeratorInCustomRoom()) : selfIsHost;
+  const targetIsSpotlight = Boolean(isPlayerSpotlighted?.(player.id));
   syncVisitorHostActions(row, player, {
     own,
     isHost: selfIsHost,
     isModerator: selfIsModerator,
     targetIsHost: isPeerHost,
     targetIsCoHost: isPeerCoHost,
+    targetIsSpotlight,
     coHostCount: typeof getCoHostCount === 'function' ? getCoHostCount() : 0,
+    spotlightCount: typeof getSpotlightCount === 'function' ? getSpotlightCount() : 0,
     blocked,
     refreshStatic,
     translate: t,
@@ -1376,6 +1660,34 @@ export function updateVisitorRowVoice(
         followingPeer
           ? t('follow.activeAria', { name: player.name })
           : t('follow.actionAria', { name: player.name }),
+      );
+    }
+  }
+  if (row.inviteFollowBtn) {
+    if (refreshStatic) row.inviteFollowBtn.textContent = t('followInvite.action');
+    if (unavailableTitle) {
+      row.inviteFollowBtn.title = unavailableTitle;
+      row.inviteFollowBtn.setAttribute(
+        'aria-label',
+        t(
+          unavailableReason === 'busy'
+            ? 'followInvite.actionBusyAria'
+            : 'followInvite.actionQuietAria',
+          { name: player.name },
+        ),
+      );
+    } else if (followInviteCooldownMs > 0) {
+      const seconds = Math.max(1, Math.ceil(followInviteCooldownMs / 1000));
+      row.inviteFollowBtn.title = t('followInvite.cooldownDetail', { seconds });
+      row.inviteFollowBtn.setAttribute(
+        'aria-label',
+        t('followInvite.actionCooldownAria', { name: player.name, seconds }),
+      );
+    } else {
+      row.inviteFollowBtn.removeAttribute('title');
+      row.inviteFollowBtn.setAttribute(
+        'aria-label',
+        t('followInvite.actionAria', { name: player.name }),
       );
     }
   }
@@ -1456,8 +1768,10 @@ export function createHudVisitorCardController(bridge) {
     getSelf,
     getVoice,
     isFollowing,
+    getFollowInviteCooldownRemaining = null,
     locateVisitor,
     toggleFollowVisitor,
+    requestFollowInvite = null,
     requestTeleport,
     startDirectMessage,
     requestRing,
@@ -1465,6 +1779,7 @@ export function createHudVisitorCardController(bridge) {
     setPeerBlocked,
     syncVisitorVolume,
     requestHostMutePeer,
+    requestHostSetSpotlight = null,
     requestHostLowerHand,
     requestHostTransfer,
     requestHostSetCoHost,
@@ -1475,9 +1790,12 @@ export function createHudVisitorCardController(bridge) {
     getRosterLocaleKey,
     isPlayerRoomHost,
     isPlayerRoomCoHost,
+    isPlayerSpotlighted = null,
+    getSpotlightSpeakerIds = null,
     isHostInCustomRoom,
     isModeratorInCustomRoom,
     getCoHostCount,
+    getSpotlightCount = null,
     focusWorld,
     presenceLabelFor,
     syncGroundRing,
@@ -1510,6 +1828,7 @@ export function createHudVisitorCardController(bridge) {
     isFollowing,
     locateVisitor,
     toggleFollowVisitor,
+    requestFollowInvite,
     requestTeleport,
     startDirectMessage,
     requestRing,
@@ -1517,11 +1836,14 @@ export function createHudVisitorCardController(bridge) {
     setPeerBlocked,
     syncVisitorVolume,
     requestHostMutePeer,
+    requestHostSetSpotlight,
     requestHostLowerHand,
     requestHostTransfer,
     requestHostSetCoHost,
     requestHostKickPeer,
     requestHostBanPeer,
+    isPlayerRoomCoHost,
+    isPlayerSpotlighted,
     onBeforeJump: () => {
       closeVisitorCard({ restoreFocus: false, announce: false });
     },
@@ -1583,6 +1905,9 @@ export function createHudVisitorCardController(bridge) {
     }
     const locale = getRosterLocaleKey();
     const self = getSelf();
+    const spotlightSpeakerIds =
+      typeof getSpotlightSpeakerIds === 'function' ? getSpotlightSpeakerIds() : null;
+    const isPeerModerator = (id) => Boolean(isPlayerRoomHost?.(id) || isPlayerRoomCoHost?.(id));
     if (precomputedRange !== undefined) {
       updateVisitorRowRange(visitorCard, peer, {
         self,
@@ -1591,6 +1916,8 @@ export function createHudVisitorCardController(bridge) {
         t,
         locale,
         precomputedRange,
+        spotlightSpeakerIds,
+        isPeerModerator,
       });
     }
     updateVisitorRowVoice(visitorCard, peer, {
@@ -1601,13 +1928,26 @@ export function createHudVisitorCardController(bridge) {
       locale,
       isPlayerRoomHost,
       isPlayerRoomCoHost,
+      isPlayerSpotlighted,
+      getSpotlightSpeakerIds,
       isHostInCustomRoom,
       isModeratorInCustomRoom,
-      coHostCount: getCoHostCount(),
+      getCoHostCount,
+      getSpotlightCount,
       isFollowing,
+      getFollowInviteCooldownRemaining,
       focusWorld,
     });
     updateVisitorRowPresence(visitorCard, peer, { presenceLabelFor, t });
+    const profileChanged = updateVisitorCardProfile(visitorCard, peer, {
+      blocked: blockedPeers.has(peer.id),
+      t,
+      doc: document,
+      createVoiceIcon,
+    });
+    if (profileChanged) {
+      position();
+    }
   }
 
   function showLoaded({ id, anchorX, anchorY, anchorRect = null, opener = null } = {}) {

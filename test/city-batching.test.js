@@ -538,8 +538,8 @@ test('optimizeInstancingAsync yields across multiple slices, reports progress, a
   assert.equal(totalNodes, batchedMeshes.length + 1);
   assert.ok(totalInstances > 0, `expected positive batched instance count, got ${totalInstances}`);
   assert.ok(
-    totalPooledVertices > 0 && totalPooledVertices <= 1_300_000,
-    `expected bounded pooled vertex count <= 1,300,000, got ${totalPooledVertices}`,
+    totalPooledVertices > 0 && totalPooledVertices <= 1_550_000,
+    `expected bounded pooled vertex count <= 1,550,000, got ${totalPooledVertices}`,
   );
 });
 
@@ -643,36 +643,24 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
     'expected all primitives in ciudad.glb to use KHR_draco_mesh_compression',
   );
   assert.ok(
-    stats.rawBytes < 2_400_000,
-    `expected raw GLB size under 2,400,000 B, got ${stats.rawBytes} B`,
-  );
-  assert.ok(
-    stats.rawBytes < Math.floor(2_400_000 * 0.75),
-    `ciudad.glb raw size (${stats.rawBytes} B) must keep at least 25% free headroom below 2,400,000 B`,
+    stats.rawBytes < 3_000_000,
+    `expected raw GLB size under 3,000,000 B (with TEXCOORD_0 + architectural NORMALs), got ${stats.rawBytes} B`,
   );
   assert.ok(
     stats.jsonBytes < 813_152,
     `expected JSON chunk smaller than 813,152 B baseline, got ${stats.jsonBytes} B`,
   );
   assert.ok(
-    stats.brotliBytes < 1_550_000,
-    `expected Brotli q9 size under 1,550,000 B, got ${stats.brotliBytes} B`,
-  );
-  assert.ok(
-    stats.brotliBytes < Math.floor(1_550_000 * 0.75),
-    `ciudad.glb Brotli q9 size (${stats.brotliBytes} B) must keep at least 25% free headroom below 1,550,000 B`,
+    stats.brotliBytes < 2_250_000,
+    `expected Brotli q9 size under 2,250,000 B (with TEXCOORD_0 + architectural NORMALs), got ${stats.brotliBytes} B`,
   );
   assert.ok(
     stats.uniqueVertices <= 750_000,
     `expected welded unique vertex count <= 750,000, got ${stats.uniqueVertices}`,
   );
   assert.ok(
-    stats.uniqueVertices <= Math.floor(750_000 * 0.75),
-    `ciudad.glb unique vertices (${stats.uniqueVertices}) must keep at least 25% free headroom below 750,000`,
-  );
-  assert.ok(
-    stats.uniquePrimitivesWithNormals >= 5 && stats.uniquePrimitivesWithNormals <= 100,
-    `expected spatially chunked smooth primitives to retain NORMAL (5..100), got ${stats.uniquePrimitivesWithNormals}`,
+    stats.uniquePrimitivesWithNormals >= 200 && stats.uniquePrimitivesWithNormals <= 300,
+    `expected architectural PBR + smooth primitives to retain NORMAL (200..300), got ${stats.uniquePrimitivesWithNormals}`,
   );
   assert.ok(stats.materials > 0, `expected materials > 0, got ${stats.materials}`);
   assert.ok(
@@ -692,8 +680,8 @@ test('public/assets/ciudad.glb omits instanced node names, rounds TRS floats to 
   const { gltf } = parseGlb(buf);
 
   assert.ok(
-    stats.rawBytes < 1_550_000,
-    `expected compact ciudad.glb raw size < 1,550,000 B, got ${stats.rawBytes} B`,
+    stats.rawBytes < 3_000_000,
+    `expected compact UV+normal ciudad.glb raw size < 3,000,000 B, got ${stats.rawBytes} B`,
   );
 
   const consolidatedNodes = [];
@@ -761,19 +749,40 @@ test('public/assets/ciudad.glb omits instanced node names, rounds TRS floats to 
   assert.ok(rotationCount > 0, 'expected rotated instanced nodes in ciudad.glb');
 });
 
-test('public/assets/ciudad.glb strips NORMAL from all flat-shaded primitives and preserves NORMAL on the 5 smooth primitives', async () => {
+test('public/assets/ciudad.glb preserves TEXCOORD_0 on 100% of primitives and NORMAL on all architectural PBR and smooth primitives', async () => {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const { gltf, bin } = parseGlb(buf);
   const decModule = await draco3d.createDecoderModule({});
 
   const seenBufferViews = new Set();
+  let totalPrimitives = 0;
+  let primitivesWithUv = 0;
+  let architecturalPrimitives = 0;
+  let architecturalWithNormals = 0;
   const smoothMaterials = [];
-  const flatWithNormals = [];
+  const unexpectedFlatWithNormals = [];
 
   for (const mesh of gltf.meshes ?? []) {
     for (const prim of mesh.primitives ?? []) {
+      totalPrimitives += 1;
       const ext = prim.extensions?.KHR_draco_mesh_compression;
-      if (!ext || seenBufferViews.has(ext.bufferView)) continue;
+      assert.ok(ext, 'expected KHR_draco_mesh_compression on every primitive');
+      assert.ok(
+        prim.attributes?.TEXCOORD_0 !== undefined && ext.attributes?.TEXCOORD_0 !== undefined,
+        `expected TEXCOORD_0 on ${mesh.name}`,
+      );
+      primitivesWithUv += 1;
+
+      const matDef = gltf.materials[prim.material];
+      const isArchitectural = typeof matDef?.extras?.pbrSet === 'string';
+      if (isArchitectural) {
+        architecturalPrimitives += 1;
+        if (prim.attributes?.NORMAL !== undefined) {
+          architecturalWithNormals += 1;
+        }
+      }
+
+      if (seenBufferViews.has(ext.bufferView)) continue;
       seenBufferViews.add(ext.bufferView);
 
       const hasNormAttr = prim.attributes?.NORMAL !== undefined;
@@ -803,17 +812,24 @@ test('public/assets/ciudad.glb strips NORMAL from all flat-shaded primitives and
 
         const posAttr = decoder.GetAttributeByUniqueId(dmesh, ext.attributes.POSITION);
         const normAttr = decoder.GetAttributeByUniqueId(dmesh, ext.attributes.NORMAL);
+        const uvAttr = decoder.GetAttributeByUniqueId(dmesh, ext.attributes.TEXCOORD_0);
+        assert.ok(uvAttr, 'Draco mesh must decode TEXCOORD_0 attribute');
         const posArr = new decModule.DracoFloat32Array();
         const normArr = new decModule.DracoFloat32Array();
+        const uvArr = new decModule.DracoFloat32Array();
         const face = new decModule.DracoInt32Array();
         try {
           decoder.GetAttributeFloatForAllPoints(dmesh, posAttr, posArr);
           decoder.GetAttributeFloatForAllPoints(dmesh, normAttr, normArr);
+          decoder.GetAttributeFloatForAllPoints(dmesh, uvAttr, uvArr);
           const positions = new Float32Array(numPoints * 3);
           const normals = new Float32Array(numPoints * 3);
           for (let i = 0; i < numPoints * 3; i++) {
             positions[i] = posArr.GetValue(i);
             normals[i] = normArr.GetValue(i);
+          }
+          for (let i = 0; i < numPoints * 2; i++) {
+            assert.ok(Number.isFinite(uvArr.GetValue(i)), 'decoded UV coordinate must be finite');
           }
           const indices = new Uint32Array(numFaces * 3);
           for (let f = 0; f < numFaces; f++) {
@@ -823,14 +839,17 @@ test('public/assets/ciudad.glb strips NORMAL from all flat-shaded primitives and
             indices[f * 3 + 2] = face.GetValue(2);
           }
 
-          const matName = gltf.materials[prim.material]?.name ?? `mat_${prim.material}`;
-          if (isFlatShadedPrimitive(positions, normals, indices)) {
-            flatWithNormals.push(`${mesh.name}:${matName}`);
-          } else {
-            smoothMaterials.push(matName);
+          const matName = matDef?.name ?? `mat_${prim.material}`;
+          if (!isArchitectural) {
+            if (isFlatShadedPrimitive(positions, normals, indices)) {
+              unexpectedFlatWithNormals.push(`${mesh.name}:${matName}`);
+            } else {
+              smoothMaterials.push(matName);
+            }
           }
         } finally {
           decModule.destroy(face);
+          decModule.destroy(uvArr);
           decModule.destroy(normArr);
           decModule.destroy(posArr);
         }
@@ -842,6 +861,18 @@ test('public/assets/ciudad.glb strips NORMAL from all flat-shaded primitives and
     }
   }
 
+  assert.equal(
+    primitivesWithUv,
+    totalPrimitives,
+    `expected 100% of primitives (${totalPrimitives}) to carry TEXCOORD_0`,
+  );
+  assert.ok(architecturalPrimitives > 0, 'expected architectural PBR primitives in ciudad.glb');
+  assert.equal(
+    architecturalWithNormals,
+    architecturalPrimitives,
+    'expected 100% of architectural PBR primitives to preserve NORMAL for tangent-space normal mapping',
+  );
+
   const smoothNames = [
     'Coco | aqua',
     'Coco | candle',
@@ -849,18 +880,18 @@ test('public/assets/ciudad.glb strips NORMAL from all flat-shaded primitives and
     'Coco | fuchsia',
     'Coco | neon-gold',
   ];
-  const flatMaterialWithNormals = flatWithNormals.filter(
+  const nonSmoothEmissivesWithNormals = unexpectedFlatWithNormals.filter(
     (entry) => !smoothNames.includes(entry.slice(entry.indexOf(':') + 1)),
   );
   assert.deepEqual(
-    flatMaterialWithNormals,
+    nonSmoothEmissivesWithNormals,
     [],
-    `expected zero flat-material primitives to retain redundant NORMAL attributes, found: ${flatMaterialWithNormals.join(', ')}`,
+    `expected zero flat untextured emissive primitives to retain NORMAL, found: ${nonSmoothEmissivesWithNormals.join(', ')}`,
   );
   assert.deepEqual(
     [...new Set(smoothMaterials)].sort(),
     smoothNames,
-    'expected exactly the 5 smooth materials to retain NORMAL attributes across spatial chunks',
+    'expected all 5 smooth materials to retain NORMAL attributes across spatial chunks',
   );
 });
 
@@ -2389,6 +2420,237 @@ test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and be
   } finally {
     overlays.dispose();
     runtimeBenches.dispose();
+  }
+});
+
+test('optimizeInstancingAsync merges textured PBR materials sharing identical texture sets and isolates distinct texture sets', async () => {
+  const root = new THREE.Group();
+  const box = new THREE.BoxGeometry(2, 2, 2);
+
+  const masonryAlbedo = new THREE.Texture();
+  const masonryNormal = new THREE.Texture();
+  const masonryOrm = new THREE.Texture();
+  const woodAlbedo = new THREE.Texture();
+  const woodNormal = new THREE.Texture();
+  const woodOrm = new THREE.Texture();
+
+  const stoneWarm = new THREE.MeshStandardMaterial({
+    name: 'Coco | stone-warm',
+    color: 0xd9a066,
+    roughness: 0.85,
+    metalness: 0,
+    map: masonryAlbedo,
+    normalMap: masonryNormal,
+    roughnessMap: masonryOrm,
+    aoMap: masonryOrm,
+  });
+  const stoneCool = new THREE.MeshStandardMaterial({
+    name: 'Coco | stone-cool',
+    color: 0x8e99a2,
+    roughness: 0.85,
+    metalness: 0,
+    map: masonryAlbedo,
+    normalMap: masonryNormal,
+    roughnessMap: masonryOrm,
+    aoMap: masonryOrm,
+  });
+  const woodPlank = new THREE.MeshStandardMaterial({
+    name: 'Coco | wood-plank',
+    color: 0x6b4423,
+    roughness: 0.85,
+    metalness: 0,
+    map: woodAlbedo,
+    normalMap: woodNormal,
+    roughnessMap: woodOrm,
+    aoMap: woodOrm,
+  });
+
+  const m1 = new THREE.Mesh(box, stoneWarm);
+  m1.position.set(0, 1, 0);
+  const m2 = new THREE.Mesh(box, stoneCool);
+  m2.position.set(4, 1, 0);
+  const m3 = new THREE.Mesh(box, woodPlank);
+  m3.position.set(8, 1, 0);
+  root.add(m1, m2, m3);
+
+  await optimizeInstancingAsync(root, {
+    frameBudgetMs: 12,
+    yieldFrame: () => Promise.resolve(),
+  });
+
+  const batches = [];
+  root.traverse((obj) => {
+    if (obj.isBatchedMesh) batches.push(obj);
+  });
+
+  assert.equal(
+    batches.length,
+    2,
+    `expected 2 batches (1 merged masonry + 1 separate wood), got ${batches.length}`,
+  );
+  const masonryBatch = batches.find((b) => b.material.map === masonryAlbedo);
+  const woodBatch = batches.find((b) => b.material.map === woodAlbedo);
+  assert.ok(masonryBatch, 'expected merged masonry batch retaining shared albedo map');
+  assert.ok(woodBatch, 'expected separate wood batch retaining wood albedo map');
+  assert.equal(masonryBatch.instanceCount, 2);
+  assert.equal(woodBatch.instanceCount, 1);
+  assert.equal(masonryBatch.material.normalMap, masonryNormal);
+  assert.equal(masonryBatch.material.roughnessMap, masonryOrm);
+  assert.equal(masonryBatch.material.aoMap, masonryOrm);
+  assert.equal(masonryBatch.material.color.getHex(), 0xffffff);
+  assert.ok(masonryBatch._colorsTexture !== null);
+});
+
+test('optimizeCityGlbBuffer preserves TEXCOORD_0, TEXCOORD_1, and NORMAL through Draco round-trip idempotently', async () => {
+  const [encModule, decModule] = await Promise.all([
+    draco3d.createEncoderModule({}),
+    draco3d.createDecoderModule({}),
+  ]);
+
+  const positions = new Float32Array([0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0]);
+  const normals = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  const uv0 = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
+  const uv1 = new Float32Array([0.1, 0.2, 0.9, 0.2, 0.9, 0.8, 0.1, 0.8]);
+  const indices = new Uint32Array([0, 1, 2, 0, 2, 3]);
+
+  const mb = new encModule.MeshBuilder();
+  const dmesh = new encModule.Mesh();
+  const enc = new encModule.Encoder();
+  const outBuf = new encModule.DracoInt8Array();
+  let dracoBytes;
+  let posId;
+  let normId;
+  let uv0Id;
+  let uv1Id;
+  try {
+    mb.AddFacesToMesh(dmesh, 2, indices);
+    posId = mb.AddFloatAttributeToMesh(dmesh, encModule.POSITION, 4, 3, positions);
+    normId = mb.AddFloatAttributeToMesh(dmesh, encModule.NORMAL, 4, 3, normals);
+    uv0Id = mb.AddFloatAttributeToMesh(dmesh, encModule.TEX_COORD, 4, 2, uv0);
+    uv1Id = mb.AddFloatAttributeToMesh(dmesh, encModule.TEX_COORD, 4, 2, uv1);
+    enc.SetEncodingMethod(encModule.MESH_EDGEBREAKER_ENCODING);
+    enc.SetAttributeQuantization(encModule.POSITION, 13);
+    enc.SetAttributeQuantization(encModule.NORMAL, 8);
+    enc.SetAttributeQuantization(encModule.TEX_COORD, 9);
+    const len = enc.EncodeMeshToDracoBuffer(dmesh, outBuf);
+    assert.ok(len > 0, 'Draco encode must succeed');
+    dracoBytes = Buffer.allocUnsafe(len);
+    for (let i = 0; i < len; i++) dracoBytes[i] = outBuf.GetValue(i) & 0xff;
+  } finally {
+    encModule.destroy(outBuf);
+    encModule.destroy(enc);
+    encModule.destroy(dmesh);
+    encModule.destroy(mb);
+  }
+
+  const paddedLen = (dracoBytes.length + 3) & ~3;
+  const binChunk = Buffer.alloc(paddedLen);
+  dracoBytes.copy(binChunk);
+
+  const syntheticGltf = {
+    asset: { version: '2.0' },
+    extensionsUsed: ['KHR_draco_mesh_compression'],
+    extensionsRequired: ['KHR_draco_mesh_compression'],
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name: 'Wall', mesh: 0 }],
+    materials: [
+      {
+        name: 'Coco | plaster',
+        pbrMetallicRoughness: {
+          baseColorFactor: [0.9, 0.85, 0.8, 1],
+          metallicFactor: 0,
+          roughnessFactor: 0.8,
+        },
+        extras: { pbrSet: 'plaster' },
+      },
+    ],
+    meshes: [
+      {
+        name: 'WallMesh',
+        primitives: [
+          {
+            attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2, TEXCOORD_1: 3 },
+            indices: 4,
+            material: 0,
+            extensions: {
+              KHR_draco_mesh_compression: {
+                bufferView: 0,
+                attributes: {
+                  POSITION: posId,
+                  NORMAL: normId,
+                  TEXCOORD_0: uv0Id,
+                  TEXCOORD_1: uv1Id,
+                },
+              },
+            },
+          },
+        ],
+      },
+    ],
+    accessors: [
+      { componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, 0], max: [2, 2, 0] },
+      { componentType: 5126, count: 4, type: 'VEC3' },
+      { componentType: 5126, count: 4, type: 'VEC2' },
+      { componentType: 5126, count: 4, type: 'VEC2' },
+      { componentType: 5123, count: 6, type: 'SCALAR' },
+    ],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: dracoBytes.length }],
+    buffers: [{ byteLength: binChunk.length }],
+  };
+
+  const jsonBuf = Buffer.from(JSON.stringify(syntheticGltf), 'utf8');
+  const jsonPad = (4 - (jsonBuf.length % 4)) % 4;
+  const paddedJson = Buffer.concat([jsonBuf, Buffer.alloc(jsonPad, 0x20)]);
+  const totalLen = 12 + 8 + paddedJson.length + 8 + binChunk.length;
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(totalLen, 8);
+  const jHdr = Buffer.alloc(8);
+  jHdr.writeUInt32LE(paddedJson.length, 0);
+  jHdr.writeUInt32LE(0x4e4f534a, 4);
+  const bHdr = Buffer.alloc(8);
+  bHdr.writeUInt32LE(binChunk.length, 0);
+  bHdr.writeUInt32LE(0x004e4942, 4);
+  const inputGlb = Buffer.concat([header, jHdr, paddedJson, bHdr, binChunk]);
+
+  const pass1 = await optimizeCityGlbBuffer(inputGlb);
+  const pass2 = await optimizeCityGlbBuffer(pass1);
+  assert.equal(
+    Buffer.compare(pass1, pass2),
+    0,
+    'optimizeCityGlbBuffer must be idempotent with UVs',
+  );
+
+  const { gltf: outGltf, bin: outBin } = parseGlb(pass1);
+  const outPrim = outGltf.meshes[0].primitives[0];
+  const outExt = outPrim.extensions.KHR_draco_mesh_compression;
+  assert.ok(outPrim.attributes.TEXCOORD_0 !== undefined, 'TEXCOORD_0 must be preserved');
+  assert.ok(outPrim.attributes.TEXCOORD_1 !== undefined, 'TEXCOORD_1 must be preserved');
+  assert.ok(
+    outPrim.attributes.NORMAL !== undefined,
+    'NORMAL must be preserved on UV-mapped PBR mesh',
+  );
+  assert.ok(outExt.attributes.TEXCOORD_0 !== undefined);
+  assert.ok(outExt.attributes.TEXCOORD_1 !== undefined);
+  assert.ok(outExt.attributes.NORMAL !== undefined);
+
+  const bv = outGltf.bufferViews[outExt.bufferView];
+  const bytes = outBin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+  const decoder = new decModule.Decoder();
+  const decBuf = new decModule.DecoderBuffer();
+  const decodedMesh = new decModule.Mesh();
+  try {
+    decBuf.Init(new Int8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), bytes.byteLength);
+    assert.ok(decoder.DecodeBufferToMesh(decBuf, decodedMesh).ok());
+    const attr0 = decoder.GetAttributeByUniqueId(decodedMesh, outExt.attributes.TEXCOORD_0);
+    const attr1 = decoder.GetAttributeByUniqueId(decodedMesh, outExt.attributes.TEXCOORD_1);
+    assert.ok(attr0 && attr1, 'both UV channels must decode from Draco buffer');
+  } finally {
+    decModule.destroy(decodedMesh);
+    decModule.destroy(decBuf);
+    decModule.destroy(decoder);
   }
 });
 

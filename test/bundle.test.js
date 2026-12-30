@@ -179,15 +179,15 @@ test('production build emits a pruned district JSON asset and excludes district.
       readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
       readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
     ]);
-    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671, #655, #662, #667, #679, #682, #684, #689, #690, #692, #644, #669, #691, alebrije emote audio, #722, #726, chat inline Markdown, status auto-clear timer, meeting polls, per-zone privacy lock controls, and proximity webcam lazy bridge/moderation).
+    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671, #655, #662, #667, #679, #682, #684, #689, #690, #692, #644, #669, #691, alebrije emote audio, #722, #726, chat inline Markdown, status auto-clear timer, meeting polls, per-zone privacy lock controls, proximity webcam lazy bridge/moderation, host megaphone/speaker spotlight controls, and persisted visitor profile role/bio/links sync).
     const hudSessionBytes = Buffer.byteLength(hudSessionJs, 'utf8');
     assert.ok(
-      hudSessionBytes < 268_000,
-      `hud-session bundle (${hudSessionBytes} B) exceeds 268,000 B post-split budget`,
+      hudSessionBytes < 280_000,
+      `hud-session bundle (${hudSessionBytes} B) exceeds 280,000 B post-split budget`,
     );
     assert.ok(
-      hudSessionBytes <= Math.floor(268_000 * 0.9),
-      `hud-session bundle (${hudSessionBytes} B) must keep at least 10% free headroom below 268,000 B`,
+      hudSessionBytes <= Math.floor(280_000 * 0.9),
+      `hud-session bundle (${hudSessionBytes} B) must keep at least 10% free headroom below 280,000 B`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
@@ -851,6 +851,65 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.ok(
       emittedJsChunks.some((chunk) => chunk.includes(dracoWrapperFiles[0])),
       `expected an emitted JS chunk to reference ${dracoWrapperFiles[0]}`,
+    );
+
+    // MediaPipe selfie-segmentation assets must be emitted in a deterministic hashed directory
+    // and that exact base path must be injected into the built webcam-blur chunk.
+    assert.equal(
+      assetFiles.includes('selfie-segmentation'),
+      false,
+      'production build must not emit unhashed assets/selfie-segmentation/ directory',
+    );
+    const selfieSegmentationDirs = assetFiles.filter((name) =>
+      /^selfie-segmentation-[0-9a-f]{8}$/.test(name),
+    );
+    assert.equal(
+      selfieSegmentationDirs.length,
+      1,
+      `expected 1 hashed selfie-segmentation-<hash> directory, found ${selfieSegmentationDirs.join(', ')}`,
+    );
+    const selfieSegmentationDir = selfieSegmentationDirs[0];
+    const expectedSelfieFiles = [
+      'selfie_segmentation.binarypb',
+      'selfie_segmentation.js',
+      'selfie_segmentation_landscape.tflite',
+      'selfie_segmentation_solution_simd_wasm_bin.data',
+      'selfie_segmentation_solution_simd_wasm_bin.js',
+      'selfie_segmentation_solution_simd_wasm_bin.wasm',
+      'selfie_segmentation_solution_wasm_bin.js',
+      'selfie_segmentation_solution_wasm_bin.wasm',
+    ];
+    const emittedSelfieFiles = (await readdir(path.join(assetsDir, selfieSegmentationDir))).sort();
+    assert.deepEqual(
+      emittedSelfieFiles,
+      expectedSelfieFiles,
+      `expected all 8 selfie-segmentation files in assets/${selfieSegmentationDir}/`,
+    );
+    const selfieSrcDir = path.join(rootDir, 'node_modules/@mediapipe/selfie_segmentation');
+    const selfieHash = createHash('sha256');
+    for (const fileName of expectedSelfieFiles) {
+      selfieHash.update(fileName);
+      selfieHash.update('\0');
+      selfieHash.update(await readFile(path.join(selfieSrcDir, fileName)));
+      selfieHash.update('\0');
+    }
+    assert.equal(
+      selfieSegmentationDir,
+      `selfie-segmentation-${selfieHash.digest('hex').slice(0, 8)}`,
+      'selfie-segmentation directory hash must match deterministic SHA-256 over sorted filenames and contents',
+    );
+    const expectedSelfieBase = `/assets/${selfieSegmentationDir}/`;
+    const webcamBlurBundleName = assetFiles.find((name) => /^webcam-blur-.*\.js$/.test(name));
+    assert.ok(webcamBlurBundleName, `expected webcam-blur-*.js chunk in ${assetsDir}`);
+    const webcamBlurJs = await readFile(path.join(assetsDir, webcamBlurBundleName), 'utf8');
+    assert.ok(
+      webcamBlurJs.includes(expectedSelfieBase),
+      `expected ${webcamBlurBundleName} to embed hashed base path ${expectedSelfieBase}`,
+    );
+    assert.equal(
+      webcamBlurJs.includes('/assets/selfie-segmentation/'),
+      false,
+      `${webcamBlurBundleName} must not embed unhashed /assets/selfie-segmentation/ fallback in production build`,
     );
   } finally {
     await rm(outDir, { recursive: true, force: true });

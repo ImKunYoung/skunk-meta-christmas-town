@@ -745,19 +745,43 @@ const SELFIE_SEGMENTATION_CONTENT_TYPES = {
   '.data': 'application/octet-stream',
 };
 
+function computeSelfieSegmentationAssetHash() {
+  const hash = createHash('sha256');
+  for (const fileName of [...SELFIE_SEGMENTATION_FILES].sort()) {
+    hash.update(fileName);
+    hash.update('\0');
+    hash.update(readFileSync(path.join(SELFIE_SEGMENTATION_DIR, fileName)));
+    hash.update('\0');
+  }
+  return hash.digest('hex').slice(0, 8);
+}
+
 function selfieSegmentationAssetsPlugin() {
   let command = 'serve';
+  let assetHash = null;
   return {
     name: 'selfie-segmentation-assets',
+    config(_userConfig, env) {
+      if (env.command !== 'build') return;
+      assetHash = computeSelfieSegmentationAssetHash();
+      return {
+        define: {
+          __SELFIE_SEGMENTATION_ASSET_BASE__: JSON.stringify(
+            `/assets/selfie-segmentation-${assetHash}/`,
+          ),
+        },
+      };
+    },
     configResolved(config) {
       command = config.command;
     },
     buildStart() {
       if (command !== 'build') return;
+      assetHash ??= computeSelfieSegmentationAssetHash();
       for (const fileName of SELFIE_SEGMENTATION_FILES) {
         this.emitFile({
           type: 'asset',
-          fileName: `assets/selfie-segmentation/${fileName}`,
+          fileName: `assets/selfie-segmentation-${assetHash}/${fileName}`,
           source: readFileSync(path.join(SELFIE_SEGMENTATION_DIR, fileName)),
         });
       }
@@ -791,8 +815,9 @@ export default defineConfig({
             {
               name: 'three',
               // Intentionally matches core `three` plus `three/examples/jsm` (e.g. DRACOLoader),
-              // while trailing path separators exclude sibling packages such as `three-stdlib`.
-              test: /node_modules[\\/]three[\\/]/,
+              // while trailing path separators exclude sibling packages such as `three-stdlib`
+              // and lazy-loaded HDRLoader stays in its own async chunk.
+              test: /node_modules[\\/]three[\\/](?!examples[\\/]jsm[\\/]loaders[\\/]HDRLoader\.js)/,
             },
           ],
         },

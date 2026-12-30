@@ -159,6 +159,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
     typeof opts.fetchFn === 'function' ||
     typeof opts.createObjectURL === 'function' ||
     typeof opts.revokeObjectURL === 'function';
+  const ownsImageLoader = !opts.imageLoader && hasCustomAuthOpts;
   const imageLoader =
     opts.imageLoader ??
     (hasCustomAuthOpts
@@ -175,6 +176,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
   let viewer = null;
   let trackViewer = Boolean(opts.deferOffscreen);
   let activeSpotId = null;
+  let disposed = false;
   const getAnisotropyOption = typeof opts.getAnisotropy === 'function' ? opts.getAnisotropy : null;
   let explicitAnisotropy = Number.isFinite(opts.anisotropy) ? opts.anisotropy : undefined;
 
@@ -247,6 +249,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
   }
 
   function renderScreen(screen) {
+    if (disposed) return null;
     const slides = getScreenSlides(screen);
     const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
     screen.slideIdx = idx;
@@ -384,6 +387,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
   }
 
   function syncMounts(nextMounts) {
+    if (disposed) return;
     const list = nextMounts?.length ? nextMounts : DEFAULT_MEETING_SCREEN_MOUNTS;
     const anisotropy = resolveAnisotropy();
     for (const mount of list) {
@@ -496,6 +500,36 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
     return typeof spotId === 'string' ? (screens.get(spotId) ?? null) : null;
   }
 
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    for (const screen of screens.values()) {
+      clearScreenImageSubscription(screen);
+      if (typeof imageLoader.releaseScope === 'function') {
+        imageLoader.releaseScope(screenScopeKey(screen));
+      } else if (typeof imageLoader.setScopeUrls === 'function') {
+        imageLoader.setScopeUrls(screenScopeKey(screen), []);
+      } else if (typeof imageLoader.invalidate === 'function') {
+        for (const url of collectDeckImageUrls(screen.customDeck)) {
+          imageLoader.invalidate(url);
+        }
+      }
+      screen.customDeck = null;
+      if (screen.mesh.parent) {
+        screen.mesh.parent.remove(screen.mesh);
+      } else {
+        scene?.remove?.(screen.mesh);
+      }
+      screen.tex.dispose();
+      screen.mat.dispose();
+    }
+    screens.clear();
+    if (ownsImageLoader) {
+      imageLoader.clear?.();
+    }
+    planeGeo.dispose();
+  }
+
   return {
     getSlide(spotId) {
       const screen = resolveScreen(spotId);
@@ -589,5 +623,6 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
       }
     },
     syncMounts,
+    dispose,
   };
 }

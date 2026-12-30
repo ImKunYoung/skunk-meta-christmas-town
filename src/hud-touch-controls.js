@@ -45,6 +45,7 @@ export function createHudTouchControlsController(bridge) {
     notifyMicUnavailableInQuietMode,
     isRoomMicsLockedForSelf,
     notifyMicLockedByHost,
+    onBeforeUnmute,
     hasActiveOrPendingClickToMove,
     cancelClickToMove,
     setTouchMode,
@@ -97,6 +98,7 @@ export function createHudTouchControlsController(bridge) {
       notifyMicLockedByHost();
       return;
     }
+    onBeforeUnmute?.();
     const activeVoice = getVoice();
     if (activeVoice) {
       activeVoice.setPushToTalk(true);
