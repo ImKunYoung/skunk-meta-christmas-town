@@ -896,3 +896,141 @@ test('quick-jump preserves active selection on locale load, skips re-render if c
   await Promise.resolve();
   assert.equal(rejectCalls, 2);
 });
+
+test('hud-shell renders #quick-jump-trigger beside #location and hud-session wires triggers and saved room getters', () => {
+  const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const modalCssSrc = readFileSync(new URL('../src/quick-jump-modal.css', import.meta.url), 'utf8');
+
+  assert.match(hudShellSrc, /id="quick-jump-trigger"[\s\S]*?#icon-search/);
+  assert.match(
+    hudShellSrc,
+    /class="hud-location-row"[\s\S]*?id="location"[\s\S]*?id="quick-jump-trigger"/,
+  );
+  assert.match(hudSessionSrc, /const quickJumpTrigger = get\('quick-jump-trigger'\);/);
+  assert.match(hudSessionSrc, /getSyncTriggers:\s*\(\)\s*=>\s*\[quickJumpTrigger\]/);
+  assert.match(hudSessionSrc, /getLoaderTriggers:\s*\(\)\s*=>\s*\[quickJumpTrigger\]/);
+  assert.match(hudSessionSrc, /getSavedRooms:\s*\(\)\s*=>/);
+  assert.match(hudSessionSrc, /getLocalOccupancy:\s*\(\)\s*=>/);
+  assert.match(hudSessionSrc, /getRoomSettings:\s*\(\)\s*=>\s*roomSettings/);
+  assert.match(hudSessionSrc, /quickJumpTrigger\?\.addEventListener\('click'/);
+
+  assert.ok(QUICK_JUMP_MODAL_HTML.includes('data-i18n="quickJump.footerHint"'));
+  assert.ok(QUICK_JUMP_MODAL_HTML.includes('data-i18n="quickJump.footerHintTouch"'));
+  assert.match(modalCssSrc, /@media\s*\(max-width:\s*720px\),\s*\(pointer:\s*coarse\)/);
+  assert.match(modalCssSrc, /\.quick-jump-footer-touch\s*\{[\s\S]*?display:\s*block/);
+});
+
+test('createHudQuickJumpModal merges saved rooms with Starred, Recent, and Idle badges, deduplicates public Rooms, and filters both sections', async () => {
+  const switchedRooms = [];
+  const switcherFallbacks = [];
+  const h = createHudHarness({
+    spots: [
+      { id: 'plaza', name: 'Central Plaza', district: 'Central Plaza', x: 0, north: 0, floor: 0 },
+    ],
+    getRoomSummary: () => ({
+      capacityPerRoom: 24,
+      rooms: [
+        { id: 'main', players: 2, capacity: 24 },
+        { id: 'midnight-plaza', players: 3, capacity: 24, topic: 'Acoustic' },
+        { id: 'public-hall', players: 4, capacity: 24 },
+      ],
+    }),
+    getActiveRoomId: () => 'main',
+    getSavedRooms: () => ({
+      favoriteRooms: ['cozy-hearth', 'locked-lounge'],
+      recentRooms: ['midnight-plaza', 'cozy-hearth'],
+    }),
+    getLocalOccupancy: () => ({ players: 2, occupantPreview: ['Ada', 'Leo'] }),
+    getRoomSettings: () => ({ locked: false, hasPasscode: false, unlisted: false }),
+    formatRoomName: (id) =>
+      ({
+        main: 'Main District',
+        'cozy-hearth': 'Cozy Hearth',
+        'locked-lounge': 'Locked Lounge',
+        'midnight-plaza': 'Midnight Plaza',
+        'public-hall': 'Public Hall',
+      })[id] ?? id,
+    ensureHudRoomSwitcher: async () => ({
+      switchRoom: (id) => {
+        if (id === 'locked-lounge') return false;
+        switchedRooms.push(id);
+        return true;
+      },
+    }),
+    openRoomSwitcherRooms: (id) => switcherFallbacks.push(id),
+  });
+
+  h.open();
+  const items = h.ctrl.getItems();
+  const keys = items.map((item) => item.key);
+
+  // Saved rooms appear first (starred before recent), deduplicated from public rooms
+  assert.deepEqual(keys.slice(0, 3), [
+    'room:cozy-hearth',
+    'room:locked-lounge',
+    'room:midnight-plaza',
+  ]);
+  assert.equal(keys.filter((k) => k === 'room:midnight-plaza').length, 1);
+  assert.equal(keys.filter((k) => k === 'room:cozy-hearth').length, 1);
+  assert.ok(keys.includes('room:public-hall'));
+  assert.ok(keys.includes('room:main'));
+
+  // Starred idle room carries Starred + Idle badges
+  assert.deepEqual(
+    items[0].badges.map((b) => b.text),
+    [t('quickJump.roomStarred'), t('quickJump.roomIdle')],
+  );
+  // Live recent room carries Recent badge (not Idle)
+  assert.deepEqual(
+    items[2].badges.map((b) => b.text),
+    [t('quickJump.roomRecent')],
+  );
+
+  // Search filters across both Saved Rooms and public Rooms
+  h.ctrl.setQuery('hearth');
+  assert.deepEqual(
+    h.ctrl.getItems().map((item) => item.key),
+    ['room:cozy-hearth'],
+  );
+
+  h.ctrl.setQuery('public');
+  assert.deepEqual(
+    h.ctrl.getItems().map((item) => item.key),
+    ['room:public-hall'],
+  );
+
+  // Switching into idle saved room calls switchRoom; fallback opens Room Switcher
+  h.ctrl.setQuery('');
+  h.ctrl.getItems()[0].onPrimary();
+  h.ctrl.getItems()[1].onPrimary();
+  await Promise.resolve();
+  assert.deepEqual(switchedRooms, ['cozy-hearth']);
+  assert.deepEqual(switcherFallbacks, ['locked-lounge']);
+});
+
+test('quick-jump localized touch footer and saved room strings exist in EN and KO locales', async () => {
+  const prevLocale = getLocale();
+  try {
+    await loadAllLocaleData();
+    for (const locale of ['en', 'ko']) {
+      setLocale(locale);
+      for (const key of [
+        'quickJump.openAria',
+        'quickJump.openTitle',
+        'quickJump.footerHint',
+        'quickJump.footerHintTouch',
+        'quickJump.sectionSavedRooms',
+        'quickJump.roomStarred',
+        'quickJump.roomRecent',
+        'quickJump.roomIdle',
+      ]) {
+        const value = t(key);
+        assert.notEqual(value, key, `missing ${locale} translation for ${key}`);
+        assert.ok(value.trim().length > 0, `empty ${locale} translation for ${key}`);
+      }
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
+});
