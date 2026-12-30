@@ -12,6 +12,16 @@ PBR_UV_SCALE_METERS = 2.0
 
 PBR_TEXTURE_SETS = ('plaster', 'masonry', 'paving', 'wood', 'metal', 'fabric')
 
+# Decoded mean (roughness_g, metalness_b) of public/assets/textures/<set>/orm.webp
+PBR_ORM_MEANS = {
+    'plaster': (0.9836, 1.0),
+    'masonry': (0.9001, 1.0),
+    'paving': (0.8779, 1.0),
+    'wood': (0.8838, 1.0),
+    'metal': (0.9474, 0.9394),
+    'fabric': (0.9769, 1.0),
+}
+
 PALETTE_PBR_SET = {
     'basalt': 'masonry',
     'slate': 'masonry',
@@ -245,15 +255,17 @@ def _bind_pbr_texture_set(mat, shader, col, roughness, pbr_set, metallic=0.0):
     sep = nodes.new('ShaderNodeSeparateColor')
     links.new(orm_tex.outputs['Color'], sep.inputs['Color'])
 
+    rough_mean, metal_mean = PBR_ORM_MEANS.get(pbr_set, (1.0, 1.0))
     rough_mul = nodes.new('ShaderNodeMath')
     rough_mul.operation = 'MULTIPLY'
-    rough_mul.inputs[1].default_value = roughness
+    rough_mul.inputs[1].default_value = min(1.0, roughness / rough_mean) if rough_mean > 0.0 else roughness
     links.new(sep.outputs['Green'], rough_mul.inputs[0])
     links.new(rough_mul.outputs['Value'], shader.inputs['Roughness'])
     if pbr_set == 'metal':
+        base_metal = metallic if metallic > 0.0 else 1.0
         metal_mul = nodes.new('ShaderNodeMath')
         metal_mul.operation = 'MULTIPLY'
-        metal_mul.inputs[1].default_value = metallic if metallic > 0.0 else 1.0
+        metal_mul.inputs[1].default_value = min(1.0, base_metal / metal_mean) if metal_mean > 0.0 else base_metal
         links.new(sep.outputs['Blue'], metal_mul.inputs[0])
         links.new(metal_mul.outputs['Value'], shader.inputs['Metallic'])
     else:
