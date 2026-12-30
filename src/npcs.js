@@ -21,6 +21,11 @@ import {
   shoeMat,
   torsoGeo,
 } from './calavera.js';
+import {
+  contactShadowGeo,
+  contactShadowMat,
+  getCharacterPbrTextures,
+} from './character-pbr-textures.js';
 import { scaleParticleCount } from './graphics.js';
 import { getLocale, localizeNpc } from './i18n-core.js';
 import {
@@ -37,24 +42,60 @@ import { createLocalPathfinder } from './pathfinding.js';
 // Shared low-poly NPC accessory geometries & materials per system so 55+ animated skeleton NPCs stay ultra-fast and cleanly disposable!
 const { PI, abs, atan2, cos, hypot, max, min, sin, sqrt } = Math;
 
+const {
+  brushedMetal: metalPbr,
+  fabric: fabricPbr,
+  straw: strawPbr,
+  wood: woodPbr,
+} = getCharacterPbrTextures();
+
 const stdMat = (opts) => new THREE.MeshStandardMaterial(opts);
-const emMat = (color, emissive, emissiveIntensity, roughness, metalness = 0) =>
-  stdMat({ color, emissive, emissiveIntensity, roughness, metalness });
+const emMat = (color, emissive, emissiveIntensity, roughness, metalness = 0, extra = {}) =>
+  stdMat({ color, emissive, emissiveIntensity, roughness, metalness, ...extra });
 
 function createNpcAssets() {
   const coneGeo = new THREE.ConeGeometry(0.11, 0.24, 8);
   const brimGeo = new THREE.CylinderGeometry(0.46, 0.48, 0.055, 12);
   const crownGeo = new THREE.TorusGeometry(0.2, 0.055, 6, 12);
-  const goldMat = emMat(0xf4b252, 0xd98e38, 0.45, 0.38);
-  const brassMat = emMat(0xffd268, 0xffa724, 0.65, 0.28, 0.4);
+  const goldMat = emMat(0xf4b252, 0xd98e38, 0.45, 0.38, 0, {
+    map: strawPbr.map,
+    roughnessMap: strawPbr.roughnessMap,
+    bumpMap: strawPbr.bumpMap,
+    bumpScale: 0.02,
+  });
+  const brassMat = emMat(0xffd268, 0xffa724, 0.65, 0.28, 0.65, {
+    roughnessMap: metalPbr.roughnessMap,
+    bumpMap: metalPbr.bumpMap,
+    bumpScale: 0.014,
+  });
   const petalMat = emMat(0xff9d24, 0xff7b14, 0.95, 0.4);
   const fuchsiaMat = emMat(0xff40c8, 0xff2eb8, 0.9, 0.35);
   const aquaMat = emMat(0x45fff4, 0x22e8e0, 0.9, 0.35);
   const lanternGlow = emMat(0xffe094, 0xffba42, 2.2, 0.25);
-  const woodMat = stdMat({ color: 0x8c4b2b, roughness: 0.65 });
-  const paperMat = stdMat({ color: 0xf5eadc, roughness: 0.7 });
+  const woodMat = stdMat({
+    color: 0x8c4b2b,
+    roughness: 0.65,
+    map: woodPbr.map,
+    roughnessMap: woodPbr.roughnessMap,
+    bumpMap: woodPbr.bumpMap,
+    bumpScale: 0.02,
+  });
+  const paperMat = stdMat({
+    color: 0xf5eadc,
+    roughness: 0.7,
+    roughnessMap: fabricPbr.roughnessMap,
+    bumpMap: fabricPbr.bumpMap,
+    bumpScale: 0.012,
+  });
   // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
-  const coatMat = stdMat({ color: 0xffffff, roughness: 0.72 });
+  const coatMat = stdMat({
+    color: 0xffffff,
+    roughness: 0.72,
+    map: fabricPbr.map,
+    roughnessMap: fabricPbr.roughnessMap,
+    bumpMap: fabricPbr.bumpMap,
+    bumpScale: 0.018,
+  });
 
   const hatPieces = {
     sombrero: [
@@ -256,6 +297,7 @@ const SLOT_ARM_L = 3;
 const SLOT_ARM_R = 4;
 const SLOT_ACCORDION = 5;
 const SLOT_HEAD = 6;
+const SLOT_ROOT = 7;
 
 function buildNpcDescriptors(def, getBucketIndex, assets) {
   const {
@@ -296,6 +338,8 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
   }
   // Calavera torso, waist, neck & festive skull head (head pieces pivot on SLOT_HEAD at HEAD_PIVOT_Y)
   for (const p of basePieces) addPiece(...p);
+  // Grounded contact shadow disc on SLOT_ROOT (no walk bob)
+  addPiece(SLOT_ROOT, contactShadowGeo, contactShadowMat, 0, 0.016, 0, 1, 1, 1, null, -PI / 2);
   for (const s of [-1, 1]) {
     addPiece(SLOT_HEAD, headGeo, eyeMat, s * 0.088, 0.17, -0.142, 0.062, 0.072, 0.032);
     addPiece(SLOT_HEAD, headGeo, goldMat, s * 0.125, 0.09, -0.126, 0.036, 0.032, 0.018);
@@ -675,7 +719,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const tmpLocalMat = new THREE.Matrix4();
   const tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
   const polySample = { x: 0, n: 0, f: 0, dx: 0, dn: 0 };
-  const slotMats = Array.from({ length: SLOT_HEAD + 1 }, () => new THREE.Matrix4());
+  const slotMats = Array.from({ length: SLOT_ROOT + 1 }, () => new THREE.Matrix4());
 
   function dirClearance(x, north, floor, yaw, maxDist = 5) {
     const ux = -sin(yaw);
@@ -1227,6 +1271,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const bodyY =
           abs(sin(moving ? a.stride : rPhase)) * (moving ? 0.032 : a.isMusical ? 0.02 : 0.012) +
           a.phrasePulse * 0.024;
+
+        // Grounded root world matrix (no walk bob) for contact shadows
+        const rootMat = slotMats[SLOT_ROOT];
+        rootMat.makeRotationY(a.yaw);
+        rootMat.setPosition(a.x, a.floor, -a.north);
 
         // Compose body world matrix = root(pos, yaw) * translate(0, bodyY, 0)
         const bodyMat = slotMats[SLOT_BODY];

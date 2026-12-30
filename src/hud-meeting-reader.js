@@ -161,7 +161,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   </div>
   <div id="meeting-screen-body" class="meeting-screen-body" role="tabpanel" aria-labelledby="meeting-screen-toggle" hidden>
     <div class="meeting-screen-meta-row reflow-row">
-      <span id="meeting-screen-live-pill" class="meeting-screen-live-pill" data-state="idle">
+      <span id="meeting-screen-live-pill" class="meeting-screen-live-pill" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
         <span class="meeting-screen-live-dot" aria-hidden="true"></span>
         <span id="meeting-screen-live-label" data-i18n="meeting.screenStatusIdle">Ready</span>
       </span>
@@ -173,7 +173,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </div>
     <div id="meeting-screen-stage" class="meeting-screen-stage" data-state="idle">
       <video id="meeting-screen-video" class="meeting-screen-video" autoplay playsinline muted aria-label="Live shared screen video" data-i18n-aria-label="meeting.screenVideoAria"></video>
-      <div id="meeting-screen-overlay" class="meeting-screen-overlay" data-state="idle">
+      <div id="meeting-screen-overlay" class="meeting-screen-overlay" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
         <p id="meeting-screen-overlay-title" class="meeting-screen-overlay-title" data-i18n="meeting.screenIdleTitle">Share your screen, window, or browser tab</p>
         <p id="meeting-screen-overlay-detail" class="meeting-screen-overlay-detail" data-i18n="meeting.screenIdleDetail">Live peer-to-peer video stays direct between participants in this meeting spot.</p>
       </div>
@@ -353,12 +353,12 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </div>
     </div>
     <div id="meeting-board-stage" class="meeting-board-stage">
-      <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria"></canvas>
+      <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria" aria-describedby="meeting-board-hint"></canvas>
       <div id="meeting-board-items-layer" class="meeting-board-items-layer" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
     </div>
     <div class="meeting-board-footer reflow-row">
       <p id="meeting-board-status" class="meeting-board-status" role="status" aria-live="polite" aria-atomic="true" data-state="synced">Shared board · Empty · Synced</p>
-      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Enter to add · Arrows to nudge</span>
+      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Arrows to move · Space/Enter to draw · Esc to cancel</span>
     </div>
   </div>
 </div>`;
