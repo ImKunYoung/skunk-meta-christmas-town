@@ -601,7 +601,7 @@ function deriveGothicStaircase(def, out) {
     );
   }
 
-  // Solid stone balustrades along both left and right sides of the stair flight.
+  // Solid stone balustrades along both left and right sides of the stair flight and top landing.
   const railOffset = halfW + railThickness * 0.5;
   const minH = Math.min(floor, topFloor);
   const maxH = Math.max(floor, topFloor) + railHeight;
@@ -620,6 +620,22 @@ function deriveGothicStaircase(def, out) {
       minH,
       maxH,
     );
+    if (landingDepth > 0) {
+      pushLocalBox(
+        out.boxes,
+        out.obbs,
+        x,
+        north,
+        cosY,
+        sinY,
+        side * railOffset,
+        halfRun + landingDepth * 0.5,
+        railThickness * 0.5,
+        landingDepth * 0.5,
+        topFloor,
+        topFloor + railHeight,
+      );
+    }
   }
 }
 
