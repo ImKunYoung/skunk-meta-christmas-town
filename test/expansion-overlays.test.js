@@ -171,7 +171,7 @@ test('buildExpansionOverlays pools lantern-pavilion and plaza-kiosk instances wi
       3,
       `expected exactly 3 per-material BatchedMesh draw calls for ${pairs} pavilions + ${pairs} kiosks, got ${stats.drawCalls}`,
     );
-    assert.equal(stats.totalInstances, pairs * (4 * 3 + 8 + 2));
+    assert.equal(stats.totalInstances, pairs * (4 * 3 + 8 * 2 + 6));
     assert.equal(built.group.children.length, 3);
 
     built.dispose();
@@ -216,7 +216,7 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
 
   assert.equal(built.getStats().overlays, 2);
   assert.equal(built.getStats().drawCalls, 2);
-  assert.equal(built.getStats().totalInstances, 4);
+  assert.equal(built.getStats().totalInstances, 12);
   assert.equal(built.group.children.length, 2);
   for (const oldMesh of initialMeshes) {
     assert.equal(
@@ -635,12 +635,12 @@ test('all seven overlay builders produce exact transform matrices, instance coun
         secondary: '#45fff4',
       },
     ]);
-    assert.equal(built.getStats().totalInstances, 16);
+    assert.equal(built.getStats().totalInstances, 20);
     const buckets = readBucketInstances(built);
     assert.equal(buckets.length, 3);
     const [stoneBucket, beamBucket, lanternBucket] = buckets;
     assert.equal(stoneBucket.hasColor, false);
-    assert.equal(stoneBucket.count, 8); // 4 interleaved (pillar, plinth) pairs
+    assert.equal(stoneBucket.count, 12); // 4 interleaved (pillar, plinth) pairs + 4 lantern cords
     assert.equal(beamBucket.hasColor, true);
     assert.equal(lanternBucket.hasColor, true);
 
@@ -684,14 +684,24 @@ test('all seven overlay builders produce exact transform matrices, instance coun
         accent: '#ff5e8a',
       },
     ]);
-    assert.equal(built.getStats().totalInstances, 2);
+    assert.equal(built.getStats().totalInstances, 6);
     const [baseBucket, roofBucket] = readBucketInstances(built);
     assert.equal(baseBucket.hasColor, false);
+    assert.equal(baseBucket.count, 5); // 1 counter base + 4 corner columns
     assert.equal(roofBucket.hasColor, true);
     assertMatrixEqual(
       baseBucket.items[0].elements,
       makeExpectedMatrix([5, 1.45, -12], [0, yaw, 0], [1, 1, 1]),
       'plaza-kiosk base',
+    );
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const col0x = 5 + -1.18 * cosY + -0.78 * sinY;
+    const col0z = -12 - -1.18 * sinY + -0.78 * cosY;
+    assertMatrixEqual(
+      baseBucket.items[1].elements,
+      makeExpectedMatrix([col0x, 0.9 + 1.565, col0z], [0, yaw, 0], [0.65, 1.03 / 3.6, 0.65]),
+      'plaza-kiosk corner column[0]',
     );
     assertMatrixEqual(
       roofBucket.items[0].elements,
@@ -751,7 +761,7 @@ test('all seven overlay builders produce exact transform matrices, instance coun
     const [t0x, t0z] = toWorld(-width * 0.24, 0);
     assertMatrixEqual(
       trimBucket.items[4].elements,
-      makeExpectedMatrix([t0x, 2.78, t0z], [0, yaw, 0], [1, 1, 1]),
+      makeExpectedMatrix([t0x, 2.755, t0z], [0, yaw, 0], [1, 1, 1]),
       'cafe-terrace table[0]',
     );
     assert.equal(trimBucket.items[4].color, 0xffc845);
@@ -1156,5 +1166,31 @@ test('deriveOverlayColliders matches buildExpansionOverlays visual stone jamb co
         `${def.id} jamb[${k}] visual (${vx.toFixed(4)}, ${vn.toFixed(4)}) vs collider (${cx.toFixed(4)}, ${cn.toFixed(4)}) diverged by ${dist.toFixed(4)}m`,
       );
     }
+  }
+});
+
+test('pierFloor extends lantern-pavilion and trolley-infill-station piers to canyon floor while preserving draw calls and navigation colliders', () => {
+  const pavDef = overlays.find((o) => o.id === 'lower-city-lantern-pavilion');
+  assert.ok(pavDef, 'expected lower-city-lantern-pavilion');
+  assert.equal(pavDef.pierFloor, -20);
+
+  const pavScene = new THREE.Scene();
+  const pavBuilt = buildExpansionOverlays(pavScene, [pavDef]);
+  assert.equal(pavBuilt.getStats().drawCalls, 3);
+  assert.equal(pavBuilt.getStats().sharedMaterials, 3);
+  // 4 pillars + 4 plinths + 4 under-piers + 4 beams + 8 lanterns + 8 cords = 32
+  assert.equal(pavBuilt.getStats().totalInstances, 32);
+  pavBuilt.dispose();
+
+  const stationDef = overlays.find((o) => o.id === 'trolley-station-south');
+  assert.ok(stationDef, 'expected trolley-station-south');
+  assert.equal(stationDef.pierFloor, -20);
+  const colliders = deriveOverlayColliders([stationDef]);
+  // All viaduct and tower pier colliders stay bounded by groundFloor (0), not pierFloor (-20)
+  for (const [, , , bottom] of colliders.circles) {
+    assert.ok(
+      bottom >= stationDef.groundFloor - 1e-6,
+      `expected station collider bottom >= groundFloor (${stationDef.groundFloor}), got ${bottom}`,
+    );
   }
 });
