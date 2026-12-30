@@ -12,6 +12,8 @@ export const TOUCH_TAP_MAX_DURATION_MS = 320;
 export const TOUCH_DOUBLE_TAP_MS = 400;
 export const TOUCH_DOUBLE_TAP_MAX_PX = 28;
 export const ARRIVAL_RADIUS = 0.28;
+export const APPROACH_SLOWDOWN_RADIUS = ARRIVAL_RADIUS + 1.0;
+export const MIN_APPROACH_SPEED = 0.9;
 export const STALL_TIMEOUT_MS = 400;
 
 const MAX_PICK_DISTANCE = 48;
@@ -188,6 +190,8 @@ export function createClickToMoveController({
   walkSpeed,
   runSpeed,
   arrivalRadius = ARRIVAL_RADIUS,
+  approachSlowdownRadius = APPROACH_SLOWDOWN_RADIUS,
+  minApproachSpeed = MIN_APPROACH_SPEED,
   waypointRadius = Math.max(ARRIVAL_RADIUS, 0.34),
   stallTimeoutMs = STALL_TIMEOUT_MS,
   yawLerpRate = YAW_LERP_RATE,
@@ -299,7 +303,16 @@ export function createClickToMoveController({
     }
   }
 
-  function step({ dt, self, currentYaw, canTurn = true, onStepMoved, onArrived, onStalled }) {
+  function step({
+    dt,
+    self,
+    currentYaw,
+    canTurn = true,
+    reducedMotion = false,
+    onStepMoved,
+    onArrived,
+    onStalled,
+  }) {
     if (!target || !self || !dt || dt <= 0) return 'idle';
 
     if (needsPlan && activePathfinder) {
@@ -339,7 +352,24 @@ export function createClickToMoveController({
     }
 
     const desiredAngle = Math.atan2(dx, dn);
-    const speed = target.running ? runSpeed : walkSpeed;
+    const baseSpeed = target.running ? runSpeed : walkSpeed;
+    let speed = baseSpeed;
+    if (
+      !reducedMotion &&
+      isFinalWaypoint &&
+      remaining < approachSlowdownRadius &&
+      approachSlowdownRadius > arrivalRadius
+    ) {
+      const floorSpeed = Math.min(
+        baseSpeed,
+        Math.max(minApproachSpeed, (STALL_PROGRESS_EPS * 1.5) / dt),
+      );
+      const t = Math.max(
+        0,
+        Math.min(1, (remaining - arrivalRadius) / (approachSlowdownRadius - arrivalRadius)),
+      );
+      speed = floorSpeed + (baseSpeed - floorSpeed) * t;
+    }
     const stepDistance = Math.min(dt * speed, remaining);
     const resolved = resolveSlidingStep(
       self.x,

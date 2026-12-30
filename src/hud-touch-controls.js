@@ -3,6 +3,16 @@ import { mountTemplateRoot } from './hud-template-mount.js';
 import { getLocale, t } from './i18n-core.js';
 import { hasShortcutModifier } from './shortcuts.js';
 
+export const JOYSTICK_DEAD_ZONE = 0.15;
+export const JOYSTICK_CURVE_EXPONENT = 1.6;
+
+export function computeJoystickSpeed(travel, runSpeed, deadZone = JOYSTICK_DEAD_ZONE) {
+  if (!Number.isFinite(travel) || !Number.isFinite(runSpeed) || runSpeed <= 0) return 0;
+  if (travel <= deadZone) return 0;
+  const normalized = Math.min(1, Math.max(0, (travel - deadZone) / (1 - deadZone)));
+  return Math.min(runSpeed, runSpeed * normalized ** JOYSTICK_CURVE_EXPONENT);
+}
+
 export const TOUCH_CONTROLS_HTML = `<div class="touch-controls" id="touch-controls" data-mode="joystick" role="group" aria-label="Touch navigation controls" data-i18n-aria-label="touch.ariaLabel">
   <button id="touch-ptt" type="button" class="plaque touch-ptt" data-state="off" aria-pressed="false" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/></svg>
@@ -31,7 +41,6 @@ export function createHudTouchControlsController(bridge) {
     chatInput,
     coarsePointer,
     navInput,
-    walkSpeed,
     runSpeed,
     applyStaticLocale,
     getSelf,
@@ -224,11 +233,7 @@ export function createHudTouchControlsController(bridge) {
     const travel = Math.min(distance / stick.radius, 1);
     const scale = distance > stick.radius ? stick.radius / distance : 1;
     joystickThumb.style.translate = `${dx * scale}px ${dy * scale}px`;
-    const deadZone = 0.15;
-    stick.speed =
-      travel <= deadZone
-        ? 0
-        : walkSpeed + ((runSpeed - walkSpeed) * (travel - deadZone)) / (1 - deadZone);
+    stick.speed = computeJoystickSpeed(travel, runSpeed, JOYSTICK_DEAD_ZONE);
     stick.angle = Math.atan2(dx, -dy);
   }
 
