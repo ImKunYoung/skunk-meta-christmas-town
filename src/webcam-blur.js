@@ -1,7 +1,10 @@
 import { normalizeWebcamBlurMode } from '../shared/webcam.js';
 import { getWebcamVideoProfile, stopWebcamStream } from './webcam.js';
 
-const SELFIE_SEGMENTATION_ASSET_BASE = '/assets/selfie-segmentation/';
+const SELFIE_SEGMENTATION_ASSET_BASE =
+  typeof __SELFIE_SEGMENTATION_ASSET_BASE__ === 'string' && __SELFIE_SEGMENTATION_ASSET_BASE__
+    ? __SELFIE_SEGMENTATION_ASSET_BASE__
+    : '/assets/selfie-segmentation/';
 const SELFIE_SEGMENTATION_SCRIPT_URL = `${SELFIE_SEGMENTATION_ASSET_BASE}selfie_segmentation.js`;
 const INIT_TIMEOUT_MS = 12_000;
 const BLUR_CANVAS_SCALE = 0.25;

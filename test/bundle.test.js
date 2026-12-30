@@ -852,6 +852,65 @@ test('production build emits a pruned district JSON asset and excludes district.
       emittedJsChunks.some((chunk) => chunk.includes(dracoWrapperFiles[0])),
       `expected an emitted JS chunk to reference ${dracoWrapperFiles[0]}`,
     );
+
+    // MediaPipe selfie-segmentation assets must be emitted in a deterministic hashed directory
+    // and that exact base path must be injected into the built webcam-blur chunk.
+    assert.equal(
+      assetFiles.includes('selfie-segmentation'),
+      false,
+      'production build must not emit unhashed assets/selfie-segmentation/ directory',
+    );
+    const selfieSegmentationDirs = assetFiles.filter((name) =>
+      /^selfie-segmentation-[0-9a-f]{8}$/.test(name),
+    );
+    assert.equal(
+      selfieSegmentationDirs.length,
+      1,
+      `expected 1 hashed selfie-segmentation-<hash> directory, found ${selfieSegmentationDirs.join(', ')}`,
+    );
+    const selfieSegmentationDir = selfieSegmentationDirs[0];
+    const expectedSelfieFiles = [
+      'selfie_segmentation.binarypb',
+      'selfie_segmentation.js',
+      'selfie_segmentation_landscape.tflite',
+      'selfie_segmentation_solution_simd_wasm_bin.data',
+      'selfie_segmentation_solution_simd_wasm_bin.js',
+      'selfie_segmentation_solution_simd_wasm_bin.wasm',
+      'selfie_segmentation_solution_wasm_bin.js',
+      'selfie_segmentation_solution_wasm_bin.wasm',
+    ];
+    const emittedSelfieFiles = (await readdir(path.join(assetsDir, selfieSegmentationDir))).sort();
+    assert.deepEqual(
+      emittedSelfieFiles,
+      expectedSelfieFiles,
+      `expected all 8 selfie-segmentation files in assets/${selfieSegmentationDir}/`,
+    );
+    const selfieSrcDir = path.join(rootDir, 'node_modules/@mediapipe/selfie_segmentation');
+    const selfieHash = createHash('sha256');
+    for (const fileName of expectedSelfieFiles) {
+      selfieHash.update(fileName);
+      selfieHash.update('\0');
+      selfieHash.update(await readFile(path.join(selfieSrcDir, fileName)));
+      selfieHash.update('\0');
+    }
+    assert.equal(
+      selfieSegmentationDir,
+      `selfie-segmentation-${selfieHash.digest('hex').slice(0, 8)}`,
+      'selfie-segmentation directory hash must match deterministic SHA-256 over sorted filenames and contents',
+    );
+    const expectedSelfieBase = `/assets/${selfieSegmentationDir}/`;
+    const webcamBlurBundleName = assetFiles.find((name) => /^webcam-blur-.*\.js$/.test(name));
+    assert.ok(webcamBlurBundleName, `expected webcam-blur-*.js chunk in ${assetsDir}`);
+    const webcamBlurJs = await readFile(path.join(assetsDir, webcamBlurBundleName), 'utf8');
+    assert.ok(
+      webcamBlurJs.includes(expectedSelfieBase),
+      `expected ${webcamBlurBundleName} to embed hashed base path ${expectedSelfieBase}`,
+    );
+    assert.equal(
+      webcamBlurJs.includes('/assets/selfie-segmentation/'),
+      false,
+      `${webcamBlurBundleName} must not embed unhashed /assets/selfie-segmentation/ fallback in production build`,
+    );
   } finally {
     await rm(outDir, { recursive: true, force: true });
   }
