@@ -30,6 +30,7 @@ import {
   contactShadowMat,
   getCharacterPbrTextures,
 } from './character-pbr-textures.js';
+import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { scaleParticleCount } from './graphics.js';
 import { getLocale, localizeNpc } from './i18n-core.js';
 import {
@@ -53,7 +54,11 @@ const {
   wood: woodPbr,
 } = getCharacterPbrTextures();
 
-const stdMat = (opts) => applyAtmosphericFogShader(new THREE.MeshStandardMaterial(opts));
+const stdMat = (opts) =>
+  applyFresnelRimShader(
+    applyAtmosphericFogShader(new THREE.MeshStandardMaterial(opts)),
+    FRESNEL_RIM_PRESETS.character,
+  );
 const emMat = (color, emissive, emissiveIntensity, roughness, metalness = 0, extra = {}) =>
   stdMat({ color, emissive, emissiveIntensity, roughness, metalness, ...extra });
 

@@ -267,9 +267,13 @@ test('optimizeInstancingAsync merges standard and emissive materials before appl
 
 test('runtime materials apply atmospheric fog with stable cache keys while firmament stays excluded', () => {
   // Calavera + contact shadow shared materials
-  for (const mat of [boneMat, cheekMat, pantsMat, eyeMat, shoeMat, contactShadowMat]) {
-    assert.equal(mat.customProgramCacheKey(), 'coco-atmospheric-fog-v1');
+  for (const mat of [boneMat, cheekMat, pantsMat, eyeMat, shoeMat]) {
+    assert.equal(
+      mat.customProgramCacheKey(),
+      'coco-atmospheric-fog-v1|fresnel-rim:char:420:2600:620',
+    );
   }
+  assert.equal(contactShadowMat.customProgramCacheKey(), 'coco-atmospheric-fog-v1');
 
   // Alebrijes compose alebrije-emissive-vcolor with atmospheric fog
   const alebrijeScene = new THREE.Scene();
@@ -280,7 +284,10 @@ test('runtime materials apply atmospheric fog with stable cache keys while firma
       alebrijeKeys.add(obj.material.customProgramCacheKey());
     }
   });
-  assert.deepEqual([...alebrijeKeys], ['alebrije-emissive-vcolor|coco-atmospheric-fog-v1']);
+  assert.deepEqual(
+    [...alebrijeKeys],
+    ['alebrije-emissive-vcolor|coco-atmospheric-fog-v1|fresnel-rim:alebrije:340:2800:500'],
+  );
   flock.dispose();
 
   // Expansion overlays + runtime benches

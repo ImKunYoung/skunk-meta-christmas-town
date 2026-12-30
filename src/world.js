@@ -1079,6 +1079,13 @@ export const BLOOM_CONFIG = Object.freeze({
   mipWeights: Object.freeze([1.0, 0.55, 0.18, 0.06, 0.015]),
 });
 
+export function computeZoneFillFactor(player, targetMood) {
+  if (!player) return 0;
+  if (targetMood === 'cave' || targetMood === 'tunnel') return 1;
+  const f = player.floor;
+  return Number.isFinite(f) ? Math.min(1, Math.max(0, (-0.2 - f) / 3.4)) : 0;
+}
+
 const OUTPUT_PASS_IGN_FN =
   'float ignDither( vec2 p ) { return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056, 0.00583715 ) ) ) ); }';
 const OUTPUT_PASS_IGN_APPLY =
@@ -1262,7 +1269,8 @@ export function createWorld(canvas, names, initialGraphics) {
   uiScene.name = 'ui-overlay-scene';
 
   // Pixar Coco rich night-vs-jewel-lights contrast: deep indigo ambient + warm marigold key + vivid orchid/cyan rim!
-  scene.add(new THREE.HemisphereLight('#c4a0f5', '#6b2c5e', 1.06));
+  const hemiLight = new THREE.HemisphereLight('#c4a0f5', '#7e3b76', 1.14);
+  scene.add(hemiLight);
   const key = new THREE.DirectionalLight('#ffdba8', 1.24);
   key.position.set(-45, 78, 38);
   scene.add(key);
@@ -1440,6 +1448,18 @@ export function createWorld(canvas, names, initialGraphics) {
   const outdoorFog = new THREE.Color('#251858');
   const caveFog = new THREE.Color('#123d5c');
   const tunnelFog = new THREE.Color('#3b194d');
+  let zoneFill = 0;
+  function syncZoneFill() {
+    hemiLight.groundColor.setRGB(
+      0.21 + 0.105 * zoneFill,
+      0.044 + 0.036 * zoneFill,
+      0.18 + 0.082 * zoneFill,
+    );
+    hemiLight.intensity = 1.14 + 0.24 * zoneFill;
+    personalLight.distance = 18 + 12 * zoneFill;
+    personalLight.decay = 1.6 - 0.4 * zoneFill;
+    personalLight.intensity = 3.2 + 0.9 * zoneFill;
+  }
   let targetMood = 'outdoor';
   let sitting = false;
   let riding = false;
@@ -2081,6 +2101,7 @@ export function createWorld(canvas, names, initialGraphics) {
         const [
           { scene: city },
           {
+            applyCityRim,
             optimizeInstancingAsync,
             applyAltitudeFogToCity,
             createCityFarLodController,
@@ -2119,6 +2140,7 @@ export function createWorld(canvas, names, initialGraphics) {
           return;
         }
         freezeStaticMatrices(city);
+        applyCityRim(city);
         surfaceTextureTargets.add(city);
         applyObjectTextureFiltering(city, effectiveAnisotropy, effectiveMaxAnisotropy);
         let batches = 0;
@@ -2275,6 +2297,8 @@ export function createWorld(canvas, names, initialGraphics) {
       riding = false;
       eyeHeight = EYE_HEIGHT;
       targetMood = 'outdoor';
+      zoneFill = 0;
+      syncZoneFill();
       armDistance = 0;
       selfieOrbit = false;
       photoFov = null;
@@ -2556,6 +2580,10 @@ export function createWorld(canvas, names, initialGraphics) {
       altitudeFogStrength.value +=
         (fogTarget.altitudeStrength - altitudeFogStrength.value) * fogStep;
       cityFarLod?.update(camera.position, graphics.preset);
+
+      zoneFill += (computeZoneFillFactor(player, targetMood) - zoneFill) * fogStep;
+      syncZoneFill();
+      syncCameraMatrix();
 
       sky.position.copy(camera.position);
       sky.material.uniforms.elapsed.value = ambientTime;
