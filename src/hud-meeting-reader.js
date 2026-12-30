@@ -163,6 +163,10 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </span>
       <span id="meeting-screen-telemetry" class="meeting-screen-telemetry"></span>
     </div>
+    <div id="meeting-screen-switcher" class="meeting-screen-switcher reflow-row" hidden>
+      <div id="meeting-screen-sharer-tabs" class="meeting-screen-sharer-tabs" role="tablist" aria-label="Active screen shares" data-i18n-aria-label="meeting.screenSharerTabsAria"></div>
+      <span id="meeting-screen-switcher-hint" class="meeting-screen-switcher-hint"></span>
+    </div>
     <div id="meeting-screen-stage" class="meeting-screen-stage" data-state="idle">
       <video id="meeting-screen-video" class="meeting-screen-video" autoplay playsinline muted aria-label="Live shared screen video" data-i18n-aria-label="meeting.screenVideoAria"></video>
       <div id="meeting-screen-overlay" class="meeting-screen-overlay" data-state="idle">
@@ -181,6 +185,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
           <span data-i18n="meeting.screenShareAudioToggle">Share audio</span>
         </label>
         <button id="meeting-screen-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenShareStop" hidden>Stop sharing</button>
+        <button id="meeting-screen-force-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenHostForceStop" hidden>Force stop</button>
       </div>
       <div id="meeting-screen-audio-controls" class="meeting-screen-audio-controls" role="group" aria-label="Shared screen audio controls" data-i18n-aria-label="meeting.screenAudioControlsAria" hidden>
         <button id="meeting-screen-audio-mute-btn" type="button" class="meeting-tool-btn meeting-screen-audio-mute-btn target-min reflow-btn" aria-pressed="false" aria-label="Mute shared screen audio" data-i18n-aria-label="meeting.screenAudioMuteAria" disabled>

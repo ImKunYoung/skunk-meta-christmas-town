@@ -32,6 +32,7 @@ import {
   MEETING_DECK_MAX_SLIDES,
   MEETING_DECK_MAX_TOTAL_BYTES,
   MEETING_DEFAULT_SLIDE_COUNT,
+  MEETING_SCREEN_MAX_SHARERS,
   MEETING_SCREEN_MAX_VIEWERS,
   MEETING_SCREEN_WS_MAX_PAYLOAD_BYTES,
   MEETING_SCREEN_WS_NON_SIGNAL_MAX_BYTES,
@@ -1489,7 +1490,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       MEETING_SPOTS.map((spot) => [spot.id, new Map()]),
     );
     const meetingPointers = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
-    const meetingScreens = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
+    const meetingScreens = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, []]));
     const meetingZoneLocks = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
 
     function isPeerAdmittedToMeetingSpot(spotId, peerId) {
@@ -2365,27 +2366,44 @@ export function attachRoom(http, publicOrigin, options = {}) {
       };
     }
 
+    function findSpotScreenBySession(spotId, sessionId) {
+      if (!spotId || !sessionId) return null;
+      const entries = meetingScreens[spotId];
+      if (!Array.isArray(entries)) return null;
+      return entries.find((entry) => entry.sessionId === sessionId) ?? null;
+    }
+
+    function findSpotScreenByPresenter(spotId, presenterId) {
+      if (!spotId || !presenterId) return null;
+      const entries = meetingScreens[spotId];
+      if (!Array.isArray(entries)) return null;
+      return entries.find((entry) => entry.presenterId === presenterId) ?? null;
+    }
+
     function serializeMeetingScreensForPeer(peer) {
       return serializeMeetingSpotMap((spotId) => {
-        const entry = meetingScreens[spotId];
-        if (!entry) return null;
+        const entries = meetingScreens[spotId];
+        if (!Array.isArray(entries) || entries.length === 0) return null;
         if (!isPeerAdmittedToMeetingSpot(spotId, peer.player.id)) return null;
         const spot = SPOTS_BY_ID.get(spotId);
         if (!spot || peer.riding || meetingSpotDistance(peer.player, spot) === null) return null;
-        if (peer.blockedIds.has(entry.presenterId)) return null;
-        const presenterEntry = findPeerById(entry.presenterId);
-        if (presenterEntry?.peer.blockedIds.has(peer.player.id)) return null;
-        return serializeMeetingScreen(entry);
+        const visible = [];
+        for (const entry of entries) {
+          if (peer.blockedIds.has(entry.presenterId)) continue;
+          const presenterEntry = findPeerById(entry.presenterId);
+          if (presenterEntry?.peer.blockedIds.has(peer.player.id)) continue;
+          visible.push(serializeMeetingScreen(entry));
+        }
+        return visible.length > 0 ? visible : null;
       });
     }
 
-    function stopMeetingScreenForSpot(
-      spotId,
-      { actor = null, reason = 'stopped', releasePresenterLock = true } = {},
-    ) {
-      const entry = meetingScreens[spotId];
-      if (!entry) return false;
-      meetingScreens[spotId] = null;
+    function stopMeetingScreenEntry(spotId, entry, { actor = null, reason = 'stopped' } = {}) {
+      const entries = meetingScreens[spotId];
+      if (!entry || !Array.isArray(entries)) return false;
+      const idx = entries.indexOf(entry);
+      if (idx === -1) return false;
+      entries.splice(idx, 1);
       const spot = SPOTS_BY_ID.get(spotId);
       const encoded = JSON.stringify({
         type: 'meeting_screen',
@@ -2417,9 +2435,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       entry.viewers.clear();
-      if (releasePresenterLock && meetingPresenters[spotId]?.presenterId === entry.presenterId) {
-        meetingPresenters[spotId] = null;
-        broadcastMeetingPresenter(spotId);
+      return true;
+    }
+
+    function removeViewerFromScreenEntry(spotId, entry, peerId) {
+      if (!entry?.viewers.delete(peerId)) return false;
+      const presenterEntry = findPeerById(entry.presenterId);
+      if (presenterEntry && presenterEntry.socket.readyState === WebSocket.OPEN) {
+        send(
+          presenterEntry.socket,
+          JSON.stringify({
+            type: 'meeting_screen',
+            action: 'viewer_left',
+            spotId,
+            sessionId: entry.sessionId,
+            viewerId: peerId,
+          }),
+        );
       }
       return true;
     }
@@ -2428,39 +2460,49 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const peerId = peer?.player?.id;
       if (!peerId) return;
       for (const spot of MEETING_SPOTS) {
-        const entry = meetingScreens[spot.id];
-        if (!entry) continue;
+        const entries = meetingScreens[spot.id];
+        if (!Array.isArray(entries) || entries.length === 0) continue;
         const inside =
           !peer.riding &&
           meetingSpotDistance(peer.player, spot) !== null &&
           isPeerAdmittedToMeetingSpot(spot.id, peerId);
-        if (entry.presenterId === peerId) {
-          if (!inside) {
-            stopMeetingScreenForSpot(spot.id, {
-              actor: peer,
-              reason: 'left_spot',
-              releasePresenterLock: false,
-            });
+
+        const ownEntry = findSpotScreenByPresenter(spot.id, peerId);
+        if (ownEntry && !inside) {
+          stopMeetingScreenEntry(spot.id, ownEntry, {
+            actor: peer,
+            reason: 'left_spot',
+          });
+        }
+
+        if (!inside) {
+          for (const entry of [...entries]) {
+            if (entry.presenterId === peerId) continue;
+            if (removeViewerFromScreenEntry(spot.id, entry, peerId)) {
+              if (socket.readyState === WebSocket.OPEN) {
+                send(
+                  socket,
+                  JSON.stringify({
+                    type: 'meeting_screen',
+                    action: 'stop',
+                    spotId: spot.id,
+                    sessionId: entry.sessionId,
+                    presenterId: entry.presenterId,
+                    reason: 'viewer_left_spot',
+                  }),
+                );
+              }
+            }
           }
           continue;
         }
-        if (inside) {
-          if (entry.viewers.has(peerId)) continue;
-          if (entry.viewers.size >= MEETING_SCREEN_MAX_VIEWERS) {
-            if (sendStartToViewer && socket.readyState === WebSocket.OPEN) {
-              send(
-                socket,
-                JSON.stringify({
-                  type: 'meeting_screen',
-                  action: 'viewer_limit',
-                  spotId: spot.id,
-                  sessionId: entry.sessionId,
-                  maxViewers: MEETING_SCREEN_MAX_VIEWERS,
-                }),
-              );
-            }
-            continue;
-          }
+
+        const alreadyWatching = entries.some((entry) => entry.viewers.has(peerId));
+        if (alreadyWatching || ownEntry) continue;
+
+        const eligible = [];
+        for (const entry of entries) {
+          if (entry.presenterId === peerId) continue;
           const presenterEntry = findPeerById(entry.presenterId);
           if (
             presenterEntry &&
@@ -2468,8 +2510,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           ) {
             continue;
           }
-          entry.viewers.add(peerId);
-          if (sendStartToViewer && socket.readyState === WebSocket.OPEN) {
+          eligible.push({ entry, presenterEntry });
+        }
+        if (eligible.length === 0) continue;
+
+        if (sendStartToViewer && socket.readyState === WebSocket.OPEN) {
+          for (const { entry } of eligible) {
             send(
               socket,
               JSON.stringify({
@@ -2480,46 +2526,37 @@ export function attachRoom(http, publicOrigin, options = {}) {
               }),
             );
           }
-          if (presenterEntry && presenterEntry.socket.readyState === WebSocket.OPEN) {
-            send(
-              presenterEntry.socket,
-              JSON.stringify({
-                type: 'meeting_screen',
-                action: 'viewer_joined',
-                spotId: spot.id,
-                sessionId: entry.sessionId,
-                viewerId: peerId,
-                viewerName: peer.player.name,
-              }),
-            );
-          }
-        } else if (entry.viewers.delete(peerId)) {
-          const presenterEntry = findPeerById(entry.presenterId);
-          if (presenterEntry && presenterEntry.socket.readyState === WebSocket.OPEN) {
-            send(
-              presenterEntry.socket,
-              JSON.stringify({
-                type: 'meeting_screen',
-                action: 'viewer_left',
-                spotId: spot.id,
-                sessionId: entry.sessionId,
-                viewerId: peerId,
-              }),
-            );
-          }
-          if (socket.readyState === WebSocket.OPEN) {
+        }
+
+        const first = eligible[0];
+        if (first.entry.viewers.size >= MEETING_SCREEN_MAX_VIEWERS) {
+          if (sendStartToViewer && socket.readyState === WebSocket.OPEN) {
             send(
               socket,
               JSON.stringify({
                 type: 'meeting_screen',
-                action: 'stop',
+                action: 'viewer_limit',
                 spotId: spot.id,
-                sessionId: entry.sessionId,
-                presenterId: entry.presenterId,
-                reason: 'viewer_left_spot',
+                sessionId: first.entry.sessionId,
+                maxViewers: MEETING_SCREEN_MAX_VIEWERS,
               }),
             );
           }
+          continue;
+        }
+        first.entry.viewers.add(peerId);
+        if (first.presenterEntry && first.presenterEntry.socket.readyState === WebSocket.OPEN) {
+          send(
+            first.presenterEntry.socket,
+            JSON.stringify({
+              type: 'meeting_screen',
+              action: 'viewer_joined',
+              spotId: spot.id,
+              sessionId: first.entry.sessionId,
+              viewerId: peerId,
+              viewerName: peer.player.name,
+            }),
+          );
         }
       }
     }
@@ -2527,20 +2564,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function removeViewerFromAllMeetingScreens(peerId) {
       if (!peerId) return;
       for (const spot of MEETING_SPOTS) {
-        const entry = meetingScreens[spot.id];
-        if (!entry?.viewers.delete(peerId)) continue;
-        const presenterEntry = findPeerById(entry.presenterId);
-        if (presenterEntry && presenterEntry.socket.readyState === WebSocket.OPEN) {
-          send(
-            presenterEntry.socket,
-            JSON.stringify({
-              type: 'meeting_screen',
-              action: 'viewer_left',
-              spotId: spot.id,
-              sessionId: entry.sessionId,
-              viewerId: peerId,
-            }),
-          );
+        const entries = meetingScreens[spot.id];
+        if (!Array.isArray(entries)) continue;
+        for (const entry of entries) {
+          removeViewerFromScreenEntry(spot.id, entry, peerId);
         }
       }
     }
@@ -2549,63 +2576,65 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const blockerId = blockerPeer?.player?.id;
       if (!blockerId || !targetId) return;
       for (const spot of MEETING_SPOTS) {
-        const entry = meetingScreens[spot.id];
-        if (!entry) continue;
-        if (entry.presenterId === blockerId) {
-          if (!entry.viewers.delete(targetId)) continue;
-          if (blockerSocket.readyState === WebSocket.OPEN) {
-            send(
-              blockerSocket,
-              JSON.stringify({
-                type: 'meeting_screen',
-                action: 'viewer_left',
-                spotId: spot.id,
-                sessionId: entry.sessionId,
-                viewerId: targetId,
-              }),
-            );
-          }
-          const viewerEntry = findPeerById(targetId);
-          if (viewerEntry && viewerEntry.socket.readyState === WebSocket.OPEN) {
-            send(
-              viewerEntry.socket,
-              JSON.stringify({
-                type: 'meeting_screen',
-                action: 'stop',
-                spotId: spot.id,
-                sessionId: entry.sessionId,
-                presenterId: entry.presenterId,
-                reason: 'blocked',
-              }),
-            );
-          }
-        } else if (entry.presenterId === targetId) {
-          if (!entry.viewers.delete(blockerId)) continue;
-          const presenterEntry = findPeerById(targetId);
-          if (presenterEntry && presenterEntry.socket.readyState === WebSocket.OPEN) {
-            send(
-              presenterEntry.socket,
-              JSON.stringify({
-                type: 'meeting_screen',
-                action: 'viewer_left',
-                spotId: spot.id,
-                sessionId: entry.sessionId,
-                viewerId: blockerId,
-              }),
-            );
-          }
-          if (blockerSocket.readyState === WebSocket.OPEN) {
-            send(
-              blockerSocket,
-              JSON.stringify({
-                type: 'meeting_screen',
-                action: 'stop',
-                spotId: spot.id,
-                sessionId: entry.sessionId,
-                presenterId: entry.presenterId,
-                reason: 'blocked',
-              }),
-            );
+        const entries = meetingScreens[spot.id];
+        if (!Array.isArray(entries)) continue;
+        for (const entry of entries) {
+          if (entry.presenterId === blockerId) {
+            if (!entry.viewers.delete(targetId)) continue;
+            if (blockerSocket.readyState === WebSocket.OPEN) {
+              send(
+                blockerSocket,
+                JSON.stringify({
+                  type: 'meeting_screen',
+                  action: 'viewer_left',
+                  spotId: spot.id,
+                  sessionId: entry.sessionId,
+                  viewerId: targetId,
+                }),
+              );
+            }
+            const viewerEntry = findPeerById(targetId);
+            if (viewerEntry && viewerEntry.socket.readyState === WebSocket.OPEN) {
+              send(
+                viewerEntry.socket,
+                JSON.stringify({
+                  type: 'meeting_screen',
+                  action: 'stop',
+                  spotId: spot.id,
+                  sessionId: entry.sessionId,
+                  presenterId: entry.presenterId,
+                  reason: 'blocked',
+                }),
+              );
+            }
+          } else if (entry.presenterId === targetId) {
+            if (!entry.viewers.delete(blockerId)) continue;
+            const presenterEntry = findPeerById(targetId);
+            if (presenterEntry && presenterEntry.socket.readyState === WebSocket.OPEN) {
+              send(
+                presenterEntry.socket,
+                JSON.stringify({
+                  type: 'meeting_screen',
+                  action: 'viewer_left',
+                  spotId: spot.id,
+                  sessionId: entry.sessionId,
+                  viewerId: blockerId,
+                }),
+              );
+            }
+            if (blockerSocket.readyState === WebSocket.OPEN) {
+              send(
+                blockerSocket,
+                JSON.stringify({
+                  type: 'meeting_screen',
+                  action: 'stop',
+                  spotId: spot.id,
+                  sessionId: entry.sessionId,
+                  presenterId: entry.presenterId,
+                  reason: 'blocked',
+                }),
+              );
+            }
           }
         }
       }
@@ -2836,15 +2865,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!peerId) return;
       clearMeetingPointersForPeer(peer, { onlyIfOutsideZone });
       for (const spot of MEETING_SPOTS) {
-        const screen = meetingScreens[spot.id];
-        if (screen && screen.presenterId === peerId) {
+        const screen = findSpotScreenByPresenter(spot.id, peerId);
+        if (screen) {
           const stillInside =
             onlyIfOutsideZone && !peer.riding && meetingSpotDistance(peer.player, spot) !== null;
           if (!stillInside) {
-            stopMeetingScreenForSpot(spot.id, {
+            stopMeetingScreenEntry(spot.id, screen, {
               actor: peer,
               reason: onlyIfOutsideZone ? 'left_spot' : 'presenter_unavailable',
-              releasePresenterLock: false,
             });
           }
         }
@@ -4703,13 +4731,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const canModerateLock = !isOwner && canModerateTargetId(peer, existingLock.presenterId);
         if (!isOwner && !canModerateLock) return;
         if (!consumeToken(peer.rateLimits.meetingSlide)) return;
-        if (meetingScreens[spotId]?.presenterId === existingLock.presenterId) {
-          stopMeetingScreenForSpot(spotId, {
-            actor: peer,
-            reason: canModerateLock ? 'host_stopped' : 'lock_released',
-            releasePresenterLock: false,
-          });
-        }
         meetingPresenters[spotId] = null;
         broadcastMeetingPresenter(spotId);
         return;
@@ -5731,10 +5752,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function handleMeetingScreen(socket, peer, message) {
       const validated = validateMeetingScreenAction(message);
       if (!validated.ok) return;
-      const { action } = validated;
+      const { action, sessionId } = validated;
 
       if (action === 'stop') {
         const host = isRoomHost(peer);
+        const moderator = host || isRoomCoHost(peer);
         let spotId = null;
         if (message.spotId !== undefined) {
           if (typeof message.spotId !== 'string' || !message.spotId) return;
@@ -5743,28 +5765,64 @@ export function attachRoom(http, publicOrigin, options = {}) {
           spotId = spot.id;
         } else {
           for (const spot of MEETING_SPOTS) {
-            if (meetingScreens[spot.id]?.presenterId === peer.player.id) {
+            if (sessionId && findSpotScreenBySession(spot.id, sessionId)) {
+              spotId = spot.id;
+              break;
+            }
+            if (!sessionId && findSpotScreenByPresenter(spot.id, peer.player.id)) {
               spotId = spot.id;
               break;
             }
           }
-          if (!spotId && host) {
+          if (!spotId && moderator) {
             const nearbySpot = resolveNearbyMeetingSpot(peer.player);
-            if (nearbySpot && meetingScreens[nearbySpot.id]) {
+            if (nearbySpot && meetingScreens[nearbySpot.id]?.length > 0) {
               spotId = nearbySpot.id;
             }
           }
         }
         if (!spotId) return;
-        const active = meetingScreens[spotId];
-        if (!active) return;
-        if (active.presenterId !== peer.player.id && !host) return;
+        const entries = meetingScreens[spotId];
+        if (!Array.isArray(entries) || entries.length === 0) return;
+        let target = null;
+        if (sessionId) {
+          target = findSpotScreenBySession(spotId, sessionId);
+        } else {
+          target =
+            findSpotScreenByPresenter(spotId, peer.player.id) ?? (moderator ? entries[0] : null);
+        }
+        if (!target) return;
+        const isOwner = target.presenterId === peer.player.id;
+        const canModerateShare = !isOwner && canModerateTargetId(peer, target.presenterId);
+        if (!isOwner && !canModerateShare) return;
         if (!consumeToken(peer.rateLimits.meetingScreenControl)) return;
-        stopMeetingScreenForSpot(spotId, {
+        stopMeetingScreenEntry(spotId, target, {
           actor: peer,
-          reason: host && active.presenterId !== peer.player.id ? 'host_stopped' : 'stopped',
-          releasePresenterLock: true,
+          reason: canModerateShare ? 'host_stopped' : 'stopped',
         });
+        return;
+      }
+
+      if (action === 'unwatch') {
+        if (!consumeToken(peer.rateLimits.meetingScreenControl)) return;
+        let spotId = null;
+        if (typeof message.spotId === 'string' && message.spotId) {
+          const spot = SPOTS_BY_ID.get(message.spotId);
+          if (spot?.kind === 'meeting') spotId = spot.id;
+        } else {
+          spotId = resolveNearbyMeetingSpot(peer.player)?.id ?? null;
+        }
+        if (!spotId) return;
+        const entries = meetingScreens[spotId];
+        if (!Array.isArray(entries) || entries.length === 0) return;
+        if (sessionId) {
+          const target = findSpotScreenBySession(spotId, sessionId);
+          if (target) removeViewerFromScreenEntry(spotId, target, peer.player.id);
+        } else {
+          for (const entry of entries) {
+            removeViewerFromScreenEntry(spotId, entry, peer.player.id);
+          }
+        }
         return;
       }
 
@@ -5775,44 +5833,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       if (action === 'start') {
         if (!consumeToken(peer.rateLimits.meetingScreenControl)) return;
-        if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) {
+        const spotEntries = meetingScreens[spot.id];
+        const existingOwn = findSpotScreenByPresenter(spot.id, peer.player.id);
+        if (!existingOwn && spotEntries.length >= MEETING_SCREEN_MAX_SHARERS) {
           send(
             socket,
             JSON.stringify({
               type: 'meeting_screen',
               action: 'error',
               spotId: spot.id,
-              reason: 'presenter_locked',
+              reason: 'share_limit',
+              maxSharers: MEETING_SCREEN_MAX_SHARERS,
             }),
           );
           return;
         }
-        const existingScreen = meetingScreens[spot.id];
-        if (existingScreen && existingScreen.presenterId !== peer.player.id) {
-          send(
-            socket,
-            JSON.stringify({
-              type: 'meeting_screen',
-              action: 'error',
-              spotId: spot.id,
-              reason: 'presenter_locked',
-            }),
-          );
-          return;
-        }
-        if (existingScreen && existingScreen.presenterId === peer.player.id) {
-          stopMeetingScreenForSpot(spot.id, {
+        if (existingOwn) {
+          stopMeetingScreenEntry(spot.id, existingOwn, {
             actor: peer,
             reason: 'restarted',
-            releasePresenterLock: false,
           });
-        }
-        if (!meetingPresenters[spot.id]) {
-          meetingPresenters[spot.id] = {
-            presenterId: peer.player.id,
-            presenterName: peer.player.name,
-          };
-          broadcastMeetingPresenter(spot.id);
         }
         const entry = {
           sessionId: randomUUID(),
@@ -5821,33 +5861,41 @@ export function attachRoom(http, publicOrigin, options = {}) {
           startedAt: Date.now(),
           viewers: new Set(),
         };
-        meetingScreens[spot.id] = entry;
+        spotEntries.push(entry);
         const serialized = serializeMeetingScreen(entry);
-        const viewerSockets = [];
+        const notifySockets = [];
         for (const [targetSocket, targetPeer] of players) {
           if (targetSocket === socket || targetSocket.readyState !== WebSocket.OPEN) continue;
           if (targetPeer.riding || meetingSpotDistance(targetPeer.player, spot) === null) continue;
+          if (!isPeerAdmittedToMeetingSpot(spot.id, targetPeer.player.id)) continue;
           if (
             peer.blockedIds.has(targetPeer.player.id) ||
             targetPeer.blockedIds.has(peer.player.id)
           ) {
             continue;
           }
-          if (entry.viewers.size >= MEETING_SCREEN_MAX_VIEWERS) {
-            send(
-              targetSocket,
-              JSON.stringify({
-                type: 'meeting_screen',
-                action: 'viewer_limit',
-                spotId: spot.id,
-                sessionId: entry.sessionId,
-                maxViewers: MEETING_SCREEN_MAX_VIEWERS,
-              }),
-            );
-            continue;
+          notifySockets.push(targetSocket);
+          const targetId = targetPeer.player.id;
+          const alreadyWatchingOrPresenting = spotEntries.some(
+            (other) =>
+              other !== entry && (other.viewers.has(targetId) || other.presenterId === targetId),
+          );
+          if (!alreadyWatchingOrPresenting) {
+            if (entry.viewers.size >= MEETING_SCREEN_MAX_VIEWERS) {
+              send(
+                targetSocket,
+                JSON.stringify({
+                  type: 'meeting_screen',
+                  action: 'viewer_limit',
+                  spotId: spot.id,
+                  sessionId: entry.sessionId,
+                  maxViewers: MEETING_SCREEN_MAX_VIEWERS,
+                }),
+              );
+            } else {
+              entry.viewers.add(targetId);
+            }
           }
-          entry.viewers.add(targetPeer.player.id);
-          viewerSockets.push(targetSocket);
         }
         send(
           socket,
@@ -5865,7 +5913,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           spotId: spot.id,
           screen: serialized,
         });
-        for (const targetSocket of viewerSockets) {
+        for (const targetSocket of notifySockets) {
           send(targetSocket, viewerEncoded);
         }
         return;
@@ -5873,9 +5921,52 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       if (action === 'watch') {
         if (!consumeToken(peer.rateLimits.meetingScreenControl)) return;
-        const active = meetingScreens[spot.id];
-        if (!active || active.presenterId === peer.player.id) return;
-        syncMeetingScreenMembershipForPeer(socket, peer, { sendStartToViewer: true });
+        const spotEntries = meetingScreens[spot.id];
+        if (!Array.isArray(spotEntries) || spotEntries.length === 0) return;
+        const peerId = peer.player.id;
+        const target = sessionId
+          ? findSpotScreenBySession(spot.id, sessionId)
+          : (spotEntries.find((entry) => entry.presenterId !== peerId) ?? null);
+        if (!target || target.presenterId === peerId) return;
+        const presenterEntry = findPeerById(target.presenterId);
+        if (
+          presenterEntry &&
+          (presenterEntry.peer.blockedIds.has(peerId) || peer.blockedIds.has(target.presenterId))
+        ) {
+          return;
+        }
+        for (const other of spotEntries) {
+          if (other !== target) {
+            removeViewerFromScreenEntry(spot.id, other, peerId);
+          }
+        }
+        if (!target.viewers.has(peerId) && target.viewers.size >= MEETING_SCREEN_MAX_VIEWERS) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'meeting_screen',
+              action: 'viewer_limit',
+              spotId: spot.id,
+              sessionId: target.sessionId,
+              maxViewers: MEETING_SCREEN_MAX_VIEWERS,
+            }),
+          );
+          return;
+        }
+        target.viewers.add(peerId);
+        if (presenterEntry && presenterEntry.socket.readyState === WebSocket.OPEN) {
+          send(
+            presenterEntry.socket,
+            JSON.stringify({
+              type: 'meeting_screen',
+              action: 'viewer_joined',
+              spotId: spot.id,
+              sessionId: target.sessionId,
+              viewerId: peerId,
+              viewerName: peer.player.name,
+            }),
+          );
+        }
       }
     }
 
@@ -5886,8 +5977,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
       if (!spot) return;
       if (!isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)) return;
-      const active = meetingScreens[spot.id];
-      if (!active || active.sessionId !== validated.sessionId) return;
+      const active = findSpotScreenBySession(spot.id, validated.sessionId);
+      if (!active) return;
       const senderId = peer.player.id;
       const { targetId, signalType } = validated;
       if (targetId === senderId) return;
