@@ -18,6 +18,8 @@ export function syncRosterRowActionControls(
     blocked = false,
     canLocate = false,
     canFollow = false,
+    canInviteFollow = false,
+    followInviteCooldownMs = 0,
     followingPeer = false,
     canJump = false,
     canMessage = false,
@@ -39,6 +41,8 @@ export function syncRosterRowActionControls(
   const locateHidden = !canLocate;
   const followHidden = !canLocate;
   const followDisabled = !canFollow && !followingPeer;
+  const inviteFollowHidden = Boolean(blocked);
+  const inviteFollowDisabled = !canInviteFollow || followInviteCooldownMs > 0;
   const jumpHidden = Boolean(blocked);
   const jumpDisabled = !canJump;
   const messageHidden = Boolean(blocked);
@@ -61,6 +65,10 @@ export function syncRosterRowActionControls(
   if (row.followBtn) {
     if (!followHidden) setElementHidden(row.followBtn, false, { doc: rowDoc });
     if (!followDisabled) setElementDisabled(row.followBtn, false, { doc: rowDoc });
+  }
+  if (row.inviteFollowBtn) {
+    if (!inviteFollowHidden) setElementHidden(row.inviteFollowBtn, false, { doc: rowDoc });
+    if (!inviteFollowDisabled) setElementDisabled(row.inviteFollowBtn, false, { doc: rowDoc });
   }
   if (row.jumpBtn) {
     if (!jumpHidden) setElementHidden(row.jumpBtn, false, { doc: rowDoc });
@@ -85,6 +93,7 @@ export function syncRosterRowActionControls(
   const peerCandidates = [
     row.locateBtn,
     row.followBtn,
+    row.inviteFollowBtn,
     row.jumpBtn,
     row.messageBtn,
     row.ringBtn,
@@ -125,6 +134,22 @@ export function syncRosterRowActionControls(
     }
     if (followDisabled) {
       setElementDisabled(row.followBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+  }
+  if (row.inviteFollowBtn) {
+    if (inviteFollowHidden) {
+      setElementHidden(row.inviteFollowBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+    if (inviteFollowDisabled) {
+      setElementDisabled(row.inviteFollowBtn, true, {
         doc: rowDoc,
         candidates: peerCandidates,
         fallback: focusWorld,
@@ -323,6 +348,14 @@ export function createVisitorActionRows(
     followBtn.setAttribute('aria-label', t('follow.actionAria', { name: playerName }));
   }
 
+  const inviteFollowBtn = doc.createElement('button');
+  inviteFollowBtn.type = 'button';
+  inviteFollowBtn.className = 'roster-action roster-invite-follow';
+  inviteFollowBtn.textContent = t('followInvite.action');
+  if (playerName != null) {
+    inviteFollowBtn.setAttribute('aria-label', t('followInvite.actionAria', { name: playerName }));
+  }
+
   const jumpBtn = doc.createElement('button');
   jumpBtn.type = 'button';
   jumpBtn.className = 'roster-action roster-jump';
@@ -351,7 +384,7 @@ export function createVisitorActionRows(
     ringBtn.setAttribute('aria-label', t('roster.ringAria', { name: playerName }));
   }
 
-  socialActionsRow.append(locateBtn, followBtn, jumpBtn, messageBtn, ringBtn);
+  socialActionsRow.append(locateBtn, followBtn, inviteFollowBtn, jumpBtn, messageBtn, ringBtn);
 
   const quietNote = doc.createElement('p');
   quietNote.className = 'roster-quiet-note';
@@ -486,6 +519,7 @@ export function createVisitorActionRows(
     hostBanButton,
     locateBtn,
     followBtn,
+    inviteFollowBtn,
     jumpBtn,
     messageBtn,
     ringBtn,
@@ -642,6 +676,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     hostBanButton,
     locateBtn,
     followBtn,
+    inviteFollowBtn,
     jumpBtn,
     messageBtn,
     ringBtn,
@@ -693,6 +728,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     hostBanButton,
     locateBtn,
     followBtn,
+    inviteFollowBtn,
     jumpBtn,
     messageBtn,
     ringBtn,
@@ -1040,6 +1076,7 @@ export function bindVisitorControlHandlers(
     isFollowing,
     locateVisitor,
     toggleFollowVisitor,
+    requestFollowInvite = null,
     requestTeleport,
     startDirectMessage,
     requestRing,
@@ -1079,6 +1116,13 @@ export function bindVisitorControlHandlers(
       return;
     }
     toggleFollowVisitor(id);
+  });
+  controls.inviteFollowBtn?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const live = others.get(id);
+    if (!live || !projectVisitorAvailability(live, { blockedPeers }).canRing) return;
+    requestFollowInvite?.(id);
   });
   controls.jumpBtn.addEventListener('click', () => {
     const id = getPeerId();
@@ -1309,6 +1353,7 @@ export function updateVisitorRowVoice(
     getCoHostCount = null,
     getSpotlightCount = null,
     isFollowing,
+    getFollowInviteCooldownRemaining = null,
     focusWorld,
   },
 ) {
@@ -1316,6 +1361,11 @@ export function updateVisitorRowVoice(
   const availability = projectVisitorAvailability(player, { own, blockedPeers });
   const { blocked, quiet, unavailableReason, canLocate, canFollow, canJump, canMessage, canRing } =
     availability;
+  const canInviteFollow = canRing;
+  const followInviteCooldownMs =
+    typeof getFollowInviteCooldownRemaining === 'function'
+      ? Math.max(0, Number(getFollowInviteCooldownRemaining(player.id)) || 0)
+      : 0;
   const unavailableTitle =
     unavailableReason === 'quiet'
       ? t('quiet.unavailableTitle')
@@ -1403,6 +1453,8 @@ export function updateVisitorRowVoice(
       blocked,
       canLocate,
       canFollow,
+      canInviteFollow,
+      followInviteCooldownMs,
       followingPeer,
       canJump,
       canMessage,
@@ -1477,6 +1529,34 @@ export function updateVisitorRowVoice(
         followingPeer
           ? t('follow.activeAria', { name: player.name })
           : t('follow.actionAria', { name: player.name }),
+      );
+    }
+  }
+  if (row.inviteFollowBtn) {
+    if (refreshStatic) row.inviteFollowBtn.textContent = t('followInvite.action');
+    if (unavailableTitle) {
+      row.inviteFollowBtn.title = unavailableTitle;
+      row.inviteFollowBtn.setAttribute(
+        'aria-label',
+        t(
+          unavailableReason === 'busy'
+            ? 'followInvite.actionBusyAria'
+            : 'followInvite.actionQuietAria',
+          { name: player.name },
+        ),
+      );
+    } else if (followInviteCooldownMs > 0) {
+      const seconds = Math.max(1, Math.ceil(followInviteCooldownMs / 1000));
+      row.inviteFollowBtn.title = t('followInvite.cooldownDetail', { seconds });
+      row.inviteFollowBtn.setAttribute(
+        'aria-label',
+        t('followInvite.actionCooldownAria', { name: player.name, seconds }),
+      );
+    } else {
+      row.inviteFollowBtn.removeAttribute('title');
+      row.inviteFollowBtn.setAttribute(
+        'aria-label',
+        t('followInvite.actionAria', { name: player.name }),
       );
     }
   }
@@ -1557,8 +1637,10 @@ export function createHudVisitorCardController(bridge) {
     getSelf,
     getVoice,
     isFollowing,
+    getFollowInviteCooldownRemaining = null,
     locateVisitor,
     toggleFollowVisitor,
+    requestFollowInvite = null,
     requestTeleport,
     startDirectMessage,
     requestRing,
@@ -1615,6 +1697,7 @@ export function createHudVisitorCardController(bridge) {
     isFollowing,
     locateVisitor,
     toggleFollowVisitor,
+    requestFollowInvite,
     requestTeleport,
     startDirectMessage,
     requestRing,
@@ -1721,6 +1804,7 @@ export function createHudVisitorCardController(bridge) {
       getCoHostCount,
       getSpotlightCount,
       isFollowing,
+      getFollowInviteCooldownRemaining,
       focusWorld,
     });
     updateVisitorRowPresence(visitorCard, peer, { presenceLabelFor, t });
