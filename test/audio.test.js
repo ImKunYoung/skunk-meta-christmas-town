@@ -21,6 +21,7 @@ import {
   createCocoAudio,
   createSpeakerEvalState,
   DEFAULT_ALEBRIJE_VOICE,
+  DERIVED_SPEAKER_MIN_PRESENCE,
   ENSEMBLE_DUCK_ATTACK_SEC,
   ENSEMBLE_DUCK_MIN_GAIN,
   ENSEMBLE_DUCK_RELEASE_SEC,
@@ -2942,7 +2943,9 @@ test('resolveLandmarkTheme maps every spot kind and point overlay kind to a vali
 
   assert.equal(resolveLandmarkTheme('lantern-pavilion', true), 'sky_carousel');
   assert.equal(resolveLandmarkTheme('cafe-terrace', true), 'cafe_bolero');
+  assert.equal(resolveLandmarkTheme('casa-hearth', true), 'cafe_bolero');
   assert.equal(resolveLandmarkTheme('plaza-kiosk', true), 'plaza_fiesta');
+  assert.equal(resolveLandmarkTheme('terrace-bridge', true), 'bridge_overture');
   assert.equal(resolveLandmarkTheme('trolley-infill-station', true), 'station_promenade');
   assert.equal(
     resolveLandmarkTheme('station-stair', true),
@@ -2995,8 +2998,9 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
     assert.ok(spk.volume > 0 && spk.volume <= 1.0, `${spk.id} volume must be in (0, 1]`);
   }
 
-  // Every spot in district.json must now have presence > 0, and all 22 already-covered spots
-  // must retain their exact original activeSpeaker and activeTheme without duplicate derived speakers
+  // Every spot in district.json must now have presence >= DERIVED_SPEAKER_MIN_PRESENCE, and every
+  // spot already covered at >= DERIVED_SPEAKER_MIN_PRESENCE by explicit speakers must retain its
+  // exact original activeSpeaker and activeTheme without spawning a duplicate derived speaker
   let explicitCoveredCount = 0;
   const derivedIds = new Set(derived.map((s) => s.id));
   for (const spot of district.spots) {
@@ -3004,10 +3008,10 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
     const before = evalSpeakers(pose, district.speakers);
     const after = evalSpeakers(pose, merged);
     assert.ok(
-      after.presence > 0,
-      `spot ${spot.id} (${spot.kind}) must receive presence > 0 from merged speakers`,
+      after.presence >= DERIVED_SPEAKER_MIN_PRESENCE,
+      `spot ${spot.id} (${spot.kind}) must receive presence >= ${DERIVED_SPEAKER_MIN_PRESENCE}, got ${after.presence}`,
     );
-    if (before.presence > 0) {
+    if (before.presence >= DERIVED_SPEAKER_MIN_PRESENCE) {
       explicitCoveredCount += 1;
       assert.equal(
         after.activeSpeaker,
@@ -3028,17 +3032,21 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
   }
   assert.ok(explicitCoveredCount > 0, 'expected spots covered by explicit speakers');
 
-  // east-overlook-pavilion (and every coordinate-bearing overlay) must receive presence > 0
+  // east-overlook-pavilion (and every coordinate-bearing mapped overlay) must receive >= DERIVED_SPEAKER_MIN_PRESENCE
   const eastPavilion = district.overlays.find((o) => o.id === 'east-overlook-pavilion');
   assert.ok(eastPavilion, 'expected east-overlook-pavilion overlay');
   const pavilionAfter = evalSpeakers(
     { x: eastPavilion.x, north: eastPavilion.north, floor: eastPavilion.floor, yaw: 0 },
     merged,
   );
-  assert.ok(pavilionAfter.presence > 0, 'east-overlook-pavilion must receive presence > 0');
+  assert.ok(
+    pavilionAfter.presence >= DERIVED_SPEAKER_MIN_PRESENCE,
+    `east-overlook-pavilion must receive presence >= ${DERIVED_SPEAKER_MIN_PRESENCE}`,
+  );
   assert.equal(pavilionAfter.activeTheme, 'sky_carousel');
 
   for (const overlay of district.overlays) {
+    if (resolveLandmarkTheme(overlay.kind, true) === null) continue;
     let ox = overlay.x;
     let onorth = overlay.north;
     if (
@@ -3051,12 +3059,66 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
     ) {
       ox = (overlay.deck.x0 + overlay.deck.x1) * 0.5;
       onorth = (overlay.deck.n0 + overlay.deck.n1) * 0.5;
+    } else if (
+      (!Number.isFinite(ox) || !Number.isFinite(onorth)) &&
+      Number.isFinite(overlay.x0) &&
+      Number.isFinite(overlay.x1) &&
+      Number.isFinite(overlay.n0) &&
+      Number.isFinite(overlay.n1)
+    ) {
+      ox = (overlay.x0 + overlay.x1) * 0.5;
+      onorth = (overlay.n0 + overlay.n1) * 0.5;
     }
     if (!Number.isFinite(ox) || !Number.isFinite(onorth) || !Number.isFinite(overlay.floor)) {
       continue;
     }
     const res = evalSpeakers({ x: ox, north: onorth, floor: overlay.floor, yaw: 0 }, merged);
-    assert.ok(res.presence > 0, `overlay ${overlay.id} must receive presence > 0`);
+    assert.ok(
+      res.presence >= DERIVED_SPEAKER_MIN_PRESENCE,
+      `overlay ${overlay.id} (${overlay.kind}) must receive presence >= ${DERIVED_SPEAKER_MIN_PRESENCE}, got ${res.presence}`,
+    );
+  }
+
+  // All 33 terrace-bridge overlays must evaluate to >= DERIVED_SPEAKER_MIN_PRESENCE at midpoint
+  // and derive bridge_overture speakers from flat {x0, x1, n0, n1} bounds when evaluated alone
+  const bridgeOverlays = district.overlays.filter((o) => o.kind === 'terrace-bridge');
+  const expectedBridgeCount = countOverlaysByKind('terrace-bridge');
+  assert.equal(
+    bridgeOverlays.length,
+    expectedBridgeCount,
+    `expected ${expectedBridgeCount} terrace-bridge overlays`,
+  );
+  const bridgeOnlyMerged = mergeDistrictSpeakers([], [], bridgeOverlays, []);
+  for (const ov of bridgeOverlays) {
+    const cx = (ov.x0 + ov.x1) * 0.5;
+    const cn = (ov.n0 + ov.n1) * 0.5;
+    const mergedRes = evalSpeakers({ x: cx, north: cn, floor: ov.floor, yaw: 0 }, merged);
+    assert.ok(
+      mergedRes.presence >= DERIVED_SPEAKER_MIN_PRESENCE,
+      `terrace-bridge ${ov.id} must receive presence >= ${DERIVED_SPEAKER_MIN_PRESENCE} at midpoint, got ${mergedRes.presence}`,
+    );
+    const soloRes = evalSpeakers({ x: cx, north: cn, floor: ov.floor, yaw: 0 }, bridgeOnlyMerged);
+    assert.ok(
+      soloRes.presence >= DERIVED_SPEAKER_MIN_PRESENCE,
+      `terrace-bridge ${ov.id} must derive presence >= ${DERIVED_SPEAKER_MIN_PRESENCE} from flat bounds`,
+    );
+    assert.equal(soloRes.activeTheme, 'bridge_overture');
+  }
+
+  // All 13 casa-hearth overlays must evaluate to >= DERIVED_SPEAKER_MIN_PRESENCE at center
+  const hearthOverlays = district.overlays.filter((o) => o.kind === 'casa-hearth');
+  const expectedHearthCount = countOverlaysByKind('casa-hearth');
+  assert.equal(
+    hearthOverlays.length,
+    expectedHearthCount,
+    `expected ${expectedHearthCount} casa-hearth overlays`,
+  );
+  for (const ov of hearthOverlays) {
+    const res = evalSpeakers({ x: ov.x, north: ov.north, floor: ov.floor, yaw: 0 }, merged);
+    assert.ok(
+      res.presence >= DERIVED_SPEAKER_MIN_PRESENCE,
+      `casa-hearth ${ov.id} must receive presence >= ${DERIVED_SPEAKER_MIN_PRESENCE} at center, got ${res.presence}`,
+    );
   }
 
   // All six trolley-infill-station overlays must derive station_promenade speakers from deck center
@@ -3082,7 +3144,7 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
     assert.equal(res.activeTheme, 'station_promenade');
   }
 
-  // Every discovery event in district.json must evaluate to presence > 0 under merged speakers
+  // Every discovery event in district.json must evaluate to presence >= DERIVED_SPEAKER_MIN_PRESENCE under merged speakers
   assert.equal(
     district.events.length,
     worldCounts.events,
@@ -3091,8 +3153,8 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
   for (const ev of district.events) {
     const res = evalSpeakers({ x: ev.x, north: ev.north, floor: ev.floor, yaw: 0 }, merged);
     assert.ok(
-      res.presence > 0,
-      `event ${ev.id} (${ev.effect}) must receive presence > 0 from merged speakers`,
+      res.presence >= DERIVED_SPEAKER_MIN_PRESENCE,
+      `event ${ev.id} (${ev.effect}) must receive presence >= ${DERIVED_SPEAKER_MIN_PRESENCE} from merged speakers, got ${res.presence}`,
     );
   }
 
@@ -4137,7 +4199,7 @@ test('district ambient bed plays centered music across previously silent regions
   );
   const silentTargets = [
     'Crown Stair',
-    'Gallery Casa',
+    'Lantern Balcony Casa',
     'Gallery Balcony Casa',
     'Puente del Ocaso Casa',
   ];
