@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { disposeBatchedCity, optimizeInstancingAsync } from '../src/city-batching.js';
 import {
   applyPbrMacroVariationShader,
+  applyPbrWorldSpaceShader,
   CITY_PBR_SETS,
   clampTextureAnisotropy,
   configurePbrTexture,
@@ -160,14 +161,29 @@ test('createCityPbrManager applies shared PBR texture sets, updates anisotropy a
   assert.equal(disposedCount, 6, 'expected all 6 loaded PBR textures to be disposed');
 });
 
-test('applyPbrMacroVariationShader injects subtle UV macro modulation into fragment shader', () => {
+test('applyPbrMacroVariationShader injects world-space box-projected UVs, analytic tangent basis, and macro modulation', () => {
   const mat = new THREE.MeshStandardMaterial({ name: 'macro-test' });
   applyPbrMacroVariationShader(mat);
+  assert.equal(mat.userData.pbrWorldSpaceShaderApplied, true);
   assert.equal(mat.userData.pbrMacroShaderApplied, true);
   assert.match(mat.customProgramCacheKey(), /city-pbr-macro/);
 
-  const shader = { fragmentShader: '#include <map_fragment>\nvoid main() {}' };
+  const shader = {
+    vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+  };
   mat.onBeforeCompile(shader, null);
+  assert.match(shader.vertexShader, /varying vec3 vCocoWorldPos;/);
+  assert.match(shader.vertexShader, /batchingMatrix \* cocoWorldPos/);
+  assert.match(shader.vertexShader, /vCocoWorldPos = cocoWorldPos\.xyz;/);
+  assert.match(shader.fragmentShader, /varying vec3 vCocoWorldPos;/);
+  assert.match(shader.fragmentShader, /cocoWorldUv/);
+  assert.match(shader.fragmentShader, /texture2D\( map, cocoWorldUv \)/);
+  assert.match(shader.fragmentShader, /texture2D\( roughnessMap, cocoWorldUv \)/);
+  assert.match(shader.fragmentShader, /texture2D\( metalnessMap, cocoWorldUv \)/);
+  assert.match(shader.fragmentShader, /texture2D\( normalMap, cocoWorldUv \)/);
+  assert.match(shader.fragmentShader, /texture2D\( aoMap, cocoWorldUv \)/);
+  assert.match(shader.fragmentShader, /mat3\( cocoViewT, cocoViewB, normal \) \* mapN/);
   assert.match(shader.fragmentShader, /cocoMacroMod/);
 });
 
@@ -272,11 +288,52 @@ test('createCityPbrManager softwareRenderer mode loads albedo-only with 1x aniso
   assert.equal(stoneMat.roughnessMap, null);
   assert.equal(stoneMat.aoMap, null);
   assert.equal(stoneMat.metalnessMap, null);
+  assert.equal(stoneMat.userData.pbrWorldSpaceShaderApplied, true);
   assert.equal(stoneMat.userData.pbrMacroShaderApplied, undefined);
+  assert.match(stoneMat.customProgramCacheKey(), /city-pbr-world-uv/);
+  const swShader = {
+    vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+  };
+  stoneMat.onBeforeCompile(swShader, null);
+  assert.match(swShader.vertexShader, /vCocoWorldPos = cocoWorldPos\.xyz;/);
+  assert.match(swShader.fragmentShader, /texture2D\( map, cocoWorldUv \)/);
+  assert.doesNotMatch(swShader.fragmentShader, /cocoMacroMod/);
+
+  // Verify static batch merging preserves world-space PBR shader in softwareRenderer mode.
+  const stoneMat2 = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_PBR_Front_r80_m0',
+    color: 0xccbb99,
+    roughness: 0.8,
+    metalness: 0,
+  });
+  stoneMat2.userData = { pbrSet: 'masonry' };
+  const batchRoot = new THREE.Group();
+  batchRoot.add(new THREE.Mesh(geo, stoneMat), new THREE.Mesh(geo, stoneMat2));
+  await manager.applyToScene(batchRoot);
+  await optimizeInstancingAsync(batchRoot, {
+    frameBudgetMs: 12,
+    yieldFrame: () => Promise.resolve(),
+  });
+  const batches = [];
+  batchRoot.traverse((obj) => {
+    if (obj.isBatchedMesh) batches.push(obj);
+  });
+  assert.equal(batches.length, 1, 'expected softwareRenderer PBR materials to merge into 1 batch');
+  assert.equal(batches[0].material.userData.pbrWorldSpaceShaderApplied, true);
+  assert.equal(batches[0].material.userData.pbrMacroShaderApplied, undefined);
+  assert.match(batches[0].material.customProgramCacheKey(), /city-pbr-world-uv/);
+  disposeBatchedCity(batchRoot);
 
   assert.equal(manager.setMaxAnisotropy(8), 1);
   assert.equal(stoneMat.map.anisotropy, 1);
   manager.dispose();
+
+  const directSwMat = new THREE.MeshStandardMaterial({ name: 'direct-world-uv' });
+  applyPbrWorldSpaceShader(directSwMat, { macroVariation: false });
+  assert.equal(directSwMat.userData.pbrWorldSpaceShaderApplied, true);
+  assert.equal(directSwMat.userData.pbrMacroShaderApplied, undefined);
+  directSwMat.dispose();
 
   const failingManager = createCityPbrManager({
     loadTexture: () => Promise.reject(new Error('network error')),

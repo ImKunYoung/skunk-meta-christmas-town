@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
+import { applyPbrWorldSpaceShader } from './city-pbr.js';
 import { applyFresnelRimToObject, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 
 export const applyCityRim = (city) =>
@@ -138,36 +139,6 @@ function applyEmissiveVColorShader(material) {
   return material;
 }
 
-function applyBatchMacroVariationShader(material) {
-  if (material.userData?.pbrMacroShaderApplied) return material;
-  const prevBeforeCompile = material.onBeforeCompile;
-  const prevCacheKey = material.customProgramCacheKey;
-  material.customProgramCacheKey = () => {
-    const base =
-      prevCacheKey && prevCacheKey !== THREE.Material.prototype.customProgramCacheKey
-        ? prevCacheKey.call(material)
-        : '';
-    return base ? `${base}|city-pbr-macro` : 'city-pbr-macro';
-  };
-  material.onBeforeCompile = (shader, renderer) => {
-    if (prevBeforeCompile && prevBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
-      prevBeforeCompile.call(material, shader, renderer);
-    }
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <map_fragment>',
-      `#include <map_fragment>
-#ifdef USE_MAP
-  float cocoMacroA = sin(vMapUv.x * 0.43 + vMapUv.y * 0.29) * cos(vMapUv.x * 0.19 - vMapUv.y * 0.37);
-  float cocoMacroB = sin(vMapUv.x * 1.13 - vMapUv.y * 0.83) * 0.5;
-  float cocoMacroMod = 1.0 + clamp((cocoMacroA * 0.65 + cocoMacroB * 0.35) * 0.065, -0.075, 0.075);
-  diffuseColor.rgb *= cocoMacroMod;
-#endif`,
-    );
-  };
-  material.userData = { ...material.userData, pbrMacroShaderApplied: true };
-  return material;
-}
-
 function isOfflineVertexColorEmissiveMaterial(material) {
   if (!material.isMeshStandardMaterial || !material.vertexColors) return false;
   const emissive = material.emissive;
@@ -210,7 +181,8 @@ function classifyStaticMaterial(material, materialCache) {
   const hasExternalCustomShader =
     hasCustomMaterialShader(material) &&
     !material.userData?.emissiveVColorShaderApplied &&
-    !material.userData?.pbrMacroShaderApplied;
+    !material.userData?.pbrMacroShaderApplied &&
+    !material.userData?.pbrWorldSpaceShaderApplied;
 
   if (
     !material.isMeshStandardMaterial ||
@@ -325,8 +297,10 @@ function createMergedBatchMaterial(template, info) {
     ...(template.userData?.pbrSet ? { pbrSet: template.userData.pbrSet } : {}),
     mergedBatchMaterial: true,
   };
-  if (template.userData?.pbrMacroShaderApplied) {
-    applyBatchMacroVariationShader(material);
+  if (template.userData?.pbrWorldSpaceShaderApplied || template.userData?.pbrMacroShaderApplied) {
+    applyPbrWorldSpaceShader(material, {
+      macroVariation: Boolean(template.userData?.pbrMacroShaderApplied),
+    });
   }
   if (isEmissive) {
     applyEmissiveVColorShader(material);
