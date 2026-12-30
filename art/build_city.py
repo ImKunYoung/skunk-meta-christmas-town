@@ -79,12 +79,16 @@ def _add_overlay_preview_proxy(preview_col, overlay, materials):
         x = overlay.get('x', 0.0)
         y = overlay.get('north', 0.0)
         z = overlay.get('floor', 0.0)
+        pier_floor = overlay.get('pierFloor')
         r = overlay.get('radius', 4.0)
         for i in range(4):
             ang = i * math.pi / 2.0 + math.pi / 4.0
             px = x + math.cos(ang) * r
             py = y - math.sin(ang) * r
             mesh.drum(px, py, z + 1.8, 0.22, 0.22, 3.6, 'stone', sides=8)
+            if isinstance(pier_floor, (int, float)) and pier_floor < z:
+                uh = z - pier_floor
+                mesh.drum(px, py, pier_floor + uh * 0.5, 0.26, 0.26, uh, 'stone', sides=8)
         mesh.hoop(x, y, z + 3.65, r + 0.35, 0.5, 0.3, 'gold', sides=16)
     elif kind == 'plaza-kiosk':
         x = overlay.get('x', 0.0)
@@ -92,6 +96,11 @@ def _add_overlay_preview_proxy(preview_col, overlay, materials):
         z = overlay.get('floor', 0.0)
         yaw = overlay.get('yaw', 0.0)
         mesh.box(x, y, z + 0.55, 2.6, 1.8, 1.1, 'teal', angle=yaw)
+        cos_y, sin_y = math.cos(yaw), math.sin(yaw)
+        for lx, lz in ((-1.18, -0.78), (1.18, -0.78), (1.18, 0.78), (-1.18, 0.78)):
+            cx = x + lx * cos_y + lz * sin_y
+            cy = y + lx * sin_y - lz * cos_y
+            mesh.drum(cx, cy, z + 1.565, 0.12, 0.12, 1.03, 'stone', sides=8)
         mesh.box(x, y, z + 3.0, 3.0, 2.2, 0.25, 'gold', angle=yaw)
     elif kind == 'cafe-terrace':
         x = overlay.get('x', 0.0)
@@ -154,6 +163,8 @@ def _add_overlay_preview_proxy(preview_col, overlay, materials):
         n0, n1 = deck.get('n0', 0.0), deck.get('n1', 6.0)
         z = overlay.get('floor', 0.0)
         g = overlay.get('groundFloor', z - 6.0)
+        pf = overlay.get('pierFloor')
+        pier_bottom = min(g, pf) if isinstance(pf, (int, float)) else g
         mesh.box(
             (x0 + x1) * 0.5,
             (n0 + n1) * 0.5,
@@ -178,10 +189,10 @@ def _add_overlay_preview_proxy(preview_col, overlay, materials):
             mesh.box(
                 (tx0 + tx1) * 0.5,
                 (tn0 + tn1) * 0.5,
-                (g + z) * 0.5,
+                (pier_bottom + z) * 0.5,
                 max(0.5, abs(tx1 - tx0)),
                 max(0.5, abs(tn1 - tn0)),
-                max(1.0, abs(z - g)),
+                max(1.0, abs(z - pier_bottom)),
                 'stone',
             )
     elif 'x0' in overlay and 'x1' in overlay and 'n0' in overlay and 'n1' in overlay:

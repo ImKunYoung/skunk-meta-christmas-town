@@ -423,15 +423,20 @@ def winding_alley(
         if benches and bench_placed < 3 and n >= 9 and i in (n // 3, (2 * n) // 3) and 3 <= i <= n - 4 and abs(z1 - z0) < 0.25:
             side = -1 if placed_left else 1
             if (side > 0 and not placed_left) or (side < 0 and not placed_right):
-                edge_pt = l0 if side > 0 else r0
+                e0 = l0 if side > 0 else r0
+                e1 = l1 if side > 0 else r1
+                u = 0.05
+                ex = e0[0] + (e1[0] - e0[0]) * u
+                ey = e0[1] + (e1[1] - e0[1]) * u
+                bz = z0 + (z1 - z0) * u
                 ox, oy = (nx, ny) if side > 0 else (-nx, -ny)
-                bx = edge_pt[0] - ox * 0.48
-                by = edge_pt[1] - oy * 0.48
+                bx = ex - ox * 0.48
+                by = ey - oy * 0.48
                 b_ang = atan2(-ox, oy)
                 place_bench(
                     inst_col, mesh.layout, archetypes,
                     f'alley-{seed_offset}-{bench_placed}', f'{name} Bench',
-                    bx, by, z0, b_ang, 'Sit & Enjoy Alley View',
+                    bx, by, bz, b_ang, 'Sit & Enjoy Alley View',
                 )
                 bench_placed += 1
 
@@ -2842,6 +2847,7 @@ OVERLAYS = [{'id': 'east-overlook-pavilion',
   'x': -40,
   'north': 34,
   'floor': -3.6,
+  'pierFloor': -20.0,
   'radius': 3.2,
   'lanternCount': 8,
   'accent': 16762949,
@@ -3275,6 +3281,7 @@ OVERLAYS = [{'id': 'east-overlook-pavilion',
   'kind': 'trolley-infill-station',
   'floor': 25.16,
   'groundFloor': 11.7,
+  'pierFloor': -20.0,
   'accent': 16762949,
   'secondary': 4587508,
   'deck': {'x0': -125, 'x1': -118, 'n0': 344, 'n1': 356},
@@ -3294,6 +3301,7 @@ OVERLAYS = [{'id': 'east-overlook-pavilion',
   'kind': 'trolley-infill-station',
   'floor': 19.2,
   'groundFloor': 0,
+  'pierFloor': -20.0,
   'accent': 16762949,
   'secondary': 16737004,
   'deck': {'x0': -7, 'x1': 4.2, 'n0': 15.5, 'n1': 21.5},
@@ -3318,6 +3326,7 @@ OVERLAYS = [{'id': 'east-overlook-pavilion',
   'kind': 'trolley-infill-station',
   'floor': 15.9,
   'groundFloor': 8.1,
+  'pierFloor': -20.0,
   'accent': 16762949,
   'secondary': 4587508,
   'deck': {'x0': -177.5, 'x1': -172.5, 'n0': 216.0, 'n1': 224.0},
@@ -3332,6 +3341,7 @@ OVERLAYS = [{'id': 'east-overlook-pavilion',
   'kind': 'trolley-infill-station',
   'floor': 9.5,
   'groundFloor': -3.6,
+  'pierFloor': -20.0,
   'accent': 16762949,
   'secondary': 16737004,
   'deck': {'x0': 125.2, 'x1': 129.4, 'n0': 60.8, 'n1': 71.2},
@@ -3352,6 +3362,7 @@ OVERLAYS = [{'id': 'east-overlook-pavilion',
   'kind': 'trolley-infill-station',
   'floor': 23.8,
   'groundFloor': 11.7,
+  'pierFloor': -20.0,
   'accent': 16762949,
   'secondary': 4587508,
   'deck': {'x0': -7.0, 'x1': 3.0, 'n0': 388.5, 'n1': 394.5},
@@ -3367,6 +3378,7 @@ OVERLAYS = [{'id': 'east-overlook-pavilion',
   'kind': 'trolley-infill-station',
   'floor': 10.8,
   'groundFloor': -3.6,
+  'pierFloor': -20.0,
   'accent': 16762949,
   'secondary': 16737004,
   'deck': {'x0': -157.5, 'x1': -146.0, 'n0': 58.0, 'n1': 64.0},

@@ -142,6 +142,7 @@ function buildLanternPavilion(def, { geometries, materials }) {
   const x = Number.isFinite(def.x) ? def.x : 0;
   const north = Number.isFinite(def.north) ? def.north : 0;
   const floor = Number.isFinite(def.floor) ? def.floor : 0;
+  const pierFloor = Number.isFinite(def.pierFloor) ? def.pierFloor : null;
   const radius = Number.isFinite(def.radius) && def.radius > 0 ? def.radius : 4.0;
   const lanternCount = Math.max(4, Math.min(MAX_LANTERN_COUNT, Math.trunc(def.lanternCount ?? 8)));
   const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
@@ -152,6 +153,7 @@ function buildLanternPavilion(def, { geometries, materials }) {
   const beamGeo = getSharedGeometry(geometries, 'beam');
   const lanternGeo = getSharedGeometry(geometries, 'lantern');
   const plinthGeo = getSharedGeometry(geometries, 'plinth');
+  const boxGeo = getSharedGeometry(geometries, 'unit-box');
 
   const stoneMat = getSharedMaterial(materials, 'stone');
   const trimMat = getSharedMaterial(materials, 'trim');
@@ -160,17 +162,26 @@ function buildLanternPavilion(def, { geometries, materials }) {
   const pillarCount = 4;
   const collector = createInstanceCollector();
   const span = radius * Math.SQRT2;
+  const corners = [];
 
   for (let i = 0; i < pillarCount; i++) {
     const angle = (i * Math.PI) / 2 + Math.PI / 4;
     const px = x + Math.cos(angle) * radius;
     const pz = z + Math.sin(angle) * radius;
+    corners.push([px, pz]);
 
     collector.push(pillarGeo, stoneMat, [px, floor + 1.8, pz]);
     collector.push(plinthGeo, stoneMat, [px, floor + 0.2, pz], {
       rotation: [0, 0, 0],
       scale: [1, 1, 1],
     });
+
+    if (pierFloor !== null && pierFloor < floor) {
+      const underHeight = floor - pierFloor;
+      collector.push(pillarGeo, stoneMat, [px, pierFloor + underHeight * 0.5, pz], {
+        scale: [1.3, underHeight / 3.6, 1.3],
+      });
+    }
 
     const nextAngle = ((i + 1) * Math.PI) / 2 + Math.PI / 4;
     const nx = x + Math.cos(nextAngle) * radius;
@@ -182,18 +193,25 @@ function buildLanternPavilion(def, { geometries, materials }) {
     });
   }
 
-  for (let i = 0; i < lanternCount; i++) {
-    const angle = (i / lanternCount) * Math.PI * 2;
-    const lr = radius * 0.88;
-    collector.push(
-      lanternGeo,
-      lanternMat,
-      [x + Math.cos(angle) * lr, floor + 3.15, z + Math.sin(angle) * lr],
-      {
+  let lanternIndex = 0;
+  for (let side = 0; side < pillarCount; side++) {
+    const sideCount =
+      Math.floor(lanternCount / pillarCount) + (side < lanternCount % pillarCount ? 1 : 0);
+    const [c0x, c0z] = corners[side];
+    const [c1x, c1z] = corners[(side + 1) % pillarCount];
+    for (let j = 0; j < sideCount; j++) {
+      const t = (j + 1) / (sideCount + 1);
+      const lx = c0x + (c1x - c0x) * t;
+      const lz = c0z + (c1z - c0z) * t;
+      collector.push(lanternGeo, lanternMat, [lx, floor + 3.15, lz], {
         scale: [1, 1.25, 1],
-        color: i % 2 === 0 ? accent : secondary,
-      },
-    );
+        color: lanternIndex % 2 === 0 ? accent : secondary,
+      });
+      collector.push(boxGeo, stoneMat, [lx, floor + 3.46, lz], {
+        scale: [0.04, 0.24, 0.04],
+      });
+      lanternIndex += 1;
+    }
   }
 
   return {
@@ -213,6 +231,7 @@ function buildPlazaKiosk(def, { geometries, materials }) {
 
   const baseGeo = getSharedGeometry(geometries, 'kiosk-base');
   const roofGeo = getSharedGeometry(geometries, 'kiosk-roof');
+  const pillarGeo = getSharedGeometry(geometries, 'pillar');
   const stoneMat = getSharedMaterial(materials, 'stone');
   const trimMat = getSharedMaterial(materials, 'trim');
 
@@ -222,6 +241,26 @@ function buildPlazaKiosk(def, { geometries, materials }) {
     rotation: [0, yaw, 0],
     scale: [1, 1, 1],
   });
+
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const colBottom = floor + 1.05;
+  const colTop = floor + 2.08;
+  const colHeight = colTop - colBottom;
+  const colCenterY = colBottom + colHeight * 0.5;
+  for (const [lx, lz] of [
+    [-1.18, -0.78],
+    [1.18, -0.78],
+    [1.18, 0.78],
+    [-1.18, 0.78],
+  ]) {
+    const cx = x + lx * cosY + lz * sinY;
+    const cz = z - lx * sinY + lz * cosY;
+    collector.push(pillarGeo, stoneMat, [cx, colCenterY, cz], {
+      rotation: [0, yaw, 0],
+      scale: [0.65, colHeight / 3.6, 0.65],
+    });
+  }
 
   collector.push(roofGeo, trimMat, [x, floor + 2.6, z], {
     rotation: [0, yaw + Math.PI / 4, 0],
@@ -569,6 +608,9 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   const n1 = Number.isFinite(deck.n1) ? deck.n1 : n0 + 6;
   const floor = Number.isFinite(def.floor) ? def.floor : 0;
   const groundFloor = Number.isFinite(def.groundFloor) ? def.groundFloor : floor - 6;
+  const pierFloor = Number.isFinite(def.pierFloor)
+    ? Math.min(groundFloor, def.pierFloor)
+    : groundFloor;
   const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
   const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
 
@@ -618,8 +660,8 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   for (const px of [px0, px1]) {
     for (const pz of [pz0, pz1]) {
       pushPillar(px, floor, floor + canopyH, pz, 1.0);
-      // Structural viaduct piers extending from platform down to street level
-      pushPillar(px, groundFloor, floor - 0.4, pz, 1.6);
+      // Structural viaduct piers extending from platform down to canyon/ground floor
+      pushPillar(px, pierFloor, floor - 0.4, pz, 1.6);
       pushLantern(px, floor + canopyH - 0.42, pz, accent);
     }
   }
@@ -693,7 +735,7 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     const [tx0, tx1, tn0, tn1] = def.towerBounds;
     for (const tx of [tx0 + 0.16, tx1 - 0.16]) {
       for (const tz of [-(tn0 + 0.16), -(tn1 - 0.16)]) {
-        pushPillar(tx, groundFloor, floor + 0.9, tz, 1.0);
+        pushPillar(tx, pierFloor, floor + 0.9, tz, 1.0);
       }
     }
   }
@@ -790,7 +832,7 @@ function buildCafeTerrace(def, { geometries, materials }) {
       scale: [0.32, 1.8, 0.32],
     });
 
-    collector.push(tableGeo, trimMat, [tx, floor + 0.78, tz], {
+    collector.push(tableGeo, trimMat, [tx, floor + 0.755, tz], {
       rotation: [0, yaw, 0],
       scale: [1, 1, 1],
       color: i === 0 ? accent : secondary,
