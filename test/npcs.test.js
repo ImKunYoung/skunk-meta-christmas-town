@@ -862,6 +862,102 @@ test('authored shared/district.json NPC waypoints pass canStand() and directed p
   );
 });
 
+test('authored moving NPC patrol segments clear benches (>= 0.70m) and peer moving paths (>= 0.60m)', () => {
+  const MIN_BENCH_CLEARANCE = 0.7;
+  const BENCH_FLOOR_DELTA = 1.2;
+  const MIN_PEER_CLEARANCE = 0.6;
+  const PEER_FLOOR_DELTA = 0.8;
+
+  const distPtSeg = (px, py, x1, y1, x2, y2) => {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 1e-12 ? ((px - x1) * dx + (py - y1) * dy) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  };
+
+  const orient = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+
+  const onSeg = (ax, ay, bx, by, px, py) =>
+    px >= Math.min(ax, bx) - 1e-9 &&
+    px <= Math.max(ax, bx) + 1e-9 &&
+    py >= Math.min(ay, by) - 1e-9 &&
+    py <= Math.max(ay, by) + 1e-9;
+
+  const segsIntersect = (a1x, a1y, a2x, a2y, b1x, b1y, b2x, b2y) => {
+    const o1 = orient(a1x, a1y, a2x, a2y, b1x, b1y);
+    const o2 = orient(a1x, a1y, a2x, a2y, b2x, b2y);
+    const o3 = orient(b1x, b1y, b2x, b2y, a1x, a1y);
+    const o4 = orient(b1x, b1y, b2x, b2y, a2x, a2y);
+    if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) {
+      return true;
+    }
+    if (Math.abs(o1) < 1e-9 && onSeg(a1x, a1y, a2x, a2y, b1x, b1y)) return true;
+    if (Math.abs(o2) < 1e-9 && onSeg(a1x, a1y, a2x, a2y, b2x, b2y)) return true;
+    if (Math.abs(o3) < 1e-9 && onSeg(b1x, b1y, b2x, b2y, a1x, a1y)) return true;
+    if (Math.abs(o4) < 1e-9 && onSeg(b1x, b1y, b2x, b2y, a2x, a2y)) return true;
+    return false;
+  };
+
+  const distSegSeg = (a1x, a1y, a2x, a2y, b1x, b1y, b2x, b2y) => {
+    if (segsIntersect(a1x, a1y, a2x, a2y, b1x, b1y, b2x, b2y)) return 0;
+    return Math.min(
+      distPtSeg(a1x, a1y, b1x, b1y, b2x, b2y),
+      distPtSeg(a2x, a2y, b1x, b1y, b2x, b2y),
+      distPtSeg(b1x, b1y, a1x, a1y, a2x, a2y),
+      distPtSeg(b2x, b2y, a1x, a1y, a2x, a2y),
+    );
+  };
+
+  const floorRangeDelta = (a0, a1, b0, b1) => {
+    const amin = Math.min(a0, a1);
+    const amax = Math.max(a0, a1);
+    const bmin = Math.min(b0, b1);
+    const bmax = Math.max(b0, b1);
+    return Math.max(0, Math.max(amin, bmin) - Math.min(amax, bmax));
+  };
+
+  const movingNpcs = district.npcs.filter((npc) => npc.path.length >= 2 && (npc.speed ?? 0) > 0.05);
+  assert.ok(movingNpcs.length > 0, 'expected moving NPCs in shared/district.json');
+
+  for (const npc of movingNpcs) {
+    for (let s = 0; s < npc.path.length; s++) {
+      const p0 = npc.path[s];
+      const p1 = npc.path[(s + 1) % npc.path.length];
+      for (const bench of district.benches) {
+        if (floorRangeDelta(p0[2], p1[2], bench.floor, bench.floor) > BENCH_FLOOR_DELTA) continue;
+        const dist = distPtSeg(bench.x, bench.north, p0[0], p0[1], p1[0], p1[1]);
+        assert.ok(
+          dist >= MIN_BENCH_CLEARANCE,
+          `moving NPC ${npc.id} seg ${s} (${p0.join(', ')}) -> (${p1.join(', ')}) passes within ${dist.toFixed(3)}m of bench ${bench.id} (${bench.x}, ${bench.north}, ${bench.floor}); expected >= ${MIN_BENCH_CLEARANCE.toFixed(2)}m`,
+        );
+      }
+    }
+  }
+
+  for (let i = 0; i < movingNpcs.length; i++) {
+    const a = movingNpcs[i];
+    for (let j = i + 1; j < movingNpcs.length; j++) {
+      const b = movingNpcs[j];
+      for (let sa = 0; sa < a.path.length; sa++) {
+        const a0 = a.path[sa];
+        const a1 = a.path[(sa + 1) % a.path.length];
+        for (let sb = 0; sb < b.path.length; sb++) {
+          const b0 = b.path[sb];
+          const b1 = b.path[(sb + 1) % b.path.length];
+          if (floorRangeDelta(a0[2], a1[2], b0[2], b1[2]) > PEER_FLOOR_DELTA) continue;
+          const dist = distSegSeg(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1], b1[0], b1[1]);
+          assert.ok(
+            dist >= MIN_PEER_CLEARANCE,
+            `moving NPC ${a.id} seg ${sa} and ${b.id} seg ${sb} come within ${dist.toFixed(3)}m on overlapping floors; expected >= ${MIN_PEER_CLEARANCE.toFixed(2)}m`,
+          );
+        }
+      }
+    }
+  }
+});
+
 test('indexed live NPCs resolve all 92 starts and 154 moving segments directly with zero A* detours, while synthetic blocked paths use budgeted A* and spark snapping', () => {
   withMockDom(({ namesContainer }) => {
     // Ensure the district spatial index is built so isIndexed() returns true.
@@ -1827,17 +1923,17 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
 
       if (prop === 'guitar') {
         assert.ok(
-          Math.abs(leftArm.x - -0.95) < 1e-3,
-          `moving guitarist left arm must hold neck (-0.95), got ${leftArm.x}`,
+          Math.abs(leftArm.x - 0.95) < 1e-3,
+          `moving guitarist left arm must hold neck (+0.95), got ${leftArm.x}`,
         );
         assert.ok(
-          rightArm.x <= -0.5 && rightArm.x >= -1.0,
-          `moving guitarist right arm must strum (-0.75 +/- 0.22), got ${rightArm.x}`,
+          rightArm.x >= 0.5 && rightArm.x <= 1.0,
+          `moving guitarist right arm must strum (+0.75 +/- 0.22), got ${rightArm.x}`,
         );
       } else if (prop === 'accordion') {
         assert.ok(
-          Math.abs(leftArm.x - -0.82) < 1e-3 && Math.abs(rightArm.x - -0.82) < 1e-3,
-          `moving accordionist arms must hold accordion (-0.82), got L=${leftArm.x} R=${rightArm.x}`,
+          Math.abs(leftArm.x - 0.82) < 1e-3 && Math.abs(rightArm.x - 0.82) < 1e-3,
+          `moving accordionist arms must hold accordion (+0.82), got L=${leftArm.x} R=${rightArm.x}`,
         );
         const expectedRz = 0.2 + Math.sin(npc.rhythmPhase * 0.5) * 0.12;
         assert.ok(
@@ -1846,12 +1942,12 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
         );
       } else if (prop === 'violin') {
         assert.ok(
-          Math.abs(leftArm.x - -1.15) < 1e-3,
-          `moving violinist left arm must hold violin neck (-1.15), got ${leftArm.x}`,
+          Math.abs(leftArm.x - 1.15) < 1e-3,
+          `moving violinist left arm must hold violin neck (+1.15), got ${leftArm.x}`,
         );
         assert.ok(
-          rightArm.x <= -0.85 && rightArm.x >= -1.65,
-          `moving violinist right arm must bow (-1.25 +/- 0.36), got ${rightArm.x}`,
+          rightArm.x >= 0.85 && rightArm.x <= 1.65,
+          `moving violinist right arm must bow (+1.25 +/- 0.36), got ${rightArm.x}`,
         );
       }
 
@@ -1862,17 +1958,17 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
       const wavedRightArm = extractSlotEuler(npc, 4, rightArmPos);
       if (prop === 'guitar') {
         assert.ok(
-          wavedRightArm.x <= -0.5 && wavedRightArm.x >= -1.0,
+          wavedRightArm.x >= 0.5 && wavedRightArm.x <= 1.0,
           `non-talk waveTimer > 0 must keep moving guitar strumming right-arm pose, got ${wavedRightArm.x}`,
         );
       } else if (prop === 'accordion') {
         assert.ok(
-          Math.abs(wavedRightArm.x - -0.82) < 1e-3,
-          `non-talk waveTimer > 0 must keep moving accordionist right-arm pose (-0.82), got ${wavedRightArm.x}`,
+          Math.abs(wavedRightArm.x - 0.82) < 1e-3,
+          `non-talk waveTimer > 0 must keep moving accordionist right-arm pose (+0.82), got ${wavedRightArm.x}`,
         );
       } else if (prop === 'violin') {
         assert.ok(
-          wavedRightArm.x <= -0.85 && wavedRightArm.x >= -1.65,
+          wavedRightArm.x >= 0.85 && wavedRightArm.x <= 1.65,
           `non-talk waveTimer > 0 must keep moving violinist bowing right-arm pose, got ${wavedRightArm.x}`,
         );
       }
@@ -1975,8 +2071,8 @@ test('moving singer and marigold-prop maracas musicians animate rhythmic arm pos
       );
 
       if (npc.def.sound === 'singer') {
-        const expLeftRx = -0.95 + Math.sin(npc.rhythmPhase - 0.5) * 0.24 - npc.phrasePulse * 0.28;
-        const expRightRx = -0.95 + Math.sin(npc.rhythmPhase + 0.5) * 0.24 - npc.phrasePulse * 0.28;
+        const expLeftRx = 0.95 + Math.sin(npc.rhythmPhase - 0.5) * 0.24 + npc.phrasePulse * 0.28;
+        const expRightRx = 0.95 + Math.sin(npc.rhythmPhase + 0.5) * 0.24 + npc.phrasePulse * 0.28;
         const expRzMag = 0.28 + Math.sin(npc.rhythmPhase * 0.5) * 0.1 + npc.phrasePulse * 0.14;
         assert.ok(
           Math.abs(leftArm.x - expLeftRx) < 1e-3 && Math.abs(rightArm.x - expRightRx) < 1e-3,
@@ -1987,12 +2083,12 @@ test('moving singer and marigold-prop maracas musicians animate rhythmic arm pos
           `${label} arms must clear torso outward, got L=${leftArm.z} R=${rightArm.z} (expected +/-${expRzMag})`,
         );
         assert.ok(
-          rightArm.z >= 0.18 && rightArm.x < -0.5,
+          rightArm.z >= 0.18 && rightArm.x > 0.5,
           `${label} right arm must keep marigold prop raised and clear of torso, got rx=${rightArm.x} rz=${rightArm.z}`,
         );
       } else {
-        const expLeftRx = -1.15 + Math.sin(npc.rhythmPhase * 2 - 1.4) * 0.42;
-        const expRightRx = -1.15 + Math.sin(npc.rhythmPhase * 2 + 1.4) * 0.42;
+        const expLeftRx = 1.15 + Math.sin(npc.rhythmPhase * 2 - 1.4) * 0.42;
+        const expRightRx = 1.15 + Math.sin(npc.rhythmPhase * 2 + 1.4) * 0.42;
         assert.ok(
           Math.abs(leftArm.x - expLeftRx) < 1e-3 && Math.abs(rightArm.x - expRightRx) < 1e-3,
           `${label} arms must match maracas shaker pose, got L=${leftArm.x} (${expLeftRx}) R=${rightArm.x} (${expRightRx})`,
@@ -2005,11 +2101,11 @@ test('moving singer and marigold-prop maracas musicians animate rhythmic arm pos
       const wavedLeftArm = extractSlotEuler(npc, 3, leftArmPos);
       const wavedRightArm = extractSlotEuler(npc, 4, rightArmPos);
       assert.ok(
-        wavedLeftArm.x < -0.5,
+        wavedLeftArm.x > 0.5,
         `expected left arm to keep performance pose while waving for ${label}, got ${wavedLeftArm.x}`,
       );
       assert.ok(
-        wavedRightArm.x < -1.9 && Math.abs(wavedRightArm.z - 0.12) < 1e-3,
+        wavedRightArm.x > 1.9 && Math.abs(wavedRightArm.z - 0.12) < 1e-3,
         `expected waveTimer > 0 to override right arm for ${label}, got rx=${wavedRightArm.x} rz=${wavedRightArm.z}`,
       );
       npc.waveTimer = 0;
@@ -2652,7 +2748,7 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
         `talking ${prop} left arm must relax to idle sway during wave, got rx=${waveLeft.x} rz=${waveLeft.z}`,
       );
       assert.ok(
-        waveRight.x < -1.9,
+        waveRight.x > 1.9,
         `talking ${prop} right arm must keep waving while waveTimer > 0, got rx=${waveRight.x}`,
       );
 
@@ -2696,7 +2792,7 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
       sys.update(tResume, 0, camera, 1280, 720);
       const resumeLeft = extractSlotTransform(npc, 3, leftArmPos).euler;
       assert.ok(
-        resumeLeft.x < -0.5,
+        resumeLeft.x > 0.5,
         `${prop} must resume instrument pose once talkTimer reaches 0, got left rx=${resumeLeft.x}`,
       );
       if (prop === 'accordion') {
@@ -2813,7 +2909,7 @@ test('singers (marigold and lantern) and marigold maracas percussionists relax p
         `talking ${label} left arm must relax to idle sway during wave, got rx=${waveLeft.x} rz=${waveLeft.z}`,
       );
       assert.ok(
-        waveRight.x < -1.9,
+        waveRight.x > 1.9,
         `talking ${label} right arm must keep waving while waveTimer > 0, got rx=${waveRight.x}`,
       );
 
@@ -2853,7 +2949,7 @@ test('singers (marigold and lantern) and marigold maracas percussionists relax p
       const resumeLeft = extractSlotEuler(npc, 3, leftArmPos);
       const resumeRight = extractSlotEuler(npc, 4, rightArmPos);
       assert.ok(
-        resumeLeft.x < -0.5 && resumeRight.x < -0.5,
+        resumeLeft.x > 0.5 && resumeRight.x > 0.5,
         `${label} must resume performance pose once talkTimer reaches 0, got L=${resumeLeft.x} R=${resumeRight.x}`,
       );
       if (npc.def.sound === 'singer') {
@@ -3696,10 +3792,10 @@ test('all five instrument props preserve right-arm instrument poses during non-t
 
       sys.update(0.3, 0.05, camera, 1280, 720);
       const rightArm = extractRightArmEuler(npc);
-      // Wave override would have set armRx around -2.35 (+/- 0.35); instrument poses stay above -1.7
+      // Wave override would have set armRx around +2.35 (+/- 0.35); instrument poses stay in [0.5, 1.8]
       assert.ok(
-        rightArm.x > -1.8,
-        `non-talk waveTimer > 0 must preserve ${prop} right-arm instrument pose (not wave -2.35), got rx=${rightArm.x}`,
+        rightArm.x > 0.5 && rightArm.x < 1.8,
+        `non-talk waveTimer > 0 must preserve ${prop} right-arm instrument pose (not wave +2.35), got rx=${rightArm.x}`,
       );
     }
   });
@@ -3791,13 +3887,13 @@ test('reduced-motion ticks (ambientDt === 0, interactionDt > 0) decay talk/wave 
     sys.talk(mover, mover.x + 2, mover.north + 1);
     assert.ok(mover.talkTimer > 0 && mover.waveTimer > 0);
 
-    // During active wave under Reduced Motion, right arm holds steady raised pose (-2.35, no sin oscillation)
+    // During active wave under Reduced Motion, right arm holds steady raised pose (+2.35, no sin oscillation)
     const dtReal = 1 / 60;
     sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
     const waveArmRx = extractRightArmRx(mover);
     assert.ok(
-      Math.abs(waveArmRx - -2.35) < 1e-3,
-      `expected steady raised wave armRx=-2.35 under Reduced Motion, got ${waveArmRx}`,
+      Math.abs(waveArmRx - 2.35) < 1e-3,
+      `expected steady raised wave armRx=+2.35 under Reduced Motion, got ${waveArmRx}`,
     );
 
     // After 2.6s (156 frames total), waveTimer reaches 0 while talkTimer is still active
@@ -3808,7 +3904,7 @@ test('reduced-motion ticks (ambientDt === 0, interactionDt > 0) decay talk/wave 
     assert.ok(mover.talkTimer > 0, 'talkTimer should still be active at ~2.67s');
     const loweredArmRx = extractRightArmRx(mover);
     assert.ok(
-      loweredArmRx > -1.0,
+      loweredArmRx < 1.0,
       `right arm must lower after waveTimer expires, got rx=${loweredArmRx}`,
     );
 
@@ -4951,5 +5047,589 @@ test('NPCs place a grounded SLOT_ROOT contact-shadow disc at y = floor + 0.016 w
         `expected contact shadow at floor (${mover.floor}) + 0.016 without walk bob`,
       );
     }
+  });
+});
+
+test('NPC rig geometry anchors violin bow & clipboard to handR, grounds shoes with closed ankles, clears tophat below nameplate, and keeps npc-meeting-host clear of benches', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+    assert.ok(
+      batches.length > 0 && batches.length <= 28,
+      `expected <= 28 InstancedMeshes, got ${batches.length}`,
+    );
+
+    const agents = sys.getAgents();
+    const pieceBox = (piece) => {
+      const geo = batches[piece.bucketIndex].geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      return geo.boundingBox.clone().applyMatrix4(piece.localMatrix);
+    };
+    const boxGap = (a, b) => {
+      let d2 = 0;
+      for (const axis of ['x', 'y', 'z']) {
+        if (a.max[axis] < b.min[axis]) d2 += (b.min[axis] - a.max[axis]) ** 2;
+        else if (b.max[axis] < a.min[axis]) d2 += (a.min[axis] - b.max[axis]) ** 2;
+      }
+      return Math.sqrt(d2);
+    };
+
+    // 1. Hand-to-prop contact for violin bow and clipboard (SLOT_ARM_R = 4)
+    for (const prop of ['violin', 'clipboard', 'lantern', 'marigold', 'coffee', 'briefcase']) {
+      const agent = agents.find((a) => a.def.prop === prop);
+      assert.ok(agent, `expected NPC with prop ${prop}`);
+      const armRPieces = agent.pieces.filter((p) => p.slot === 4);
+      // armRPieces: [0] sleeve, [1] handR, [2] held prop
+      assert.ok(armRPieces.length >= 3, `expected sleeve, handR, and ${prop} on SLOT_ARM_R`);
+      const handBox = pieceBox(armRPieces[1]);
+      const propBox = pieceBox(armRPieces[2]);
+      const gap = boxGap(handBox, propBox);
+      assert.ok(
+        gap < 1e-4,
+        `expected ${prop} to contact handR without floating, got gap=${gap.toFixed(4)}m`,
+      );
+    }
+
+    // 2. Shoe grounding at Y = 0.000m (leg pivot = 0.74m) and ankle overlap (no gap)
+    const sample = agents[0];
+    const legLPieces = sample.pieces.filter((p) => p.slot === 1);
+    assert.equal(legLPieces.length, 2, 'expected leg and shoe on SLOT_LEG_L');
+    const legBox = pieceBox(legLPieces[0]);
+    const shoeBox = pieceBox(legLPieces[1]);
+    const shoeWorldBottom = 0.74 + shoeBox.min.y;
+    const shoeWorldTop = 0.74 + shoeBox.max.y;
+    const legWorldBottom = 0.74 + legBox.min.y;
+    assert.ok(
+      Math.abs(shoeWorldBottom) < 1e-4,
+      `expected shoe bottom grounded at Y=0.000m, got ${shoeWorldBottom.toFixed(4)}m`,
+    );
+    assert.ok(
+      legWorldBottom < shoeWorldTop,
+      `expected leg bottom (${legWorldBottom.toFixed(4)}m) to overlap shoe top (${shoeWorldTop.toFixed(4)}m)`,
+    );
+
+    // 3. Dynamic nameplateY clears tophat (2.072m) and keeps >= 1.98m for shorter hats
+    const tophatAgent = agents.find((a) => a.def.hat === 'tophat');
+    const crownAgent = agents.find((a) => a.def.hat === 'crown');
+    assert.ok(tophatAgent && crownAgent, 'expected tophat and crown NPCs');
+    const tophatHeadPieces = tophatAgent.pieces.filter((p) => p.slot === 6);
+    const tophatWorldMaxY = Math.max(...tophatHeadPieces.map((p) => 1.38 + pieceBox(p).max.y));
+    assert.ok(
+      tophatAgent.nameplateY > tophatWorldMaxY + 0.05,
+      `expected tophat nameplateY (${tophatAgent.nameplateY.toFixed(3)}m) to clear hat top (${tophatWorldMaxY.toFixed(3)}m)`,
+    );
+    assert.ok(
+      crownAgent.nameplateY >= 1.98,
+      `expected shorter hat nameplateY >= 1.98m, got ${crownAgent.nameplateY}`,
+    );
+
+    // 4. npc-meeting-host waypoint 1 is standable and clear of meeting-consejo-seat-0-0
+    const meetingHost = sys.getAgentById('npc-meeting-host');
+    assert.ok(meetingHost, 'expected npc-meeting-host');
+    const wp1 = meetingHost.def.path[1];
+    assert.ok(wp1, 'expected npc-meeting-host waypoint 1');
+    assert.equal(canStand(wp1[0], wp1[1], wp1[2]), true, 'expected waypoint 1 to be standable');
+    assert.equal(floorAt(wp1[0], wp1[1], wp1[2]), -3.6, 'expected waypoint 1 floorAt === -3.6');
+    const seatDist = Math.hypot(wp1[0] - 151.8, wp1[1] - 63.0);
+    assert.ok(
+      seatDist >= 1.0,
+      `expected npc-meeting-host waypoint 1 to clear meeting-consejo-seat-0-0 by >= 1.0m, got ${seatDist.toFixed(3)}m`,
+    );
+  });
+});
+
+test('remote visitor buffer: strolling NPCs yield for remote actors, track nearest visitor, enforce exit radius, cooldown, priority, Reduced Motion, and 0 spark/nameplate churn', () => {
+  withMockDom((dom) => {
+    const baseWalker = district.npcs.find((n) => n.id === 'npc-alebrije-guide');
+    const baseMusician = district.npcs.find(
+      (n) => n.path.length >= 2 && n.speed > 0.05 && n.sound && n.sound !== 'voice',
+    );
+    assert.ok(baseWalker && baseMusician);
+
+    const synthDefs = [
+      {
+        ...baseWalker,
+        id: 'synth-remote-yield-walker',
+        path: [
+          [0, 0, 0],
+          [0, 20, 0],
+        ],
+        speed: 1.0,
+      },
+      {
+        ...baseMusician,
+        id: 'synth-remote-yield-musician',
+        path: [
+          [20, 0, 0],
+          [20, 20, 0],
+        ],
+        speed: 1.0,
+      },
+    ];
+
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, dom.namesContainer, {
+      isIndexed: () => false,
+      npcs: synthDefs,
+    });
+
+    let instancedMeshes = 0;
+    let uninstancedMeshes = 0;
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) instancedMeshes += 1;
+      else if (obj.isMesh) uninstancedMeshes += 1;
+    });
+    assert.ok(
+      instancedMeshes > 0 && instancedMeshes <= 28,
+      `expected <= 28 InstancedMeshes, got ${instancedMeshes}`,
+    );
+    assert.equal(uninstancedMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
+
+    const [walker, musician] = sys.getAgents();
+    const sparkPosAttr = sys.musicSparks.geometry.getAttribute('position');
+    let sparkUploads = 0;
+    Object.defineProperty(sparkPosAttr, 'needsUpdate', {
+      set(v) {
+        if (v) sparkUploads += 1;
+      },
+      get() {
+        return false;
+      },
+      configurable: true,
+    });
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 1.6, 5);
+    camera.lookAt(0, 1.2, -5);
+    camera.updateMatrixWorld();
+
+    const dt = 1 / 60;
+    let t = 0;
+
+    // 1. Advance 1 tick with null player and empty remoteActors so walker is facing north (yaw ~ 0)
+    const emptyRemotes = new Map();
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, null, dt, emptyRemotes);
+    assert.equal(walker.yieldTimer, 0, 'empty remoteActors must not trigger yield');
+    assert.ok(walker.segT > 0, 'walker should advance when no visitors are nearby');
+
+    // 2. Remote actor in forward cone (z = -north) triggers yield even when local player is null
+    const remoteCone = new Map([
+      ['r1', { x: walker.x + 0.8, y: walker.floor, z: -(walker.north + 1.5) }],
+    ]);
+    const expectedConeYaw = -Math.atan2(0.8, 1.5);
+    const segTAtYield = walker.segT;
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, null, dt, remoteCone);
+    assert.ok(walker.yieldTimer > 0, 'remote actor in forward cone must trigger yield');
+    assert.equal(walker.segT, segTAtYield, 'walker must pause immediately for remote visitor');
+    assert.ok(
+      Math.abs(angleDiff(walker.yieldYaw, expectedConeYaw)) < 1e-4,
+      `expected yieldYaw toward remote actor (${expectedConeYaw.toFixed(3)}), got ${walker.yieldYaw.toFixed(3)}`,
+    );
+
+    // Steady yield frames produce 0 redundant nameplate writes and rotate body yaw toward remote
+    dom.resetHiddenWrites();
+    const yawBeforeTurn = walker.yaw;
+    for (let f = 0; f < 25; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900, null, dt, remoteCone);
+    }
+    assert.equal(walker.segT, segTAtYield, 'walker must remain paused while remote stays in cone');
+    assert.ok(
+      Math.abs(angleDiff(walker.yaw, expectedConeYaw)) <
+        Math.abs(angleDiff(yawBeforeTurn, expectedConeYaw)),
+      'body yaw must turn smoothly toward remote actor while yielding',
+    );
+    assert.equal(
+      dom.getHiddenWrites(),
+      0,
+      'expected 0 redundant label.hidden writes while yielding for remote actor',
+    );
+
+    // 3. Reduced Motion (dt === 0) freezes yieldTimer, yaw, headYaw, headPitch for remote visitors
+    const frozenTimer = walker.yieldTimer;
+    const frozenYaw = walker.yaw;
+    const frozenHeadYaw = walker.headYaw;
+    const frozenHeadPitch = walker.headPitch;
+    const movedRemote = new Map([
+      ['r1', { x: walker.x - 1.2, y: walker.floor, z: -(walker.north + 1.0) }],
+    ]);
+    sparkUploads = 0;
+    for (let f = 0; f < 10; f++) {
+      sys.update(t, 0, camera, 1440, 900, null, 0, movedRemote);
+    }
+    assert.equal(walker.yieldTimer, frozenTimer, 'dt === 0 must freeze yieldTimer for remote');
+    assert.equal(walker.yaw, frozenYaw, 'dt === 0 must freeze yaw for remote');
+    assert.equal(walker.headYaw, frozenHeadYaw, 'dt === 0 must freeze headYaw for remote');
+    assert.equal(walker.headPitch, frozenHeadPitch, 'dt === 0 must freeze headPitch for remote');
+    assert.equal(sparkUploads, 0, 'dt === 0 must trigger 0 spark uploads');
+
+    // Also verify dt === 0 with interactionDt > 0 keeps yieldTimer and yield body yaw frozen
+    for (let f = 0; f < 10; f++) {
+      sys.update(t, 0, camera, 1440, 900, null, dt, movedRemote);
+    }
+    assert.equal(
+      walker.yieldTimer,
+      frozenTimer,
+      'dt === 0 with interactionDt > 0 must freeze yieldTimer for remote',
+    );
+    assert.equal(
+      walker.yaw,
+      frozenYaw,
+      'dt === 0 with interactionDt > 0 must freeze yaw for remote',
+    );
+    assert.equal(sparkUploads, 0, 'dt === 0 with interactionDt > 0 must trigger 0 spark uploads');
+
+    // 4. Multi-visitor exit radius: local player + remote both inside exit radius;
+    //    when local exits, remote keeps yield active and yieldYaw switches to nearest remaining visitor;
+    //    when remote also exits, yield releases early without cooldown
+    const nearLocal = { x: walker.x - 0.6, north: walker.north + 0.8, floor: walker.floor };
+    const fartherRemote = new Map([
+      ['r1', { x: walker.x + 1.4, y: walker.floor, z: -(walker.north + 1.4) }],
+    ]);
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, nearLocal, dt, fartherRemote);
+    const expectedLocalYaw = -Math.atan2(-0.6, 0.8);
+    assert.ok(
+      Math.abs(angleDiff(walker.yieldYaw, expectedLocalYaw)) < 1e-4,
+      'while yielding, yieldYaw must face the nearest visitor (local)',
+    );
+
+    const farLocal = { x: walker.x, north: walker.north + 10.0, floor: walker.floor };
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, farLocal, dt, fartherRemote);
+    assert.ok(
+      walker.yieldTimer > 0,
+      'yieldTimer must stay active when local exits but remote remains inside YIELD_EXIT_DIST_SQ',
+    );
+    const expectedRemoteYaw = -Math.atan2(1.4, 1.4);
+    assert.ok(
+      Math.abs(angleDiff(walker.yieldYaw, expectedRemoteYaw)) < 1e-4,
+      'yieldYaw must switch to remaining remote visitor inside exit radius',
+    );
+
+    const exitedRemote = new Map([
+      ['r1', { x: walker.x, y: walker.floor, z: -(walker.north + 3.0) }],
+    ]);
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, farLocal, dt, exitedRemote);
+    assert.equal(walker.yieldTimer, 0, 'yieldTimer must clear once all visitors exit radius');
+    assert.equal(walker.yieldCooldown, 0, 'early release must not trigger anti-deadlock cooldown');
+    assert.ok(walker.segT > segTAtYield, 'walker must resume patrol after all visitors exit');
+
+    // 5. Near-buffer (<= 1.1m behind NPC) triggers yield for remote actor and anti-deadlock expires after 3.5s
+    const nearBehindRemote = new Map([
+      ['r1', { x: walker.x, y: walker.floor, z: -(walker.north - 0.8) }],
+    ]);
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, farLocal, dt, nearBehindRemote);
+    assert.ok(walker.yieldTimer > 0, 'remote actor within 1.1m near buffer must trigger yield');
+    const segTAtBlock = walker.segT;
+    for (let f = 0; f < 216; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900, farLocal, dt, nearBehindRemote);
+    }
+    assert.equal(walker.yieldTimer, 0, 'remote yield must expire after YIELD_DURATION');
+    assert.ok(walker.yieldCooldown > 0, 'anti-deadlock cooldown must activate after remote yield');
+    assert.ok(walker.segT > segTAtBlock, 'walker must resume patrol after cooldown starts');
+
+    // 6. Moving musician yields for remote actor with 0 sparkPosAttr GPU uploads while paused
+    musician.yieldTimer = 0;
+    musician.yieldCooldown = 0;
+    const musicianRemote = new Map([
+      ['rm1', { x: musician.x, y: musician.floor, z: -(musician.north + 1.4) }],
+    ]);
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, null, dt, musicianRemote);
+    assert.ok(musician.yieldTimer > 0, 'moving musician must yield for remote actor ahead');
+    sparkUploads = 0;
+    for (let f = 0; f < 20; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900, null, dt, musicianRemote);
+    }
+    assert.equal(sparkUploads, 0, 'expected 0 sparkPosAttr GPU uploads during remote yield');
+  });
+});
+
+test('remote visitor buffer: stationary NPC head tracking tracks nearest qualifying visitor, respects bounds/priority/Reduced Motion, ignores non-finite actors, and grows capacity past 32', async () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const npc = sys.getAgents().find((a) => !a.isMoving && !a.isMusical);
+    assert.ok(npc, 'expected a stationary non-musical NPC');
+    npc.baseYaw = 0;
+    npc.yaw = 0;
+    npc.headYaw = 0;
+    npc.headPitch = 0;
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(npc.x, npc.floor + 1.6, -npc.north + 5);
+    camera.lookAt(npc.x, npc.floor + 1.2, -npc.north);
+    camera.updateMatrixWorld();
+
+    // 1. Remote actor ahead and east (x + 1.5, north + 3.0 -> z = -(north + 3.0)), player is null
+    const eastRemote = new Map([
+      ['r-east', { x: npc.x + 1.5, y: npc.floor, z: -(npc.north + 3.0) }],
+    ]);
+    const expectedEastYaw = angleDiff(-Math.atan2(1.5, 3.0), npc.yaw);
+    let t = 0;
+    for (let f = 0; f < 30; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, eastRemote);
+    }
+    assert.ok(
+      Math.sign(npc.headYaw) === Math.sign(expectedEastYaw) && Math.abs(npc.headYaw) > 0.2,
+      `expected headYaw to track remote actor (${expectedEastYaw.toFixed(2)}), got ${npc.headYaw.toFixed(2)}`,
+    );
+    assert.ok(Math.abs(npc.headYaw) <= 0.65 + 1e-6, 'headYaw must stay within +/-0.65 rad');
+    assert.ok(
+      npc.headPitch >= -0.25 - 1e-6 && npc.headPitch <= 0.32 + 1e-6 && npc.headPitch > 0.01,
+      `expected clamped positive headPitch toward remote actor, got ${npc.headPitch}`,
+    );
+
+    // 2. Reduced Motion (dt === 0) freezes headYaw and headPitch even when remote moves to opposite side
+    const frozenHeadYaw = npc.headYaw;
+    const frozenHeadPitch = npc.headPitch;
+    const westRemote = new Map([
+      ['r-west', { x: npc.x - 2.5, y: npc.floor, z: -(npc.north + 1.5) }],
+    ]);
+    for (let f = 0; f < 10; f++) {
+      sys.update(t, 0, camera, 1440, 900, null, 0, westRemote);
+    }
+    assert.equal(npc.headYaw, frozenHeadYaw, 'dt === 0 must freeze remote headYaw');
+    assert.equal(npc.headPitch, frozenHeadPitch, 'dt === 0 must freeze remote headPitch');
+
+    // 3. Multi-visitor nearest selection: closer remote west beats farther local east;
+    //    closer non-qualifying remote behind NPC does NOT shadow qualifying remote in front
+    const farEastLocal = { x: npc.x + 3.5, north: npc.north + 3.5, floor: npc.floor };
+    const multiRemotes = new Map([
+      ['r-behind-close', { x: npc.x, y: npc.floor, z: -(npc.north - 1.0) }],
+      ['r-west-near', { x: npc.x - 2.0, y: npc.floor, z: -(npc.north + 1.5) }],
+    ]);
+    for (let f = 0; f < 35; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, farEastLocal, 0.05, multiRemotes);
+    }
+    assert.ok(
+      npc.headYaw > 0.4 && npc.headYaw <= 0.65 + 1e-6,
+      `expected nearest qualifying west remote to win over behind remote and farther east local, got ${npc.headYaw}`,
+    );
+
+    // 4. Out-of-range (> 6.5m), behind NPC, and other floor (> 1.6m) return headYaw to idle
+    for (const [label, map] of [
+      ['out-of-range', new Map([['r', { x: npc.x - 8.0, y: npc.floor, z: -(npc.north + 4.0) }]])],
+      ['behind', new Map([['r', { x: npc.x, y: npc.floor, z: -(npc.north - 3.0) }]])],
+      [
+        'other-floor',
+        new Map([['r', { x: npc.x - 2.0, y: npc.floor + 3.0, z: -(npc.north + 1.5) }]]),
+      ],
+    ]) {
+      for (let f = 0; f < 40; f++) {
+        t += 0.05;
+        sys.update(t, 0.05, camera, 1440, 900, null, 0.05, map);
+      }
+      assert.ok(
+        Math.abs(npc.headYaw) < 0.12,
+        `expected headYaw to return to idle when remote is ${label}, got ${npc.headYaw}`,
+      );
+      // Re-acquire before next case
+      for (let f = 0; f < 30; f++) {
+        t += 0.05;
+        sys.update(t, 0.05, camera, 1440, 900, null, 0.05, westRemote);
+      }
+      assert.ok(npc.headYaw > 0.45);
+    }
+
+    // 5. talkTimer, reactTimer, and greetTimer override passive remote head tracking
+    sys.talk(npc, npc.x, npc.north + 3.0);
+    for (let f = 0; f < 15; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, westRemote);
+    }
+    assert.ok(Math.abs(npc.headYaw) < 0.2, 'talkTimer must override passive remote gaze');
+    npc.talkTimer = 0;
+
+    npc.reactTimer = 1.5;
+    npc.reactYaw = 0;
+    npc.reactPitch = 0;
+    npc.yaw = 0;
+    for (let f = 0; f < 15; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, westRemote);
+    }
+    assert.ok(Math.abs(npc.headYaw) < 0.1, 'reactTimer must override passive remote gaze');
+    npc.reactTimer = 0;
+
+    npc.greetTimer = 1.5;
+    npc.greetYaw = 0;
+    npc.yaw = 0;
+    for (let f = 0; f < 15; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, westRemote);
+    }
+    assert.ok(Math.abs(npc.headYaw) < 0.1, 'greetTimer must override passive remote gaze');
+    npc.greetTimer = 0;
+
+    // 6. Coordinate safety (non-finite / null entries ignored) & buffer growth past initial 32 capacity
+    const crowdedRemotes = new Map();
+    crowdedRemotes.set('bad-nan', { x: Number.NaN, y: npc.floor, z: -(npc.north + 1.0) });
+    crowdedRemotes.set('bad-inf', { x: npc.x, y: Number.POSITIVE_INFINITY, z: -(npc.north + 1.0) });
+    crowdedRemotes.set('bad-null', null);
+    for (let k = 0; k < 38; k++) {
+      crowdedRemotes.set(`far-${k}`, { x: npc.x + 50 + k, y: npc.floor, z: -(npc.north + 50) });
+    }
+    crowdedRemotes.set('near-40th', { x: npc.x + 2.2, y: npc.floor, z: -(npc.north + 1.8) });
+    for (let f = 0; f < 30; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, crowdedRemotes);
+    }
+    assert.ok(
+      Number.isFinite(npc.headYaw) && npc.headYaw < -0.35,
+      `expected 40th remote actor past initial buffer capacity to be tracked cleanly, got headYaw=${npc.headYaw}`,
+    );
+  });
+
+  // 7. Verify src/world.js passes characters.getActors() to npcSystem?.update(...)
+  const { readFile } = await import('node:fs/promises');
+  const worldSrc = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
+  assert.match(
+    worldSrc,
+    /npcSystem\?\.update\(\s*ambientTime,\s*ambientDt,\s*camera,\s*width,\s*height,\s*player,\s*dt,\s*characters\.getActors\(\),?\s*\)/,
+    'src/world.js must pass characters.getActors() to npcSystem?.update',
+  );
+});
+
+test('ensemble clustering enforces enclosure/room boundaries and caches musical agent region without per-frame stationary lookups', () => {
+  withMockDom(({ namesContainer }) => {
+    // 1. Real district data retains all 5 ensembles with identical member counts and cached space metadata
+    const districtScene = new THREE.Scene();
+    const districtSys = createNpcSystem(districtScene, namesContainer, { isIndexed: () => false });
+    const ensembleCounts = new Map();
+    for (const agent of districtSys.getAgents()) {
+      if (agent.isMusical) {
+        assert.equal(typeof agent.regionName, 'string');
+        assert.equal(typeof agent.enclosed, 'boolean');
+      }
+      if (agent.ensembleId) {
+        ensembleCounts.set(agent.ensembleId, (ensembleCounts.get(agent.ensembleId) ?? 0) + 1);
+      }
+    }
+    assert.equal(ensembleCounts.size, 5, 'expected all 5 district ensembles to remain intact');
+    assert.equal(ensembleCounts.get('ensemble-npc-mariachi-1'), 4);
+    assert.equal(ensembleCounts.get('ensemble-npc-palacio-host'), 2);
+    assert.equal(ensembleCounts.get('ensemble-npc-panteon-violin'), 2);
+    assert.equal(ensembleCounts.get('ensemble-npc-fiesta-star'), 4);
+    assert.equal(ensembleCounts.get('ensemble-npc-panteon-bridge'), 2);
+    districtSys.dispose();
+
+    // 2. Synthetic performers separated by enclosure boundary or distinct indoor rooms do not cluster
+    const makeMusician = (id, path, speed = 0) => ({
+      id,
+      name: id,
+      role: 'Musician',
+      color: '#ff9d42',
+      hat: 'sombrero',
+      prop: 'guitar',
+      sound: 'guitar',
+      floor: path[0][2],
+      speed,
+      path,
+      lines: ['Hola'],
+    });
+
+    const syntheticNpcs = [
+      // Outdoor vs indoor within 3m on same floor -> must NOT cluster
+      makeMusician('syn-outdoor', [[0, 0, 0]]),
+      makeMusician('syn-shop', [[3, 0, 0]]),
+      // Two distinct indoor rooms within 3m on same floor -> must NOT cluster
+      makeMusician('syn-cafe', [[20, 0, 0]]),
+      makeMusician('syn-palacio-other', [[23, 0, 0]]),
+      // Two performers in the SAME enclosed room within 3m -> MUST cluster
+      makeMusician('syn-room-a', [[40, 0, 0]]),
+      makeMusician('syn-room-b', [[43, 0, 0]]),
+      // Moving musician crossing from outdoor (x=60) into indoor shop (x=64)
+      makeMusician(
+        'syn-mover',
+        [
+          [60, 0, 0],
+          [64, 0, 0],
+        ],
+        2.0,
+      ),
+    ];
+
+    let regionLookups = 0;
+    const mockRegionAt = (x) => {
+      regionLookups += 1;
+      if (x < 1.5) return ['Plaza of Memories'];
+      if (x < 10) return ['Lantern Street Shop'];
+      if (x < 21.5) return ['Café Marigold'];
+      if (x < 30) return ['Palacio de los Recuerdos'];
+      if (x < 50) return ['Mausoleo de las Velas'];
+      return x < 62 ? ['Plaza of Memories'] : ['Lantern Street Shop'];
+    };
+
+    const synScene = new THREE.Scene();
+    const synSys = createNpcSystem(synScene, namesContainer, {
+      isIndexed: () => false,
+      npcs: syntheticNpcs,
+      regionAt: mockRegionAt,
+    });
+
+    const outdoor = synSys.getAgentById('syn-outdoor');
+    const shop = synSys.getAgentById('syn-shop');
+    const cafe = synSys.getAgentById('syn-cafe');
+    const palacioOther = synSys.getAgentById('syn-palacio-other');
+    const roomA = synSys.getAgentById('syn-room-a');
+    const roomB = synSys.getAgentById('syn-room-b');
+    const mover = synSys.getAgentById('syn-mover');
+
+    assert.equal(outdoor.ensembleId, null, 'outdoor performer must not cluster with indoor shop');
+    assert.equal(shop.ensembleId, null, 'indoor shop performer must not cluster with outdoor');
+    assert.equal(cafe.ensembleId, null, 'distinct indoor rooms must not cluster together');
+    assert.equal(palacioOther.ensembleId, null, 'distinct indoor rooms must not cluster together');
+    assert.ok(roomA.ensembleId, 'same-room indoor performers must cluster');
+    assert.equal(roomA.ensembleId, roomB.ensembleId);
+
+    assert.equal(outdoor.regionName, 'Plaza of Memories');
+    assert.equal(outdoor.enclosed, false);
+    assert.equal(shop.regionName, 'Lantern Street Shop');
+    assert.equal(shop.enclosed, true);
+    assert.equal(mover.regionName, 'Plaza of Memories');
+    assert.equal(mover.enclosed, false);
+
+    // 3. Stationary performers incur 0 regionAt calls per frame; moving performer refreshes only when moving
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(30, 5, 20);
+    camera.lookAt(30, 1, 0);
+    camera.updateMatrixWorld();
+
+    // Freeze mover with talkTimer so all musicians are stationary during update()
+    mover.talkTimer = 5.0;
+    const lookupsBeforeStationary = regionLookups;
+    for (let f = 1; f <= 10; f++) {
+      synSys.update(f * 0.1, 0.1, camera, 1440, 900);
+    }
+    assert.equal(
+      regionLookups,
+      lookupsBeforeStationary,
+      'stationary musicians must incur 0 per-frame regionAt lookups',
+    );
+
+    // Unpause mover so it walks from x=60 (outdoor) past x=62 into Lantern Street Shop (enclosed)
+    mover.talkTimer = 0;
+    for (let f = 1; f <= 15; f++) {
+      synSys.update(1.0 + f * 0.1, 0.1, camera, 1440, 900);
+    }
+    assert.ok(mover.x > 62, `expected mover to advance past x=62, got ${mover.x}`);
+    assert.equal(mover.regionName, 'Lantern Street Shop');
+    assert.equal(mover.enclosed, true);
+    synSys.dispose();
   });
 });

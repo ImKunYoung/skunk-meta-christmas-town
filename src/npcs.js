@@ -6,9 +6,11 @@ import {
   floorAt as defaultFloorAt,
   isIndexed as defaultIsIndexed,
   moveFloor as defaultMoveFloor,
+  regionAt as defaultRegionAt,
   spots as defaultSpots,
   npcs as npcDefs,
 } from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import {
   boneMat,
   boxGeo,
@@ -123,8 +125,36 @@ function createNpcAssets() {
     marigold: [headGeo, petalMat, 0.03, -0.56, -0.1, 0.14, 0.14, 0.14],
     coffee: [torsoGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32],
     briefcase: [boxGeo, woodMat, 0.06, -0.64, 0, 0.1, 0.28, 0.38],
-    clipboard: [boxGeo, paperMat, 0.04, -0.52, -0.1, 0.22, 0.28, 0.03],
+    clipboard: [boxGeo, paperMat, 0.04, -0.52, -0.05, 0.22, 0.28, 0.03],
   };
+
+  const hatNameplateY = {};
+  const tmpBox = new THREE.Box3();
+  for (const [hatName, pieces] of Object.entries(hatPieces)) {
+    let maxTopY = -Infinity;
+    for (const [
+      geo,
+      _mat,
+      x,
+      y,
+      z,
+      sx = 1,
+      sy = 1,
+      sz = 1,
+      _parent = null,
+      rx = 0,
+      ry = 0,
+      rz = 0,
+    ] of pieces) {
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      tmpBox.copy(geo.boundingBox).applyMatrix4(makePieceMatrix(x, y, z, sx, sy, sz, rx, ry, rz));
+      if (tmpBox.max.y > maxTopY) maxTopY = tmpBox.max.y;
+    }
+    hatNameplateY[hatName] = max(
+      BASE_NAMEPLATE_Y,
+      HEAD_PIVOT_Y + maxTopY + NAMEPLATE_HAT_CLEARANCE,
+    );
+  }
 
   const basePieces = [
     [SLOT_BODY, torsoGeo, coatMat, 0, 1.02, 0, 1, 1, 0.74],
@@ -158,6 +188,7 @@ function createNpcAssets() {
     paperMat,
     coatMat,
     hatPieces,
+    hatNameplateY,
     armRProps,
     basePieces,
     dispose() {
@@ -177,6 +208,8 @@ const BLEND_THRESHOLD = 0.02;
 const MIN_BLEND_DURATION = 0.15;
 const MAX_BLEND_DURATION = 0.5;
 const HEAD_PIVOT_Y = 1.38;
+const BASE_NAMEPLATE_Y = 1.98;
+const NAMEPLATE_HAT_CLEARANCE = 0.1;
 const TALK_PAUSE_DURATION = 5.0;
 const ENSEMBLE_DIST_SQ = 12 * 12;
 const ENSEMBLE_FLOOR_TOL = 1.5;
@@ -354,8 +387,8 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
   // Animated legs & arms
   for (const s of [-1, 1]) {
     const legSlot = s < 0 ? SLOT_LEG_L : SLOT_LEG_R;
-    addPiece(legSlot, boxGeo, pantsMat, 0, -0.31, 0, 0.145, 0.62, 0.155);
-    addPiece(legSlot, boxGeo, shoeMat, 0, -0.68, -0.055, 0.175, 0.1, 0.26);
+    addPiece(legSlot, boxGeo, pantsMat, 0, -0.325, 0, 0.145, 0.65, 0.155);
+    addPiece(legSlot, boxGeo, shoeMat, 0, -0.69, -0.055, 0.175, 0.1, 0.26);
 
     const armSlot = s < 0 ? SLOT_ARM_L : SLOT_ARM_R;
     addPiece(armSlot, boxGeo, coatMat, s * 0.02, -0.22, 0, 0.12, 0.48, 0.135);
@@ -372,7 +405,7 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
     addPiece(SLOT_BODY, headGeo, woodMat, 0, 0, 0, 0.11, 0.18, 0.045, vMat);
     addPiece(SLOT_BODY, boxGeo, goldMat, 0, 0.24, 0, 0.035, 0.24, 0.025, vMat);
     // Violin bow in right hand!
-    addPiece(SLOT_ARM_R, boxGeo, paperMat, -0.14, -0.46, -0.14, 0.48, 0.018, 0.018);
+    addPiece(SLOT_ARM_R, boxGeo, paperMat, -0.14, -0.46, -0.05, 0.48, 0.018, 0.018);
   } else if (prop === 'trumpet') {
     const trMat = makePieceMatrix(0.0, 1.4, -0.34, 1, 1, 1, PI / 2 - 0.18, 0, 0);
     addPiece(SLOT_BODY, torsoGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14, trMat);
@@ -398,6 +431,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     canStand = defaultCanStand,
     floorAt = defaultFloorAt,
     moveFloor = defaultMoveFloor,
+    regionAt = defaultRegionAt,
     findStandableOffset = defaultFindStandableOffset,
     npcs = npcDefs,
     spots: providedSpots = null,
@@ -410,7 +444,18 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const agents = [];
   const agentsById = new Map();
   const musicalAgents = [];
+  const regionLookupScratch = { regionName: '' };
   let alebrijeCooldown = 0;
+
+  function syncAgentRegion(agent) {
+    const region = regionAt(agent.x, agent.north, agent.floor);
+    const regionName = region?.[0] ?? '';
+    if (regionName !== agent.regionName) {
+      agent.regionName = regionName;
+      regionLookupScratch.regionName = regionName;
+      agent.enclosed = isEnclosedLocation(regionLookupScratch);
+    }
+  }
   let disposed = false;
   const assets = createNpcAssets();
   const batcher = createInstancedBatcher(scene, { colorMaterial: assets.coatMat });
@@ -456,6 +501,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       pieces,
       hasAccordion,
       hasInstrument: INSTRUMENT_PROPS.has(def.prop),
+      nameplateY: assets.hatNameplateY[def.hat] ?? BASE_NAMEPLATE_Y,
       coatColor: new THREE.Color(def.color),
       label,
       met: false,
@@ -470,6 +516,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       rhythmTempo: 0,
       ensembleId: null,
       ensembleCentroid: null,
+      regionName: '',
+      enclosed: false,
       sparkGroup: -1,
       waveTimer: 0,
       talkTimer: 0,
@@ -509,21 +557,39 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     };
     agents.push(agent);
     agentsById.set(agent.id, agent);
-    if (isMusical) musicalAgents.push(agent);
+    if (isMusical) {
+      syncAgentRegion(agent);
+      musicalAgents.push(agent);
+    }
   }
 
-  // Cluster co-located musical NPCs within 12m by path centroid on the same floor so each ensemble
-  // shares a synchronized rhythmPhase and rhythmTempo without altering walking stride cadence.
+  // Cluster co-located musical NPCs within 12m by path centroid on the same floor and matching
+  // enclosure state (requiring identical region names when enclosed) so each ensemble shares a
+  // synchronized rhythmPhase and rhythmTempo without bleeding across indoor boundaries.
   const musicalCentroids = musicalAgents.map((a) => computePathCentroid(a.def));
+  const musicalCentroidRegions = musicalCentroids.map((c) => {
+    const regionName = regionAt(c[0], c[1], c[2])?.[0] ?? '';
+    regionLookupScratch.regionName = regionName;
+    return { regionName, enclosed: isEnclosedLocation(regionLookupScratch) };
+  });
   const visitedMusical = new Uint8Array(musicalAgents.length);
   for (let i = 0; i < musicalAgents.length; i++) {
     if (visitedMusical[i]) continue;
     visitedMusical[i] = 1;
     const cluster = [i];
     for (let head = 0; head < cluster.length; head++) {
-      const currC = musicalCentroids[cluster[head]];
+      const currIdx = cluster[head];
+      const currC = musicalCentroids[currIdx];
+      const currSpace = musicalCentroidRegions[currIdx];
       for (let j = 0; j < musicalAgents.length; j++) {
         if (visitedMusical[j]) continue;
+        const candSpace = musicalCentroidRegions[j];
+        if (
+          currSpace.enclosed !== candSpace.enclosed ||
+          (currSpace.enclosed && currSpace.regionName !== candSpace.regionName)
+        ) {
+          continue;
+        }
         const candC = musicalCentroids[j];
         const dx = currC[0] - candC[0];
         const dn = currC[1] - candC[1];
@@ -720,6 +786,34 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
   const polySample = { x: 0, n: 0, f: 0, dx: 0, dn: 0 };
   const slotMats = Array.from({ length: SLOT_ROOT + 1 }, () => new THREE.Matrix4());
+  let visitorCoords = new Float32Array(32 * 3);
+  let visitorCount = 0;
+
+  function packVisitor(x, north, floor) {
+    const needed = (visitorCount + 1) * 3;
+    if (needed > visitorCoords.length) {
+      let nextLen = visitorCoords.length;
+      while (nextLen < needed) nextLen *= 2;
+      const next = new Float32Array(nextLen);
+      next.set(visitorCoords);
+      visitorCoords = next;
+    }
+    const off = visitorCount * 3;
+    visitorCoords[off] = x;
+    visitorCoords[off + 1] = north;
+    visitorCoords[off + 2] = floor;
+    visitorCount += 1;
+  }
+
+  function packRemoteActor(actor) {
+    if (!actor) return;
+    const x = actor.x;
+    const y = actor.y;
+    const z = actor.z;
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+      packVisitor(x, -z, y);
+    }
+  }
 
   function dirClearance(x, north, floor, yaw, maxDist = 5) {
     const ux = -sin(yaw);
@@ -775,6 +869,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       ) {
         [a.x, a.north, a.floor] = sp0;
         if (!a.isMoving && a.isMusical) stationaryMusicalDirty = true;
+      }
+      if (a.isMusical) {
+        syncAgentRegion(a);
       }
       if (!a.isMoving) {
         const { x, north, floor } = a;
@@ -938,13 +1035,41 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     }
   }
 
-  function update(time, dt, camera, frameW, frameH, player = null, interactionDt = dt) {
+  function update(
+    time,
+    dt,
+    camera,
+    frameW,
+    frameH,
+    player = null,
+    interactionDt = dt,
+    remoteActors = null,
+  ) {
     if (disposed) return;
     batcher.beginFrame(camera);
     beginNameplateFrame();
     let movingMusicalMoved = false;
-    const hasPlayer = Number.isFinite(player?.x + player?.north + player?.floor);
     const interactDt = Number.isFinite(interactionDt) && interactionDt > 0 ? interactionDt : 0;
+
+    visitorCount = 0;
+    if (dt > 0) {
+      if (
+        player !== null &&
+        player !== undefined &&
+        Number.isFinite(player.x) &&
+        Number.isFinite(player.north) &&
+        Number.isFinite(player.floor)
+      ) {
+        packVisitor(player.x, player.north, player.floor);
+      }
+      if (
+        remoteActors &&
+        typeof remoteActors.forEach === 'function' &&
+        (remoteActors.size === undefined || remoteActors.size > 0)
+      ) {
+        remoteActors.forEach(packRemoteActor);
+      }
+    }
 
     if (!navInitialized && isIndexed()) {
       initNavigationPaths();
@@ -995,40 +1120,54 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           } else if (dt > 0) {
             let yielding = false;
             if (a.yieldTimer > 0) {
-              if (!hasPlayer || abs(player.floor - a.floor) > YIELD_FLOOR_TOL) {
+              let bestSq = Infinity;
+              let bestDx = 0;
+              let bestDn = 0;
+              for (let v = 0; v < visitorCount; v++) {
+                const off = v * 3;
+                if (abs(visitorCoords[off + 2] - a.floor) > YIELD_FLOOR_TOL) continue;
+                const pdx = visitorCoords[off] - a.x;
+                const pdn = visitorCoords[off + 1] - a.north;
+                const pdSq = pdx * pdx + pdn * pdn;
+                if (pdSq <= YIELD_EXIT_DIST_SQ && pdSq < bestSq) {
+                  bestSq = pdSq;
+                  bestDx = pdx;
+                  bestDn = pdn;
+                }
+              }
+              if (bestSq === Infinity) {
                 a.yieldTimer = 0;
               } else {
-                const pdx = player.x - a.x;
-                const pdn = player.north - a.north;
-                const pdSq = pdx * pdx + pdn * pdn;
-                if (pdSq > YIELD_EXIT_DIST_SQ) {
-                  a.yieldTimer = 0;
+                a.yieldTimer = decTimer(a.yieldTimer, dt);
+                if (a.yieldTimer <= 0) {
+                  a.yieldCooldown = YIELD_COOLDOWN;
                 } else {
-                  a.yieldTimer = decTimer(a.yieldTimer, dt);
-                  if (a.yieldTimer <= 0) {
-                    a.yieldCooldown = YIELD_COOLDOWN;
-                  } else {
-                    if (pdSq > 1e-6) a.yieldYaw = -atan2(pdx, pdn);
-                    yielding = true;
+                  if (bestSq > 1e-6) a.yieldYaw = -atan2(bestDx, bestDn);
+                  yielding = true;
+                }
+              }
+            } else if (visitorCount > 0 && a.yieldCooldown <= 0) {
+              let bestSq = Infinity;
+              let bestYaw = a.yaw;
+              for (let v = 0; v < visitorCount; v++) {
+                const off = v * 3;
+                if (abs(visitorCoords[off + 2] - a.floor) > YIELD_FLOOR_TOL) continue;
+                const pdx = visitorCoords[off] - a.x;
+                const pdn = visitorCoords[off + 1] - a.north;
+                const pdSq = pdx * pdx + pdn * pdn;
+                if (pdSq <= YIELD_CONE_DIST_SQ && pdSq < bestSq) {
+                  const toVisitorYaw = pdSq > 1e-6 ? -atan2(pdx, pdn) : a.yaw;
+                  const relYaw = shortestAngleDiff(toVisitorYaw, a.yaw);
+                  if (pdSq <= YIELD_NEAR_DIST_SQ || abs(relYaw) <= YIELD_CONE_HALF_ANGLE) {
+                    bestSq = pdSq;
+                    bestYaw = toVisitorYaw;
                   }
                 }
               }
-            } else if (
-              hasPlayer &&
-              a.yieldCooldown <= 0 &&
-              abs(player.floor - a.floor) <= YIELD_FLOOR_TOL
-            ) {
-              const pdx = player.x - a.x;
-              const pdn = player.north - a.north;
-              const pdSq = pdx * pdx + pdn * pdn;
-              if (pdSq <= YIELD_CONE_DIST_SQ) {
-                const toPlayerYaw = pdSq > 1e-6 ? -atan2(pdx, pdn) : a.yaw;
-                const relYaw = shortestAngleDiff(toPlayerYaw, a.yaw);
-                if (pdSq <= YIELD_NEAR_DIST_SQ || abs(relYaw) <= YIELD_CONE_HALF_ANGLE) {
-                  a.yieldTimer = YIELD_DURATION;
-                  a.yieldYaw = toPlayerYaw;
-                  yielding = true;
-                }
+              if (bestSq < Infinity) {
+                a.yieldTimer = YIELD_DURATION;
+                a.yieldYaw = bestYaw;
+                yielding = true;
               }
             }
 
@@ -1108,6 +1247,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
                 a.isMusical &&
                 (a.x !== prevX || a.north !== prevNorth || a.floor !== prevFloor)
               ) {
+                syncAgentRegion(a);
                 movingMusicalMoved = true;
               }
 
@@ -1221,25 +1361,38 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
                 : sin(time * 0.9 + a.stride) * 0.24;
               a.yaw += shortestAngleDiff(a.baseYaw + swayAngle, a.yaw) * idleYawLerp;
             }
-            let trackedPlayer = false;
-            if (hasPlayer && abs(player.floor - a.floor) <= 1.6) {
-              const pdx = player.x - a.x;
-              const pdn = player.north - a.north;
-              const pdSq = pdx * pdx + pdn * pdn;
-              if (pdSq >= 0.04 && pdSq <= 42.25) {
-                const relYaw = shortestAngleDiff(-atan2(pdx, pdn), a.yaw);
-                if (abs(relYaw) <= 1.57) {
-                  targetHeadYaw = clamp(relYaw, -0.65, 0.65);
-                  targetHeadPitch = clamp(
-                    atan2(player.floor - a.floor + 0.26, sqrt(pdSq)) + instrumentWaveNod,
-                    -0.25,
-                    0.32,
-                  );
-                  trackedPlayer = true;
+            let trackedVisitor = false;
+            if (visitorCount > 0) {
+              let bestSq = Infinity;
+              let bestRelYaw = 0;
+              let bestFloorDiff = 0;
+              for (let v = 0; v < visitorCount; v++) {
+                const off = v * 3;
+                const floorDiff = visitorCoords[off + 2] - a.floor;
+                if (abs(floorDiff) > 1.6) continue;
+                const pdx = visitorCoords[off] - a.x;
+                const pdn = visitorCoords[off + 1] - a.north;
+                const pdSq = pdx * pdx + pdn * pdn;
+                if (pdSq >= 0.04 && pdSq <= 42.25 && pdSq < bestSq) {
+                  const relYaw = shortestAngleDiff(-atan2(pdx, pdn), a.yaw);
+                  if (abs(relYaw) <= 1.57) {
+                    bestSq = pdSq;
+                    bestRelYaw = relYaw;
+                    bestFloorDiff = floorDiff;
+                  }
                 }
               }
+              if (bestSq < Infinity) {
+                targetHeadYaw = clamp(bestRelYaw, -0.65, 0.65);
+                targetHeadPitch = clamp(
+                  atan2(bestFloorDiff + 0.26, sqrt(bestSq)) + instrumentWaveNod,
+                  -0.25,
+                  0.32,
+                );
+                trackedVisitor = true;
+              }
             }
-            if (!trackedPlayer) {
+            if (!trackedVisitor) {
               if (dwellT > 0) {
                 targetHeadYaw = sin(dwellT * 2.2 + a.stride) * 0.38;
                 targetHeadPitch = sin(dwellT * 1.4 + a.stride) * 0.06 + instrumentWaveNod;
@@ -1308,22 +1461,22 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
           if (talkT <= 0 && prop === 'guitar') {
             if (side > 0) {
-              armRx = -0.75 + sin(rPhase) * 0.22;
+              armRx = 0.75 + sin(rPhase) * 0.22;
             } else {
-              armRx = -0.95;
+              armRx = 0.95;
               armRz = 0.16;
             }
           } else if (talkT <= 0 && prop === 'violin') {
-            armRx = side > 0 ? -1.25 + sin(rPhase) * 0.36 : -1.15;
+            armRx = side > 0 ? 1.25 + sin(rPhase) * 0.36 : 1.15;
           } else if (talkT <= 0 && prop === 'trumpet') {
-            armRx = -1.52 + sin(rPhase * 0.5) * 0.08;
+            armRx = 1.52 + sin(rPhase * 0.5) * 0.08;
           } else if (talkT <= 0 && prop === 'accordion') {
-            armRx = -0.82;
+            armRx = 0.82;
             armRz = side * (0.2 + sin(rPhase * 0.5) * 0.12);
           } else if (talkT <= 0 && (prop === 'maracas' || sound === 'maracas')) {
-            armRx = -1.15 + sin(rPhase * 2 + side * 1.4) * 0.42;
+            armRx = 1.15 + sin(rPhase * 2 + side * 1.4) * 0.42;
           } else if (talkT <= 0 && sound === 'singer') {
-            armRx = -0.95 + sin(rPhase + side * 0.5) * 0.24 - a.phrasePulse * 0.28;
+            armRx = 0.95 + sin(rPhase + side * 0.5) * 0.24 + a.phrasePulse * 0.28;
             armRz = side * (0.28 + sin(rPhase * 0.5) * 0.1 + a.phrasePulse * 0.14);
           } else if (moving) {
             armRx = -sw * 0.42;
@@ -1331,7 +1484,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             armRx = sin(time * 2.2 + a.stride) * 0.08;
           }
           if (a.waveTimer > 0 && side > 0 && !holdingInstrument) {
-            armRx = dt > 0 ? -2.35 + sin(time * 14) * 0.35 : -2.35;
+            armRx = dt > 0 ? 2.35 + sin(time * 14) * 0.35 : 2.35;
             armRz = side * 0.12;
           }
 
@@ -1354,7 +1507,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const labelVisible = projectNameplate(
           a.label,
           a.x,
-          a.floor + 1.98,
+          a.floor + a.nameplateY,
           -a.north,
           camera,
           frameW,

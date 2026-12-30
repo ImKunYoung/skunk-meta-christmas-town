@@ -41,11 +41,21 @@ for (const [method, fallback] of [
   ['isIndexed', false],
   ['moveFloor'],
   ['regionAt'],
-  ['resolveSlidingStep', null],
 ]) {
   navigation[method] = (...args) =>
     navigationEngine ? navigationEngine[method](...args) : fallback;
 }
+navigation.resolveSlidingStep = (x, north, floor, angle, distance, moveFloorFn) =>
+  navigationEngine
+    ? navigationEngine.resolveSlidingStep(
+        x,
+        north,
+        floor,
+        angle,
+        distance,
+        moveFloorFn === undefined || moveFloorFn === navigation.moveFloor ? undefined : moveFloorFn,
+      )
+    : null;
 
 export const {
   allTransitPlatforms,

@@ -3,7 +3,11 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import district from '../shared/district.json' with { type: 'json' };
 import { allTransitPlatforms, meetingScreens, overlays, spots } from '../shared/navigation.js';
-import { OVERLAY_COLLIDER_KINDS, validateOverlayDiscovery } from '../shared/overlay-colliders.js';
+import {
+  deriveOverlayColliders,
+  OVERLAY_COLLIDER_KINDS,
+  validateOverlayDiscovery,
+} from '../shared/overlay-colliders.js';
 import { getTrolleySpecs, normalizeTrolleySpecs } from '../shared/transit.js';
 import {
   buildExpansionOverlays,
@@ -253,7 +257,7 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
   // Custom pooled builder reusing trim adds 0 draw calls and only rebuilds the dirty trim bucket
   const meshesBeforeBanner = [...built.group.children];
   const unaffectedMeshes = meshesBeforeBanner.filter(
-    (m) => m.material.color.getHex() !== 0xffffff || m.material.emissive.getHex() === 0xffd27a,
+    (m) => m.material.color.getHex() !== 0xffffff || m.material.emissiveIntensity === 1.4,
   );
   assert.equal(
     unaffectedMeshes.length,
@@ -904,5 +908,243 @@ test('all seven overlay builders produce exact transform matrices, instance coun
     assert.equal(lanternBucket.items[0].color, 0xff8a3d);
     assert.equal(lanternBucket.items[1].color, 0x45fff4);
     built.dispose();
+  }
+});
+
+test('shared lantern-glow and trim materials inject BatchedMesh emissive color hook while stone and iron stay unpatched', () => {
+  const scene = new THREE.Scene();
+  const built = buildExpansionOverlays(scene, [
+    {
+      id: 'shader-pavilion',
+      kind: 'lantern-pavilion',
+      x: 0,
+      north: 10,
+      floor: 0,
+      lanternCount: 4,
+      accent: '#45fff4',
+      secondary: '#ff5e8a',
+    },
+    {
+      id: 'shader-stair',
+      kind: 'station-stair',
+      bounds: [10, 14, 10, 16],
+      z0: 0,
+      z1: 3,
+      axis: 'y',
+      accent: '#ff968a',
+    },
+  ]);
+
+  const materials = [...new Set(built.group.children.map((m) => m.material))];
+  assert.equal(
+    materials.length,
+    4,
+    'expected 4 shared overlay materials (stone, iron, trim, lantern-glow)',
+  );
+
+  const lanternMat = materials.find((m) => m.emissiveIntensity === 1.4);
+  const trimMat = materials.find((m) => m.emissive.getHex() === 0x3a2040);
+  const stoneMat = materials.find((m) => m.color.getHex() === 0x3b2854);
+  const ironMat = materials.find((m) => m.color.getHex() === 0x262936);
+
+  assert.ok(lanternMat && trimMat && stoneMat && ironMat, 'expected all 4 shared materials');
+  assert.equal(
+    lanternMat.emissive.getHex(),
+    0xffffff,
+    'expected lantern-glow to use white emissive base so instance color tints emission',
+  );
+  assert.equal(lanternMat.emissiveIntensity, 1.4);
+
+  for (const mat of [lanternMat, trimMat]) {
+    const cacheKey = mat.customProgramCacheKey();
+    assert.equal(typeof cacheKey, 'string');
+    assert.ok(cacheKey.length > 0, 'expected non-empty customProgramCacheKey');
+
+    const mockShader = {
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    mat.onBeforeCompile(mockShader, null);
+    assert.match(
+      mockShader.fragmentShader,
+      /#include <emissivemap_fragment>\s*#if defined\( USE_BATCHING_COLOR \).*defined\( USE_COLOR \).*defined\( USE_COLOR_ALPHA \).*defined\( USE_INSTANCING_COLOR \)\s*totalEmissiveRadiance \*= vColor\.rgb;\s*#endif/,
+      'expected emissive radiance to be multiplied by vColor.rgb under BatchedMesh/color defines',
+    );
+  }
+
+  for (const mat of [stoneMat, ironMat]) {
+    assert.equal(
+      mat.onBeforeCompile,
+      THREE.Material.prototype.onBeforeCompile,
+      'expected stone and iron onBeforeCompile to remain unpatched',
+    );
+    assert.equal(
+      mat.customProgramCacheKey,
+      THREE.Material.prototype.customProgramCacheKey,
+      'expected stone and iron customProgramCacheKey to remain unpatched',
+    );
+  }
+
+  built.dispose();
+});
+
+test('terrace-bridge overlays have zero 3D overlaps, unobstructed perpendicular junction mouths, and deduplicated collinear seam posts', () => {
+  const bridges = overlays.filter((o) => o.kind === 'terrace-bridge');
+  assert.equal(bridges.length, 33);
+
+  // 1. Zero 3D bounding-box volume overlap between any terrace-bridge pair
+  for (let i = 0; i < bridges.length; i++) {
+    const a = bridges[i];
+    const ax0 = Math.min(a.x0, a.x1);
+    const ax1 = Math.max(a.x0, a.x1);
+    const an0 = Math.min(a.n0, a.n1);
+    const an1 = Math.max(a.n0, a.n1);
+    const ay0 = a.floor - 0.28;
+    const ay1 = a.floor + 1.24;
+    for (let j = i + 1; j < bridges.length; j++) {
+      const b = bridges[j];
+      const bx0 = Math.min(b.x0, b.x1);
+      const bx1 = Math.max(b.x0, b.x1);
+      const bn0 = Math.min(b.n0, b.n1);
+      const bn1 = Math.max(b.n0, b.n1);
+      const by0 = b.floor - 0.28;
+      const by1 = b.floor + 1.24;
+      const ox = Math.max(0, Math.min(ax1, bx1) - Math.max(ax0, bx0));
+      const on = Math.max(0, Math.min(an1, bn1) - Math.max(an0, bn0));
+      const oy = Math.max(0, Math.min(ay1, by1) - Math.max(ay0, by0));
+      assert.equal(
+        ox * on * oy,
+        0,
+        `terrace-bridge pair ${a.id} <-> ${b.id} must not overlap in 3D`,
+      );
+    }
+  }
+
+  // 2. Build all terrace-bridges and extract world-space AABBs for every rendered instance above deck level
+  const scene = new THREE.Scene();
+  const built = buildExpansionOverlays(scene, bridges);
+  const aboveDeckBoxes = [];
+  const mat = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+
+  for (const mesh of built.group.children) {
+    if (!mesh.isBatchedMesh) continue;
+    const isLantern = mesh.material.emissiveIntensity === 1.4;
+    for (let i = 0; i < mesh.instanceCount; i++) {
+      mesh.getMatrixAt(i, mat);
+      mat.decompose(pos, quat, scale);
+      const size = isLantern ? scale.clone().multiplyScalar(0.48) : scale;
+      const box = new THREE.Box3().setFromCenterAndSize(pos, size);
+      aboveDeckBoxes.push({ pos: pos.clone(), scale: scale.clone(), box });
+    }
+  }
+
+  // 3. Verify zero railings, posts, or lanterns cross the interior of the 3 perpendicular junction mouths
+  const junctionMouths = [
+    {
+      label: 'West Terrace 5 T-junction (-40.15, 18.0, -198.3)',
+      floor: 18.0,
+      // Interior of mouth along z = -199.1, inset inside side rails/lanterns at x = -41.14 and -39.06
+      minX: -40.9,
+      maxX: -39.3,
+      minZ: -199.2,
+      maxZ: -198.9,
+    },
+    {
+      label: 'East Terrace 4 T-junction (75.85, 12.6, -198.3)',
+      floor: 12.6,
+      minX: 75.1,
+      maxX: 76.65,
+      minZ: -199.2,
+      maxZ: -198.9,
+    },
+    {
+      label: 'West Terrace 2 T-junction (-40.15, 1.8, -198.05)',
+      floor: 1.8,
+      // Interior of mouth along x = -41.2, inset inside side rails/lanterns at z = -199.04 and -197.06
+      minX: -41.3,
+      maxX: -41.0,
+      minZ: -198.8,
+      maxZ: -197.3,
+    },
+  ];
+
+  for (const mouth of junctionMouths) {
+    const mouthBox = new THREE.Box3(
+      new THREE.Vector3(mouth.minX, mouth.floor + 0.05, mouth.minZ),
+      new THREE.Vector3(mouth.maxX, mouth.floor + 1.5, mouth.maxZ),
+    );
+    const hits = aboveDeckBoxes.filter(({ box }) => box.intersectsBox(mouthBox));
+    assert.equal(
+      hits.length,
+      0,
+      `${mouth.label} must have 0 railings/posts/lanterns crossing the walkable mouth, found ${hits.length}`,
+    );
+  }
+
+  // 4. Verify collinear Terrace 6 seams have exactly 2 posts (one per side, no duplicates)
+  const collinearSeams = [
+    { label: 'West T6 seam (-35.05, 23.4, -199.05)', x: -35.05, floor: 23.4, z: -199.05 },
+    { label: 'East T6 north seam (42.95, 23.4, -199.05)', x: 42.95, floor: 23.4, z: -199.05 },
+    { label: 'East T6 south seam (42.95, 23.4, -160.05)', x: 42.95, floor: 23.4, z: -160.05 },
+  ];
+  for (const seam of collinearSeams) {
+    const postsAtSeam = aboveDeckBoxes.filter(
+      ({ pos: p, scale: s }) =>
+        Math.abs(s.y - 1.04) < 0.02 &&
+        Math.abs(p.y - (seam.floor + 0.52)) < 0.05 &&
+        Math.abs(p.x - seam.x) < 1.3 &&
+        Math.abs(p.z - seam.z) < 0.05,
+    );
+    assert.equal(
+      postsAtSeam.length,
+      2,
+      `${seam.label} must have exactly 2 posts (1 per side), got ${postsAtSeam.length}`,
+    );
+  }
+
+  built.dispose();
+});
+
+test('deriveOverlayColliders matches buildExpansionOverlays visual stone jamb coordinates within 0.01m for all 13 casa-hearth overlays', () => {
+  const hearthDefs = overlays.filter((o) => o.kind === 'casa-hearth');
+  assert.equal(hearthDefs.length, 13, `expected 13 casa-hearth overlays, got ${hearthDefs.length}`);
+
+  const mat = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+
+  for (const def of hearthDefs) {
+    const scene = new THREE.Scene();
+    const built = buildExpansionOverlays(scene, [def]);
+    const stoneMesh = built.group.children.find(
+      (m) => m.isBatchedMesh && m.material.color.getHex() === 0x3b2854,
+    );
+    assert.ok(stoneMesh, `expected stone BatchedMesh for ${def.id}`);
+    assert.equal(stoneMesh.instanceCount, 3, `expected plinth + 2 jambs for ${def.id}`);
+
+    const visualJambs = [];
+    for (let i = 1; i <= 2; i++) {
+      stoneMesh.getMatrixAt(i, mat);
+      mat.decompose(pos, quat, scale);
+      visualJambs.push([pos.x, -pos.z]);
+    }
+    built.dispose();
+
+    const derived = deriveOverlayColliders([def]);
+    assert.equal(derived.circles.length, 3, `expected 3 collider circles for ${def.id}`);
+    const colliderJambs = derived.circles.slice(1).map(([cx, cn]) => [cx, cn]);
+
+    for (let k = 0; k < 2; k++) {
+      const [vx, vn] = visualJambs[k];
+      const [cx, cn] = colliderJambs[k];
+      const dist = Math.hypot(vx - cx, vn - cn);
+      assert.ok(
+        dist < 0.01,
+        `${def.id} jamb[${k}] visual (${vx.toFixed(4)}, ${vn.toFixed(4)}) vs collider (${cx.toFixed(4)}, ${cn.toFixed(4)}) diverged by ${dist.toFixed(4)}m`,
+      );
+    }
   }
 });

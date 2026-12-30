@@ -11,12 +11,10 @@ import { getLocale } from './i18n-core.js';
 import { createSlideImageLoader, sharedSlideImageLoader } from './slide-image-loader.js';
 import { applySurfaceTextureFiltering } from './texture-filtering.js';
 
-const SCREEN_LOGICAL_WIDTH = 768;
-const SCREEN_LOGICAL_HEIGHT = 384;
-const SCREEN_CANVAS_WIDTH = 1024;
-const SCREEN_CANVAS_HEIGHT = 512;
-const SCREEN_CANVAS_SCALE_X = SCREEN_CANVAS_WIDTH / SCREEN_LOGICAL_WIDTH;
-const SCREEN_CANVAS_SCALE_Y = SCREEN_CANVAS_HEIGHT / SCREEN_LOGICAL_HEIGHT;
+const SCREEN_WIDTH_M = 5.1;
+const SCREEN_HEIGHT_M = 2.35;
+const CANVAS_WIDTH = 1536;
+const CANVAS_HEIGHT = Math.round(CANVAS_WIDTH * (SCREEN_HEIGHT_M / SCREEN_WIDTH_M));
 
 /**
  * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
@@ -136,7 +134,7 @@ function drawFittedText(ctx, text, x, y, maxWidth, fontSize, weight = '') {
   let size = fontSize;
   const prefix = weight ? `${weight} ` : '';
   ctx.font = `${prefix}${size}px "Segoe UI", sans-serif`;
-  while (size > 12 && ctx.measureText(text).width > maxWidth) {
+  while (size > 24 && ctx.measureText(text).width > maxWidth) {
     size -= 1;
     ctx.font = `${prefix}${size}px "Segoe UI", sans-serif`;
   }
@@ -152,7 +150,7 @@ const DEFAULT_MEETING_SCREEN_MOUNTS = [
 ];
 
 export function createPresentationScreens(scene, mounts = meetingScreenDefs, opts = {}) {
-  const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
+  const planeGeo = new THREE.PlaneGeometry(SCREEN_WIDTH_M, SCREEN_HEIGHT_M);
   const screens = new Map();
   const hasCustomAuthOpts =
     typeof opts.getSessionToken === 'function' ||
@@ -261,20 +259,20 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
     const s = slides[idx];
     const { ctx, tex } = screen;
     const accent = s.accent || '#45fff4';
-    const grad = ctx.createLinearGradient(0, 0, 768, 384);
+    const grad = ctx.createLinearGradient(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     grad.addColorStop(0, '#160d32');
     grad.addColorStop(1, '#2b1854');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 768, 384);
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 8;
-    ctx.strokeRect(14, 14, 740, 356);
+    ctx.lineWidth = 16;
+    ctx.strokeRect(24, 24, CANVAS_WIDTH - 48, CANVAS_HEIGHT - 48);
     const footerText = formatSlideFooter(s, idx, slides.length);
     if (s.kind === 'image' && s.url) {
-      const boxX = 28;
-      const boxY = 26;
-      const boxW = 712;
-      const boxH = 296;
+      const boxX = 44;
+      const boxY = 44;
+      const boxW = 1448;
+      const boxH = 572;
       ctx.fillStyle = '#0d0720';
       ctx.fillRect(boxX, boxY, boxW, boxH);
       const deckId = screen.customDeck?.id ?? null;
@@ -309,16 +307,16 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
       } else if (imageState.status === 'error') {
         const isKo = getLocale() === 'ko';
         ctx.strokeStyle = '#ff7b9c';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(boxX + 4, boxY + 4, boxW - 8, boxH - 8);
+        ctx.lineWidth = 4;
+        ctx.strokeRect(boxX + 8, boxY + 8, boxW - 16, boxH - 16);
         ctx.fillStyle = '#ff9ab8';
         drawFittedText(
           ctx,
           isKo ? '슬라이드 이미지를 불러오지 못했습니다' : 'Slide image failed to load',
-          48,
-          164,
-          672,
-          22,
+          96,
+          304,
+          1344,
+          44,
           'bold',
         );
         ctx.fillStyle = '#e6d8f5';
@@ -327,10 +325,10 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
           isKo
             ? '슬라이드 리더에서 다시 시도를 선택해 주세요'
             : 'Select Retry in the slide reader to reload',
-          48,
-          202,
-          672,
-          16,
+          96,
+          376,
+          1344,
+          32,
         );
       } else {
         const isKo = getLocale() === 'ko';
@@ -338,49 +336,49 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
         drawFittedText(
           ctx,
           isKo ? '슬라이드 이미지 불러오는 중…' : 'Loading slide image…',
-          48,
-          164,
-          672,
-          20,
+          96,
+          304,
+          1344,
+          40,
           'bold',
         );
         const caption = s.alt || s.title || '';
         if (caption) {
           ctx.fillStyle = '#d6c4ec';
-          drawFittedText(ctx, caption, 48, 202, 672, 16);
+          drawFittedText(ctx, caption, 96, 376, 1344, 32);
         }
       }
       ctx.fillStyle = accent;
-      drawFittedText(ctx, s.title || '', 34, 352, 550, 18, 'bold');
+      drawFittedText(ctx, s.title || '', 64, 656, 1120, 36, 'bold');
       ctx.fillStyle = '#c8b2e8';
-      ctx.font = 'bold 16px "Segoe UI", sans-serif';
-      ctx.fillText(footerText, 605, 352, 125);
+      ctx.font = 'bold 32px "Segoe UI", sans-serif';
+      ctx.fillText(footerText, 1216, 656, 256);
     } else {
       clearScreenImageSubscription(screen);
       ctx.fillStyle = accent;
-      drawFittedText(ctx, s.title || '', 42, 68, 684, 26, 'bold');
+      drawFittedText(ctx, s.title || '', 84, 126, 1368, 52, 'bold');
       ctx.fillStyle = '#ffe5b0';
       if (s.subtitle) {
-        drawFittedText(ctx, s.subtitle, 42, 106, 684, 20);
+        drawFittedText(ctx, s.subtitle, 84, 194, 1368, 40);
       }
       ctx.fillStyle = '#f5e8ff';
       const bullets = Array.isArray(s.bullets) ? s.bullets : [];
-      const bulletStep = bullets.length > 4 ? 32 : 44;
-      const bulletStartY = s.subtitle ? 156 : 126;
+      const bulletStep = bullets.length > 4 ? 62 : 82;
+      const bulletStartY = s.subtitle ? 280 : 226;
       bullets.forEach((line, i) => {
         const text = /^\s*•/.test(line) ? line : `• ${line}`;
         drawFittedText(
           ctx,
           text,
-          44,
+          88,
           bulletStartY + i * bulletStep,
-          680,
-          bullets.length > 4 ? 17 : 19,
+          1360,
+          bullets.length > 4 ? 34 : 38,
         );
       });
       ctx.fillStyle = '#c8b2e8';
-      ctx.font = 'bold 16px "Segoe UI", sans-serif';
-      ctx.fillText(footerText, 605, 348, 125);
+      ctx.font = 'bold 32px "Segoe UI", sans-serif';
+      ctx.fillText(footerText, 1216, 652, 256);
     }
     tex.needsUpdate = true;
     return formatSlidePayload(screen, slides, idx);
@@ -393,10 +391,9 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
     for (const mount of list) {
       if (!mount?.spotId || screens.has(mount.spotId)) continue;
       const canvas = document.createElement('canvas');
-      canvas.width = SCREEN_CANVAS_WIDTH;
-      canvas.height = SCREEN_CANVAS_HEIGHT;
+      canvas.width = CANVAS_WIDTH;
+      canvas.height = CANVAS_HEIGHT;
       const ctx = canvas.getContext('2d');
-      ctx.scale?.(SCREEN_CANVAS_SCALE_X, SCREEN_CANVAS_SCALE_Y);
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       applySurfaceTextureFiltering(tex, anisotropy);

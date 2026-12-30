@@ -141,6 +141,7 @@ import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { executeTickStep } from './motion.js';
+import { createScalarSpeedEnvelope } from './movement-envelope.js';
 import {
   applySinglePeerPresenceUpdate,
   createAfkTracker,
@@ -1264,6 +1265,7 @@ export function createHudSession(bridge) {
                 updateLiveCaptionsUI();
               },
               onReleaseFocus: releaseHudFocus,
+              onRestoreFocus: focusWorld,
               onMountDrawer: (...els) => {
                 if (getLocale() !== 'en') {
                   for (const el of els) {
@@ -1491,6 +1493,7 @@ export function createHudSession(bridge) {
   let lastRideMoveHintAt = -Infinity;
   let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, stopRequested }
   let sitting = false;
+  const moveEnvelope = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
   let photoMode = false;
   let photoZoomFov = PHOTO_FOV_DEFAULT;
   let photoStyleLoaded = false;
@@ -4577,6 +4580,7 @@ export function createHudSession(bridge) {
       const b = act.boardable;
       cancelClickToMove({ clearHover: true });
       wayfinding?.stopFollowing({ reason: 'transit', silent: true });
+      moveEnvelope.reset();
       if (sitting) dirty = true;
       sitting = false;
       if (self) self.sitting = false;
@@ -4645,6 +4649,7 @@ export function createHudSession(bridge) {
     if (act.type === 'bench') {
       cancelClickToMove({ clearHover: true });
       wayfinding?.stopFollowing({ reason: 'sit', silent: true });
+      moveEnvelope.reset();
       sitting = true;
       if (self) self.sitting = true;
       world.setSitting(true, act.bench.yaw);
@@ -4794,6 +4799,7 @@ export function createHudSession(bridge) {
       const locSpot = localizeSpot(spot);
       if (spot.sit) {
         cancelClickToMove({ clearHover: true });
+        moveEnvelope.reset();
         sitting = !sitting;
         if (self) self.sitting = sitting;
         world.setSitting(sitting);
@@ -9189,6 +9195,7 @@ export function createHudSession(bridge) {
     world.clear(preserveCameraMode ? { preserveCameraMode: true } : undefined);
     riding = null;
     sitting = false;
+    moveEnvelope.reset();
     actionCandidates = [];
     manualSelectionId = null;
     manualSelectionOrigin = null;
@@ -10338,6 +10345,7 @@ export function createHudSession(bridge) {
           self.sitting = false;
           world.setSitting(false);
           navInput.pendingWalk = null;
+          moveEnvelope.reset();
           dirty = false;
           positionDirty = false;
           lastMove = performance.now();
@@ -11275,6 +11283,7 @@ export function createHudSession(bridge) {
     keys.clear();
     releasePadHolds();
     releaseStick();
+    moveEnvelope.reset();
     releaseLook();
     releaseTouchPttHold('all');
     pttKeyController?.stopCapture({ clearError: true });
@@ -11429,6 +11438,7 @@ export function createHudSession(bridge) {
       showBlockedGroundFeedback(hit, { hover: hoverOnClick });
       return;
     }
+    moveEnvelope.reset();
     syncGroundRing({ hover: hoverOnClick, blocked: null });
   }
 
@@ -11660,6 +11670,7 @@ export function createHudSession(bridge) {
     const stick = touchControlsController?.getStick?.();
     // Smooth scenic ride synchronization when aboard a Trolley or Cable Car!
     if (riding) {
+      moveEnvelope.reset();
       const pose = world.transit.getRiderPose(riding);
       self.x = pose.x;
       self.north = pose.north;
@@ -11770,21 +11781,33 @@ export function createHudSession(bridge) {
       }
       const usingStick = stick?.speed > 0;
       const running = keys.has('ShiftLeft') || keys.has('ShiftRight') || navInput.padRun;
-      let angle;
-      let speed;
-      let distance;
-      if (hasManualMove) {
-        angle = world.yaw + (usingStick ? stick.angle : Math.atan2(right, forward));
-        speed = usingStick ? stick.speed : running ? RUN_SPEED : WALK_SPEED;
-        distance = dt * speed;
-      } else {
-        angle = world.yaw + Math.atan2(navInput.pendingWalk.right, navInput.pendingWalk.forward);
-        speed = running ? RUN_SPEED : WALK_SPEED;
-        distance = Math.min(dt * speed, navInput.pendingWalk.remaining);
-      }
+      const inputAngle = hasManualMove
+        ? world.yaw + (usingStick ? stick.angle : Math.atan2(right, forward))
+        : world.yaw + Math.atan2(navInput.pendingWalk.right, navInput.pendingWalk.forward);
+      const targetSpeed = hasManualMove
+        ? usingStick
+          ? stick.speed
+          : running
+            ? RUN_SPEED
+            : WALK_SPEED
+        : running
+          ? RUN_SPEED
+          : WALK_SPEED;
+      const envelope = moveEnvelope.step({
+        dt,
+        active: true,
+        targetSpeed,
+        heading: inputAngle,
+        reducedMotion: motion.paused,
+      });
+      const speed = envelope.speed;
+      const angle = envelope.angle ?? inputAngle;
+      const distance = hasManualMove
+        ? dt * speed
+        : Math.min(dt * speed, navInput.pendingWalk.remaining);
       const { x, north, floor } = self;
       const step = resolveSlidingStep(x, north, floor, angle, distance, moveFloor);
-      if (step) {
+      if (step && step.moved > 1e-6) {
         const isRunning = speed > WALK_SPEED + 0.6;
         self.x = step.x;
         self.north = step.north;
@@ -11798,12 +11821,19 @@ export function createHudSession(bridge) {
         }
         if (!hasManualMove && navInput.pendingWalk) {
           navInput.pendingWalk.remaining -= distance;
-          if (navInput.pendingWalk.remaining <= 1e-4) navInput.pendingWalk = null;
+          if (navInput.pendingWalk.remaining <= 1e-4) {
+            navInput.pendingWalk = null;
+            moveEnvelope.reset();
+          }
         }
-      } else if (!hasManualMove) {
-        navInput.pendingWalk = null;
+      } else {
+        moveEnvelope.reset();
+        if (!hasManualMove) {
+          navInput.pendingWalk = null;
+        }
       }
     } else if (dt && wayfinding?.isFollowingAny() && !sitting) {
+      moveEnvelope.reset();
       if (hasActiveOrPendingClickToMove()) cancelClickToMove();
       wayfinding.stepFollow({
         dt,
@@ -11816,11 +11846,13 @@ export function createHudSession(bridge) {
         onStepMoved: applyAutoWalkStep,
       });
     } else if (dt && clickToMove?.isActive() && !sitting) {
+      moveEnvelope.reset();
       clickToMove.step({
         dt,
         self,
         currentYaw: world.yaw,
         canTurn: !drag?.dragged && !world.selfieOrbit,
+        reducedMotion: motion.paused,
         onStepMoved: applyAutoWalkStep,
         onArrived: () => {
           syncGroundRing();
@@ -11829,6 +11861,37 @@ export function createHudSession(bridge) {
           showBlockedGroundFeedback(stalledTarget);
         },
       });
+    } else if (dt && !sitting && moveEnvelope.getSpeed() > 0) {
+      const envelope = moveEnvelope.step({
+        dt,
+        active: false,
+        reducedMotion: motion.paused,
+      });
+      if (envelope.speed > 0 && envelope.angle !== null) {
+        const { x, north, floor } = self;
+        const step = resolveSlidingStep(
+          x,
+          north,
+          floor,
+          envelope.angle,
+          dt * envelope.speed,
+          moveFloor,
+        );
+        if (step && step.moved > 1e-6) {
+          const isRunning = envelope.speed > WALK_SPEED + 0.6;
+          self.x = step.x;
+          self.north = step.north;
+          self.floor = step.floor;
+          dirty = true;
+          markLocalActivity({ throttle: true });
+          positionDirty = true;
+          cocoAudio.stepMovement(step.moved, place, isRunning);
+        } else {
+          moveEnvelope.reset();
+        }
+      }
+    } else if (sitting) {
+      moveEnvelope.reset();
     }
     if (dirty && time - lastMove >= 55 && socket?.readyState === WebSocket.OPEN) {
       const { x, north, angle } = self;

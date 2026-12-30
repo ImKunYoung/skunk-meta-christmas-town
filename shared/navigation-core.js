@@ -524,6 +524,11 @@ export function createNavigation(initialDistrict = null, options = null) {
   let foundHeight = 0;
   let foundLimit = 0;
   let foundActiveCell = -1;
+  let blockNormalX = 0;
+  let blockNormalN = 0;
+  let clampBestT = 0;
+  let clampBestFloor = 0;
+  let clampFailT = 1;
   let indexed = false;
 
   function resetSpatialGrid() {
@@ -664,6 +669,11 @@ export function createNavigation(initialDistrict = null, options = null) {
     foundHeight = 0;
     foundLimit = 0;
     foundActiveCell = -1;
+    blockNormalX = 0;
+    blockNormalN = 0;
+    clampBestT = 0;
+    clampBestFloor = 0;
+    clampFailT = 1;
     indexed = false;
   }
 
@@ -846,8 +856,579 @@ export function createNavigation(initialDistrict = null, options = null) {
     return floor;
   }
 
+  function extractObstacleNormal(bucket, x, north, yLow, yHigh, prevX, prevN) {
+    if (bucket < 0) return false;
+    let bestPen = -1;
+    let bestNx = 0;
+    let bestNn = 0;
+
+    const boxStart = levelBoxOffsets[bucket];
+    const boxEnd = levelBoxOffsets[bucket + 1];
+    for (let i = boxStart; i < boxEnd; i++) {
+      const box = boxes[levelBoxItems[i]];
+      if (box[5] <= yLow || box[4] >= yHigh) continue;
+      const clX = Math.max(box[0], Math.min(x, box[1]));
+      const clN = Math.max(box[2], Math.min(north, box[3]));
+      const vx = x - clX;
+      const vn = north - clN;
+      const distSq = vx * vx + vn * vn;
+      if (distSq >= PLAYER_RADIUS_SQ) continue;
+      let nx;
+      let nn;
+      let pen;
+      if (distSq > 1e-18) {
+        const dist = Math.sqrt(distSq);
+        nx = vx / dist;
+        nn = vn / dist;
+        pen = PLAYER_RADIUS - dist;
+      } else {
+        const dW = x - box[0];
+        const dE = box[1] - x;
+        const dS = north - box[2];
+        const dN = box[3] - north;
+        if (dW <= dE && dW <= dS && dW <= dN) {
+          nx = -1;
+          nn = 0;
+          pen = PLAYER_RADIUS + dW;
+        } else if (dE <= dS && dE <= dN) {
+          nx = 1;
+          nn = 0;
+          pen = PLAYER_RADIUS + dE;
+        } else if (dS <= dN) {
+          nx = 0;
+          nn = -1;
+          pen = PLAYER_RADIUS + dS;
+        } else {
+          nx = 0;
+          nn = 1;
+          pen = PLAYER_RADIUS + dN;
+        }
+      }
+      if (pen > bestPen) {
+        bestPen = pen;
+        bestNx = nx;
+        bestNn = nn;
+      }
+    }
+
+    const obbStart = levelObbOffsets[bucket];
+    const obbEnd = levelObbOffsets[bucket + 1];
+    for (let i = obbStart; i < obbEnd; i++) {
+      const obb = obbs[levelObbItems[i]];
+      if (obb[7] <= yLow || obb[6] >= yHigh) continue;
+      const rx = x - obb[0];
+      const rn = north - obb[1];
+      const c = obb[4];
+      const s = obb[5];
+      const lx = rx * c + rn * s;
+      const ln = -rx * s + rn * c;
+      const hx = obb[2];
+      const hn = obb[3];
+      const clLx = Math.max(-hx, Math.min(lx, hx));
+      const clLn = Math.max(-hn, Math.min(ln, hn));
+      const vlx = lx - clLx;
+      const vln = ln - clLn;
+      const distSq = vlx * vlx + vln * vln;
+      if (distSq >= PLAYER_RADIUS_SQ) continue;
+      let nlx;
+      let nln;
+      let pen;
+      if (distSq > 1e-18) {
+        const dist = Math.sqrt(distSq);
+        nlx = vlx / dist;
+        nln = vln / dist;
+        pen = PLAYER_RADIUS - dist;
+      } else {
+        const dxFace = hx - Math.abs(lx);
+        const dnFace = hn - Math.abs(ln);
+        if (dxFace <= dnFace) {
+          nlx = lx >= 0 ? 1 : -1;
+          nln = 0;
+          pen = PLAYER_RADIUS + dxFace;
+        } else {
+          nlx = 0;
+          nln = ln >= 0 ? 1 : -1;
+          pen = PLAYER_RADIUS + dnFace;
+        }
+      }
+      let wx = nlx * c - nln * s;
+      let wn = nlx * s + nln * c;
+      const wLen = Math.hypot(wx, wn);
+      if (wLen > 1e-12) {
+        wx /= wLen;
+        wn /= wLen;
+      }
+      if (pen > bestPen) {
+        bestPen = pen;
+        bestNx = wx;
+        bestNn = wn;
+      }
+    }
+
+    const circleStart = levelCircleOffsets[bucket];
+    const circleEnd = levelCircleOffsets[bucket + 1];
+    for (let i = circleStart; i < circleEnd; i++) {
+      const circle = circles[levelCircleItems[i]];
+      if (circle[4] <= yLow || circle[3] >= yHigh) continue;
+      const vx = x - circle[0];
+      const vn = north - circle[1];
+      const r = circle[2] + PLAYER_RADIUS;
+      const distSq = vx * vx + vn * vn;
+      if (distSq >= r * r) continue;
+      let nx;
+      let nn;
+      let pen;
+      if (distSq > 1e-18) {
+        const dist = Math.sqrt(distSq);
+        nx = vx / dist;
+        nn = vn / dist;
+        pen = r - dist;
+      } else {
+        const bx = prevX - x;
+        const bn = prevN - north;
+        const bLen = Math.hypot(bx, bn);
+        if (bLen > 1e-12) {
+          nx = bx / bLen;
+          nn = bn / bLen;
+        } else {
+          nx = 1;
+          nn = 0;
+        }
+        pen = r;
+      }
+      if (pen > bestPen) {
+        bestPen = pen;
+        bestNx = nx;
+        bestNn = nn;
+      }
+    }
+
+    if (bestPen >= 0) {
+      blockNormalX = bestNx;
+      blockNormalN = bestNn;
+      return true;
+    }
+    return false;
+  }
+
+  function extractSurfaceBoundaryNormal(desc, x, north, floor, moveDx, moveDn) {
+    let bestScore = Infinity;
+    let bestNx = 0;
+    let bestNn = 0;
+    let foundEdge = false;
+
+    if (desc) {
+      if (!desc.isQuad) {
+        // Check 4 edges of axis-aligned walk: West (+1,0), East (-1,0), South (0,+1), North (0,-1)
+        const dW = x - desc.x0;
+        if (
+          dW < PLAYER_RADIUS + 1e-4 &&
+          !hasSupport(x - PLAYER_RADIUS, north, floor, SUPPORT_RANGE)
+        ) {
+          const score = dW + (moveDx < 0 ? -1 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            bestNx = 1;
+            bestNn = 0;
+            foundEdge = true;
+          }
+        }
+        const dE = desc.x1 - x;
+        if (
+          dE < PLAYER_RADIUS + 1e-4 &&
+          !hasSupport(x + PLAYER_RADIUS, north, floor, SUPPORT_RANGE)
+        ) {
+          const score = dE + (moveDx > 0 ? -1 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            bestNx = -1;
+            bestNn = 0;
+            foundEdge = true;
+          }
+        }
+        const dS = north - desc.n0;
+        if (
+          dS < PLAYER_RADIUS + 1e-4 &&
+          !hasSupport(x, north - PLAYER_RADIUS, floor, SUPPORT_RANGE)
+        ) {
+          const score = dS + (moveDn < 0 ? -1 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            bestNx = 0;
+            bestNn = 1;
+            foundEdge = true;
+          }
+        }
+        const dN = desc.n1 - north;
+        if (
+          dN < PLAYER_RADIUS + 1e-4 &&
+          !hasSupport(x, north + PLAYER_RADIUS, floor, SUPPORT_RANGE)
+        ) {
+          const score = dN + (moveDn > 0 ? -1 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            bestNx = 0;
+            bestNn = -1;
+            foundEdge = true;
+          }
+        }
+      } else if (desc.winding !== 0) {
+        const w = desc.winding;
+        for (let e = 0; e < 4; e++) {
+          let ex;
+          let ey;
+          let vx;
+          let vy;
+          if (e === 0) {
+            ex = desc.e1x;
+            ey = desc.e1y;
+            vx = desc.ax;
+            vy = desc.ay;
+          } else if (e === 1) {
+            ex = desc.e2x;
+            ey = desc.e2y;
+            vx = desc.bx;
+            vy = desc.by;
+          } else if (e === 2) {
+            ex = desc.e3x;
+            ey = desc.e3y;
+            vx = desc.cx;
+            vy = desc.cy;
+          } else {
+            ex = desc.e4x;
+            ey = desc.e4y;
+            vx = desc.dx;
+            vy = desc.dy;
+          }
+          const len = Math.hypot(ex, ey);
+          if (len <= 1e-9) continue;
+          const enx = (-ey * w) / len;
+          const enn = (ex * w) / len;
+          const dist = ((ex * (north - vy) - ey * (x - vx)) * w) / len;
+          if (dist < PLAYER_RADIUS + 1e-4) {
+            const outDist = Math.max(PLAYER_RADIUS, dist + 0.02);
+            if (!hasSupport(x - enx * outDist, north - enn * outDist, floor, SUPPORT_RANGE)) {
+              const dot = moveDx * enx + moveDn * enn;
+              const score = dist + (dot < 0 ? -1 : 0);
+              if (score < bestScore) {
+                bestScore = score;
+                bestNx = enx;
+                bestNn = enn;
+                foundEdge = true;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (foundEdge) {
+      blockNormalX = bestNx;
+      blockNormalN = bestNn;
+      return true;
+    }
+
+    // Fallback: average inward direction from failing 8-offset footing probes
+    let sumX = 0;
+    let sumN = 0;
+    for (let i = 0; i < 8; i++) {
+      const px = x + OFFSET_X[i];
+      const pn = north + OFFSET_N[i];
+      if (
+        desc &&
+        containsPoint(desc, px, pn) &&
+        Math.abs(heightAt(desc, px, pn) - floor) <= SUPPORT_RANGE
+      ) {
+        continue;
+      }
+      if (!hasSupport(px, pn, floor, SUPPORT_RANGE)) {
+        sumX -= OFFSET_X[i];
+        sumN -= OFFSET_N[i];
+      }
+    }
+    const sumLen = Math.hypot(sumX, sumN);
+    if (sumLen > 1e-9) {
+      blockNormalX = sumX / sumLen;
+      blockNormalN = sumN / sumLen;
+      return true;
+    }
+    return false;
+  }
+
+  function extractBlockingNormal(x0, n0, startFloor, x1, n1) {
+    const dx = x1 - x0;
+    const dn = n1 - n0;
+    const dist = Math.hypot(dx, dn);
+    if (dist <= 1e-12) return false;
+    let prevId = findNearestSurface(x0, n0, startFloor, FLOOR_EPSILON);
+    let prevX = x0;
+    let prevN = n0;
+    let curF = startFloor;
+    const steps = Math.ceil(dist / SWEEP_SPACING);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const sx = i === steps ? x1 : x0 + dx * t;
+      const sn = i === steps ? n1 : n0 + dn * t;
+      const id = findNearestSurface(sx, sn, curF, SWEEP_RISE);
+      if (id < 0) {
+        return extractSurfaceBoundaryNormal(
+          prevId >= 0 ? surfaceDescs[prevId] : null,
+          sx,
+          sn,
+          curF,
+          dx,
+          dn,
+        );
+      }
+      const nextF = foundHeight;
+      const activeCell = foundActiveCell;
+      const desc = surfaceDescs[id];
+      const hi = levelAt(nextF) - minH;
+      const bucket =
+        activeCell >= 0 && hi >= 0 && hi < levelCount
+          ? levelToBucket[activeCell * levelCount + hi]
+          : -1;
+      if (
+        extractObstacleNormal(
+          bucket,
+          sx,
+          sn,
+          nextF + STEP_HEIGHT,
+          nextF + PLAYER_HEIGHT,
+          prevX,
+          prevN,
+        )
+      ) {
+        return true;
+      }
+      if (!hasFooting(sx, sn, nextF, desc, activeCell)) {
+        return extractSurfaceBoundaryNormal(desc, sx, sn, nextF, dx, dn);
+      }
+      prevId = id;
+      prevX = sx;
+      prevN = sn;
+      curF = nextF;
+    }
+    return false;
+  }
+
+  function clampContact(x, north, dx, dn, floor, dist) {
+    let lo = 0;
+    let hi = 1;
+    let bestT = 0;
+    let bestFloor = floor;
+    const iters =
+      dist > MAX_SLIDE_SUBSTEP
+        ? Math.min(12, CONTACT_CLAMP_ITERS + Math.ceil(Math.log2(dist / MAX_SLIDE_SUBSTEP)))
+        : CONTACT_CLAMP_ITERS;
+    for (let i = 0; i < iters; i++) {
+      const mid = (lo + hi) * 0.5;
+      const nextFloor = moveFloor(x, north, x + dx * mid, north + dn * mid, floor);
+      if (nextFloor !== undefined) {
+        lo = mid;
+        bestT = mid;
+        bestFloor = nextFloor;
+      } else {
+        hi = mid;
+      }
+    }
+    clampBestT = bestT;
+    clampBestFloor = bestFloor;
+    clampFailT = hi;
+  }
+
+  function clampTangentFromStart(startX, startN, startFloor, baseX, baseN, tx, tn) {
+    let lo = 0;
+    let hi = 1;
+    let bestT = 0;
+    let bestFloor = startFloor;
+    const dist = Math.hypot(tx, tn);
+    const iters =
+      dist > MAX_SLIDE_SUBSTEP
+        ? Math.min(12, CONTACT_CLAMP_ITERS + Math.ceil(Math.log2(dist / MAX_SLIDE_SUBSTEP)))
+        : CONTACT_CLAMP_ITERS;
+    for (let i = 0; i < iters; i++) {
+      const mid = (lo + hi) * 0.5;
+      const nextFloor = moveFloor(startX, startN, baseX + tx * mid, baseN + tn * mid, startFloor);
+      if (nextFloor !== undefined) {
+        lo = mid;
+        bestT = mid;
+        bestFloor = nextFloor;
+      } else {
+        hi = mid;
+      }
+    }
+    clampBestT = bestT;
+    clampBestFloor = bestFloor;
+  }
+
   function resolveStep(x, north, floor, angle, distance, moveFloorFn = moveFloor) {
-    return resolveSlidingStep(x, north, floor, angle, distance, moveFloorFn);
+    if (moveFloorFn !== moveFloor) {
+      return resolveSlidingStep(x, north, floor, angle, distance, moveFloorFn);
+    }
+    if (!Number.isFinite(distance) || distance <= 0 || !Number.isFinite(angle)) return null;
+    if (floor === undefined) return null;
+
+    const fullDx = Math.sin(angle) * distance;
+    const fullDn = Math.cos(angle) * distance;
+    const fullX = x + fullDx;
+    const fullN = north + fullDn;
+    const fullFloor = moveFloor(x, north, fullX, fullN, floor);
+    if (fullFloor !== undefined) {
+      return {
+        x: fullX,
+        north: fullN,
+        floor: fullFloor,
+        moved: distance,
+      };
+    }
+
+    // Clamp to contact point along desired direction
+    clampContact(x, north, fullDx, fullDn, floor, distance);
+    const contactT = clampBestT;
+    const contactFloor = clampBestFloor;
+    const failT = clampFailT;
+    const curX = x + fullDx * contactT;
+    const curN = north + fullDn * contactT;
+    const remScale = 1 - contactT;
+    const remDx = fullDx * remScale;
+    const remDn = fullDn * remScale;
+
+    if (remScale > 1e-9) {
+      const failX = x + fullDx * failT;
+      const failN = north + fullDn * failT;
+      let hasNormal = extractBlockingNormal(curX, curN, contactFloor, failX, failN);
+      if (!hasNormal || blockNormalX * remDx + blockNormalN * remDn >= -1e-9) {
+        if (failT < 1) {
+          hasNormal = extractBlockingNormal(curX, curN, contactFloor, fullX, fullN);
+        }
+      }
+
+      if (hasNormal) {
+        const nx1 = blockNormalX;
+        const nn1 = blockNormalN;
+        const dot1 = remDx * nx1 + remDn * nn1;
+        if (dot1 < 0) {
+          const tx = remDx - dot1 * nx1;
+          const tn = remDn - dot1 * nn1;
+          const tLenSq = tx * tx + tn * tn;
+          if (tLenSq > 1e-12) {
+            const candX = curX + tx;
+            const candN = curN + tn;
+            const candDist = Math.hypot(candX - x, candN - north);
+            if (candDist <= distance + 1e-9) {
+              const slideFloor = moveFloor(x, north, candX, candN, floor);
+              if (slideFloor !== undefined) {
+                return {
+                  x: candX,
+                  north: candN,
+                  floor: slideFloor,
+                  moved: Math.min(distance, candDist),
+                };
+              }
+            }
+
+            // Secondary projection when first tangent hits a second constraint at a corner
+            if (extractBlockingNormal(curX, curN, contactFloor, candX, candN)) {
+              const nx2 = blockNormalX;
+              const nn2 = blockNormalN;
+              const normalDot = nx1 * nx2 + nn1 * nn2;
+              if (normalDot < 0.999) {
+                const dot2 = tx * nx2 + tn * nn2;
+                if (dot2 < 0) {
+                  const tx2 = tx - dot2 * nx2;
+                  const tn2 = tn - dot2 * nn2;
+                  if (tx2 * nx1 + tn2 * nn1 >= -1e-6 && tx2 * tx2 + tn2 * tn2 > 1e-12) {
+                    const candX2 = curX + tx2;
+                    const candN2 = curN + tn2;
+                    const candDist2 = Math.hypot(candX2 - x, candN2 - north);
+                    if (candDist2 <= distance + 1e-9) {
+                      const f2 = moveFloor(x, north, candX2, candN2, floor);
+                      if (f2 !== undefined) {
+                        return {
+                          x: candX2,
+                          north: candN2,
+                          floor: f2,
+                          moved: Math.min(distance, candDist2),
+                        };
+                      }
+                    }
+                  }
+                }
+              } else {
+                // Same constraint grazed due to quantization/FP drift: nudge outward by 1e-3m
+                const nudgeX = curX + tx + nx1 * 1e-3;
+                const nudgeN = curN + tn + nn1 * 1e-3;
+                const nudgeDist = Math.hypot(nudgeX - x, nudgeN - north);
+                if (nudgeDist <= distance + 1e-9) {
+                  const fNudge = moveFloor(x, north, nudgeX, nudgeN, floor);
+                  if (fNudge !== undefined) {
+                    return {
+                      x: nudgeX,
+                      north: nudgeN,
+                      floor: fNudge,
+                      moved: Math.min(distance, nudgeDist),
+                    };
+                  }
+                }
+              }
+            }
+
+            // Scaled tangent retry (binary search along tangent validated from original start)
+            clampTangentFromStart(x, north, floor, curX, curN, tx, tn);
+            if (clampBestT > 0) {
+              const retryX = curX + tx * clampBestT;
+              const retryN = curN + tn * clampBestT;
+              const retryDist = Math.hypot(retryX - x, retryN - north);
+              if (retryDist <= distance + 1e-9) {
+                return {
+                  x: retryX,
+                  north: retryN,
+                  floor: clampBestFloor,
+                  moved: Math.min(distance, retryDist),
+                };
+              }
+            }
+          }
+        }
+      } else if (Math.abs(remDx) > AXIS_EPSILON && Math.abs(remDn) > AXIS_EPSILON) {
+        // Fallback to world-axis slide if normal extraction could not identify a boundary
+        const xFloor = moveFloor(x, north, curX + remDx, curN, floor);
+        if (xFloor !== undefined) {
+          const moved = Math.hypot(curX + remDx - x, curN - north);
+          if (moved <= distance + 1e-9) {
+            return {
+              x: curX + remDx,
+              north: curN,
+              floor: xFloor,
+              moved: Math.min(distance, moved),
+            };
+          }
+        }
+        const nFloor = moveFloor(x, north, curX, curN + remDn, floor);
+        if (nFloor !== undefined) {
+          const moved = Math.hypot(curX - x, curN + remDn - north);
+          if (moved <= distance + 1e-9) {
+            return {
+              x: curX,
+              north: curN + remDn,
+              floor: nFloor,
+              moved: Math.min(distance, moved),
+            };
+          }
+        }
+      }
+    }
+
+    if (contactT > 0) {
+      return {
+        x: curX,
+        north: curN,
+        floor: contactFloor,
+        moved: distance * contactT,
+      };
+    }
+    return null;
   }
 
   function allTransitPlatforms() {

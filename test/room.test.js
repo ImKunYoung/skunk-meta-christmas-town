@@ -12,9 +12,11 @@ import {
   canStand,
   floorAt,
   moveFloor,
+  RUN_SPEED,
   spawns,
   spots,
 } from '../shared/navigation.js';
+import { createNavigation } from '../shared/navigation-core.js';
 import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   CABLE_CABIN_OFFSET_Y,
@@ -6484,4 +6486,76 @@ test('server clears mic and speaking on AFK or Away and suppresses voice frames 
     'voice captions must be suppressed while Away',
   );
   listener.ws.off('message', onBinary);
+});
+
+test('analytically slid trajectories along rotated OBBs pass server resolveMoveFloor without position corrections', async (t) => {
+  const [spawnX, spawnN] = spawns[0];
+  const spawnFloor = floorAt(spawnX, spawnN, 0) ?? 0;
+  const c = Math.SQRT1_2;
+  const s = Math.SQRT1_2;
+  // Place a 45-degree rotated OBB immediately ahead of spawn[0] so oblique steps contact and slide along it
+  const nx = -s;
+  const nn = c;
+  const tx = c;
+  const tn = s;
+  const obbCenterX = spawnX - nx * (0.5 + 0.33 + 0.01);
+  const obbCenterN = spawnN - nn * (0.5 + 0.33 + 0.01);
+  const nav = createNavigation({
+    walks: [['SlideArena', spawnX - 20, spawnX + 20, spawnN - 20, spawnN + 20, spawnFloor]],
+    quads: [],
+    obbs: [[obbCenterX, obbCenterN, 6, 0.5, c, s, spawnFloor - 1, spawnFloor + 3]],
+  });
+
+  const { origin } = await startRoomServer(t, { moveFloor: nav.moveFloor });
+  const slider = await joinRoomClient(t, origin, 'Slider');
+  const observer = await joinRoomClient(t, origin, 'Observer');
+  await slider.nextPacket('join');
+
+  let { x, north, floor } = slider.welcome.self;
+  const dx = (-nx + tx) * Math.SQRT1_2;
+  const dn = (-nn + tn) * Math.SQRT1_2;
+  const angle = Math.atan2(dx, dn);
+  const stepDt = 0.055;
+  const stepDist = stepDt * RUN_SPEED;
+
+  // Confirm direct step is blocked by the rotated OBB
+  assert.equal(
+    nav.moveFloor(x, north, x + dx * stepDist, north + dn * stepDist, floor),
+    undefined,
+    'direct oblique step into rotated OBB must be blocked',
+  );
+
+  let totalTan = 0;
+  for (let i = 0; i < 6; i++) {
+    const res = nav.resolveSlidingStep(x, north, floor, angle, stepDist);
+    assert.ok(res, `slid step ${i} must succeed along rotated OBB`);
+    totalTan += (res.x - x) * tx + (res.north - north) * tn;
+    x = res.x;
+    north = res.north;
+    floor = res.floor;
+
+    slider.send({ type: 'move', x, north, angle });
+    const received = await takeMove(observer, slider.welcome.self.id);
+    assert.equal(received.id, slider.welcome.self.id);
+    assert.ok(
+      Math.abs(received.x - quantizeMoveCoord(x)) < 1e-6,
+      `server broadcast x mismatch on slid step ${i}`,
+    );
+    assert.ok(
+      Math.abs(received.north - quantizeMoveCoord(north)) < 1e-6,
+      `server broadcast north mismatch on slid step ${i}`,
+    );
+    if (i < 5) await delay(60);
+  }
+
+  assert.ok(
+    totalTan > 0.8,
+    `expected meaningful tangential slide along rotated OBB, got ${totalTan}`,
+  );
+  const corrections = slider.inbox.filter((m) => m.type === 'position');
+  assert.equal(
+    corrections.length,
+    0,
+    `expected zero server position corrections on slid trajectory, got ${corrections.length}`,
+  );
 });

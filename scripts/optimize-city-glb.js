@@ -2515,14 +2515,48 @@ function formatDelta(before, after, unit = '') {
   return `${before.toLocaleString()}${unit} -> ${after.toLocaleString()}${unit} (${sign}${diff.toLocaleString()}${unit}, ${sign}${pct}%)`;
 }
 
+const METAL_PALETTE_FACTORS = new Map([
+  ['Coco | iron', 0.85],
+  ['Coco | verdigris', 0.75],
+  ['Coco | gold', 0.95],
+  ['Coco | bronze', 0.85],
+]);
+
+export function patchCityGlbMetallicFactors(inputBuffer) {
+  const { gltf, bin } = parseGlb(inputBuffer);
+  for (const matDef of gltf.materials ?? []) {
+    if (!matDef.pbrMetallicRoughness) {
+      matDef.pbrMetallicRoughness = {};
+    }
+    const pbr = matDef.pbrMetallicRoughness;
+    if ('metalnessFactor' in pbr) {
+      delete pbr.metalnessFactor;
+    }
+    if (METAL_PALETTE_FACTORS.has(matDef.name)) {
+      pbr.metallicFactor = METAL_PALETTE_FACTORS.get(matDef.name);
+    } else if (
+      matDef.extras?.offlineVertexColor === true ||
+      matDef.name?.startsWith('Coco | VCol_')
+    ) {
+      pbr.metallicFactor = 0;
+      if (typeof matDef.name === 'string') {
+        matDef.name = matDef.name.replace(/_m100$/, '_m0');
+      }
+    }
+  }
+  return buildGlb(gltf, bin);
+}
+
 async function optimizeCityGlbFile({
   inputPath = DEFAULT_GLB_PATH,
   outputPath = inputPath,
   dryRun = false,
+  patchMetallic = false,
 } = {}) {
   const inputBuffer = await readFile(inputPath);
   const before = inspectGlb(inputBuffer);
-  const outputBuffer = await optimizeCityGlbBuffer(inputBuffer);
+  const preparedBuffer = patchMetallic ? patchCityGlbMetallicFactors(inputBuffer) : inputBuffer;
+  const outputBuffer = await optimizeCityGlbBuffer(preparedBuffer);
   const after = inspectGlb(outputBuffer);
 
   if (!dryRun) {
@@ -2536,6 +2570,7 @@ function parseCliArgs(argv) {
   let inputPath = DEFAULT_GLB_PATH;
   let outputPath = null;
   let dryRun = false;
+  let patchMetallic = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--input' && argv[i + 1]) {
@@ -2544,9 +2579,11 @@ function parseCliArgs(argv) {
       outputPath = path.resolve(argv[++i]);
     } else if (arg === '--dry-run') {
       dryRun = true;
+    } else if (arg === '--patch-metallic') {
+      patchMetallic = true;
     }
   }
-  return { inputPath, outputPath: outputPath ?? inputPath, dryRun };
+  return { inputPath, outputPath: outputPath ?? inputPath, dryRun, patchMetallic };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -48,6 +48,8 @@ import { matchesAlebrijeSearch, matchesEventSearch, matchesSpotSearch } from '..
 import { worldCounts } from './helpers/world-manifest.js';
 
 const HANGUL = /[가-힣]/;
+const UNTRANSLATED_ALEBRIJE = /alebrije/i;
+const stripAllowedAlebrijeProperNouns = (text) => text.replaceAll('Sendero de los Alebrijes', '');
 
 test('every NPC in shared/district.json has complete EN/KO overlays with baseline and context lines', () => {
   assert.ok(district.npcs.length > 0, 'expected non-empty NPCs in shared/district.json');
@@ -117,6 +119,10 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
       );
       assert.ok(ko.lines[i].trim().length > 0, `Empty KO line[${i}] for ${npc.id}`);
       assert.ok(HANGUL.test(ko.lines[i]), `Expected Korean dialogue for ${npc.id}: ${ko.lines[i]}`);
+      assert.ok(
+        !UNTRANSLATED_ALEBRIJE.test(stripAllowedAlebrijeProperNouns(ko.lines[i])),
+        `Untranslated Alebrije in KO dialogue for ${npc.id}: ${ko.lines[i]}`,
+      );
       enSeen.add(en.lines[i]);
       koSeen.add(ko.lines[i]);
     }
@@ -143,6 +149,10 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
       assert.ok(
         HANGUL.test(ko.context[key]),
         `Expected Korean context.${key} for ${npc.id}: ${ko.context[key]}`,
+      );
+      assert.ok(
+        !UNTRANSLATED_ALEBRIJE.test(stripAllowedAlebrijeProperNouns(ko.context[key])),
+        `Untranslated Alebrije in KO context.${key} for ${npc.id}: ${ko.context[key]}`,
       );
       enSeen.add(en.context[key]);
       koSeen.add(ko.context[key]);

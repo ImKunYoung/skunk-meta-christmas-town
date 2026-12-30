@@ -11,121 +11,8 @@ import {
   refreshChatLogLocale,
 } from '../src/chat-format.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
+import { createChatFakeDom } from './helpers/chat-fake-dom.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
-
-function createFakeDom() {
-  class FakeNode {
-    constructor(nodeType, tagName = null) {
-      this.nodeType = nodeType;
-      this.tagName = tagName;
-      this.children = [];
-      this.parentNode = null;
-      this.dataset = {};
-      this.className = '';
-      this.attributes = {};
-      this.listeners = {};
-      this.hidden = false;
-      this.value = '';
-      this.focused = false;
-      this.selected = false;
-      this.style = {
-        props: {},
-        setProperty(name, value) {
-          this.props[name] = value;
-        },
-      };
-      this.classList = {
-        add: (...cls) => {
-          const set = new Set(this.className.split(/\s+/).filter(Boolean));
-          for (const c of cls) set.add(c);
-          this.className = [...set].join(' ');
-        },
-        remove: (...cls) => {
-          const set = new Set(this.className.split(/\s+/).filter(Boolean));
-          for (const c of cls) set.delete(c);
-          this.className = [...set].join(' ');
-        },
-        contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
-      };
-      this.textContent = '';
-    }
-    set innerHTML(_val) {
-      throw new Error('innerHTML must never be used');
-    }
-    setAttribute(name, value) {
-      this.attributes[name] = String(value);
-    }
-    getAttribute(name) {
-      return this.attributes[name] ?? null;
-    }
-    removeAttribute(name) {
-      delete this.attributes[name];
-    }
-    addEventListener(type, fn) {
-      this.listeners[type] = fn;
-    }
-    focus() {
-      this.focused = true;
-    }
-    select() {
-      this.selected = true;
-    }
-    remove() {
-      if (!this.parentNode) return;
-      const idx = this.parentNode.children.indexOf(this);
-      if (idx !== -1) this.parentNode.children.splice(idx, 1);
-      this.parentNode = null;
-    }
-    replaceChildren(...items) {
-      for (const child of this.children) child.parentNode = null;
-      this.children = [];
-      this.append(...items);
-    }
-    append(...items) {
-      for (const item of items) {
-        if (!item) continue;
-        if (item.nodeType === 11) {
-          for (const child of item.children) {
-            child.parentNode = this;
-            this.children.push(child);
-          }
-          item.children = [];
-          continue;
-        }
-        if (item.parentNode) item.remove();
-        item.parentNode = this;
-        this.children.push(item);
-      }
-    }
-    querySelectorAll(selector) {
-      const results = [];
-      const match = (node) => {
-        const classes = (node.className || '').split(/\s+/).filter(Boolean);
-        if (selector === '.chat-time[data-ts]') {
-          return classes.includes('chat-time') && node.dataset.ts !== undefined;
-        }
-        return classes.includes(selector.slice(1));
-      };
-      const walk = (node) => {
-        for (const child of node.children || []) {
-          if (match(child)) results.push(child);
-          walk(child);
-        }
-      };
-      walk(this);
-      return results;
-    }
-  }
-  return {
-    createDocumentFragment: () => new FakeNode(11, '#fragment'),
-    createElement: (tag) => new FakeNode(1, tag.toLowerCase()),
-    createTextNode: (value) => {
-      const node = new FakeNode(3, '#text');
-      node.text = String(value);
-      return node;
-    },
-  };
-}
 
 test('server: author edits Room, Nearby, and DM messages within window and history replays edited text', async (t) => {
   const { origin } = await startRoomServer(t);
@@ -557,7 +444,7 @@ test('populateChatLine renders author edit/delete, host Room-only delete, inline
   const prevLocale = getLocale();
   setLocale('en');
   try {
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const edits = [];
     const deletes = [];
     const baseCtx = {
@@ -805,7 +692,7 @@ test('populateChatLine restoreLine focuses .chat-edit-btn or .chat-react-trigger
   const prevLocale = getLocale();
   setLocale('en');
   try {
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     doc.activeElement = null;
     const origCreate = doc.createElement;
     doc.createElement = (tag) => {
@@ -903,7 +790,7 @@ test('delete confirmBtn restores focus before removing confirmBar and adjacent c
   const prevLocale = getLocale();
   setLocale('en');
   try {
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     doc.activeElement = null;
     const origCreate = doc.createElement;
     doc.createElement = (tag) => {
@@ -1122,7 +1009,7 @@ test('populateChatLine submitEdit keeps form open and focused when onEdit return
   const prevLocale = getLocale();
   setLocale('en');
   try {
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     let shouldSucceed = false;
     const attempts = [];
     const ctx = {
@@ -1213,7 +1100,7 @@ test('populateChatLine inline edit shows accessible error on empty submit and cl
   const prevLocale = getLocale();
   setLocale('en');
   try {
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const announced = [];
     const resetKeys = [];
     const announcer = {
@@ -1311,7 +1198,7 @@ test('populateChatLine inline edit renders offline/object/string errors, re-tran
   const prevLocale = getLocale();
   setLocale('en');
   try {
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     let mode = 'offline';
     const ctx = {
       selfId: 'self-1',
@@ -1393,7 +1280,7 @@ test('populateChatLine sanitizes messageId into unique .chat-edit-error IDs acro
   const prevLocale = getLocale();
   setLocale('en');
   try {
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const ctx = {
       selfId: 'self-1',
       selfName: 'Alice',

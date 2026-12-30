@@ -31,11 +31,13 @@ import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 import { beginNameplateFrame, flushNameplateFrame } from './nameplate.js';
 import {
+  ADDITIVE_FOG_FRAGMENT_GLSL,
   createFireworks,
   createFountainSparkles,
   createSkyLanterns,
   createWonderlandFireflies,
 } from './particles.js';
+import { expSmoothingFactor } from './smoothing.js';
 import {
   applyObjectTextureFiltering,
   clampAnisotropy,
@@ -770,6 +772,7 @@ export function firmament() {
     depthTest: true,
     depthWrite: false,
     depthFunc: THREE.LessEqualDepth,
+    toneMapped: true,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
   mesh.renderOrder = 1000;
@@ -1018,8 +1021,9 @@ export function driftingPetals() {
   geo.setAttribute('position', new THREE.BufferAttribute(points, 3));
   geo.setAttribute('seed', new THREE.BufferAttribute(seeds, 1));
   const material = new THREE.ShaderMaterial({
-    uniforms: { elapsed: { value: 0 } },
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { elapsed: { value: 0 } }]),
     vertexShader: `uniform float elapsed; attribute float seed; varying float tint, opacity;
+#include <fog_pars_vertex>
       void main() {
         vec3 p = position;
         p.x += sin(elapsed*.73+seed*32.4)*.45;
@@ -1033,17 +1037,23 @@ export function driftingPetals() {
           opacity = .36+sin(elapsed*.91+seed*27.)*.18;
         }
         tint = seed;
-        vec4 view = modelViewMatrix * vec4(p,1.);
-        gl_Position = projectionMatrix * view;
-        gl_PointSize = clamp(120. * (.52 + seed*.72) / -view.z, 1.2, 10.);
+        vec4 mvPosition = modelViewMatrix * vec4(p,1.);
+        gl_Position = projectionMatrix * mvPosition;
+        gl_PointSize = clamp(120. * (.52 + seed*.72) / max(0.001, -mvPosition.z), 1.2, 10.);
+        #include <fog_vertex>
       }`,
-    fragmentShader: `varying float tint, opacity; void main() {
-      float l = length(gl_PointCoord-.5);
-      vec3 col = mix(vec3(1.,.26,.02), vec3(1.,.82,.32), tint);
-      gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }`,
+    fragmentShader: `varying float tint, opacity;
+#include <fog_pars_fragment>
+void main() {
+float l = length(gl_PointCoord-.5);
+if (l > 0.5) discard;
+vec3 col = mix(vec3(1.,.26,.02), vec3(1.,.82,.32), tint);
+${ADDITIVE_FOG_FRAGMENT_GLSL}
+gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`,
+    fog: true,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -1058,11 +1068,31 @@ export const RENDERER_OPTIONS = Object.freeze({
   powerPreference: 'high-performance',
 });
 
+export const BLOOM_CONFIG = Object.freeze({
+  strength: 0.095,
+  radius: 0.16,
+  threshold: 1.6,
+  smoothWidth: 0.32,
+  // Attenuate wide Gaussian mips (mips 3-5) to counteract Three.js 3.0 * bloomStrength
+  // compositing so emissive windows/arches emit crisp local halos without a full-frame haze.
+  mipWeights: Object.freeze([1.0, 0.55, 0.18, 0.06, 0.015]),
+});
+
 export function createPostProcessing(renderer, scene, camera) {
   const post = new EffectComposer(renderer);
   const renderPass = new RenderPass(scene, camera);
-  // High threshold (1.20) ensures ONLY glowing fairy lights, candles, neon trim & windows bloom crisply!
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.2);
+  // Calibrated threshold, soft knee, and wide-mip attenuation keep halos tight around
+  // glowing lamps, candles, neon trim, and windows without washing out painted facades.
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(1, 1),
+    BLOOM_CONFIG.strength,
+    BLOOM_CONFIG.radius,
+    BLOOM_CONFIG.threshold,
+  );
+  bloomPass.highPassUniforms.smoothWidth.value = BLOOM_CONFIG.smoothWidth;
+  for (let i = 0; i < BLOOM_CONFIG.mipWeights.length && i < bloomPass.bloomTintColors.length; i++) {
+    bloomPass.bloomTintColors[i].setScalar(BLOOM_CONFIG.mipWeights[i]);
+  }
   const setBloomSize = bloomPass.setSize.bind(bloomPass);
   // Prevent EffectComposer.setSize() from scaling bloom targets by pixelRatio;
   // setSize() below sizes bloom explicitly in CSS pixels.
@@ -2251,7 +2281,7 @@ export function createWorld(canvas, names, initialGraphics) {
         screens.setViewer(player);
         const { x, north, floor } = player;
         const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
-        eyeHeight += (goalEye - eyeHeight) * Math.min(1, dt * 7);
+        eyeHeight += (goalEye - eyeHeight) * expSmoothingFactor(dt, 7);
         const eye = floor + eyeHeight;
         const targetBlend = cameraMode === 'third-person' ? 1 : 0;
         cameraBlend += (targetBlend - cameraBlend) * (1 - Math.exp(-dt * 9));
@@ -2349,7 +2379,7 @@ export function createWorld(canvas, names, initialGraphics) {
           accentLight.position.copy(accentGoal);
           hadPlayer = true;
         } else {
-          accentLight.position.lerp(accentGoal, Math.min(1, dt * 3));
+          accentLight.position.lerp(accentGoal, expSmoothingFactor(dt, 3));
         }
       } else {
         hadPlayer = false;
@@ -2369,8 +2399,9 @@ export function createWorld(canvas, names, initialGraphics) {
       const moodColor =
         targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
       const moodDensity = targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0024;
-      scene.fog.color.lerp(moodColor, Math.min(1, dt * 3.5));
-      scene.fog.density += (moodDensity - scene.fog.density) * Math.min(1, dt * 3.5);
+      const fogStep = expSmoothingFactor(dt, 3.5);
+      scene.fog.color.lerp(moodColor, fogStep);
+      scene.fog.density += (moodDensity - scene.fog.density) * fogStep;
       syncCameraMatrix();
 
       sky.position.copy(camera.position);
@@ -2382,7 +2413,16 @@ export function createWorld(canvas, names, initialGraphics) {
       fireflies.update(ambientTime);
       beginNameplateFrame();
       try {
-        npcSystem?.update(ambientTime, ambientDt, camera, width, height, player, dt);
+        npcSystem?.update(
+          ambientTime,
+          ambientDt,
+          camera,
+          width,
+          height,
+          player,
+          dt,
+          characters.getActors(),
+        );
         const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
         localAvatarUpdate.sitting = sitting;
         characters.animateLocal(
