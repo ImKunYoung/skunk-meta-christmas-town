@@ -1397,7 +1397,11 @@ export function bindVisitorControlHandlers(
   });
 }
 
-export function updateVisitorRowPresence(row, player, { presenceLabelFor, t = defaultTranslate }) {
+export function updateVisitorRowPresence(
+  row,
+  player,
+  { presenceLabelFor, t = defaultTranslate, now = Date.now() },
+) {
   const effective = resolveEffectivePresence(player.status, player.afk);
   row.item.dataset.presence = effective;
   if (row.dot) row.dot.dataset.presence = effective;
@@ -1415,7 +1419,7 @@ export function updateVisitorRowPresence(row, player, { presenceLabelFor, t = de
   const label = effective === 'active' ? '' : presenceLabelFor(effective);
   const remaining =
     effective === 'busy' || effective === 'away'
-      ? formatStatusRemaining(player.statusExpiresAt)
+      ? formatStatusRemaining(player.statusExpiresAt, { now })
       : '';
   const badgeLabel = label && remaining ? `${label} · ${remaining}` : label;
   const badgeAria =

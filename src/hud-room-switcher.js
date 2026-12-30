@@ -2760,14 +2760,53 @@ export function createHudRoomPopoverController(bridge) {
     const nextStatusExpiresAt = computeStatusExpiresAt(getStatusDuration());
     sendPresenceStatus(self.status, false, { statusExpiresAt: nextStatusExpiresAt });
   });
+  function resolveStatusExpiresAtForEdit(
+    self,
+    { nextStatus = self.status, nextStatusText, nextStatusEmoji } = {},
+  ) {
+    const status = normalizePresenceStatus(nextStatus);
+    const text = normalizeCustomStatusText(
+      nextStatusText !== undefined ? nextStatusText : self.statusText,
+    );
+    const emoji = normalizeCustomStatusEmoji(
+      nextStatusEmoji !== undefined ? nextStatusEmoji : self.statusEmoji,
+    );
+    if (status === 'active' && !text && !emoji) {
+      return null;
+    }
+    const existing = normalizeStatusExpiresAt(self.statusExpiresAt);
+    if (existing !== null) {
+      return existing;
+    }
+    const duration = getStatusDuration();
+    return duration !== 'none' ? computeStatusExpiresAt(duration) : null;
+  }
+
+  function commitCustomStatusText(self, nextValue) {
+    const nextEmoji = customStatusEmoji ? customStatusEmoji.value : self.statusEmoji;
+    sendPresenceStatus(self.status, false, {
+      statusText: nextValue,
+      statusExpiresAt: resolveStatusExpiresAtForEdit(self, {
+        nextStatusText: nextValue,
+        nextStatusEmoji: nextEmoji,
+      }),
+    });
+  }
+
   customStatusEmoji?.addEventListener('change', () => {
     const self = getSelf();
     if (!self) return;
     markLocalActivity();
     clearCustomStatusDebounce();
+    const nextEmoji = customStatusEmoji.value;
+    const nextText = customStatusInput ? customStatusInput.value : self.statusText;
     sendPresenceStatus(self.status, false, {
-      statusEmoji: customStatusEmoji.value,
-      statusText: customStatusInput ? customStatusInput.value : self.statusText,
+      statusEmoji: nextEmoji,
+      statusText: nextText,
+      statusExpiresAt: resolveStatusExpiresAtForEdit(self, {
+        nextStatusEmoji: nextEmoji,
+        nextStatusText: nextText,
+      }),
     });
   });
   customStatusInput?.addEventListener('focus', () => {
@@ -2793,14 +2832,14 @@ export function createHudRoomPopoverController(bridge) {
       customStatusDebounceTimer = null;
       const activeSelf = getSelf();
       if (!activeSelf) return;
-      sendPresenceStatus(activeSelf.status, false, { statusText: customStatusInput.value });
+      commitCustomStatusText(activeSelf, customStatusInput.value);
     }, 350);
   });
   customStatusInput?.addEventListener('blur', () => {
     const self = getSelf();
     if (!self) return;
     clearCustomStatusDebounce();
-    sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
+    commitCustomStatusText(self, customStatusInput.value);
   });
   customStatusInput?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
@@ -2808,7 +2847,7 @@ export function createHudRoomPopoverController(bridge) {
       clearCustomStatusDebounce();
       const self = getSelf();
       if (self) {
-        sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
+        commitCustomStatusText(self, customStatusInput.value);
       }
       onDismissCustomStatusFocus(customStatusInput, {
         doc,
@@ -3015,8 +3054,8 @@ export function createHudRoomPopoverController(bridge) {
       btn.setAttribute('aria-pressed', String(active));
       btn.classList.toggle('is-active', active);
     }
+    let targetDuration = getStatusDuration();
     if (statusAutoClear) {
-      let targetDuration = getStatusDuration();
       if (!statusExpiresAt && (status !== 'active' || statusText || statusEmoji)) {
         targetDuration = 'none';
         setStatusDuration('none');
@@ -3037,8 +3076,28 @@ export function createHudRoomPopoverController(bridge) {
       }
     }
     if (statusExpiryHint) {
-      statusExpiryHint.hidden = !remaining;
-      const nextHint = remaining ? t('presence.clearsIn', { remaining }) : '';
+      const isArmed =
+        !remaining &&
+        !statusExpiresAt &&
+        status === 'active' &&
+        !statusText &&
+        !statusEmoji &&
+        targetDuration !== 'none';
+      const nextHint = remaining
+        ? t('presence.clearsIn', { remaining })
+        : isArmed
+          ? t('presence.clearArmedHint')
+          : '';
+      statusExpiryHint.hidden = !nextHint;
+      if (statusExpiryHint.dataset) {
+        if (remaining) {
+          statusExpiryHint.dataset.state = 'active';
+        } else if (isArmed) {
+          statusExpiryHint.dataset.state = 'armed';
+        } else {
+          delete statusExpiryHint.dataset.state;
+        }
+      }
       if (statusExpiryHint.textContent !== nextHint) {
         statusExpiryHint.textContent = nextHint;
       }
