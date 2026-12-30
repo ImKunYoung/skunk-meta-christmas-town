@@ -1,6 +1,8 @@
 import {
+  formatStatusRemaining,
   HIDDEN_AFK_MS,
   IDLE_AFK_MS,
+  isStatusExpired,
   normalizeCustomStatusEmoji,
   normalizeCustomStatusText,
   normalizePresenceStatus,
@@ -278,5 +280,195 @@ export function resolvePresenceAutoMute({
     releasePtt: true,
     muteOpenMic: openMicActive,
     reason: openMicActive ? (becameAway ? 'away' : 'afk') : null,
+  };
+}
+
+function computeNextRemainingChangeMs(remainingMs) {
+  if (remainingMs <= 0) return 0;
+  if (remainingMs < 60_000) return remainingMs;
+  if (remainingMs === 60_000) return 1;
+  return remainingMs % 60_000 || 60_000;
+}
+
+export function createPresenceCountdownController({
+  getSelf,
+  getOthers,
+  onSelfExpired,
+  onSelfTick,
+  onPeerTick,
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (id) => clearTimeout(id),
+  now = () => Date.now(),
+} = {}) {
+  let expiryTimer = null;
+  let countdownTimer = null;
+  let lastSelfRemaining = '';
+  const lastPeerRemaining = new Map();
+
+  function clearTimersOnly() {
+    if (expiryTimer !== null) {
+      clearTimer(expiryTimer);
+      expiryTimer = null;
+    }
+    if (countdownTimer !== null) {
+      clearTimer(countdownTimer);
+      countdownTimer = null;
+    }
+  }
+
+  function clear() {
+    clearTimersOnly();
+    lastSelfRemaining = '';
+    lastPeerRemaining.clear();
+  }
+
+  function forgetPeer(id) {
+    lastPeerRemaining.delete(id);
+  }
+
+  function schedule() {
+    clearTimersOnly();
+    const currentNow = now();
+    const self = getSelf?.() ?? null;
+    let nextTickMs = Infinity;
+
+    if (self && typeof self.statusExpiresAt === 'number' && Number.isFinite(self.statusExpiresAt)) {
+      if (isStatusExpired(self.statusExpiresAt, { now: currentNow })) {
+        lastSelfRemaining = '';
+        onSelfExpired?.();
+        return;
+      }
+      const remainingMs = Math.max(0, self.statusExpiresAt - currentNow);
+      lastSelfRemaining = formatStatusRemaining(self.statusExpiresAt, { now: currentNow });
+      expiryTimer = setTimer(() => {
+        expiryTimer = null;
+        lastSelfRemaining = '';
+        onSelfExpired?.();
+      }, remainingMs);
+      const selfStepMs = computeNextRemainingChangeMs(remainingMs);
+      if (selfStepMs > 0 && selfStepMs < remainingMs) {
+        nextTickMs = Math.min(nextTickMs, selfStepMs);
+      }
+    } else {
+      lastSelfRemaining = '';
+    }
+
+    const others = getOthers?.();
+    if (others) {
+      for (const id of lastPeerRemaining.keys()) {
+        if (!others.has(id)) lastPeerRemaining.delete(id);
+      }
+      for (const [id, peer] of others) {
+        if (
+          !peer ||
+          typeof peer.statusExpiresAt !== 'number' ||
+          !Number.isFinite(peer.statusExpiresAt)
+        ) {
+          lastPeerRemaining.delete(id);
+          continue;
+        }
+        const remainingMs = peer.statusExpiresAt - currentNow;
+        if (remainingMs <= 0) {
+          if (lastPeerRemaining.has(id)) {
+            lastPeerRemaining.delete(id);
+            onPeerTick?.(id, peer, '');
+          }
+          continue;
+        }
+        const formatted = formatStatusRemaining(peer.statusExpiresAt, { now: currentNow });
+        lastPeerRemaining.set(id, formatted);
+        const peerStepMs = computeNextRemainingChangeMs(remainingMs);
+        if (peerStepMs > 0) {
+          nextTickMs = Math.min(nextTickMs, peerStepMs);
+        }
+      }
+    }
+
+    if (Number.isFinite(nextTickMs)) {
+      countdownTimer = setTimer(() => {
+        countdownTimer = null;
+        tick();
+      }, nextTickMs);
+    }
+  }
+
+  function tick() {
+    const currentNow = now();
+    const self = getSelf?.() ?? null;
+    if (self && typeof self.statusExpiresAt === 'number' && Number.isFinite(self.statusExpiresAt)) {
+      if (isStatusExpired(self.statusExpiresAt, { now: currentNow })) {
+        lastSelfRemaining = '';
+        onSelfExpired?.();
+        return;
+      }
+      const nextSelfRemaining = formatStatusRemaining(self.statusExpiresAt, { now: currentNow });
+      if (nextSelfRemaining !== lastSelfRemaining) {
+        lastSelfRemaining = nextSelfRemaining;
+        onSelfTick?.(self, nextSelfRemaining);
+      }
+    } else {
+      lastSelfRemaining = '';
+    }
+
+    const others = getOthers?.();
+    if (others) {
+      for (const [id, peer] of others) {
+        const prevRemaining = lastPeerRemaining.get(id) ?? '';
+        const nextRemaining =
+          peer && typeof peer.statusExpiresAt === 'number' && Number.isFinite(peer.statusExpiresAt)
+            ? formatStatusRemaining(peer.statusExpiresAt, { now: currentNow })
+            : '';
+        if (nextRemaining !== prevRemaining) {
+          if (nextRemaining) lastPeerRemaining.set(id, nextRemaining);
+          else lastPeerRemaining.delete(id);
+          onPeerTick?.(id, peer, nextRemaining);
+        }
+      }
+    }
+
+    schedule();
+  }
+
+  return {
+    schedule,
+    clear,
+    forgetPeer,
+  };
+}
+
+export function resolveOfflineReconnectPresence({
+  isReconnect = false,
+  isRoomSwitch = false,
+  presenceDirtyOffline = false,
+  self = null,
+  now = Date.now(),
+} = {}) {
+  if (!isReconnect || isRoomSwitch || !presenceDirtyOffline || !self) return null;
+  if (
+    typeof self.statusExpiresAt === 'number' &&
+    Number.isFinite(self.statusExpiresAt) &&
+    isStatusExpired(self.statusExpiresAt, { now })
+  ) {
+    return {
+      status: 'active',
+      afk: false,
+      statusText: '',
+      statusEmoji: '',
+      statusExpiresAt: null,
+      expired: true,
+    };
+  }
+  const status = normalizePresenceStatus(self.status);
+  const statusText = normalizeCustomStatusText(self.statusText);
+  const statusEmoji = normalizeCustomStatusEmoji(self.statusEmoji);
+  const rawExpiresAt = normalizeStatusExpiresAt(self.statusExpiresAt, { now });
+  const statusExpiresAt = status === 'active' && !statusText && !statusEmoji ? null : rawExpiresAt;
+  return {
+    status,
+    afk: Boolean(self.afk),
+    statusText,
+    statusEmoji,
+    statusExpiresAt,
+    expired: false,
   };
 }

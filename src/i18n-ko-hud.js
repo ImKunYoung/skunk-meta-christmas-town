@@ -32,6 +32,7 @@ export const MESSAGES_KO_HUD = {
   'presence.clear4h': '4시간',
   'presence.clearToday': '오늘 하루',
   'presence.clearsIn': '{remaining} 후 해제',
+  'presence.clearArmedHint': '상태를 설정하면 시작됩니다',
   'presence.badgeAriaWithRemaining': '상태: {status}, {remaining} 후 해제',
   'presence.autoClearedAnnounced': '상태가 자동으로 해제되어 활동 중으로 변경되었습니다',
   'presence.busyNotice':

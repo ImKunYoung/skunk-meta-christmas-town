@@ -24,15 +24,19 @@ import {
 } from '../shared/presence.js';
 import { createAnnouncer } from '../src/announcer.js';
 import { applyPresenceDataset } from '../src/character.js';
-import { t } from '../src/i18n.js';
+import { createHudRoomPopoverController } from '../src/hud-room-switcher.js';
+import { setLocale, t } from '../src/i18n.js';
 import {
   applySinglePeerPresenceUpdate,
   createAfkTracker,
+  createPresenceCountdownController,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  resolveOfflineReconnectPresence,
   resolvePresenceAutoMute,
   syncPresenceBadge,
   syncPresenceSummary,
 } from '../src/presence.js';
+import { updateVisitorRowPresence } from '../src/visitor-card.js';
 
 function createFakeClock() {
   let current = 0;
@@ -958,8 +962,523 @@ test('resolvePresenceAutoMute handles idle AFK, hidden-tab AFK, manual Away, Cof
     'presence.autoMuteAwayDetail',
     'presence.autoMuteAfkTitle',
     'presence.autoMuteAfkDetail',
+    'presence.clearArmedHint',
   ]) {
     assert.ok(t(key, null, 'en').length > 0, `missing en key ${key}`);
     assert.ok(t(key, null, 'ko').length > 0, `missing ko key ${key}`);
   }
+});
+
+function createMiniElement(tag = 'div', id = '') {
+  const listeners = new Map();
+  const attrs = new Map();
+  const classes = new Set();
+  const el = {
+    tagName: tag.toUpperCase(),
+    id,
+    hidden: false,
+    disabled: false,
+    value: '',
+    textContent: '',
+    title: '',
+    dataset: {},
+    children: [],
+    style: { setProperty() {} },
+    classList: {
+      add: (c) => classes.add(c),
+      remove: (c) => classes.delete(c),
+      toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)),
+      contains: (c) => classes.has(c),
+    },
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: (k) => attrs.get(k) ?? null,
+    removeAttribute: (k) => attrs.delete(k),
+    addEventListener(type, fn) {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+    dispatchEvent(event) {
+      const ev = typeof event === 'string' ? { type: event } : event;
+      ev.target ??= el;
+      ev.preventDefault ??= () => {};
+      ev.stopPropagation ??= () => {};
+      for (const fn of listeners.get(ev.type) ?? []) {
+        fn(ev);
+      }
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    closest: () => null,
+    append(...nodes) {
+      el.children.push(...nodes);
+    },
+    replaceChildren(...nodes) {
+      el.children = [...nodes];
+    },
+    focus() {},
+    contains: () => false,
+  };
+  return el;
+}
+
+test('armed auto-clear duration displays inline armed hint, activates on custom status text or emoji edits, and resets only on explicit clear or plain Active', async () => {
+  const elements = new Map();
+  const make = (id, tag = 'div') => {
+    const el = createMiniElement(tag, id);
+    elements.set(id, el);
+    return el;
+  };
+  const hudRoomSwitcher = make('hud-room-switcher', 'details');
+  hudRoomSwitcher.querySelector = () => createMiniElement('div');
+  const statusPicker = make('status-picker');
+  const activeBtn = createMiniElement('button');
+  activeBtn.dataset.status = 'active';
+  const busyBtn = createMiniElement('button');
+  busyBtn.dataset.status = 'busy';
+  statusPicker.querySelectorAll = () => [activeBtn, busyBtn];
+
+  const customStatusEmoji = make('custom-status-emoji', 'select');
+  const customStatusInput = make('custom-status-input', 'input');
+  const customStatusClear = make('custom-status-clear', 'button');
+  const statusAutoClear = make('status-auto-clear', 'select');
+  const statusExpiryHint = make('status-expiry-hint', 'span');
+  statusExpiryHint.hidden = true;
+
+  const doc = {
+    activeElement: null,
+    createElement: (tag) => createMiniElement(tag),
+    getElementById: (id) => elements.get(id) ?? null,
+  };
+  const prevDocument = globalThis.document;
+  globalThis.document = doc;
+
+  let duration = 'none';
+  const self = {
+    id: 'self-1',
+    status: 'active',
+    afk: false,
+    statusText: '',
+    statusEmoji: '',
+    statusExpiresAt: null,
+  };
+  const sent = [];
+
+  let controller;
+  try {
+    controller = createHudRoomPopoverController({
+      doc,
+      get: (id) => elements.get(id) ?? null,
+      hudRoomSwitcher,
+      hudRoomSummary: make('hud-room-trigger', 'summary'),
+      hudRoomLabel: make('hud-room-label', 'span'),
+      presenceSummary: make('presence-summary', 'summary'),
+      mapToggle: make('map-toggle', 'button'),
+      connectionPoorBadge: null,
+      applyStaticLocale: () => {},
+      overlayManager: { attachTrigger() {}, open() {} },
+      privateZoneHud: { setVoiceRangeHintEl() {} },
+      handleInviteClick: () => {},
+      focusWorld: () => {},
+      onDismissCustomStatusFocus: () => {},
+      clearInput: () => {},
+      markLocalActivity: () => {},
+      sendPresenceStatus(nextStatus, nextAfk, opts = {}) {
+        const nextText =
+          opts.statusText !== undefined
+            ? normalizeCustomStatusText(opts.statusText)
+            : self.statusText;
+        const nextEmoji =
+          opts.statusEmoji !== undefined
+            ? normalizeCustomStatusEmoji(opts.statusEmoji)
+            : self.statusEmoji;
+        const rawExp =
+          opts.statusExpiresAt !== undefined
+            ? normalizeStatusExpiresAt(opts.statusExpiresAt)
+            : self.statusExpiresAt;
+        const nextExp = nextStatus === 'active' && !nextText && !nextEmoji ? null : rawExp;
+        self.status = nextStatus;
+        self.afk = Boolean(nextAfk);
+        self.statusText = nextText;
+        self.statusEmoji = nextEmoji;
+        self.statusExpiresAt = nextExp;
+        sent.push({
+          status: nextStatus,
+          statusText: nextText,
+          statusEmoji: nextEmoji,
+          statusExpiresAt: nextExp,
+        });
+        controller.updateStatusPickerControls({
+          status: self.status,
+          statusText: self.statusText,
+          statusEmoji: self.statusEmoji,
+          statusExpiresAt: self.statusExpiresAt,
+          remaining: formatStatusRemaining(self.statusExpiresAt),
+        });
+      },
+      announcePresenceStatus: () => {},
+      getSelf: () => self,
+      getQuietMode: () => false,
+      getStatusDuration: () => duration,
+      setStatusDuration: (value) => {
+        duration = value || 'none';
+      },
+      rosterBridge: {
+        getSelf: () => self,
+        getOthers: () => new Map(),
+        blockedPeers: new Set(),
+        getVoice: () => null,
+        getWayfinding: () => null,
+        getMicState: () => 'off',
+        t,
+        getRosterLocaleKey: () => 'en:1:1',
+        presenceLabelFor: (s) => t(`presence.${s}`),
+        districtOf: () => '',
+        localizeRegion: (r) => r,
+        areaFor: () => '',
+        createVoiceIcon: () => createMiniElement('span'),
+        createVoiceIconGroup: () => createMiniElement('span'),
+        isPlayerRoomHost: () => false,
+        isHostInCustomRoom: () => false,
+        focusWorld: () => {},
+        clearInput: () => {},
+        announcer: createAnnouncer({ politeEl: createMiniElement('div') }),
+      },
+      switcherBridge: {
+        doc,
+        get: () => null,
+        getState: () => ({
+          activeRoomId: 'main',
+          roomSummary: null,
+          roomFetchFailed: false,
+          roomSettings: {},
+          localOccupancy: 1,
+        }),
+        formatRoomName: (id) => id,
+        getActiveRoomId: () => 'main',
+        getSelf: () => self,
+        getOthers: () => new Map(),
+        getRoomSettings: () => ({}),
+        getSessionName: () => 'Tester',
+        connectRoom: () => {},
+        onSwitchSuccess: () => {},
+        onSwitchFailed: () => {},
+        syncRoomUrl: () => {},
+        showToast: () => {},
+        announcer: createAnnouncer({ politeEl: createMiniElement('div') }),
+        t,
+        getLocale: () => 'en',
+        focusWorld: () => {},
+        clearInput: () => {},
+        overlayManager: { close() {} },
+      },
+    });
+    // 1. Selecting 30m while Active arms the duration and shows the inline armed hint (EN + KO)
+    statusAutoClear.value = '30m';
+    statusAutoClear.dispatchEvent('change');
+    assert.equal(duration, '30m');
+    assert.equal(statusAutoClear.value, '30m');
+    assert.equal(self.statusExpiresAt, null);
+    assert.equal(statusExpiryHint.hidden, false);
+    assert.equal(statusExpiryHint.dataset.state, 'armed');
+    assert.equal(statusExpiryHint.textContent, 'Starts when you set a status');
+
+    setLocale('ko');
+    controller.updateStatusPickerControls({
+      status: self.status,
+      statusText: self.statusText,
+      statusEmoji: self.statusEmoji,
+      statusExpiresAt: self.statusExpiresAt,
+      remaining: '',
+    });
+    assert.equal(statusExpiryHint.textContent, '상태를 설정하면 시작됩니다');
+    setLocale('en');
+
+    // 2. Picking an emoji activates the armed 30m expiry and transitions hint to Clears in 30m
+    customStatusEmoji.value = '☕';
+    customStatusEmoji.dispatchEvent('change');
+    assert.equal(duration, '30m');
+    assert.equal(statusAutoClear.value, '30m');
+    assert.ok(
+      typeof self.statusExpiresAt === 'number' && self.statusExpiresAt > Date.now(),
+      'emoji change should activate armed statusExpiresAt',
+    );
+    assert.equal(statusExpiryHint.hidden, false);
+    assert.equal(statusExpiryHint.dataset.state, 'active');
+    assert.equal(statusExpiryHint.textContent, 'Clears in 30m');
+
+    // 3. Explicitly clicking customStatusClear while Active resets duration to none and hides hint
+    customStatusClear.dispatchEvent('click');
+    assert.equal(duration, 'none');
+    assert.equal(statusAutoClear.value, 'none');
+    assert.equal(self.statusExpiresAt, null);
+    assert.equal(statusExpiryHint.hidden, true);
+    assert.equal(statusExpiryHint.textContent, '');
+
+    // 4. Arm 30m again and commit custom text via blur -> activates expiry
+    statusAutoClear.value = '30m';
+    statusAutoClear.dispatchEvent('change');
+    assert.equal(statusExpiryHint.dataset.state, 'armed');
+    customStatusInput.value = 'Reviewing PRs';
+    customStatusInput.dispatchEvent('blur');
+    const blurExpiresAt = self.statusExpiresAt;
+    assert.ok(blurExpiresAt > Date.now(), 'blur commit should activate armed statusExpiresAt');
+    assert.equal(statusExpiryHint.dataset.state, 'active');
+    assert.equal(statusExpiryHint.textContent, 'Clears in 30m');
+
+    // 5. Editing text again via Enter preserves the already-active expiry timestamp
+    customStatusInput.value = 'Reviewing PRs quickly';
+    customStatusInput.dispatchEvent({ type: 'keydown', key: 'Enter' });
+    assert.equal(self.statusExpiresAt, blurExpiresAt);
+
+    // 6. Switching back to plain Active via statusPicker resets duration to none
+    statusPicker.dispatchEvent({
+      type: 'click',
+      target: { closest: () => activeBtn },
+    });
+    assert.equal(duration, 'none');
+    assert.equal(self.statusExpiresAt, null);
+    assert.equal(statusExpiryHint.hidden, true);
+
+    // 7. Arm 1h and commit via debounced input
+    customStatusInput.value = '';
+    customStatusEmoji.value = '';
+    self.statusText = '';
+    self.statusEmoji = '';
+    statusAutoClear.value = '1h';
+    statusAutoClear.dispatchEvent('change');
+    assert.equal(statusExpiryHint.dataset.state, 'armed');
+    customStatusInput.value = 'Deep work';
+    customStatusInput.dispatchEvent('input');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.ok(
+      self.statusExpiresAt > Date.now(),
+      'debounced input commit should activate armed statusExpiresAt',
+    );
+    assert.equal(statusExpiryHint.dataset.state, 'active');
+    assert.equal(statusExpiryHint.textContent, 'Clears in 1h');
+  } finally {
+    controller?.clearCustomStatusDebounce();
+    setLocale('en');
+    globalThis.document = prevDocument;
+  }
+});
+
+test('createPresenceCountdownController ticks self and remote peers on one shared timer and updates visitor rows only on label change or expiry', () => {
+  const clock = createFakeClock();
+  const baseNow = 1_700_000_000_000;
+  const now = () => baseNow + clock.now();
+
+  const self = {
+    id: 'self-1',
+    status: 'busy',
+    afk: false,
+    statusExpiresAt: baseNow + 180_000, // 3m
+  };
+  const peerA = {
+    id: 'peer-a',
+    status: 'busy',
+    afk: false,
+    statusText: '',
+    statusEmoji: '',
+    statusExpiresAt: baseNow + 150_000, // 2m 30s -> '3m'
+  };
+  const peerB = {
+    id: 'peer-b',
+    status: 'away',
+    afk: false,
+    statusText: '',
+    statusEmoji: '',
+    statusExpiresAt: baseNow + 70_000, // 1m 10s -> '2m'
+  };
+  const peerC = {
+    id: 'peer-c',
+    status: 'active',
+    afk: false,
+    statusText: '',
+    statusEmoji: '',
+    statusExpiresAt: null,
+  };
+  const others = new Map([
+    [peerA.id, peerA],
+    [peerB.id, peerB],
+    [peerC.id, peerC],
+  ]);
+
+  const makeRow = () => ({
+    item: { dataset: {} },
+    dot: { dataset: {} },
+    presenceBadge: { dataset: {}, hidden: true, textContent: '', removeAttribute() {} },
+  });
+  const rows = new Map([
+    [peerA.id, makeRow()],
+    [peerB.id, makeRow()],
+    [peerC.id, makeRow()],
+  ]);
+  const presenceLabelFor = (eff) => t(`presence.${eff}`, null, 'en');
+
+  // Initial render
+  for (const [id, peer] of others) {
+    updateVisitorRowPresence(rows.get(id), peer, { presenceLabelFor, t, now: now() });
+  }
+  assert.equal(rows.get(peerA.id).presenceBadge.textContent, 'Status: Busy, clears in 3m');
+  assert.equal(rows.get(peerB.id).presenceBadge.textContent, 'Status: Away, clears in 2m');
+
+  const peerTicks = [];
+  const selfTicks = [];
+  let selfExpiredCount = 0;
+
+  const controller = createPresenceCountdownController({
+    getSelf: () => self,
+    getOthers: () => others,
+    onSelfExpired: () => {
+      selfExpiredCount += 1;
+      self.status = 'active';
+      self.statusExpiresAt = null;
+    },
+    onSelfTick: (_player, remaining) => {
+      selfTicks.push(remaining);
+    },
+    onPeerTick: (id, peer, remaining) => {
+      peerTicks.push([id, remaining]);
+      updateVisitorRowPresence(rows.get(id), peer, { presenceLabelFor, t, now: now() });
+    },
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    now,
+  });
+
+  controller.schedule();
+  // At most 2 timers total: 1 self expiry timer + 1 shared countdown timer (never per-peer timers)
+  assert.equal(clock.pendingCount(), 2);
+
+  // Advance 10s -> peerB drops from 2m to 1m; peerA and peerC are NOT updated
+  clock.advance(10_000);
+  assert.deepEqual(peerTicks, [['peer-b', '1m']]);
+  assert.equal(rows.get(peerB.id).presenceBadge.textContent, 'Status: Away, clears in 1m');
+  assert.equal(clock.pendingCount(), 2);
+
+  // Advance 1ms -> peerB drops from 1m to <1m
+  clock.advance(1);
+  assert.deepEqual(peerTicks, [
+    ['peer-b', '1m'],
+    ['peer-b', '<1m'],
+  ]);
+  assert.equal(rows.get(peerB.id).presenceBadge.textContent, 'Status: Away, clears in <1m');
+
+  // Advance to 30s total -> peerA drops from 3m to 2m
+  clock.advance(19_999);
+  assert.deepEqual(peerTicks.at(-1), ['peer-a', '2m']);
+  assert.equal(rows.get(peerA.id).presenceBadge.textContent, 'Status: Busy, clears in 2m');
+
+  // Advance to 70s total -> self ticks to 2m at 60s, and peerB expires at 70s (drops suffix)
+  clock.advance(40_000);
+  assert.deepEqual(selfTicks, ['2m']);
+  assert.deepEqual(peerTicks.at(-1), ['peer-b', '']);
+  assert.equal(rows.get(peerB.id).presenceBadge.textContent, 'Status: Away');
+
+  // Removing peerA stops tracking it
+  others.delete(peerA.id);
+  controller.forgetPeer(peerA.id);
+  controller.schedule();
+  const peerTicksBefore = peerTicks.length;
+
+  // Advance to 180s total -> self expires
+  clock.advance(110_000);
+  assert.equal(selfExpiredCount, 1);
+  assert.equal(peerTicks.length, peerTicksBefore);
+
+  controller.clear();
+  assert.equal(clock.pendingCount(), 0);
+});
+
+test('resolveOfflineReconnectPresence preserves offline edits and expiries on reconnect without overriding room switches', () => {
+  const now = 1_700_000_000_000;
+  const futureExp = now + 30 * 60 * 1000;
+
+  // 1. Offline status edit preserved on reconnect (isReconnect: true, isRoomSwitch: false)
+  assert.deepEqual(
+    resolveOfflineReconnectPresence({
+      isReconnect: true,
+      isRoomSwitch: false,
+      presenceDirtyOffline: true,
+      self: {
+        status: 'busy',
+        afk: false,
+        statusText: 'Heads down',
+        statusEmoji: '🎯',
+        statusExpiresAt: futureExp,
+      },
+      now,
+    }),
+    {
+      status: 'busy',
+      afk: false,
+      statusText: 'Heads down',
+      statusEmoji: '🎯',
+      statusExpiresAt: futureExp,
+      expired: false,
+    },
+  );
+
+  // 2. Offline local timer expiry resolves to plain Active with null statusExpiresAt
+  assert.deepEqual(
+    resolveOfflineReconnectPresence({
+      isReconnect: true,
+      isRoomSwitch: false,
+      presenceDirtyOffline: true,
+      self: {
+        status: 'away',
+        afk: false,
+        statusText: 'Coffee break',
+        statusEmoji: '☕',
+        statusExpiresAt: now - 5_000,
+      },
+      now,
+    }),
+    {
+      status: 'active',
+      afk: false,
+      statusText: '',
+      statusEmoji: '',
+      statusExpiresAt: null,
+      expired: true,
+    },
+  );
+
+  // 3. Room switch never overrides server-driven room-switch handling
+  assert.equal(
+    resolveOfflineReconnectPresence({
+      isReconnect: true,
+      isRoomSwitch: true,
+      presenceDirtyOffline: true,
+      self: { status: 'busy', statusExpiresAt: futureExp },
+      now,
+    }),
+    null,
+  );
+
+  // 4. Clean reconnect (no offline edits) returns null so server snapshot applies
+  assert.equal(
+    resolveOfflineReconnectPresence({
+      isReconnect: true,
+      isRoomSwitch: false,
+      presenceDirtyOffline: false,
+      self: { status: 'busy', statusExpiresAt: futureExp },
+      now,
+    }),
+    null,
+  );
+
+  // 5. Verify hud-session.js tracks presenceDirtyOffline and re-sends status on reconnect
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSessionSrc, /let presenceDirtyOffline = false;/);
+  assert.match(
+    hudSessionSrc,
+    /if \(changed && socket\?\.readyState === WebSocket\.OPEN\)\s*\{\s*presenceDirtyOffline = false;[\s\S]*?\}\s*else if \(changed\)\s*\{\s*presenceDirtyOffline = true;\s*\}/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /if \(preservedOfflinePresence && socket\?\.readyState === WebSocket\.OPEN\)\s*\{\s*presenceDirtyOffline = false;\s*socket\.send\(/,
+  );
 });
