@@ -1286,15 +1286,15 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
   const otherIds = defs.filter((d) => d.id !== target.id).map((d) => d.id);
   const targetPos = realAlebrijes.querySighting({
     x: target.cx,
-    north: -target.cz,
-    floor: 0,
+    north: -target.cz - 6,
+    floor: 0.9,
     spottedIds: new Set(otherIds),
   });
   assert.equal(targetPos?.id, target.id);
 
   const camX = targetPos.x;
   const camNorth = targetPos.north - 15;
-  const camFloor = 0;
+  const camFloor = 0.9;
   const dx = targetPos.x - camX;
   const dy = targetPos.y - (camFloor + 1.65);
   const dz = targetPos.z - -camNorth;
@@ -1341,9 +1341,73 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
   });
   assert.equal(realFramed.queryArgs.length, 1);
   assert.equal(realFramed.queryArgs[0].requireLook, true);
+  assert.equal(realFramed.queryArgs[0].viewerX, 0);
+  assert.equal(realFramed.queryArgs[0].viewerNorth, 78);
+  assert.equal(realFramed.queryArgs[0].viewerFloor, 0);
   assert.equal(
     realFramed.spottedAlebrijes.has(target.id),
     true,
     'framed photo aimed at alebrije must credit sighting',
   );
+
+  // Indoor visitor near a doorway with third-person/selfie-orbit camera swung outdoors aimed at alebrije must NOT credit sighting, while still saving photo cleanly
+  const doorwayAlebrijes = createSoaringAlebrijes(new Scene(), defs, {
+    regionAt: (x) => (x < -1 ? ['Lantern Street Shop'] : ['Plaza of Memories']),
+    clipSegment: () => 1,
+  });
+  doorwayAlebrijes.update(2.0);
+  const indoorDoorway = await runCapture({
+    mode: 'download',
+    initialSpottedIds: otherIds,
+    alebrijesDefs: defs,
+    camPose: {
+      x: camX,
+      north: camNorth,
+      floor: camFloor,
+      yaw: aimYaw,
+      pitch: aimPitch,
+      fov: 45,
+      minCosAngle: 0.82,
+    },
+    querySightingImpl: (args) =>
+      doorwayAlebrijes.querySighting({ ...args, viewerX: -5, viewerNorth: camNorth }),
+  });
+  assert.equal(
+    indoorDoorway.spottedAlebrijes.has(target.id),
+    false,
+    'indoor visitor with outdoor selfie-orbit camera must not credit alebrije sighting',
+  );
+  assert.equal(indoorDoorway.swoopCalls.length, 0);
+  assert.equal(indoorDoorway.toasts.length, 1);
+  assert.ok(indoorDoorway.toasts[0].detail.startsWith('photo.savedDetail:'));
+
+  // Outdoor visitor aiming at an occluded alebrije saves photo cleanly without crediting sighting
+  const occludedAlebrijes = createSoaringAlebrijes(new Scene(), defs, {
+    regionAt: () => ['Plaza of Memories'],
+    clipSegment: () => 0.4,
+  });
+  occludedAlebrijes.update(2.0);
+  const occludedShot = await runCapture({
+    mode: 'copy',
+    copyMethod: 'clipboard',
+    initialSpottedIds: otherIds,
+    alebrijesDefs: defs,
+    camPose: {
+      x: camX,
+      north: camNorth,
+      floor: camFloor,
+      yaw: aimYaw,
+      pitch: aimPitch,
+      fov: 45,
+      minCosAngle: 0.82,
+    },
+    querySightingImpl: (args) => occludedAlebrijes.querySighting(args),
+  });
+  assert.equal(
+    occludedShot.spottedAlebrijes.has(target.id),
+    false,
+    'occluded sightline photo must not credit alebrije sighting',
+  );
+  assert.equal(occludedShot.toasts.length, 1);
+  assert.ok(occludedShot.toasts[0].detail.startsWith('photo.copiedDetail:'));
 });

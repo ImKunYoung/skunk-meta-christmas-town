@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { alebrijes as alebrijeDefs, clipCameraSegment } from '../shared/navigation.js';
+import {
+  alebrijes as alebrijeDefs,
+  clipCameraSegment,
+  regionAt as defaultRegionAt,
+} from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { scaleParticleCount } from './graphics.js';
@@ -100,6 +105,7 @@ const TARGET_SWOOP_SPEED = 24;
 const MAX_SWOOP_SPEED = 32;
 const SWOOP_CLEARANCE_RADIUS = 1.2;
 const SWOOP_CLEARANCE_MARGIN = 1.5;
+const SIGHTING_LOS_RADIUS = 0.12;
 const SWOOP_ARC_SAMPLES = 36;
 const MAX_CLEARANCE_STEPS = 20;
 const EMOTE_COOLDOWN = 7;
@@ -143,6 +149,12 @@ const FALLBACK_ALEBRIJE_ORBITS = [
 export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {}) {
   const clipSegment =
     typeof options?.clipSegment === 'function' ? options.clipSegment : clipCameraSegment;
+  const regionAtFn = typeof options?.regionAt === 'function' ? options.regionAt : defaultRegionAt;
+  function isPositionEnclosed(x, north, floor = 0) {
+    const region = regionAtFn(x, north, Number.isFinite(floor) ? floor : 0);
+    const regionName = region?.[0] ?? '';
+    return isEnclosedLocation({ regionName });
+  }
   let specs =
     Array.isArray(defs) && defs.length > 0
       ? defs
@@ -551,6 +563,12 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
 
   function reactToEmote(emote, x, north, floor = 0, options = {}) {
     if (!EMOTE_REACTIONS.has(emote) || !Number.isFinite(x + north + floor)) return null;
+    if (
+      options?.enclosed === true ||
+      (options?.enclosed !== false && isPositionEnclosed(x, north, floor))
+    ) {
+      return null;
+    }
     const actorKey =
       options?.actorId !== undefined && options?.actorId !== null
         ? String(options.actorId)
@@ -712,6 +730,10 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     x,
     north,
     floor = 0,
+    viewerX = null,
+    viewerNorth = null,
+    viewerFloor = null,
+    enclosed = null,
     yaw = null,
     pitch = null,
     spottedIds = null,
@@ -721,9 +743,18 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     requireLook = false,
   } = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(north)) return null;
+    const safeFloor = Number.isFinite(floor) ? floor : 0;
+    if (enclosed === true) return null;
+    if (enclosed !== false) {
+      if (isPositionEnclosed(x, north, safeFloor)) return null;
+      if (Number.isFinite(viewerX) && Number.isFinite(viewerNorth)) {
+        const safeViewerFloor = Number.isFinite(viewerFloor) ? viewerFloor : safeFloor;
+        if (isPositionEnclosed(viewerX, viewerNorth, safeViewerFloor)) return null;
+      }
+    }
     const hasExplicitOverhead = Number.isFinite(overheadDist);
     const baseOverhead = hasExplicitOverhead ? overheadDist : 36;
-    const eyeY = (Number.isFinite(floor) ? floor : 0) + 1.65;
+    const eyeY = safeFloor + 1.65;
     const tz = -north;
     const hasLook = Number.isFinite(yaw) && Number.isFinite(pitch);
     if (requireLook && !hasLook) return null;
@@ -756,18 +787,18 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
         isLookedAt = dot >= minCosAngle;
       }
       if (!isOverhead && !isLookedAt) continue;
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = {
-          id,
-          def: f.s,
-          x: f.x,
-          y: f.y,
-          z: f.z,
-          north: -f.z,
-          distance: dist,
-        };
-      }
+      if (dist >= bestDist) continue;
+      if (clipSegment(x, north, eyeY, f.x, -f.z, f.y, SIGHTING_LOS_RADIUS) < 1) continue;
+      bestDist = dist;
+      best = {
+        id,
+        def: f.s,
+        x: f.x,
+        y: f.y,
+        z: f.z,
+        north: -f.z,
+        distance: dist,
+      };
     }
     return best;
   }
