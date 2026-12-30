@@ -605,7 +605,7 @@ test('all four 3D UI modules disable toneMapped and fog on every MeshBasicMateri
       assert.equal(obj.material.fog, false, `${obj.name} must disable fog`);
     }
   });
-  assert.ok(groundRingMeshes >= 13, 'expected all ground ring layers + chevron');
+  assert.equal(groundRingMeshes, 2, 'expected consolidated ground ring disc + chevron (2 meshes)');
   groundRing.dispose();
 
   // 2. Voice range halo
@@ -618,7 +618,7 @@ test('all four 3D UI modules disable toneMapped and fog on every MeshBasicMateri
       assert.equal(obj.material.fog, false, `${obj.name} must disable fog`);
     }
   });
-  assert.equal(haloMeshes, 4, 'expected all 4 voice range halo layers');
+  assert.equal(haloMeshes, 1, 'expected consolidated 1-mesh voice range halo');
   halo.dispose();
 
   // 3. Presentation screens

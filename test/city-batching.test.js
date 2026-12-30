@@ -6,12 +6,15 @@ import * as THREE from 'three';
 import {
   buildGlb,
   classifyGltfMaterial,
+  DEFAULT_STATIC_WELD_GRID_STEP,
+  getStaticWeldGridStep,
   inspectGlb,
   isFlatShadedPrimitive,
   optimizeCityGlbBuffer,
   parseGlb,
   partitionMergedGeometryBySpatialGrid,
   pruneDegenerateTriangles,
+  THIN_TRIM_WELD_GRID_STEP,
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
 import district from '../shared/district.json' with { type: 'json' };
@@ -3352,4 +3355,51 @@ test('pruneDegenerateTriangles and weldPositions drop collinear triangles and ci
     0,
     `expected 0 degenerate triangles in City_Static_Consolidated, found ${degenerateCount}`,
   );
+});
+
+test('getStaticWeldGridStep protects thin trim materials and ciudad.glb instances bridge petals, skull balusters, and Grand Central floor strips', () => {
+  assert.ok(
+    THIN_TRIM_WELD_GRID_STEP < 0.03,
+    `expected thin-trim weld grid step < 0.03m to preserve 3cm tiles, 4cm stair nosings, and 5cm iron rails, got ${THIN_TRIM_WELD_GRID_STEP}`,
+  );
+  assert.equal(getStaticWeldGridStep('Coco | gold'), THIN_TRIM_WELD_GRID_STEP);
+  assert.equal(getStaticWeldGridStep('Coco | iron'), THIN_TRIM_WELD_GRID_STEP);
+  assert.equal(getStaticWeldGridStep('Coco | marble-w'), THIN_TRIM_WELD_GRID_STEP);
+  assert.equal(getStaticWeldGridStep('Coco | VCol_PBR_Front_r36_m0'), THIN_TRIM_WELD_GRID_STEP);
+  assert.equal(
+    getStaticWeldGridStep('Coco | VCol_PBR_Front_r80_m0'),
+    DEFAULT_STATIC_WELD_GRID_STEP,
+  );
+
+  // Verify thin 0.04m gold stair nosing box survives thin-trim welding with all 12 triangles intact.
+  const box = new THREE.BoxGeometry(2.0, 0.04, 0.075);
+  const welded = weldPositions(box.attributes.position.array, box.index.array, {
+    minGridStep: getStaticWeldGridStep('Coco | gold'),
+  });
+  assert.equal(welded.indices.length / 3, 12, 'expected 0.04m stair nosing box to keep 12 tris');
+  box.dispose();
+
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const { gltf } = parseGlb(buf);
+  const counts = new Map();
+  for (const node of gltf.nodes ?? []) {
+    if (node.mesh !== undefined) {
+      const name = gltf.meshes[node.mesh]?.name ?? '';
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  assert.equal(
+    counts.get('Archetype | SkullBaluster'),
+    41,
+    'expected 41 instanced skull balusters',
+  );
+  assert.equal(
+    counts.get('Archetype | CheckeredFloorStrip'),
+    11,
+    'expected 11 instanced Grand Central checkered floor strips',
+  );
+  const petalNodes =
+    (counts.get('Archetype | BridgePetals_0') ?? 0) +
+    (counts.get('Archetype | BridgePetals_1') ?? 0);
+  assert.equal(petalNodes, 54, 'expected 54 instanced Marigold Bridge petal cluster nodes');
 });

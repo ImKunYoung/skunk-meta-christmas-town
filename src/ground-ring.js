@@ -1,10 +1,184 @@
 import * as THREE from 'three';
-import { createGroundLayer } from './ground-layer.js';
 
 export const BLOCKED_RING_DURATION_MS = 600;
 
 const RING_FLOOR_OFFSET = 0.045;
 const CHEVRON_BASE_HEIGHT = 0.42;
+
+const GROUND_DISC_VERTEX_SHADER = /* glsl */ `
+attribute float aSlot;
+
+uniform vec4 uHoverPos;
+uniform vec4 uTargetPos;
+uniform vec4 uBlockedPos;
+
+varying vec2 vLocal;
+varying float vSlot;
+varying float vActive;
+
+void main() {
+  vec4 slotPos = uBlockedPos;
+  float halfExtent = 0.78;
+  if (aSlot < 0.5) {
+    slotPos = uHoverPos;
+    halfExtent = 0.42;
+  } else if (aSlot < 1.5) {
+    slotPos = uTargetPos;
+    halfExtent = 1.28;
+  }
+
+  vSlot = aSlot;
+  vActive = slotPos.w;
+  vLocal = position.xz * halfExtent;
+
+  vec3 worldPos = slotPos.xyz + vec3(vLocal.x, 0.0, vLocal.y) * step(0.5, slotPos.w);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
+}
+`;
+
+const GROUND_DISC_FRAGMENT_SHADER = /* glsl */ `
+uniform vec4 uTargetParams;
+uniform vec4 uTargetInnerGlow;
+uniform vec4 uBlockedParams;
+uniform float uBlockedCrossOpacity;
+
+varying vec2 vLocal;
+varying float vSlot;
+varying float vActive;
+
+const float AA = 0.012;
+
+vec4 compositeOver(vec4 src, vec4 dst) {
+  float outA = src.a + dst.a * (1.0 - src.a);
+  vec3 outRgb = outA > 0.0001
+    ? (src.rgb * src.a + dst.rgb * dst.a * (1.0 - src.a)) / outA
+    : vec3(0.0);
+  return vec4(outRgb, outA);
+}
+
+float discMask(float r, float radius) {
+  return 1.0 - smoothstep(radius - AA, radius + AA, r);
+}
+
+float ringMask(float r, float innerR, float outerR) {
+  return smoothstep(innerR - AA, innerR + AA, r) * (1.0 - smoothstep(outerR - AA, outerR + AA, r));
+}
+
+float sdBox(vec2 p, vec2 b) {
+  vec2 d = abs(p) - b;
+  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
+void main() {
+  if (vActive < 0.5) discard;
+
+  float r = length(vLocal);
+  vec4 outCol = vec4(0.0);
+
+  if (vSlot < 0.5) {
+    // Hover reticle: subtle marigold fill + crisp ring.
+    float fillA = discMask(r, 0.34) * 0.09;
+    outCol = compositeOver(vec4(0.9608, 0.6196, 0.0431, fillA), outCol);
+
+    float ringA = ringMask(r, 0.31, 0.365) * 0.48;
+    outCol = compositeOver(vec4(1.0, 0.7765, 0.2510, ringA), outCol);
+  } else if (vSlot < 1.5) {
+    // Active destination ring: backing + glow + inner ring + outer ring + expanding ripple.
+    float rippleScale = uTargetParams.x;
+    float rippleOpacity = uTargetParams.y;
+    float outerScale = uTargetParams.z;
+    float outerOpacity = uTargetParams.w;
+
+    float innerOpacity = uTargetInnerGlow.x;
+    float glowOpacity = uTargetInnerGlow.y;
+    float backingOpacity = uTargetInnerGlow.z;
+
+    float backingA = discMask(r, 0.64) * backingOpacity;
+    outCol = compositeOver(vec4(0.1020, 0.0627, 0.1569, backingA), outCol);
+
+    float glowA = discMask(r, 0.58) * glowOpacity;
+    outCol = compositeOver(vec4(0.9608, 0.6196, 0.0431, glowA), outCol);
+
+    float innerA = ringMask(r, 0.24, 0.31) * innerOpacity;
+    outCol = compositeOver(vec4(1.0, 0.9412, 0.7216, innerA), outCol);
+
+    float outerA = ringMask(r, 0.49 * outerScale, 0.59 * outerScale) * outerOpacity;
+    outCol = compositeOver(vec4(1.0, 0.8196, 0.3608, outerA), outCol);
+
+    float rippleA = ringMask(r, 0.52 * rippleScale, 0.60 * rippleScale) * rippleOpacity;
+    outCol = compositeOver(vec4(1.0, 0.8784, 0.5098, rippleA), outCol);
+  } else {
+    // Blocked ring: backing + fill + outer ring + single-pass SDF X cross (zero z-fighting).
+    float blockedScale = uBlockedParams.x;
+    float backingOpacity = uBlockedParams.y;
+    float fillOpacity = uBlockedParams.z;
+    float ringOpacity = uBlockedParams.w;
+
+    float backingA = discMask(r, 0.56) * backingOpacity;
+    outCol = compositeOver(vec4(0.1490, 0.0471, 0.0706, backingA), outCol);
+
+    float fillA = discMask(r, 0.50 * blockedScale) * fillOpacity;
+    outCol = compositeOver(vec4(1.0, 0.3529, 0.3725, fillA), outCol);
+
+    float ringA = ringMask(r, 0.39 * blockedScale, 0.50 * blockedScale) * ringOpacity;
+    outCol = compositeOver(vec4(1.0, 0.4196, 0.4196, ringA), outCol);
+
+    const float INV_SQRT2 = 0.70710678;
+    vec2 rotP = vec2(
+      (vLocal.x + vLocal.y) * INV_SQRT2,
+      (vLocal.y - vLocal.x) * INV_SQRT2
+    );
+    float dCross = min(
+      sdBox(rotP, vec2(0.19, 0.0375)),
+      sdBox(rotP, vec2(0.0375, 0.19))
+    );
+    float crossA = (1.0 - smoothstep(-AA, AA, dCross)) * uBlockedCrossOpacity;
+    outCol = compositeOver(vec4(1.0, 0.7059, 0.7059, crossA), outCol);
+  }
+
+  if (outCol.a < 0.002) discard;
+  gl_FragColor = outCol;
+}
+`;
+
+function buildGroundDiscGeometry() {
+  // Three unit quads in XZ, tagged with aSlot (0 = hover, 1 = target, 2 = blocked).
+  const positions = new Float32Array(3 * 4 * 3);
+  const slots = new Float32Array(3 * 4);
+  const indices = new Uint16Array(3 * 6);
+
+  const corners = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ];
+
+  for (let slot = 0; slot < 3; slot++) {
+    const vBase = slot * 4;
+    for (let c = 0; c < 4; c++) {
+      const vi = vBase + c;
+      positions[vi * 3] = corners[c][0];
+      positions[vi * 3 + 1] = 0;
+      positions[vi * 3 + 2] = corners[c][1];
+      slots[vi] = slot;
+    }
+    const iBase = slot * 6;
+    indices[iBase] = vBase;
+    indices[iBase + 1] = vBase + 1;
+    indices[iBase + 2] = vBase + 2;
+    indices[iBase + 3] = vBase;
+    indices[iBase + 4] = vBase + 2;
+    indices[iBase + 5] = vBase + 3;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aSlot', new THREE.BufferAttribute(slots, 1));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+  return geometry;
+}
 
 function buildChevronGeometry() {
   const shape = new THREE.Shape();
@@ -22,75 +196,36 @@ export function createGroundRing() {
   const group = new THREE.Group();
   group.name = 'click-to-move-ground-ring';
 
-  // Hover reticle: subtle marigold ring on valid walkable ground.
-  const hoverGroup = new THREE.Group();
-  hoverGroup.name = 'ground-hover-reticle';
-  hoverGroup.visible = false;
+  // Consolidated single shader-driven ground mesh covering hover, destination, ripple, and blocked.
+  const discGeo = buildGroundDiscGeometry();
+  const discMat = new THREE.ShaderMaterial({
+    vertexShader: GROUND_DISC_VERTEX_SHADER,
+    fragmentShader: GROUND_DISC_FRAGMENT_SHADER,
+    uniforms: {
+      uHoverPos: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uTargetPos: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uBlockedPos: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uTargetParams: { value: new THREE.Vector4(1, 0.72, 1, 0.96) },
+      uTargetInnerGlow: { value: new THREE.Vector4(0.94, 0.18, 0.34, 0) },
+      uBlockedParams: { value: new THREE.Vector4(1, 0.36, 0.18, 0.94) },
+      uBlockedCrossOpacity: { value: 0.94 },
+    },
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    toneMapped: false,
+    fog: false,
+  });
+  const groundDiscMesh = new THREE.Mesh(discGeo, discMat);
+  groundDiscMesh.name = 'ground-ring-disc';
+  groundDiscMesh.renderOrder = 6;
+  groundDiscMesh.frustumCulled = false;
+  groundDiscMesh.visible = false;
 
-  const hoverFill = createGroundLayer({
-    geometry: new THREE.CircleGeometry(0.34, 48),
-    name: 'ground-hover-fill',
-    color: 0xf59e0b,
-    opacity: 0.09,
-    polygonOffset: -1,
-    renderOrder: 4,
-  });
-  const hoverRing = createGroundLayer({
-    geometry: new THREE.RingGeometry(0.31, 0.365, 48),
-    name: 'ground-hover-ring',
-    color: 0xffc640,
-    opacity: 0.48,
-    polygonOffset: -2,
-    renderOrder: 5,
-  });
-  hoverGroup.add(hoverFill.mesh, hoverRing.mesh);
-
-  // Active destination ring: luminous marigold concentric rings + ripple + floating chevron.
-  const targetGroup = new THREE.Group();
-  targetGroup.name = 'ground-destination-ring';
-  targetGroup.visible = false;
-
-  const targetBacking = createGroundLayer({
-    geometry: new THREE.CircleGeometry(0.64, 64),
-    name: 'ground-destination-backing',
-    color: 0x1a1028,
-    opacity: 0.34,
-    polygonOffset: -1,
-    renderOrder: 3,
-  });
-  const targetGlow = createGroundLayer({
-    geometry: new THREE.CircleGeometry(0.58, 64),
-    name: 'ground-destination-glow',
-    color: 0xf59e0b,
-    opacity: 0.18,
-    polygonOffset: -1,
-    renderOrder: 4,
-  });
-  const targetInnerRing = createGroundLayer({
-    geometry: new THREE.RingGeometry(0.24, 0.31, 64),
-    name: 'ground-destination-inner-ring',
-    color: 0xfff0b8,
-    opacity: 0.94,
-    polygonOffset: -2,
-    renderOrder: 5,
-  });
-  const targetOuterRing = createGroundLayer({
-    geometry: new THREE.RingGeometry(0.49, 0.59, 64),
-    name: 'ground-destination-outer-ring',
-    color: 0xffd15c,
-    opacity: 0.96,
-    polygonOffset: -2,
-    renderOrder: 6,
-  });
-  const targetRipple = createGroundLayer({
-    geometry: new THREE.RingGeometry(0.52, 0.6, 64),
-    name: 'ground-destination-ripple',
-    color: 0xffe082,
-    opacity: 0.72,
-    polygonOffset: -3,
-    renderOrder: 6,
-  });
-
+  // Floating destination chevron (2nd mesh).
   const chevronGeo = buildChevronGeometry();
   const chevronMat = new THREE.MeshBasicMaterial({
     color: 0xffebb8,
@@ -105,88 +240,14 @@ export function createGroundRing() {
   chevronMesh.name = 'ground-destination-chevron';
   chevronMesh.position.set(0, CHEVRON_BASE_HEIGHT, 0);
   chevronMesh.renderOrder = 7;
+  chevronMesh.visible = false;
 
-  targetGroup.add(
-    targetBacking.mesh,
-    targetGlow.mesh,
-    targetInnerRing.mesh,
-    targetOuterRing.mesh,
-    targetRipple.mesh,
-    chevronMesh,
-  );
-
-  // Blocked destination ring: distinct coral-red ring + crossed X mark for unreachable clicks.
+  // Lightweight visibility-only marker group (0 meshes) preserved for external/test state checks.
   const blockedGroup = new THREE.Group();
   blockedGroup.name = 'ground-blocked-ring';
   blockedGroup.visible = false;
 
-  const blockedBacking = createGroundLayer({
-    geometry: new THREE.CircleGeometry(0.56, 48),
-    name: 'ground-blocked-backing',
-    color: 0x260c12,
-    opacity: 0.36,
-    polygonOffset: -1,
-    renderOrder: 3,
-  });
-  const blockedFill = createGroundLayer({
-    geometry: new THREE.CircleGeometry(0.5, 48),
-    name: 'ground-blocked-fill',
-    color: 0xff5a5f,
-    opacity: 0.18,
-    polygonOffset: -1,
-    renderOrder: 4,
-  });
-  const blockedRing = createGroundLayer({
-    geometry: new THREE.RingGeometry(0.39, 0.5, 48),
-    name: 'ground-blocked-outer-ring',
-    color: 0xff6b6b,
-    opacity: 0.94,
-    polygonOffset: -2,
-    renderOrder: 6,
-  });
-  const blockedCrossA = createGroundLayer({
-    geometry: new THREE.PlaneGeometry(0.38, 0.075),
-    name: 'ground-blocked-cross-a',
-    color: 0xffb4b4,
-    opacity: 0.94,
-    polygonOffset: -3,
-    renderOrder: 7,
-  });
-  blockedCrossA.mesh.rotation.z = Math.PI / 4;
-  const blockedCrossB = createGroundLayer({
-    geometry: new THREE.PlaneGeometry(0.38, 0.075),
-    name: 'ground-blocked-cross-b',
-    color: 0xffb4b4,
-    opacity: 0.94,
-    polygonOffset: -3,
-    renderOrder: 7,
-  });
-  blockedCrossB.mesh.rotation.z = -Math.PI / 4;
-  blockedGroup.add(
-    blockedBacking.mesh,
-    blockedFill.mesh,
-    blockedRing.mesh,
-    blockedCrossA.mesh,
-    blockedCrossB.mesh,
-  );
-
-  group.add(hoverGroup, targetGroup, blockedGroup);
-
-  const layers = [
-    hoverFill,
-    hoverRing,
-    targetBacking,
-    targetGlow,
-    targetInnerRing,
-    targetOuterRing,
-    targetRipple,
-    { geometry: chevronGeo, material: chevronMat, mesh: chevronMesh },
-    blockedBacking,
-    blockedFill,
-    blockedRing,
-    blockedCrossA,
-    blockedCrossB,
-  ];
+  group.add(groundDiscMesh, chevronMesh, blockedGroup);
 
   let activeBlockedRef = null;
   let activeBlockedStartedAt = 0;
@@ -214,29 +275,43 @@ export function createGroundRing() {
     reducedMotion = false,
   } = {}) {
     const showHover = Boolean(hover);
-    hoverGroup.visible = showHover;
     if (showHover) {
-      hoverGroup.position.set(hover.x, hover.floor + RING_FLOOR_OFFSET, -hover.north);
+      discMat.uniforms.uHoverPos.value.set(
+        hover.x,
+        hover.floor + RING_FLOOR_OFFSET,
+        -hover.north,
+        1,
+      );
+    } else {
+      discMat.uniforms.uHoverPos.value.w = 0;
     }
 
     const showTarget = Boolean(target);
-    targetGroup.visible = showTarget;
+    chevronMesh.visible = showTarget;
     let rippleScale = 1;
     let chevronY = CHEVRON_BASE_HEIGHT;
 
     if (showTarget) {
       const running = Boolean(target.running);
-      targetGroup.position.set(target.x, target.floor + RING_FLOOR_OFFSET, -target.north);
+      const tx = target.x;
+      const ty = target.floor + RING_FLOOR_OFFSET;
+      const tz = -target.north;
+      discMat.uniforms.uTargetPos.value.set(tx, ty, tz, 1);
+
+      let rippleOpacity;
+      let outerScale;
+      let outerOpacity;
+      let innerOpacity;
+      let glowOpacity;
 
       if (reducedMotion) {
         rippleScale = 1.28;
         chevronY = CHEVRON_BASE_HEIGHT;
-        targetRipple.mesh.scale.set(rippleScale, rippleScale, 1);
-        targetRipple.material.opacity = 0.42;
-        targetOuterRing.mesh.scale.set(1, 1, 1);
-        targetOuterRing.material.opacity = running ? 0.96 : 0.9;
-        targetInnerRing.material.opacity = 0.88;
-        targetGlow.material.opacity = running ? 0.2 : 0.15;
+        rippleOpacity = 0.42;
+        outerScale = 1;
+        outerOpacity = running ? 0.96 : 0.9;
+        innerOpacity = 0.88;
+        glowOpacity = running ? 0.2 : 0.15;
         chevronMat.opacity = 0.9;
       } else {
         const cycleSpeed = running ? 1.35 : 0.92;
@@ -245,22 +320,30 @@ export function createGroundRing() {
         const pulse = 0.5 + 0.5 * Math.sin(ambientTime * (running ? 5.2 : 3.2));
         chevronY = CHEVRON_BASE_HEIGHT + Math.sin(ambientTime * (running ? 4.8 : 3.0)) * 0.06;
 
-        targetRipple.mesh.scale.set(rippleScale, rippleScale, 1);
-        targetRipple.material.opacity = Math.max(0, (1 - phase) * (running ? 0.78 : 0.65));
-        const outerScale = 1 + pulse * 0.04;
-        targetOuterRing.mesh.scale.set(outerScale, outerScale, 1);
-        targetOuterRing.material.opacity = (running ? 0.88 : 0.82) + pulse * 0.12;
-        targetInnerRing.material.opacity = 0.8 + pulse * 0.14;
-        targetGlow.material.opacity = (running ? 0.16 : 0.12) + pulse * 0.06;
+        rippleOpacity = Math.max(0, (1 - phase) * (running ? 0.78 : 0.65));
+        outerScale = 1 + pulse * 0.04;
+        outerOpacity = (running ? 0.88 : 0.82) + pulse * 0.12;
+        innerOpacity = 0.8 + pulse * 0.14;
+        glowOpacity = (running ? 0.16 : 0.12) + pulse * 0.06;
         chevronMat.opacity = 0.78 + pulse * 0.18;
       }
 
-      chevronMesh.position.y = chevronY;
+      discMat.uniforms.uTargetParams.value.set(
+        rippleScale,
+        rippleOpacity,
+        outerScale,
+        outerOpacity,
+      );
+      discMat.uniforms.uTargetInnerGlow.value.set(innerOpacity, glowOpacity, 0.34, 0);
+
+      chevronMesh.position.set(tx, ty + chevronY, tz);
       if (cameraPosition) {
-        const dx = cameraPosition.x - targetGroup.position.x;
-        const dz = cameraPosition.z - targetGroup.position.z;
+        const dx = cameraPosition.x - tx;
+        const dz = cameraPosition.z - tz;
         chevronMesh.rotation.y = Math.atan2(dx, dz);
       }
+    } else {
+      discMat.uniforms.uTargetPos.value.w = 0;
     }
 
     let activeBlocked = blocked;
@@ -300,34 +383,34 @@ export function createGroundRing() {
     let blockedScale = 1;
 
     if (showBlocked) {
-      blockedGroup.position.set(
-        activeBlocked.x,
-        activeBlocked.floor + RING_FLOOR_OFFSET,
-        -activeBlocked.north,
-      );
+      const bx = activeBlocked.x;
+      const by = activeBlocked.floor + RING_FLOOR_OFFSET;
+      const bz = -activeBlocked.north;
+      blockedGroup.position.set(bx, by, bz);
+      discMat.uniforms.uBlockedPos.value.set(bx, by, bz, 1);
+
       const fade = hasProgress ? Math.max(0, 1 - Math.max(0, (progress - 0.55) / 0.45)) : 1;
 
       if (reducedMotion) {
         blockedScale = 1;
-        blockedRing.mesh.scale.set(1, 1, 1);
-        blockedFill.mesh.scale.set(1, 1, 1);
-        blockedBacking.material.opacity = 0.34;
-        blockedFill.material.opacity = 0.18;
-        blockedRing.material.opacity = 0.92;
-        blockedCrossA.material.opacity = 0.92;
-        blockedCrossB.material.opacity = 0.92;
+        discMat.uniforms.uBlockedParams.value.set(1, 0.34, 0.18, 0.92);
+        discMat.uniforms.uBlockedCrossOpacity.value = 0.92;
       } else {
         const pulse = 0.5 + 0.5 * Math.sin(ambientTime * 14);
         blockedScale = 1 + pulse * 0.1 + progress * 0.12;
-        blockedRing.mesh.scale.set(blockedScale, blockedScale, 1);
-        blockedFill.mesh.scale.set(blockedScale, blockedScale, 1);
-        blockedBacking.material.opacity = 0.36 * fade;
-        blockedFill.material.opacity = (0.14 + pulse * 0.1) * fade;
-        blockedRing.material.opacity = (0.86 + pulse * 0.12) * fade;
-        blockedCrossA.material.opacity = 0.94 * fade;
-        blockedCrossB.material.opacity = 0.94 * fade;
+        discMat.uniforms.uBlockedParams.value.set(
+          blockedScale,
+          0.36 * fade,
+          (0.14 + pulse * 0.1) * fade,
+          (0.86 + pulse * 0.12) * fade,
+        );
+        discMat.uniforms.uBlockedCrossOpacity.value = 0.94 * fade;
       }
+    } else {
+      discMat.uniforms.uBlockedPos.value.w = 0;
     }
+
+    groundDiscMesh.visible = showHover || showTarget || showBlocked;
 
     lastState = {
       hoverVisible: showHover,
@@ -355,14 +438,16 @@ export function createGroundRing() {
   }
 
   function dispose() {
-    for (const layer of layers) {
-      layer.geometry.dispose();
-      layer.material.dispose();
-    }
+    discGeo.dispose();
+    discMat.dispose();
+    chevronGeo.dispose();
+    chevronMat.dispose();
   }
 
   return {
     group,
+    groundDiscMesh,
+    chevronMesh,
     blockedGroup,
     update,
     getState,
