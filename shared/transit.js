@@ -4,8 +4,16 @@ export const TROLLEY_SPEED = 12.0; // metres/sec along the scenic viaduct loop
 export const STATION_DWELL = 6.0; // seconds paused at each station
 export const CABLE_CYCLE = 52.0; // seconds one-way + dwell
 
-export const TROLLEY_DECK_OFFSET_Y = 0.85;
-export const CABLE_CABIN_OFFSET_Y = -4.05;
+export const TROLLEY_DECK_OFFSET_Y = 0.81;
+export const CABLE_CABIN_OFFSET_Y = -4.07;
+export const CABLE_PASSING_OFFSET = 1.8; // metres peak lateral separation at midpoint (u = 0.5)
+
+export function getCablePassingOffset(u, carIndex = 0) {
+  if (!Number.isFinite(u) || u <= 0 || u >= 1) return 0;
+  const side = carIndex === 0 ? 1 : -1;
+  const s = Math.sin(Math.PI * u);
+  return side * CABLE_PASSING_OFFSET * s * s;
+}
 
 const DEFAULT_TROLLEY_SPECS = [
   {
@@ -95,13 +103,16 @@ function evalCatmullRomAxis(x0, x1, x2, x3, dt0, dt1, dt2, t) {
   return c0 + c1 * t + c2 * tSq + c3 * tSq * t;
 }
 
-function createRouteSampler(rawPoints, closed, gridPadding = 0) {
+function createRouteSampler(rawPoints, closed, gridPadding = 0, lateralOffsetFn = null) {
   const n = rawPoints.length;
   const segCount = closed ? n : n - 1;
   const ghostP0 = [0, 0, 0];
   const ghostP3 = [0, 0, 0];
   const tanA = [0, 0, 0];
   const tanB = [0, 0, 0];
+  const baseTan = [0, 0, 0];
+  const offsetTanA = [0, 0, 0];
+  const offsetTanB = [0, 0, 0];
 
   function getPointInto(t, out) {
     const p = segCount * t;
@@ -189,15 +200,7 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
     return (i + frac) / ARC_DIVISIONS;
   }
 
-  function getPointAtInto(u, out) {
-    return getPointInto(uToT(u), out);
-  }
-
-  function getPointAt(u) {
-    return getPointAtInto(u, [0, 0, 0]);
-  }
-
-  function getTangentAtInto(u, out) {
+  function getBaseTangentAtInto(u, out) {
     const t = uToT(u);
     const delta = 0.0001;
     const t1 = Math.max(0, t - delta);
@@ -207,6 +210,45 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
     const dx = tanB[0] - tanA[0];
     const dn = tanB[1] - tanA[1];
     const df = tanB[2] - tanA[2];
+    const len = Math.hypot(dx, dn, df) || 1;
+    out[0] = dx / len;
+    out[1] = dn / len;
+    out[2] = df / len;
+    return out;
+  }
+
+  function getPointAtInto(u, out) {
+    getPointInto(uToT(u), out);
+    if (lateralOffsetFn) {
+      const offset = lateralOffsetFn(u);
+      if (offset !== 0) {
+        getBaseTangentAtInto(u, baseTan);
+        const hLen = Math.hypot(baseTan[0], baseTan[1]);
+        if (hLen > 1e-9) {
+          out[0] += (baseTan[1] / hLen) * offset;
+          out[1] += (-baseTan[0] / hLen) * offset;
+        }
+      }
+    }
+    return out;
+  }
+
+  function getPointAt(u) {
+    return getPointAtInto(u, [0, 0, 0]);
+  }
+
+  function getTangentAtInto(u, out) {
+    if (!lateralOffsetFn) {
+      return getBaseTangentAtInto(u, out);
+    }
+    const delta = 0.0001;
+    const u1 = Math.max(0, u - delta);
+    const u2 = Math.min(1, u + delta);
+    getPointAtInto(u1, offsetTanA);
+    getPointAtInto(u2, offsetTanB);
+    const dx = offsetTanB[0] - offsetTanA[0];
+    const dn = offsetTanB[1] - offsetTanA[1];
+    const df = offsetTanB[2] - offsetTanA[2];
     const len = Math.hypot(dx, dn, df) || 1;
     out[0] = dx / len;
     out[1] = dn / len;
@@ -453,13 +495,7 @@ function ensureVehicles() {
 
   for (const line of transit.cablecars ?? []) {
     if (!line.points || line.points.length < 2) continue;
-    const sampler = createRouteSampler(
-      line.points,
-      false,
-      Math.hypot(CABLE_HORIZONTAL_TOLERANCE, CABLE_VERTICAL_TOLERANCE),
-    );
-    // Smoothstep peak derivative is 1.5 over the active 84% of each half-cycle.
-    const maxSpeed = (sampler.length * 1.5) / (CABLE_CYCLE * 0.84);
+    const gridPadding = Math.hypot(CABLE_HORIZONTAL_TOLERANCE, CABLE_VERTICAL_TOLERANCE);
     const platforms = [
       {
         id: `${line.id}:start`,
@@ -478,6 +514,11 @@ function ensureVehicles() {
     ];
     for (let k = 0; k < 2; k++) {
       const id = `${line.id}-${k}`;
+      const sampler = createRouteSampler(line.points, false, gridPadding, (u) =>
+        getCablePassingOffset(u, k),
+      );
+      // Smoothstep peak derivative is 1.5 over the active 84% of each half-cycle.
+      const maxSpeed = (sampler.length * 1.5) / (CABLE_CYCLE * 0.84);
       vehicles.set(id, {
         id,
         kind: 'cablecar',
