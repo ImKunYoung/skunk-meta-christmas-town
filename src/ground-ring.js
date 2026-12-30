@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { surfaceNormalAt } from '../shared/navigation.js';
+import { alignGroundGroupToNormal } from './ground-layer.js';
 
 export const BLOCKED_RING_DURATION_MS = 600;
 
@@ -11,19 +13,32 @@ attribute float aSlot;
 uniform vec4 uHoverPos;
 uniform vec4 uTargetPos;
 uniform vec4 uBlockedPos;
+uniform vec3 uHoverNormal;
+uniform vec3 uTargetNormal;
+uniform vec3 uBlockedNormal;
 
 varying vec2 vLocal;
 varying float vSlot;
 varying float vActive;
 
+vec3 alignXZToNormal(vec2 localXZ, vec3 n) {
+  float k = 1.0 / (1.0 + n.y);
+  vec3 colX = vec3(1.0 - n.x * n.x * k, -n.x, -n.x * n.z * k);
+  vec3 colZ = vec3(-n.x * n.z * k, -n.z, 1.0 - n.z * n.z * k);
+  return colX * localXZ.x + colZ * localXZ.y;
+}
+
 void main() {
   vec4 slotPos = uBlockedPos;
+  vec3 slotNormal = uBlockedNormal;
   float halfExtent = 0.78;
   if (aSlot < 0.5) {
     slotPos = uHoverPos;
+    slotNormal = uHoverNormal;
     halfExtent = 0.42;
   } else if (aSlot < 1.5) {
     slotPos = uTargetPos;
+    slotNormal = uTargetNormal;
     halfExtent = 1.28;
   }
 
@@ -31,7 +46,8 @@ void main() {
   vActive = slotPos.w;
   vLocal = position.xz * halfExtent;
 
-  vec3 worldPos = slotPos.xyz + vec3(vLocal.x, 0.0, vLocal.y) * step(0.5, slotPos.w);
+  vec3 localOffset = alignXZToNormal(vLocal, slotNormal);
+  vec3 worldPos = slotPos.xyz + localOffset * step(0.5, slotPos.w);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
 }
 `;
@@ -192,9 +208,29 @@ function buildChevronGeometry() {
   return new THREE.ShapeGeometry(shape);
 }
 
-export function createGroundRing() {
+function setNormalUniform(targetVec, normal) {
+  if (
+    !normal ||
+    !Number.isFinite(normal.x) ||
+    !Number.isFinite(normal.y) ||
+    !Number.isFinite(normal.z)
+  ) {
+    targetVec.set(0, 1, 0);
+    return;
+  }
+  const len = Math.hypot(normal.x, normal.y, normal.z);
+  if (len <= 1e-6) {
+    targetVec.set(0, 1, 0);
+    return;
+  }
+  const sign = normal.y < 0 ? -1 : 1;
+  targetVec.set((normal.x / len) * sign, (normal.y / len) * sign, (normal.z / len) * sign);
+}
+
+export function createGroundRing({ getSurfaceNormal = surfaceNormalAt } = {}) {
   const group = new THREE.Group();
   group.name = 'click-to-move-ground-ring';
+  const normalVec = new THREE.Vector3();
 
   // Consolidated single shader-driven ground mesh covering hover, destination, ripple, and blocked.
   const discGeo = buildGroundDiscGeometry();
@@ -205,6 +241,9 @@ export function createGroundRing() {
       uHoverPos: { value: new THREE.Vector4(0, 0, 0, 0) },
       uTargetPos: { value: new THREE.Vector4(0, 0, 0, 0) },
       uBlockedPos: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uHoverNormal: { value: new THREE.Vector3(0, 1, 0) },
+      uTargetNormal: { value: new THREE.Vector3(0, 1, 0) },
+      uBlockedNormal: { value: new THREE.Vector3(0, 1, 0) },
       uTargetParams: { value: new THREE.Vector4(1, 0.72, 1, 0.96) },
       uTargetInnerGlow: { value: new THREE.Vector4(0.94, 0.18, 0.34, 0) },
       uBlockedParams: { value: new THREE.Vector4(1, 0.36, 0.18, 0.94) },
@@ -282,6 +321,8 @@ export function createGroundRing() {
         -hover.north,
         1,
       );
+      const hoverNormal = hover.normal ?? getSurfaceNormal?.(hover.x, hover.north, hover.floor);
+      setNormalUniform(discMat.uniforms.uHoverNormal.value, hoverNormal);
     } else {
       discMat.uniforms.uHoverPos.value.w = 0;
     }
@@ -297,6 +338,9 @@ export function createGroundRing() {
       const ty = target.floor + RING_FLOOR_OFFSET;
       const tz = -target.north;
       discMat.uniforms.uTargetPos.value.set(tx, ty, tz, 1);
+      const targetNormal =
+        target.normal ?? getSurfaceNormal?.(target.x, target.north, target.floor);
+      setNormalUniform(discMat.uniforms.uTargetNormal.value, targetNormal);
 
       let rippleOpacity;
       let outerScale;
@@ -388,7 +432,11 @@ export function createGroundRing() {
       const bz = -activeBlocked.north;
       blockedGroup.position.set(bx, by, bz);
       discMat.uniforms.uBlockedPos.value.set(bx, by, bz, 1);
-
+      const blockedNormal =
+        activeBlocked.normal ??
+        getSurfaceNormal?.(activeBlocked.x, activeBlocked.north, activeBlocked.floor);
+      setNormalUniform(discMat.uniforms.uBlockedNormal.value, blockedNormal);
+      alignGroundGroupToNormal(blockedGroup, blockedNormal, normalVec);
       const fade = hasProgress ? Math.max(0, 1 - Math.max(0, (progress - 0.55) / 0.45)) : 1;
 
       if (reducedMotion) {

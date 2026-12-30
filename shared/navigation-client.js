@@ -38,6 +38,8 @@ const UNINDEXED_FLOOR_BOUNDS = Object.freeze({
   maxFloor: -Infinity,
 });
 
+const UNINDEXED_SURFACE_NORMAL = Object.freeze({ x: 0, y: 1, z: 0 });
+
 const navigation = {
   allTransitPlatforms: () => collectTransitPlatforms(transit),
 };
@@ -50,6 +52,7 @@ for (const [method, fallback] of [
   ['isIndexed', false],
   ['moveFloor'],
   ['regionAt'],
+  ['surfaceNormalAt', UNINDEXED_SURFACE_NORMAL],
 ]) {
   navigation[method] = (...args) =>
     navigationEngine ? navigationEngine[method](...args) : fallback;
@@ -77,6 +80,7 @@ export const {
   moveFloor,
   regionAt,
   resolveSlidingStep,
+  surfaceNormalAt,
 } = navigation;
 
 let navData = null;
