@@ -238,6 +238,14 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
           <p id="webcam-settings-status" class="audio-field-note" hidden></p>
           <p id="webcam-settings-recovery" class="audio-field-note entry-audio-recovery" hidden></p>
         </div>
+        <div class="webcam-blur-field">
+          <span id="webcam-blur-label" class="webcam-blur-label" data-i18n="webcam.blurLabel">Background blur</span>
+          <div id="webcam-blur-group" class="webcam-blur-segmented" role="group" aria-labelledby="webcam-blur-label">
+            <button type="button" class="webcam-blur-option" data-blur-mode="off" aria-pressed="true" data-i18n="webcam.blurOff">Off</button>
+            <button type="button" class="webcam-blur-option" data-blur-mode="light" aria-pressed="false" data-i18n="webcam.blurLight">Light blur</button>
+            <button type="button" class="webcam-blur-option" data-blur-mode="strong" aria-pressed="false" data-i18n="webcam.blurStrong">Strong blur</button>
+          </div>
+        </div>
         <label class="settings-checkbox" for="webcam-low-bandwidth">
           <input id="webcam-low-bandwidth" name="webcam-low-bandwidth" type="checkbox" />
           <span data-i18n="hud.webcamLowBandwidth">Low-bandwidth video (180p · 15 fps)</span>
@@ -502,6 +510,8 @@ export function createHudSettingsPopoverController(bridge) {
     setSavedCameraDeviceId,
     getSavedWebcamLowBandwidth,
     setSavedWebcamLowBandwidth,
+    getSavedWebcamBlur,
+    setSavedWebcamBlur,
     refreshCameraDevices,
   } = bridge;
 
@@ -562,6 +572,7 @@ export function createHudSettingsPopoverController(bridge) {
   const voiceVolumeValue = get('voice-volume-value');
   const webcamDeviceSelect = get('webcam-device');
   const webcamPreviewToggle = get('webcam-preview-toggle');
+  const webcamBlurGroup = get('webcam-blur-group');
   const webcamLowBandwidthInput = get('webcam-low-bandwidth');
   const lookSensitivityInput = get('look-sensitivity');
   const lookSensitivityValue = get('look-sensitivity-value');
@@ -929,10 +940,30 @@ export function createHudSettingsPopoverController(bridge) {
     void ensureWebcamRuntime?.().then((rt) => rt?.toggleSettingsPreview());
     releaseHudFocus(event);
   });
+  function syncWebcamBlurButtons(mode) {
+    if (!webcamBlurGroup) return;
+    const active = mode || 'off';
+    const buttons = webcamBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? [];
+    for (const btn of buttons) {
+      btn.setAttribute('aria-pressed', String(btn.dataset?.blurMode === active));
+    }
+  }
+  webcamBlurGroup?.addEventListener('click', (event) => {
+    const btn = event.target?.closest?.('[data-blur-mode]');
+    const nextMode = btn?.dataset?.blurMode;
+    if (!nextMode) return;
+    setSavedWebcamBlur?.(nextMode);
+    syncWebcamBlurButtons(nextMode);
+    const rt = getWebcamRuntime?.();
+    if (rt) {
+      void rt.handleBlurModeChange(nextMode);
+    }
+    releaseHudFocus(event);
+  });
   webcamLowBandwidthInput?.addEventListener('change', () => {
     const next = Boolean(webcamLowBandwidthInput.checked);
     setSavedWebcamLowBandwidth?.(next);
-    void getWebcamRuntime?.()?.rtc.setLowBandwidth(next);
+    void getWebcamRuntime?.()?.handleLowBandwidthChange(next);
   });
   audioSettings?.addEventListener('toggle', () => {
     if (audioSettings.open) {
@@ -943,6 +974,9 @@ export function createHudSettingsPopoverController(bridge) {
             : getSavedWebcamLowBandwidth?.(),
         );
       }
+      syncWebcamBlurButtons(
+        getWebcamRuntime?.() ? getWebcamRuntime().rtc.blurMode : getSavedWebcamBlur?.(),
+      );
       void refreshCameraDevices?.();
     } else {
       getWebcamRuntime?.()?.stopSettingsPreview({ clearError: false });
