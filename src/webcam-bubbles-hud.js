@@ -1,12 +1,23 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
 import { WEBCAM_MAX_REMOTE_DESKTOP, WEBCAM_MAX_REMOTE_NARROW } from '../shared/webcam.js';
 import {
+  findAdjacentEntry,
+  focusElement,
+  isFocusableElement,
+  reconcileChildren,
+  restoreFocusBeforeHide,
+  setElementDisabled,
+  setElementHidden,
+} from './focus.js';
+import {
   computePeerVoiceRange,
   DEFAULT_PRIVATE_VOICE_ZONES,
   DEFAULT_SPOTLIGHT_VOICE_ZONES,
 } from './voice-range.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const OVERFLOW_ENTRY_KEY = '__overflow__';
+const COLLAPSE_ENTRY_KEY = '__collapse__';
 
 const INLINE_ICON_PATHS = {
   'icon-camera-flip': [
@@ -77,6 +88,8 @@ export function createWebcamBubblesHudController({
   onLocateVisitor = () => {},
   onToggleMirror = () => {},
   onToggleBlur = () => {},
+  fallbackTargets = [],
+  onRestoreFocus = null,
   t = (key) => key,
   zones = DEFAULT_PRIVATE_VOICE_ZONES,
   spotlightZones = DEFAULT_SPOTLIGHT_VOICE_ZONES,
@@ -125,8 +138,38 @@ export function createWebcamBubblesHudController({
     return { blurPending, blurPaused, blurActive, blurStatus, blurLabel };
   }
 
+  function getEntryKeyForNode(node) {
+    if (!node) return null;
+    if (node.dataset?.peerId === 'self') return 'self';
+    if (node.dataset?.peerId) return `peer:${node.dataset.peerId}`;
+    if (node === overflowBtn || node.classList?.contains?.('webcam-bubble-overflow')) {
+      return OVERFLOW_ENTRY_KEY;
+    }
+    if (node === collapseBtn || node.classList?.contains?.('webcam-bubble-expand')) {
+      return COLLAPSE_ENTRY_KEY;
+    }
+    return null;
+  }
+
+  function findFocusedEntryKey(activeEl) {
+    if (!activeEl) return null;
+    if (activeEl === overflowBtn) return OVERFLOW_ENTRY_KEY;
+    if (activeEl === collapseBtn) return COLLAPSE_ENTRY_KEY;
+    for (const [key, tile] of tileNodes) {
+      if (tile.el === activeEl || tile.el?.contains?.(activeEl)) {
+        return key;
+      }
+    }
+    return null;
+  }
+
   function clearAll() {
     if (!strip) return;
+    restoreFocusBeforeHide(strip, {
+      doc,
+      candidates: fallbackTargets,
+      fallback: onRestoreFocus,
+    });
     selfControlsOpen = false;
     for (const tile of tileNodes.values()) {
       if (tile.video) tile.video.srcObject = null;
@@ -448,8 +491,16 @@ export function createWebcamBubblesHudController({
       stripState.privateZone = privateZoneStr;
     }
 
+    const activeEl = doc?.activeElement ?? null;
+    const hadFocusInStrip = Boolean(activeEl && (activeEl === strip || strip.contains?.(activeEl)));
+    const focusedEntryKey = hadFocusInStrip ? findFocusedEntryKey(activeEl) : null;
+    const previousEntryKeys = hadFocusInStrip
+      ? Array.from(strip.children ?? [], getEntryKeyForNode).filter(Boolean)
+      : [];
+
     const nextKeys = new Set();
     const orderedNodes = [];
+    const nextFocusMap = new Map();
 
     if (hasSelf) {
       nextKeys.add('self');
@@ -504,7 +555,11 @@ export function createWebcamBubblesHudController({
         }
         if (cache.blurPending !== blurPending) {
           tile.blurBtn.setAttribute('aria-busy', String(blurPending));
-          tile.blurBtn.disabled = blurPending;
+          setElementDisabled(tile.blurBtn, blurPending, {
+            doc,
+            candidates: [tile.flipBtn, ...fallbackTargets],
+            fallback: onRestoreFocus,
+          });
           cache.blurPending = blurPending;
         }
         if (cache.blurStatus !== blurStatus) {
@@ -520,6 +575,7 @@ export function createWebcamBubblesHudController({
       updateMicIcon(tile.micIcon, Boolean(self.mic), Boolean(self.speaking), cache);
       attachStreamToVideo(tile.video, webcam.localStream);
       orderedNodes.push(tile.el);
+      nextFocusMap.set('self', tile.flipBtn || tile.blurBtn || null);
     }
 
     for (const entry of visibleRemote) {
@@ -578,13 +634,18 @@ export function createWebcamBubblesHudController({
         }
         const pinHidden = !(galleryExpanded || inPrivateZone || isPinned);
         if (cache.pinHidden !== pinHidden) {
-          tile.pinBtn.hidden = pinHidden;
+          setElementHidden(tile.pinBtn, pinHidden, {
+            doc,
+            candidates: [tile.locateBtn, ...fallbackTargets],
+            fallback: onRestoreFocus,
+          });
           cache.pinHidden = pinHidden;
         }
       }
       updateMicIcon(tile.micIcon, Boolean(entry.peer.mic), entry.speaking, cache);
       attachStreamToVideo(tile.video, entry.stream);
       orderedNodes.push(tile.el);
+      nextFocusMap.set(key, tile.locateBtn || null);
     }
 
     for (const [key, tile] of [...tileNodes]) {
@@ -622,6 +683,7 @@ export function createWebcamBubblesHudController({
         overflowCache.expanded = expandedStr;
       }
       orderedNodes.push(overflowBtn);
+      nextFocusMap.set(OVERFLOW_ENTRY_KEY, overflowBtn);
     } else if (inPrivateZone && visibleRemote.length > 0) {
       if (!collapseBtn) {
         collapseBtn = doc.createElement('button');
@@ -646,6 +708,7 @@ export function createWebcamBubblesHudController({
         collapseCache.expanded = expandedStr;
       }
       orderedNodes.push(collapseBtn);
+      nextFocusMap.set(COLLAPSE_ENTRY_KEY, collapseBtn);
     }
 
     // Reconcile DOM children without tearing down existing video elements unnecessarily
@@ -654,7 +717,48 @@ export function createWebcamBubblesHudController({
       currentChildren.length === orderedNodes.length &&
       currentChildren.every((child, idx) => child === orderedNodes[idx]);
     if (!sameOrder) {
-      strip.replaceChildren?.(...orderedNodes);
+      reconcileChildren(strip, orderedNodes, doc);
+    }
+
+    if (hadFocusInStrip) {
+      const currentActive = doc?.activeElement ?? null;
+      const focusStillInStrip = Boolean(
+        currentActive &&
+          (currentActive === strip || strip.contains?.(currentActive)) &&
+          isFocusableElement(currentActive, doc),
+      );
+      if (!focusStillInStrip) {
+        const candidates = [];
+        if (focusedEntryKey) {
+          const sameEntryTarget = nextFocusMap.get(focusedEntryKey);
+          if (sameEntryTarget) candidates.push(sameEntryTarget);
+          if (focusedEntryKey === OVERFLOW_ENTRY_KEY && nextFocusMap.has(COLLAPSE_ENTRY_KEY)) {
+            candidates.push(nextFocusMap.get(COLLAPSE_ENTRY_KEY));
+          } else if (
+            focusedEntryKey === COLLAPSE_ENTRY_KEY &&
+            nextFocusMap.has(OVERFLOW_ENTRY_KEY)
+          ) {
+            candidates.push(nextFocusMap.get(OVERFLOW_ENTRY_KEY));
+          }
+          const adjacent = findAdjacentEntry(previousEntryKeys, focusedEntryKey, nextFocusMap);
+          if (adjacent) candidates.push(adjacent);
+        }
+        for (const entryTarget of nextFocusMap.values()) {
+          if (entryTarget) candidates.push(entryTarget);
+        }
+        candidates.push(...fallbackTargets);
+
+        let restored = false;
+        for (const candidate of candidates) {
+          if (focusElement(candidate, { doc })) {
+            restored = true;
+            break;
+          }
+        }
+        if (!restored) {
+          onRestoreFocus?.();
+        }
+      }
     }
 
     return {
