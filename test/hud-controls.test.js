@@ -4652,7 +4652,7 @@ test('hud-session wires presenceAlertQueue with quietMode, photoMode, blockedPee
   );
   assert.match(
     mainSrc,
-    /playNpcTalkChime\(soundKind, pan = 0\) \{\s*return engine\?\.playNpcTalkChime\(soundKind, pan\);/,
+    /playNpcTalkChime\(soundKind, pan = 0, gainScale = 1\) \{\s*return engine\?\.playNpcTalkChime\(soundKind, pan, gainScale\);/,
     'expected the lazy cocoAudio facade in src/main.js to forward playNpcTalkChime',
   );
   assert.match(
@@ -6307,8 +6307,8 @@ test('createShortcutDispatcher toggles quick-jump on Cmd/Ctrl+K, respects photo 
   assert.equal(openCalls, 1);
 });
 
-test('hud-session playNpcEmoteAudio dispatches panned playNpcTalkChime for local and in-range remote emotes and gates >24m remote audio', async () => {
-  const { computeReactionPan } = await import('../shared/chat-reactions.js');
+test('hud-session playNpcEmoteAudio dispatches panned playNpcTalkChime with attenuated gainScale and gates cross-floor or >24m remote audio', async () => {
+  const { computeReactionAudio } = await import('../shared/chat-reactions.js');
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
 
@@ -6322,9 +6322,10 @@ test('hud-session playNpcEmoteAudio dispatches panned playNpcTalkChime for local
     self: { id: 'me', x: 0, north: 50, floor: 0 },
     world: { yaw: 0 },
     cocoAudio: {
-      playNpcTalkChime: (soundKind, pan) => chimeCalls.push({ soundKind, pan }),
+      playNpcTalkChime: (soundKind, pan, gainScale) =>
+        chimeCalls.push({ soundKind, pan, gainScale }),
     },
-    computeReactionPan,
+    computeReactionAudio,
   };
 
   const playNpcEmoteAudio = vm.runInNewContext(
@@ -6332,7 +6333,7 @@ test('hud-session playNpcEmoteAudio dispatches panned playNpcTalkChime for local
     sandbox,
   );
 
-  // Local reaction to the east at yaw=0 pans right (+0.75)
+  // Local reaction to the east at yaw=0 pans right (+0.75) with audible gainScale
   assert.equal(
     playNpcEmoteAudio(
       { id: 'npc-1', soundKind: 'guitar', x: 8, north: 50, floor: 0, count: 1, emote: 'wave' },
@@ -6343,18 +6344,60 @@ test('hud-session playNpcEmoteAudio dispatches panned playNpcTalkChime for local
   assert.equal(chimeCalls.length, 1);
   assert.equal(chimeCalls[0].soundKind, 'guitar');
   assert.ok(Math.abs(chimeCalls[0].pan - 0.75) < 1e-6);
+  assert.ok(chimeCalls[0].gainScale > 0.5 && chimeCalls[0].gainScale <= 1);
 
-  // Remote reaction within 24m to the west pans left (-0.75)
+  // Local reaction keeps a minimum audible gain floor (>= 0.15) even if distant
   assert.equal(
     playNpcEmoteAudio(
-      { id: 'npc-2', soundKind: 'violin', x: -20, north: 50, floor: 0, count: 2, emote: 'cheer' },
-      true,
+      {
+        id: 'npc-local-far',
+        soundKind: 'guitar',
+        x: 30,
+        north: 50,
+        floor: 0,
+        count: 1,
+        emote: 'wave',
+      },
+      false,
     ),
     true,
   );
   assert.equal(chimeCalls.length, 2);
-  assert.equal(chimeCalls[1].soundKind, 'violin');
-  assert.ok(Math.abs(chimeCalls[1].pan - -0.75) < 1e-6);
+  assert.equal(chimeCalls[1].gainScale, 0.15);
+
+  // Remote same-floor reaction at 14m to the west pans left (-0.75) with clearly attenuated gainScale
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-2', soundKind: 'violin', x: -14, north: 50, floor: 0, count: 2, emote: 'cheer' },
+      true,
+    ),
+    true,
+  );
+  assert.equal(chimeCalls.length, 3);
+  assert.equal(chimeCalls[2].soundKind, 'violin');
+  assert.ok(Math.abs(chimeCalls[2].pan - -0.75) < 1e-6);
+  assert.ok(
+    chimeCalls[2].gainScale > 0.15 && chimeCalls[2].gainScale < 0.35,
+    `expected attenuated remote gainScale at 14m, got ${chimeCalls[2].gainScale}`,
+  );
+
+  // Remote reaction on another floor (|delta floor| >= 3.0 m) stays silent even when horizontally close
+  assert.equal(
+    playNpcEmoteAudio(
+      {
+        id: 'npc-hector',
+        soundKind: 'guitar',
+        x: 2,
+        north: 50,
+        floor: 9.0,
+        count: 1,
+        emote: 'wave',
+      },
+      true,
+    ),
+    false,
+  );
+  assert.equal(chimeCalls.length, 3);
 
   // Remote reaction beyond 24m stays silent
   assert.equal(
@@ -6364,7 +6407,7 @@ test('hud-session playNpcEmoteAudio dispatches panned playNpcTalkChime for local
     ),
     false,
   );
-  assert.equal(chimeCalls.length, 2);
+  assert.equal(chimeCalls.length, 3);
 
   // Non-finite coordinates or null reaction stay silent
   assert.equal(
@@ -6372,7 +6415,7 @@ test('hud-session playNpcEmoteAudio dispatches panned playNpcTalkChime for local
     false,
   );
   assert.equal(playNpcEmoteAudio(null, false), false);
-  assert.equal(chimeCalls.length, 2);
+  assert.equal(chimeCalls.length, 3);
 
   // Verify case 'emote' invokes playNpcEmoteAudio immediately after playAlebrijeEmoteAudio
   assert.match(
