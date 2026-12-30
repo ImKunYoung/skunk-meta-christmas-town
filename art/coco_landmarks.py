@@ -57,6 +57,7 @@ def crossing(mesh):
         x = side * 4.15
         mesh.box(x, 14.75, 0.105, 0.24, 45.5, 0.21, 'ochre')
         mesh.box(x, 14.75, 0.224, 0.20, 45.5, 0.052, 'petal3')
+        rail(mesh, x, -7.91, x, 37.5, 0, lamp_color='peach', sparse=True)
         for y in BRIDGE_LAMPS:
             mesh.layout.circles.append((x - side * 0.33, y, 0.24, 0, 0.8))
             mesh.drum(x - side * 0.33, y, 0.25, 0.24, 0.24, 0.5, 'bronze', 8, 0.83)
@@ -448,10 +449,18 @@ def district(mesh, collection, inst_col, materials, archetypes):
 
     # Connect West & East Lantern Balconies with a magical glowing Sky-Bridge right over Lantern Street!
     deck(mesh, 'Lantern Balcony', -10.0, 10.0, 54.8, 58.2, 9.0, pave=True)
+    if mesh.inst_col is not None and mesh.archetypes is not None:
+        truss_bays = 5
+        bay_len = 19.2 / truss_bays
+        for bi in range(truss_bays):
+            bx = -9.6 + (bi + 0.5) * bay_len
+            mesh.spawn(mesh.archetypes.bridge_truss, 'lbtr', (bx, 56.5, 8.48), scale=(bay_len, 3.0, 1.15))
+        mesh.spawn(mesh.archetypes.bridge_bracket, 'lbbr', (-9.8, 56.5, 8.48), rot_z=0.0, scale=(2.2, 3.0, 2.1))
+        mesh.spawn(mesh.archetypes.bridge_bracket, 'lbbr', (9.8, 56.5, 8.48), rot_z=pi, scale=(2.2, 3.0, 2.1))
     rail(mesh, -9.96, 54.84, 9.96, 54.84, 9.0, lamp_color='neon-gold')
     rail(mesh, -9.96, 58.16, 9.96, 58.16, 9.0, lamp_color='fuchsia')
-    arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.6, 2.9, 0.24, 0.34, 'bronze', segs=12)
-    arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.48, 2.78, 0.08, 0.14, 'neon-gold', segs=12)
+    arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.6, 2.9, 0.24, 0.34, 'bronze', segs=12, base=9.0)
+    arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.48, 2.78, 0.08, 0.14, 'neon-gold', segs=12, base=9.0)
     place_bench(inst_col, mesh.layout, archetypes, 'balcony-bridge-w', 'Lantern Sky-Bridge Bench West',
                 -5.6, 57.5, 9.0, 0.0, 'Sit & View Marigold Bridge')
     place_bench(inst_col, mesh.layout, archetypes, 'balcony-bridge-e', 'Lantern Sky-Bridge Bench East',
@@ -894,10 +903,16 @@ def grand_central_station(
 
     # Overhead Golden Clock Pedestrian Bridge spanning the tracks (Images 5 & 7!)
     bz = z + 5.8
-    mesh.box(cx, cy, bz, hw * 2 - 2.0, 3.2, 0.42, 'iron')
+    if mesh.inst_col is not None and mesh.archetypes is not None:
+        truss_bays = 8
+        bay_len = 32.8 / truss_bays
+        for bi in range(truss_bays):
+            bx = cx - 16.4 + (bi + 0.5) * bay_len
+            mesh.spawn(mesh.archetypes.bridge_truss, 'gctr', (bx, cy, bz - 0.52), scale=(bay_len, 2.9, 0.90))
+        mesh.spawn(mesh.archetypes.bridge_bracket, 'gcbr', (cx - 19.2, cy, bz - 0.52), rot_z=0.0, scale=(2.8, 2.9, 2.0))
+        mesh.spawn(mesh.archetypes.bridge_bracket, 'gcbr', (cx + 19.2, cy, bz - 0.52), rot_z=pi, scale=(2.8, 2.9, 2.0))
     for sy in (-1.55, 1.55):
-        mesh.box(cx, cy + sy, bz + 0.55, hw * 2 - 2.0, 0.12, 0.95, 'bronze')
-        mesh.box(cx, cy + sy, bz + 1.05, hw * 2 - 2.0, 0.14, 0.12, 'neon-gold')
+        rail(mesh, cx - 19.0, cy + sy, cx + 19.0, cy + sy, bz, lamp_color='neon-gold', sparse=True)
     # Iconic Giant Glowing Station Clock suspended from center of bridge!
     mesh.drum(cx, cy - 1.85, bz + 0.8, 1.55, 0.35, 1.55, 'bronze', 12)
     mesh.gem(cx, cy - 2.05, bz + 0.8, 1.25, 0.16, 1.25, 'cream', 12, 4)
@@ -1287,6 +1302,15 @@ def cenote_cave(mesh, cx=-82.0, cy=165.0, z=5.4):
     for ry in (cy - 1.8, cy + 1.8):
         arch(mesh, frame(cx, ry, 0), 0, z + 4.2, 9.2, 4.6, 1.15, 3.4, 'basalt', segs=10)
         arch(mesh, frame(cx, ry, 0), 0, z + 4.1, 8.9, 4.4, 0.14, 0.22, 'aqua', segs=10)
+    # Grounded vault piers flanking West/East portals (clear of y in [cy-2.2, cy+2.2]) + springer header beams
+    for side in (-1, 1):
+        px = cx + side * 9.775
+        mesh.box(px, cy, z + 3.98, 1.15, 7.6, 0.44, 'basalt')
+        for py in (cy - 3.4, cy + 3.4):
+            if mesh.inst_col is not None and mesh.archetypes is not None:
+                mesh.spawn(mesh.archetypes.arch_columns['basalt'], 'cvp', (px, py, z), scale=(1.15, 1.15, 3.76))
+            else:
+                mesh.box(px, py, z + 1.88, 1.15, 1.15, 3.76, 'basalt')
     # Glowing crystal portal archways framing West & East side entrances
     for side in (-1, 1):
         arch(mesh, frame(cx + side * 9.5, cy, pi / 2), 0, z, 3.6, 4.2, 0.48, 0.9, 'slate', segs=10)

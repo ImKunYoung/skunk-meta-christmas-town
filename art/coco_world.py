@@ -848,6 +848,14 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     for ry in (115.0, 122.0, 129.0):
         arch(mesh, frame(-150.0, ry, 0), 0, 2.7 + 4.4, 7.6, 4.2, 0.36, 0.44, 'iron', segs=12)
         arch(mesh, frame(-150.0, ry, 0), 0, 2.7 + 4.4, 7.3, 3.9, 0.10, 0.14, 'aqua', segs=12)
+    # Grounded canopy eaves beams & columns (east columns sit outside ramp openings [118.9..123.1] and [127.9..132.1])
+    for ex, col_ys in ((-157.78, (115.0, 122.0, 129.0)), (-142.22, (115.0, 118.2, 125.5, 133.2))):
+        mesh.box(ex, 124.1, 2.7 + 4.22, 0.38, 18.8, 0.36, 'iron')
+        for cy_col in col_ys:
+            if mesh.inst_col is not None and mesh.archetypes is not None:
+                mesh.spawn(mesh.archetypes.arch_columns['iron'], 'wsc', (ex, cy_col, 2.7), scale=(0.36, 0.44, 4.04))
+            else:
+                mesh.box(ex, cy_col, 2.7 + 2.02, 0.36, 0.44, 4.04, 'iron')
     sign(collection, materials, 'ESTACION OESTE', -142.2, 122.0, 2.7 + 5.2, 0.62, 'aqua', rot_z=pi / 2)
     place_bench(inst_col, mesh.layout, archetypes, 'west-st-b1', 'West Station Bench South', -144.8, 115.5, 2.7, pi / 2, 'Sit & Wait for Trolley')
     place_bench(inst_col, mesh.layout, archetypes, 'west-st-b2', 'West Station Bench North', -144.8, 125.5, 2.7, pi / 2, 'Sit & Wait for Trolley')
@@ -1329,7 +1337,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     for ty in (344.15, 345.85):
         mesh.box(92.0, ty, 11.7 + 0.05, 32.0, 0.12, 0.06, 'gold')
     for rx in (84.0, 92.0, 100.0):
-        arch(mesh, frame(rx, 345.0, pi / 2), 0, 11.7 + 4.4, 7.2, 4.2, 0.36, 0.44, 'iron', segs=12)
+        arch(mesh, frame(rx, 345.0, pi / 2), 0, 11.7 + 4.4, 7.2, 4.2, 0.36, 0.44, 'iron', segs=12, base=11.7)
         arch(mesh, frame(rx, 345.0, pi / 2), 0, 11.7 + 4.4, 6.9, 3.9, 0.10, 0.14, 'neon-gold', segs=12)
     sign(collection, materials, 'ESTACION NORTE', 76.2, 345.0, 11.7 + 5.2, 0.62, 'neon-gold', rot_z=-pi / 2)
     place_bench(inst_col, mesh.layout, archetypes, 'north-st-b1', 'North Station Bench', 82.0, 353.0, 11.7, 0.0, 'Sit & Wait for Trolley')
@@ -1368,9 +1376,9 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     )
     aqueduct(mesh, -34, 472, 34, 472, 18.4, -20, 8.0, 6, ('basalt', 'indigo', 'gold'), glow_trim='fuchsia')
     # Grand Starlight Wishing Archway & Panoramic Benches!
-    arch(mesh, frame(0, 482, 0), 0, 18.9 + 1.2, 8.5, 7.2, 0.75, 1.5, 'indigo', segs=16)
-    arch(mesh, frame(0, 481.2, 0), 0, 18.9 + 1.2, 8.5, 7.2, 0.18, 0.22, 'neon-gold', segs=16)
-    arch(mesh, frame(0, 481.2, 0), 0, 18.9 + 1.2, 7.8, 6.5, 0.16, 0.20, 'fuchsia', segs=16)
+    arch(mesh, frame(0, 482, 0), 0, 18.9 + 1.2, 8.5, 7.2, 0.75, 1.5, 'indigo', segs=16, base=18.9)
+    arch(mesh, frame(0, 481.2, 0), 0, 18.9 + 1.2, 8.5, 7.2, 0.18, 0.22, 'neon-gold', segs=16, base=18.9)
+    arch(mesh, frame(0, 481.2, 0), 0, 18.9 + 1.2, 7.8, 6.5, 0.16, 0.20, 'fuchsia', segs=16, base=18.9)
     sign(collection, materials, 'MIRADOR DE LAS ESTRELLAS', 0, 481.0, 18.9 + 9.3, 0.72, 'cream')
     for bx in (-22.0, -10.0, 10.0, 22.0):
         place_bench(inst_col, mesh.layout, archetypes, f'summit-b-{int(bx+30)}', 'Starlight Summit Bench',
@@ -1967,12 +1975,43 @@ def build_dense_coco_skyline(mesh, inst_col, archetypes):
         length = sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2)
         ang = atan2(y1 - y0, x1 - x0)
         mx, my = (x0 + x1) * 0.5, (y0 + y1) * 0.5
+        pt = frame(x0, y0, ang)
         mesh.box(mx, my, hz, length, 3.2, 0.65, 'iron', ang)
         mesh.box(mx, my, hz + 0.42, length, 3.4, 0.18, 'bronze', ang)
         mesh.box(mx, my, hz - 0.12, length, 3.45, 0.16, 'fuchsia', ang)
         # Graceful overhead suspension arch above the sky-bridge deck (anchored onto deck ends, zero dangling legs!)
-        arch(mesh, frame(x0, y0, ang), length * 0.5, hz + 0.2, length * 0.46, min(14.0, length * 0.14), 0.45, 2.8, 'iron', segs=14)
-        arch(mesh, frame(x0, y0, ang), length * 0.5, hz + 0.2, length * 0.45, min(13.6, length * 0.135), 0.14, 3.0, 'neon-gold', segs=14)
+        arch_rx = length * 0.46
+        arch_rz = min(14.0, length * 0.14)
+        arch(mesh, pt, length * 0.5, hz + 0.2, arch_rx, arch_rz, 0.45, 2.8, 'iron', segs=14)
+        arch(mesh, pt, length * 0.5, hz + 0.2, length * 0.45, min(13.6, length * 0.135), 0.14, 3.0, 'neon-gold', segs=14)
+        # Instanced side railings and vertical suspension hangers linking overhead arch to deck
+        deck_top = hz + 0.51
+        if mesh.inst_col is not None and mesh.archetypes is not None:
+            n_rail_segs = max(2, round(length / 20.0))
+            seg_len = length / n_rail_segs
+            for si in range(n_rail_segs):
+                rx_pos, ry_pos, rz_pos = pt(si * seg_len, 0.0, deck_top)
+                mesh.spawn(
+                    mesh.archetypes.skybridge_rail_span,
+                    'sbr',
+                    (rx_pos, ry_pos, rz_pos),
+                    rot_z=ang,
+                    scale=(seg_len / 20.0, 1.0, 1.0),
+                )
+            n_hangers = 8
+            for k in range(1, n_hangers):
+                t = pi * k / n_hangers
+                u = length * 0.5 + arch_rx * cos(t)
+                hanger_h = (hz + 0.2 + arch_rz * sin(t)) - deck_top
+                if hanger_h > 0.35:
+                    hx, hy, hz_pos = pt(u, 0.0, deck_top)
+                    mesh.spawn(
+                        mesh.archetypes.skybridge_hanger_pair,
+                        'sbh',
+                        (hx, hy, hz_pos),
+                        rot_z=ang,
+                        scale=(1.0, 1.0, hanger_h),
+                    )
 
 
 # ==============================================================================
