@@ -107,11 +107,32 @@ test('SSRF guards block loopback, RFC 1918, link-local, metadata, multicast, and
     '::ffff:169.254.169.254',
     '::ffff:10.0.0.5',
     '64:ff9b::192.168.1.1',
+    '64:ff9b::93.184.216.34',
+    '64:ff9b:1::a9fe:a9fe',
+    '2002:7f00:0001::1',
+    '2001:0000:4136:e378:8000:63bf:3fff:fdd2',
+    '::ffff:0:127.0.0.1',
+    '::93.184.216.34',
+    '2001:2::1',
+    '2001:10::1',
+    '2001:20::1',
+    '2001:db8::1',
+    '3fff::1',
+    '3fff:0fff::1',
+    'fe80::1%eth0',
+    '2606:2800:220:1::1%lo0',
   ]) {
     assert.equal(isBlockedIp(blocked), true, `expected ${blocked} to be blocked`);
   }
 
-  for (const allowed of ['1.1.1.1', '93.184.216.34', '140.82.121.4', '2606:2800:220:1::1']) {
+  for (const allowed of [
+    '1.1.1.1',
+    '93.184.216.34',
+    '140.82.121.4',
+    '2606:2800:220:1::1',
+    '2001:4860:4860::8888',
+    '::ffff:93.184.216.34',
+  ]) {
     assert.equal(isBlockedIp(allowed), false, `expected ${allowed} to be allowed`);
   }
 
@@ -123,10 +144,87 @@ test('SSRF guards block loopback, RFC 1918, link-local, metadata, multicast, and
     '127.0.0.1',
     '169.254.169.254',
     '[::1]',
+    '[64:ff9b:1::a9fe:a9fe]',
+    '[2002:7f00:0001::1]',
+    '[fe80::1%eth0]',
   ]) {
     assert.equal(isBlockedHostname(host), true, `expected ${host} to be blocked`);
   }
   assert.equal(isBlockedHostname('github.com'), false);
+});
+
+test('createLinkPreviewService blocks special-use IPv6 literals and DNS results before httpRequest', async (t) => {
+  const blockedIpv6Cases = [
+    { host: 'nat64-local.example.test', address: '64:ff9b:1::a9fe:a9fe' },
+    { host: 'sixtofour.example.test', address: '2002:7f00:0001::1' },
+    { host: 'teredo.example.test', address: '2001:0000:4136:e378:8000:63bf:3fff:fdd2' },
+    { host: 'v4translated.example.test', address: '::ffff:0:127.0.0.1' },
+    { host: 'benchmark.example.test', address: '2001:2::1' },
+    { host: 'orchid.example.test', address: '2001:10::1' },
+    { host: 'orchid2.example.test', address: '2001:20::1' },
+    { host: 'doc3fff.example.test', address: '3fff::1' },
+  ];
+  const dnsMap = new Map(blockedIpv6Cases.map((entry) => [entry.host, entry.address]));
+
+  let outboundCalls = 0;
+  const service = createLinkPreviewService({
+    lookup: async (hostname) => {
+      const address = dnsMap.get(hostname);
+      if (address) return [{ address, family: 6 }];
+      return [{ address: '2606:2800:220:1::1', family: 6 }];
+    },
+    httpRequest: () => {
+      outboundCalls += 1;
+      throw new Error('httpRequest must not be called for blocked IPv6 ranges');
+    },
+    httpsRequest: () => {
+      outboundCalls += 1;
+      throw new Error('httpsRequest must not be called for blocked IPv6 ranges');
+    },
+  });
+  t.after(() => service.close());
+
+  for (const { host, address } of blockedIpv6Cases) {
+    assert.equal(
+      await service.resolve(`http://${host}/canary`),
+      null,
+      `expected DNS result ${address} for ${host} to be blocked`,
+    );
+    assert.equal(
+      await service.resolve(`http://[${address}]/canary`),
+      null,
+      `expected literal IPv6 ${address} to be blocked`,
+    );
+  }
+  assert.equal(outboundCalls, 0);
+
+  // End-to-end check over /room WebSocket for both literal and DNS-resolved NAT64 IPv6
+  let wsOutboundCalls = 0;
+  const { origin } = await startRoomServer(t, {
+    linkPreviewOptions: {
+      lookup: async () => [{ address: '64:ff9b:1::a9fe:a9fe', family: 6 }],
+      httpRequest: () => {
+        wsOutboundCalls += 1;
+        throw new Error('httpRequest must not be called for blocked IPv6');
+      },
+      httpsRequest: () => {
+        wsOutboundCalls += 1;
+        throw new Error('httpsRequest must not be called for blocked IPv6');
+      },
+    },
+  });
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  t.after(() => alice.ws.close());
+
+  alice.send({ type: 'chat', text: 'Check http://[64:ff9b:1::a9fe:a9fe]/canary' });
+  await alice.nextPacket('chat');
+  await alice.expectNone('chat_link_preview', 100);
+
+  await delay(450);
+  alice.send({ type: 'chat', text: 'Check http://nat64-local.example.test/canary' });
+  await alice.nextPacket('chat');
+  await alice.expectNone('chat_link_preview', 100);
+  assert.equal(wsOutboundCalls, 0);
 });
 
 test('extractHtmlMetadata parses Open Graph, falls back to title/meta description/hostname, and decodes entities', () => {

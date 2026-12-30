@@ -110,48 +110,38 @@ export function isBlockedIp(rawIp) {
     const parsed = parseIpv4ToUint32(ip);
     return parsed === null || isBlockedIpv4Uint32(parsed);
   }
+  const hasZone = ip.includes('%');
   const bare = ip.split('%')[0];
-  if (!isIPv6(bare)) return true;
-  const groups = parseIpv6Groups(ip);
+  if (!isIPv6(bare) || hasZone) return true;
+  const groups = parseIpv6Groups(bare);
   if (!groups) return true;
 
-  const isAllZero = groups.every((g) => g === 0);
-  if (isAllZero) return true; // ::/128 unspecified
-  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true; // ::1/128 loopback
-
-  // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::/96)
+  // IPv4-mapped IPv6 addresses (::ffff:0:0/96)
   if (
     groups[0] === 0 &&
     groups[1] === 0 &&
     groups[2] === 0 &&
     groups[3] === 0 &&
     groups[4] === 0 &&
-    (groups[5] === 0xffff || groups[5] === 0)
-  ) {
-    const embedded = ((groups[6] << 16) | groups[7]) >>> 0;
-    return isBlockedIpv4Uint32(embedded);
-  }
-
-  // NAT64 well-known prefix (64:ff9b::/96)
-  if (
-    groups[0] === 0x0064 &&
-    groups[1] === 0xff9b &&
-    groups[2] === 0 &&
-    groups[3] === 0 &&
-    groups[4] === 0 &&
-    groups[5] === 0
+    groups[5] === 0xffff
   ) {
     const embedded = ((groups[6] << 16) | groups[7]) >>> 0;
     return isBlockedIpv4Uint32(embedded);
   }
 
   const g0 = groups[0];
-  if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
-  if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-  if ((g0 & 0xffc0) === 0xfec0) return true; // fec0::/10 deprecated site-local
-  if ((g0 & 0xff00) === 0xff00) return true; // ff00::/8 multicast
-  if (g0 === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) return true; // 100::/64 discard
-  if (g0 === 0x2001 && groups[1] === 0x0db8) return true; // 2001:db8::/32 documentation
+  const g1 = groups[1];
+
+  // Allowlist global unicast (2000::/3) only; automatically rejects ::/128, ::1/128,
+  // ::/96, ::ffff:0:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64, fc00::/7,
+  // fe80::/10, fec0::/10, ff00::/8, and all other non-global/reserved prefixes.
+  if ((g0 & 0xe000) !== 0x2000) return true;
+
+  // Block IANA special-use sub-blocks within 2000::/3
+  if (g0 === 0x2001 && (g1 & 0xfe00) === 0x0000) return true; // 2001:0000::/23 IETF protocol assignments (Teredo, benchmarking, ORCHID/ORCHIDv2)
+  if (g0 === 0x2001 && g1 === 0x0db8) return true; // 2001:db8::/32 documentation
+  if (g0 === 0x2002) return true; // 2002::/16 6to4
+  if (g0 === 0x3fff && (g1 & 0xf000) === 0x0000) return true; // 3fff::/20 RFC 9637 documentation
   return false;
 }
 
@@ -172,7 +162,8 @@ export function isBlockedHostname(rawHostname) {
   ) {
     return true;
   }
-  if (isIP(host)) {
+  const bareHost = host.split('%')[0];
+  if (isIP(bareHost)) {
     return isBlockedIp(host);
   }
   return false;
