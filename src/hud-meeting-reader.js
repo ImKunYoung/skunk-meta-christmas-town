@@ -394,7 +394,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </div>
     <div id="meeting-board-stage" class="meeting-board-stage">
       <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria" aria-describedby="meeting-board-hint"></canvas>
-      <div id="meeting-board-items-layer" class="meeting-board-items-layer" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
+      <div id="meeting-board-items-layer" class="meeting-board-items-layer" role="group" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
       <div id="meeting-board-viewport-controls" class="meeting-board-viewport-controls" role="group" aria-label="Whiteboard viewport controls" data-i18n-aria-label="meeting.boardViewportAria">
         <button id="meeting-board-zoom-out" type="button" class="meeting-board-viewport-btn target-min" aria-label="Zoom out" data-i18n-aria-label="meeting.boardZoomOutAria">−</button>
         <span id="meeting-board-zoom-label" class="meeting-board-zoom-label">100%</span>

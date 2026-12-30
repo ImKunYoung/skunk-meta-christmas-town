@@ -115,6 +115,11 @@ test('MEETING_SLIDE_READER_HTML includes Select, Sticky, Text, Rect, Circle, Arr
   ]) {
     assert.ok(MEETING_SLIDE_READER_HTML.includes(`id="${id}"`), `Missing #${id}`);
   }
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /id="meeting-board-items-layer"[^>]*role="group"/,
+    'Expected #meeting-board-items-layer to declare role="group"',
+  );
 });
 
 test('server syncs whiteboard items, ownership/host delete, per-user undo/redo across strokes and items, and presenter lock', async (tCtx) => {
@@ -368,9 +373,17 @@ test('client runtime supports keyboard authoring, inline edit, drag-move, arrow 
     },
   });
 
-  // Nudge with ArrowRight
+  // Nudge with ArrowRight on the sibling item body button
   const updatedStickyEl = itemsLayer.children[0];
-  updatedStickyEl.dispatchEvent({
+  assert.equal(updatedStickyEl.getAttribute('role'), 'group');
+  assert.equal(updatedStickyEl.getAttribute('tabindex'), null);
+  const updatedStickyBody = updatedStickyEl.children.find(
+    (c) => c.className === 'meeting-board-item-body',
+  );
+  assert.ok(updatedStickyBody, 'Expected native button .meeting-board-item-body inside group');
+  assert.equal(updatedStickyBody.tagName, 'BUTTON');
+  assert.equal(updatedStickyBody.getAttribute('aria-pressed'), 'true');
+  updatedStickyBody.dispatchEvent({
     type: 'keydown',
     key: 'ArrowRight',
     shiftKey: false,
@@ -382,7 +395,7 @@ test('client runtime supports keyboard authoring, inline edit, drag-move, arrow 
   assert.ok(sent[2].patch.x > sent[0].item.x);
 
   // Drag-to-move commits only once on pointerup
-  updatedStickyEl.dispatchEvent({
+  updatedStickyBody.dispatchEvent({
     type: 'pointerdown',
     button: 0,
     clientX: 100,
@@ -619,19 +632,29 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
 
   const itemsLayer = byId.get('meeting-board-items-layer');
   const findItemEl = (id) => itemsLayer.children.find((el) => el.dataset?.itemId === id);
+  const findItemBody = (id) =>
+    findItemEl(id)?.children.find((c) => c.className === 'meeting-board-item-body');
 
-  // 1. Localized English aria-labels
-  assert.equal(findItemEl('peer-sticky').getAttribute('aria-label'), 'Sticky: Check audio levels');
-  assert.equal(findItemEl('own-text').getAttribute('aria-label'), 'Text: Start here');
-  assert.equal(findItemEl('own-rect').getAttribute('aria-label'), 'Rect: Main Plaza');
-  assert.equal(findItemEl('own-circle').getAttribute('aria-label'), 'Circle');
-  assert.equal(findItemEl('own-arrow').getAttribute('aria-label'), 'Arrow: Flow');
+  // 1. Group semantics + localized English aria-labels on sibling .meeting-board-item-body buttons
+  assert.equal(findItemEl('peer-sticky').getAttribute('role'), 'group');
+  assert.equal(findItemEl('peer-sticky').getAttribute('tabindex'), null);
+  assert.equal(findItemBody('peer-sticky').tagName, 'BUTTON');
+  assert.equal(findItemBody('peer-sticky').getAttribute('aria-pressed'), 'false');
+  assert.equal(
+    findItemBody('peer-sticky').getAttribute('aria-label'),
+    'Sticky: Check audio levels',
+  );
+  assert.equal(findItemBody('own-text').getAttribute('aria-label'), 'Text: Start here');
+  assert.equal(findItemBody('own-rect').getAttribute('aria-label'), 'Rect: Main Plaza');
+  assert.equal(findItemBody('own-circle').getAttribute('aria-label'), 'Circle');
+  assert.equal(findItemBody('own-arrow').getAttribute('aria-label'), 'Arrow: Flow');
 
   // 2. Dragging an UNSELECTED sticky note preserves DOM node identity and updates live position on pointermove
   const peerStickyEl = findItemEl('peer-sticky');
+  const peerStickyBody = findItemBody('peer-sticky');
   assert.equal(peerStickyEl.dataset.selected, 'false');
   const origLeft = peerStickyEl.style.left;
-  peerStickyEl.dispatchEvent({
+  peerStickyBody.dispatchEvent({
     type: 'pointerdown',
     button: 0,
     clientX: 100,
@@ -643,7 +666,13 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
     peerStickyEl,
     'Selecting unselected item on pointerdown must keep the same DOM node',
   );
+  assert.strictEqual(
+    findItemBody('peer-sticky'),
+    peerStickyBody,
+    'Selecting unselected item on pointerdown must keep the same body button node',
+  );
   assert.equal(peerStickyEl.dataset.selected, 'true');
+  assert.equal(peerStickyBody.getAttribute('aria-pressed'), 'true');
 
   win.dispatchEvent({ type: 'pointermove', clientX: 160, clientY: 130 });
   assert.notEqual(
@@ -676,16 +705,26 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
     c.className.includes('meeting-board-item-delete'),
   );
   assert.ok(peerEditBtn, 'Expected Edit button on selected unlocked colleague item');
+  assert.ok(
+    peerEditBtn.className.includes('target-min'),
+    'Edit button must include .target-min primitive',
+  );
+  assert.equal(
+    peerStickyBody.children.includes(peerActions),
+    false,
+    'Floating actions must be a sibling of .meeting-board-item-body, not nested inside it',
+  );
   assert.equal(peerEditBtn.getAttribute('aria-label'), 'Edit board item');
   assert.equal(peerDelBtn, undefined, 'Non-owner non-host must not see Delete button');
 
   // Dragging an UNSELECTED arrow updates both handle and SVG line on pointermove
   const arrowEl = findItemEl('own-arrow');
+  const arrowBody = findItemBody('own-arrow');
   const svgEl = itemsLayer.children.find((el) => el.tagName === 'SVG');
   const arrowLineEl = svgEl.children.find((el) => el.tagName === 'LINE');
   const origArrowLeft = arrowEl.style.left;
   const origLineX1 = arrowLineEl.getAttribute('x1');
-  arrowEl.dispatchEvent({
+  arrowBody.dispatchEvent({
     type: 'pointerdown',
     button: 0,
     clientX: 200,
@@ -706,8 +745,9 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
 
   // 4. Double-clicking an UNSELECTED item opens inline textarea on the first double-click
   const rectEl = findItemEl('own-rect');
+  const rectBody = findItemBody('own-rect');
   assert.equal(rectEl.dataset.selected, 'false');
-  rectEl.dispatchEvent({
+  rectBody.dispatchEvent({
     type: 'pointerdown',
     button: 0,
     clientX: 250,
@@ -716,13 +756,18 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
   });
   win.dispatchEvent({ type: 'pointerup' });
   assert.strictEqual(findItemEl('own-rect'), rectEl);
-  rectEl.dispatchEvent({ type: 'dblclick', stopPropagation() {} });
+  rectBody.dispatchEvent({ type: 'dblclick', stopPropagation() {} });
   const rectEditor = rectEl.children.find((c) => c.tagName === 'TEXTAREA');
   assert.ok(
     rectEditor,
     'Double-clicking unselected item must open inline textarea on the same node',
   );
   assert.equal(rectEditor.focused, true);
+  assert.equal(
+    rectEl.children.some((c) => c.className === 'meeting-board-item-body'),
+    false,
+    'Editing item must not render .meeting-board-item-body alongside textarea',
+  );
 
   // 5. Korean/CJK IME Enter composition guard (isComposing and keyCode === 229)
   rectEditor.value = '중앙 광장';
@@ -768,7 +813,11 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
   });
   assert.equal(sent.length, sentBeforeIme + 1);
   assert.equal(sent[sent.length - 1].patch.text, '중앙 광장');
-  assert.strictEqual(doc.activeElement, rectEl, 'Focus should return to item after Enter commit');
+  assert.strictEqual(
+    doc.activeElement,
+    rectBody,
+    'Focus should return to item body button after Enter commit',
+  );
 
   // 6. Own selected item shows both Edit and Delete buttons in floating pill; clicking Edit opens editor
   const rectActions = rectEl.children.find((c) => c.className === 'meeting-board-item-actions');
@@ -782,6 +831,10 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
   assert.ok(
     rectEditBtn && rectDelBtn,
     'Own selected item must display both Edit and Delete buttons',
+  );
+  assert.ok(
+    rectDelBtn.className.includes('target-min'),
+    'Delete button must include .target-min primitive',
   );
 
   // pointerdown on Edit button must stopPropagation and not start a drag
@@ -801,14 +854,14 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
   rectEditBtn.click();
   const editFromBtn = rectEl.children.find((c) => c.tagName === 'TEXTAREA');
   assert.ok(editFromBtn, 'Activating floating Edit button must open inline editor');
-  // Pressing Escape cancels editing and returns focus to rectEl
+  // Pressing Escape cancels editing and returns focus to rectBody
   editFromBtn.dispatchEvent({
     type: 'keydown',
     key: 'Escape',
     preventDefault() {},
     stopPropagation() {},
   });
-  assert.strictEqual(doc.activeElement, rectEl);
+  assert.strictEqual(doc.activeElement, rectBody);
 
   // 7. Repeated arrow-key nudges keep document.activeElement on the same DOM node across syncs
   let currentX = 0.5;
@@ -819,11 +872,11 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
     ['ArrowLeft', -0.02, 0],
     ['ArrowUp', 0, -0.02],
   ]) {
-    rectEl.dispatchEvent({
+    rectBody.dispatchEvent({
       type: 'keydown',
       key,
       shiftKey: false,
-      target: rectEl,
+      target: rectBody,
       preventDefault() {},
       stopPropagation() {},
     });
@@ -846,8 +899,8 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
     assert.strictEqual(findItemEl('own-rect'), rectEl, `Node must stay alive across ${key} nudge`);
     assert.strictEqual(
       doc.activeElement,
-      rectEl,
-      `document.activeElement must stay on item after ${key} nudge`,
+      rectBody,
+      `document.activeElement must stay on item body button after ${key} nudge`,
     );
   }
 
@@ -855,11 +908,14 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
   locale = 'ko';
   setLocale('ko');
   runtime.refreshLocale();
-  assert.equal(findItemEl('peer-sticky').getAttribute('aria-label'), '스티키: Check audio levels');
-  assert.equal(findItemEl('own-text').getAttribute('aria-label'), '텍스트: Start here');
-  assert.equal(findItemEl('own-rect').getAttribute('aria-label'), '사각형: 중앙 광장');
-  assert.equal(findItemEl('own-circle').getAttribute('aria-label'), '원');
-  assert.equal(findItemEl('own-arrow').getAttribute('aria-label'), '화살표: Flow');
+  assert.equal(
+    findItemBody('peer-sticky').getAttribute('aria-label'),
+    '스티키: Check audio levels',
+  );
+  assert.equal(findItemBody('own-text').getAttribute('aria-label'), '텍스트: Start here');
+  assert.equal(findItemBody('own-rect').getAttribute('aria-label'), '사각형: 중앙 광장');
+  assert.equal(findItemBody('own-circle').getAttribute('aria-label'), '원');
+  assert.equal(findItemBody('own-arrow').getAttribute('aria-label'), '화살표: Flow');
   assert.equal(rectEditBtn.getAttribute('aria-label'), '보드 항목 편집');
 
   // 9. Presenter lock hides both Edit and Delete buttons
@@ -875,4 +931,229 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
     'Locked items must not display floating Edit or Delete buttons',
   );
   setLocale('en');
+});
+
+test('board item focus handles blur-commit without stealing focus, delete fallback to adjacent item or canvas, and zone-leave fallback', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  const { doc, byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-items' });
+
+  let worldFocusedCount = 0;
+  const sent = [];
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    getIsRoomHost: () => false,
+    triggerMeetingWhiteboardAction: (spotId, payload) => {
+      sent.push({ spotId, ...payload });
+      return true;
+    },
+    focusWorld: () => {
+      worldFocusedCount += 1;
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-board-toggle').click();
+
+  const items = [
+    {
+      id: 'item-a',
+      type: 'sticky',
+      x: 0.1,
+      y: 0.1,
+      w: 0.2,
+      h: 0.2,
+      color: '#3ce8c9',
+      text: 'Alpha',
+      authorId: 'self-1',
+      authorName: 'Mina',
+    },
+    {
+      id: 'item-b',
+      type: 'text',
+      x: 0.4,
+      y: 0.1,
+      w: 0.2,
+      h: 0.1,
+      color: '#e0e0fe',
+      text: 'Beta',
+      authorId: 'self-1',
+      authorName: 'Mina',
+    },
+    {
+      id: 'item-c',
+      type: 'rect',
+      x: 0.7,
+      y: 0.1,
+      w: 0.2,
+      h: 0.2,
+      color: '#fabc45',
+      text: 'Gamma',
+      authorId: 'self-1',
+      authorName: 'Mina',
+    },
+  ];
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    action: 'sync',
+    spotId: consejo.id,
+    board: { revision: 1, strokes: [], items },
+  });
+
+  const itemsLayer = byId.get('meeting-board-items-layer');
+  const findBody = (id) =>
+    itemsLayer.children
+      .find((el) => el.dataset?.itemId === id)
+      ?.children.find((c) => c.className === 'meeting-board-item-body');
+
+  // 1. Blur-triggered commit does NOT steal focus from an outside toolbar button
+  const bodyA = findBody('item-a');
+  bodyA.focus();
+  bodyA.dispatchEvent({
+    type: 'keydown',
+    key: 'Enter',
+    target: bodyA,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  const editorA = itemsLayer.children
+    .find((el) => el.dataset?.itemId === 'item-a')
+    ?.children.find((c) => c.tagName === 'TEXTAREA');
+  assert.ok(editorA);
+  assert.strictEqual(doc.activeElement, editorA);
+  editorA.value = 'Alpha edited';
+  const exportBtn = byId.get('meeting-board-export');
+  exportBtn.focus();
+  editorA.dispatchEvent({ type: 'blur' });
+  assert.strictEqual(
+    doc.activeElement,
+    exportBtn,
+    'Blur-triggered edit commit must not pull focus away from outside controls',
+  );
+
+  // 2. Remote update to another item preserves local focus on item-b
+  const bodyB = findBody('item-b');
+  bodyB.focus();
+  bodyB.dispatchEvent({
+    type: 'keydown',
+    key: ' ',
+    target: bodyB,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(bodyB.getAttribute('aria-pressed'), 'true');
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    action: 'item_update',
+    spotId: consejo.id,
+    revision: 2,
+    actorId: 'peer-2',
+    actorName: 'Héctor',
+    item: { ...items[0], text: 'Alpha remote' },
+  });
+  assert.strictEqual(
+    doc.activeElement,
+    bodyB,
+    'Remote update to another item must preserve local focus',
+  );
+
+  // 3. Deleting middle item (item-b) falls back to next remaining item (item-c)
+  bodyB.dispatchEvent({
+    type: 'keydown',
+    key: 'Delete',
+    target: bodyB,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    action: 'item_delete',
+    spotId: consejo.id,
+    revision: 3,
+    actorId: 'self-1',
+    actorName: 'Mina',
+    itemId: 'item-b',
+  });
+  assert.strictEqual(
+    doc.activeElement,
+    findBody('item-c'),
+    'Deleting middle item should move focus to the next remaining item',
+  );
+
+  // 4. Deleting last item (item-c) falls back to previous remaining item (item-a)
+  const bodyC = findBody('item-c');
+  bodyC.dispatchEvent({
+    type: 'keydown',
+    key: 'Backspace',
+    target: bodyC,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    action: 'item_delete',
+    spotId: consejo.id,
+    revision: 4,
+    actorId: 'self-1',
+    actorName: 'Mina',
+    itemId: 'item-c',
+  });
+  assert.strictEqual(
+    doc.activeElement,
+    findBody('item-a'),
+    'Deleting trailing item should move focus to the previous remaining item',
+  );
+
+  // 5. Deleting final remaining item (item-a) falls back to #meeting-board-canvas
+  const bodyAFinal = findBody('item-a');
+  bodyAFinal.dispatchEvent({
+    type: 'keydown',
+    key: 'Delete',
+    target: bodyAFinal,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    action: 'item_delete',
+    spotId: consejo.id,
+    revision: 5,
+    actorId: 'self-1',
+    actorName: 'Mina',
+    itemId: 'item-a',
+  });
+  assert.strictEqual(
+    doc.activeElement,
+    byId.get('meeting-board-canvas'),
+    'Deleting the last board item should move focus to #meeting-board-canvas',
+  );
+
+  // 6. Leaving the zone (renderBoard(null)) while focused on a board item moves focus to #meeting-board-toggle
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    action: 'sync',
+    spotId: consejo.id,
+    board: { revision: 6, strokes: [], items: [items[0]] },
+  });
+  const rejoinedBody = findBody('item-a');
+  rejoinedBody.focus();
+  assert.strictEqual(doc.activeElement, rejoinedBody);
+  runtime.setActiveZone(null);
+  assert.ok(
+    doc.activeElement === byId.get('meeting-board-toggle') || worldFocusedCount > 0,
+    'Clearing the board on zone exit while focused on an item should move focus to boardToggleEl or focusWorld',
+  );
 });
