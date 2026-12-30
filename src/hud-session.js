@@ -1334,6 +1334,7 @@ export function createHudSession(bridge) {
             t,
             onReplayRing: (ring) => showRingToast(ring),
             onReplayGather: (invite) => showGatherInviteToast(invite),
+            onReplayFollowInvite: (invite) => runFollowInvite((ctrl) => ctrl.show(invite)),
             onLocateVisitor: (id) => locateVisitor(id),
             onOpenChat: () => setChatOpen(true),
           });
@@ -2833,6 +2834,8 @@ export function createHudSession(bridge) {
                 onSyncOpenVisitorCard: (id) => syncOpenVisitorCard(id),
                 locateVisitor,
                 toggleFollowVisitor,
+                requestFollowInvite,
+                getFollowInviteCooldownRemaining,
                 requestTeleport,
                 startDirectMessage,
                 requestRing,
@@ -6186,8 +6189,10 @@ export function createHudSession(bridge) {
             getSelf: () => self,
             getVoice,
             isFollowing: (id) => Boolean(wayfinding?.isFollowing(id)),
+            getFollowInviteCooldownRemaining,
             locateVisitor,
             toggleFollowVisitor,
+            requestFollowInvite,
             requestTeleport,
             startDirectMessage,
             requestRing,
@@ -7359,6 +7364,50 @@ export function createHudSession(bridge) {
     if (!live || !projectVisitorAvailability(live, { blockedPeers }).canRing) return;
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'ring', targetId }));
+  }
+
+  let followInviteController = null;
+  const ensureFollowInvite = createDeferredLoader(
+    () =>
+      import('./follow-invite.js').then((mod) => {
+        if (!followInviteController) {
+          followInviteController = mod.default({
+            self: () => self,
+            others,
+            blocked: blockedPeers,
+            sock: () => socket,
+            quiet: () => quietMode,
+            wf: ensureWayfinding,
+            t,
+            loc: localizeRegion,
+            toast: showToast,
+            act: markLocalActivity,
+            tp: requestTeleport,
+            alert: handleIncomingAlert,
+            bg: ensureBackgroundAlerts,
+            sync: (id) => {
+              const peer = others.get(id);
+              if (peer) rosterUi?.updatePeerVoice(id, peer);
+              syncOpenVisitorCard(id);
+            },
+          });
+        }
+        return followInviteController;
+      }),
+    { fallback: null, logLabel: 'follow invite' },
+  );
+
+  function runFollowInvite(fn) {
+    if (followInviteController) fn(followInviteController);
+    else void ensureFollowInvite().then((ctrl) => ctrl && fn(ctrl));
+  }
+
+  function getFollowInviteCooldownRemaining(targetId) {
+    return followInviteController?.cd(targetId) ?? 0;
+  }
+
+  function requestFollowInvite(targetId) {
+    runFollowInvite((ctrl) => ctrl.req(targetId));
   }
 
   function showRingToast({ fromId = '', fromName = '', rawArea = '' }) {
@@ -8854,6 +8903,7 @@ export function createHudSession(bridge) {
     closeVisitorCard({ restoreFocus: false, announce: false });
     clearCustomStatusDebounce();
     clearStatusExpiryTimers();
+    followInviteController?.clrAll();
     others.clear();
     invalidateMentionNamesCache();
     cancelClickToMove({ clearHover: true });
@@ -9893,6 +9943,12 @@ export function createHudSession(bridge) {
         case 'gather_invite':
           handleIncomingGatherInvite(packet);
           break;
+        case 'follow_invite':
+        case 'follow_invite_sent':
+        case 'follow_invite_rejected':
+        case 'follow_invite_response':
+          runFollowInvite((ctrl) => ctrl.pkt(packet));
+          break;
         case 'gather_sent':
         case 'gather_rejected':
           runRoomModeration((mod) => mod.handleSocketPacket(packet));
@@ -9916,6 +9972,7 @@ export function createHudSession(bridge) {
           break;
         case 'leave': {
           getVoice()?.forget(packet.id);
+          followInviteController?.clr(packet.id);
           const departed = others.get(packet.id);
           others.delete(packet.id);
           invalidateMentionNamesCache();

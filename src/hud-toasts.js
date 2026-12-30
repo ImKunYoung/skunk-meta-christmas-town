@@ -240,6 +240,7 @@ export function createHudToastController({
     dismissBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       dismissInteractive();
+      entry.onDismiss?.();
     });
 
     actions.append(...renderedActionBtns, dismissBtn);
@@ -419,6 +420,7 @@ export function createHudToastController({
       actionAriaLabel = null,
       onAction = null,
       actions = null,
+      onDismiss = null,
       durationMs = 4800,
       announce = true,
       scope = 'room',
@@ -441,6 +443,7 @@ export function createHudToastController({
         actionAriaLabel: normalizedActions[0].ariaLabel,
         onAction: normalizedActions[0].onAction,
         actions: normalizedActions,
+        onDismiss: typeof onDismiss === 'function' ? onDismiss : null,
         announce,
         scope: normalizedScope,
         key: normalizedKey,
