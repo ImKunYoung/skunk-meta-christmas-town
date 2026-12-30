@@ -162,9 +162,11 @@ export const RUNTIME_BENCH_PARTS = Object.freeze([
   Object.freeze([-0.86, 0.46, 0.22, 0.08, 0.92, 0.09, 0x262936]),
   Object.freeze([0, 0.46, 0.22, 0.08, 0.92, 0.09, 0x262936]),
   Object.freeze([0.86, 0.46, 0.22, 0.08, 0.92, 0.09, 0x262936]),
-  // Bronze armrests
+  // Bronze armrests and front vertical support posts (linking y = 0.46 seat frame to y = 0.65 armrest)
   Object.freeze([-0.95, 0.65, 0.02, 0.08, 0.07, 0.56, 0xb07c45]),
   Object.freeze([0.95, 0.65, 0.02, 0.08, 0.07, 0.56, 0xb07c45]),
+  Object.freeze([-0.95, 0.555, -0.2, 0.07, 0.19, 0.07, 0x262936]),
+  Object.freeze([0.95, 0.555, -0.2, 0.07, 0.19, 0.07, 0x262936]),
   // Side lantern post, glowing amber glass, and bronze cap
   Object.freeze([-1.12, 0.42, 0.1, 0.12, 0.84, 0.12, 0x262936]),
   Object.freeze([-1.12, 0.92, 0.1, 0.18, 0.26, 0.18, 0xffbe55]),
