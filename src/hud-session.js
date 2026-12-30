@@ -1,7 +1,7 @@
 import {
   CHAT_PIN_LIMIT,
   CHAT_SNIPPET_MAX_LENGTH,
-  computeReactionPan,
+  computeReactionAudio,
   EMOTE_PICKER_REACTIONS,
   getChatReactionLabelKey,
   getNamedEmoteForEmoji,
@@ -41,6 +41,11 @@ import {
   projectVisitorAvailability,
   resolveEffectivePresence,
 } from '../shared/presence.js';
+import {
+  hasVisitorProfile,
+  normalizeVisitorProfile,
+  visitorProfilesEqual,
+} from '../shared/profile.js';
 import { DEFAULT_ROOM_ID, isAutoOverflowRoom, isOverflowRoomId } from '../shared/rooms.js';
 import {
   FULL_VOLUME_METRES,
@@ -75,6 +80,7 @@ import {
   refreshChatLogLocale,
   renderChatHistoryFragment,
   resolveChatLandmarkWarp,
+  setChatEditError,
   shouldAutoScrollChat,
   syncChatLineReactions,
   tokenizeChatText,
@@ -139,6 +145,7 @@ import {
   applySinglePeerPresenceUpdate,
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  resolvePresenceAutoMute,
   syncPresenceSummary,
 } from './presence.js';
 import { createReconnectController } from './reconnect.js';
@@ -549,6 +556,7 @@ export function createHudSession(bridge) {
   const presenceCard = get('presence-menu') ?? hudRoomSwitcher;
   const presenceSummary = presenceCard?.querySelector('summary') ?? hudRoomSummary;
   const hudInviteButton = get('hud-invite-btn');
+  const quickJumpTrigger = get('quick-jump-trigger');
   let soloWelcomeBanner = null;
   let soloWelcomeInvite = null;
   let soloWelcomeMap = null;
@@ -696,6 +704,8 @@ export function createHudSession(bridge) {
   let webcamLowBandwidthInput = null;
   let webcamBlurGroup = null;
   const micStatus = get('mic-status');
+  const megaphoneButton = get('megaphone-toggle');
+  const megaphoneLabel = get('megaphone-label');
   const audioButton = get('audio-toggle');
   const audioLabel = get('audio-label');
   const voiceButton = get('voice-toggle');
@@ -810,6 +820,7 @@ export function createHudSession(bridge) {
     );
   }
 
+  let self;
   const privateZoneHud = createVoiceZoneShellController({
     badgeEl: privateZoneBadge,
     labelEl: privateZoneLabel,
@@ -821,6 +832,7 @@ export function createHudSession(bridge) {
     localizeSpot,
     getZones: () => DEFAULT_PRIVATE_VOICE_ZONES,
     getSpotlightZones: () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
+    getSelfBroadcastMode: () => getSelfBroadcastMode(),
     onRender: (zone) => {
       world.setActiveMeetingSpot?.(zone?.id ?? null);
       meetingRuntime?.setActiveZone(zone);
@@ -962,7 +974,11 @@ export function createHudSession(bridge) {
       packet.action === 'sync' &&
       !packet.conflict;
     const needsFeedback = !isSilentSync && isMeetingPacketNearSelf(packet);
-    if (packet.type === 'meeting_pointer' && !needsFeedback && !privateZoneHud.getActiveZone()) {
+    if (
+      (packet.type === 'meeting_pointer' || packet.type === 'meeting_screen_annotation') &&
+      !needsFeedback &&
+      !privateZoneHud.getActiveZone()
+    ) {
       return;
     }
     meetingBuffer.enqueue(packet, {
@@ -1014,7 +1030,17 @@ export function createHudSession(bridge) {
             isQuietMode: () => quietMode,
             isVoiceMuted: () => !isIncomingVoiceAudible(),
             isNarrowViewport: () => Boolean(narrowActiveSpeakerQuery?.matches),
-            onLocateVisitor: (id) => locateVisitor(id),
+            getSpotlightSpeakerIds: () => getSpotlightSpeakerIds(),
+            isPeerModerator: (id) => isPlayerRoomHost(id) || isPlayerRoomCoHost(id),
+            onLocateVisitor: (id, chipEl) => {
+              locateVisitor(id);
+              if (isPlayerSpotlighted(id)) {
+                openVisitorCard(id, {
+                  anchorRect: chipEl?.getBoundingClientRect?.() ?? null,
+                  opener: chipEl ?? null,
+                });
+              }
+            },
             onOpenRoster: (opener) => {
               overlayManager.open('room-switcher', { opener });
               void ensureHudRoomSwitcher().then(() => {
@@ -1334,6 +1360,7 @@ export function createHudSession(bridge) {
             t,
             onReplayRing: (ring) => showRingToast(ring),
             onReplayGather: (invite) => showGatherInviteToast(invite),
+            onReplayFollowInvite: (invite) => runFollowInvite('show', invite),
             onLocateVisitor: (id) => locateVisitor(id),
             onOpenChat: () => setChatOpen(true),
           });
@@ -1371,6 +1398,8 @@ export function createHudSession(bridge) {
             others,
             blockedPeers,
             getSelf: () => self,
+            getChatChannel: () => (chatTarget ? 'dm' : chatScope),
+            t,
             isChatInputComposing: () => chatInputComposing,
             handleLocalChatInput,
             isChatScrollScheduled: () => chatScrollRafId !== null,
@@ -1417,7 +1446,6 @@ export function createHudSession(bridge) {
 
   let socket;
 
-  let self;
   let micState = 'off';
   let micMessage = '';
   let micMessageKey = null;
@@ -1652,15 +1680,18 @@ export function createHudSession(bridge) {
 
   function clearChatStatus() {
     clearTimeout(chatStatusTimer);
+    chatStatusTimer = undefined;
     chatStatus.textContent = '';
   }
 
-  function showChatStatus(message = t('chat.rateLimited')) {
+  function showChatStatus(message = t('chat.rateLimited'), { persist = false } = {}) {
     chatStatus.textContent = message;
     clearTimeout(chatStatusTimer);
-    chatStatusTimer = setTimeout(() => {
-      chatStatus.textContent = '';
-    }, 2400);
+    chatStatusTimer = persist
+      ? undefined
+      : setTimeout(() => {
+          chatStatus.textContent = '';
+        }, 2400);
   }
 
   function formatChatTime(ts, locale = getLocale()) {
@@ -2277,6 +2308,9 @@ export function createHudSession(bridge) {
       }
     }
     renderChatScope();
+    if (typeof isMentionPopoverOpen === 'function' && isMentionPopoverOpen()) {
+      updateMentionAutocomplete();
+    }
   }
 
   function setChatTarget(player, { announce = false } = {}) {
@@ -2473,6 +2507,7 @@ export function createHudSession(bridge) {
   }
 
   const MAX_COHOSTS = 5;
+  const MAX_SPOTLIGHT_SPEAKERS = 3;
 
   const DEFAULT_ROOM_SETTINGS = {
     unlisted: false,
@@ -2482,6 +2517,7 @@ export function createHudSession(bridge) {
     isCoHost: false,
     hostId: null,
     coHostIds: [],
+    spotlightSpeakerIds: [],
     bannedList: [],
     topic: '',
     micsLocked: false,
@@ -2503,6 +2539,12 @@ export function createHudSession(bridge) {
           MAX_COHOSTS,
         )
       : [];
+    const spotlightSpeakerIds = Array.isArray(raw.spotlightSpeakerIds)
+      ? [...new Set(raw.spotlightSpeakerIds.map(trimStr).filter(Boolean))].slice(
+          0,
+          MAX_SPOTLIGHT_SPEAKERS,
+        )
+      : [];
     const bannedList = Array.isArray(raw.bannedList)
       ? raw.bannedList
           .filter((e) => e && typeof e === 'object' && trimStr(e.banId))
@@ -2521,6 +2563,7 @@ export function createHudSession(bridge) {
       isCoHost: Boolean(raw.isCoHost) && !raw.isHost,
       hostId,
       coHostIds,
+      spotlightSpeakerIds,
       bannedList,
       topic: trimStr(raw.topic),
       micsLocked: Boolean(raw.micsLocked),
@@ -2556,6 +2599,45 @@ export function createHudSession(bridge) {
 
   function getCoHostCount() {
     return Array.isArray(roomSettings.coHostIds) ? roomSettings.coHostIds.length : 0;
+  }
+
+  function getSpotlightSpeakerIds() {
+    if (isAutoOverflowRoom(getActiveRoomId()) || !Array.isArray(roomSettings.spotlightSpeakerIds)) {
+      return [];
+    }
+    return roomSettings.spotlightSpeakerIds;
+  }
+
+  function isPlayerSpotlighted(playerId) {
+    if (!playerId) return false;
+    return getSpotlightSpeakerIds().includes(playerId);
+  }
+
+  function getSpotlightCount() {
+    return getSpotlightSpeakerIds().length;
+  }
+
+  function getSelfBroadcastMode() {
+    if (!self || !isPlayerSpotlighted(self.id)) return null;
+    return isModeratorInCustomRoom() ? 'megaphone' : 'spotlight';
+  }
+
+  function syncMegaphoneToggle() {
+    if (!megaphoneButton) return;
+    const canMegaphone = Boolean(self && isModeratorInCustomRoom());
+    setElementHidden(megaphoneButton, !canMegaphone, {
+      doc: document,
+      candidates: [micButton, voiceButton, hudTitle],
+      fallback: focusWorld,
+    });
+    const active = canMegaphone && isPlayerSpotlighted(self.id);
+    syncToggleButton(megaphoneButton, {
+      pressed: active,
+      state: active ? 'on' : 'off',
+      label: t('hud.megaphone'),
+      labelEl: megaphoneLabel,
+      ariaLabel: t('hud.megaphoneAria'),
+    });
   }
 
   function getConnectedCoHosts() {
@@ -2702,6 +2784,14 @@ export function createHudSession(bridge) {
     if (banId) runRoomModeration((mod) => mod.requestHostUnbanPeer(banId));
   }
 
+  function requestHostSetMegaphone(enabled) {
+    runRoomModeration((mod) => mod.requestHostSetMegaphone(enabled));
+  }
+
+  function requestHostSetSpotlight(targetId, enabled) {
+    if (targetId) runRoomModeration((mod) => mod.requestHostSetSpotlight(targetId, enabled));
+  }
+
   function syncHostNameplates() {
     if (self) {
       world.setLocalHost?.(isPlayerRoomHost(self.id));
@@ -2714,6 +2804,9 @@ export function createHudSession(bridge) {
   }
 
   function refreshHostModerationUI() {
+    syncMegaphoneToggle();
+    privateZoneHud.render();
+    activeSpeakerHud.sync();
     rosterUi?.updateAllVoices();
     syncOpenVisitorCard();
     syncHostNameplates();
@@ -2727,6 +2820,7 @@ export function createHudSession(bridge) {
             roomModerationController = createHudRoomModerationController({
               doc: document,
               maxCoHosts: MAX_COHOSTS,
+              maxSpotlightSpeakers: MAX_SPOTLIGHT_SPEAKERS,
               hudStack,
               spotlightZoneBadge,
               activeSpeakerPill,
@@ -2769,6 +2863,12 @@ export function createHudSession(bridge) {
               refreshVisibleChatControls,
               renderPinnedMessagesBar,
               refreshHostModerationUI,
+              onSpotlightSpeakersChanged: () => {
+                syncMegaphoneToggle();
+                privateZoneHud.render();
+                refreshVoiceZoneHud();
+                refreshHostModerationUI();
+              },
             });
 
             roomPopoverController = createHudRoomPopoverController({
@@ -2789,7 +2889,9 @@ export function createHudSession(bridge) {
               clearInput,
               markLocalActivity,
               sendPresenceStatus,
+              sendProfileUpdate,
               announcePresenceStatus,
+              announceProfileSaved,
               getSelf: () => self,
               getQuietMode: () => quietMode,
               getStatusDuration: () => selectedStatusDuration,
@@ -2816,6 +2918,10 @@ export function createHudSession(bridge) {
                 isHostInCustomRoom,
                 isModeratorInCustomRoom,
                 getCoHostCount,
+                isPlayerSpotlighted,
+                getSpotlightSpeakerIds,
+                getSpotlightCount,
+                isPeerModerator: (id) => isPlayerRoomHost(id) || isPlayerRoomCoHost(id),
                 focusWorld,
                 clearInput,
                 announcer,
@@ -2833,12 +2939,15 @@ export function createHudSession(bridge) {
                 onSyncOpenVisitorCard: (id) => syncOpenVisitorCard(id),
                 locateVisitor,
                 toggleFollowVisitor,
+                requestFollowInvite,
+                getFollowInviteCooldownRemaining,
                 requestTeleport,
                 startDirectMessage,
                 requestRing,
                 syncVisitorMute,
                 setPeerBlocked,
                 requestHostMutePeer,
+                requestHostSetSpotlight,
                 requestHostLowerHand,
                 requestHostTransfer,
                 requestHostSetCoHost,
@@ -2864,6 +2973,7 @@ export function createHudSession(bridge) {
                   }
                 },
                 onGatherAll: requestHostGatherAll,
+                onSetMegaphone: requestHostSetMegaphone,
                 onMuteAll: requestHostMuteAll,
                 onLowerAllHands: requestHostLowerAllHands,
                 onRemoveCoHost: (targetId) => requestHostSetCoHost(targetId, false),
@@ -2877,6 +2987,7 @@ export function createHudSession(bridge) {
                   savedRoomsState = loadSavedRooms(getLocalStorage());
                   return {
                     hasSelf: Boolean(self),
+                    selfId: self?.id ?? null,
                     sessionName,
                     activeRoomId: getActiveRoomId(),
                     roomSummary: getRoomSummary(),
@@ -2887,6 +2998,7 @@ export function createHudSession(bridge) {
                     recentRooms: savedRoomsState.recentRooms,
                     quietMode: Boolean(quietMode || self?.quietMode),
                     selfStatus: self?.status ?? 'active',
+                    selfProfile: getLocalProfilePayload(),
                     localOccupancy: self
                       ? {
                           players: 1 + others.size,
@@ -2907,6 +3019,7 @@ export function createHudSession(bridge) {
             hudRoomController = roomPopoverController.hudRoomController;
             rosterSoloInvite = roomPopoverController.getRosterSoloInvite();
             updateStatusPickerUI();
+            updateProfileEditorUI();
             updateQuietModeUI();
             renderConnectionQuality();
           }
@@ -3145,9 +3258,12 @@ export function createHudSession(bridge) {
     }
     updateLiveCaptionsUI();
     if (enabled) {
+      captionLanguageUnsupportedTag = '';
       void ensureLiveCaptions().then((lc) => {
-        lc?.hud.sync();
-        lc?.capture.sync();
+        if (!lc) return;
+        lc.hud.clearDismissedNotice?.();
+        lc.capture.restart();
+        lc.hud.sync();
       });
     } else if (liveCaptions) {
       liveCaptions.hud.sync();
@@ -3418,22 +3534,30 @@ export function createHudSession(bridge) {
     tone,
     privateKey,
     spotlightKey,
+    megaphoneKey,
+    guestSpotlightKey,
     rangeKey,
     announce,
     inRangeCount,
   }) {
+    const spotlightSpeakerIds = getSpotlightSpeakerIds();
     const count =
       inRangeCount !== undefined
         ? inRangeCount
-        : countVisitorsInVoiceRange(self, others, { blockedPeers });
+        : countVisitorsInVoiceRange(self, others, { blockedPeers, spotlightSpeakerIds });
     const privateZone = getActivePrivateZone();
     const spotlightZone = privateZone ? null : getActiveSpotlightZone();
+    const broadcastMode = privateZone || spotlightZone ? null : getSelfBroadcastMode();
     const key = getActivePttKeyLabel();
     const message = privateZone
       ? t(privateKey, { count, name: localizeSpot(privateZone).name, key })
       : spotlightZone
         ? t(spotlightKey, { count, name: localizeSpot(spotlightZone).name, key })
-        : t(rangeKey, { count, full: FULL_VOLUME_METRES, silent: SILENT_METRES, key });
+        : broadcastMode === 'megaphone' && megaphoneKey
+          ? t(megaphoneKey, { count, key })
+          : broadcastMode === 'spotlight' && guestSpotlightKey
+            ? t(guestSpotlightKey, { count, key })
+            : t(rangeKey, { count, full: FULL_VOLUME_METRES, silent: SILENT_METRES, key });
     setMicStatusText(tone, message);
     if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
@@ -3471,6 +3595,8 @@ export function createHudSession(bridge) {
         tone: 'active',
         privateKey: 'voice.micOnPrivateCount',
         spotlightKey: 'voice.micOnSpotlightCount',
+        megaphoneKey: 'voice.micOnMegaphoneCount',
+        guestSpotlightKey: 'voice.micOnGuestSpotlightCount',
         rangeKey: 'voice.micOnRangeCount',
         announce,
         inRangeCount,
@@ -3494,6 +3620,12 @@ export function createHudSession(bridge) {
         spotlightKey: isCoarsePointer
           ? 'voice.pttStandbyTouchSpotlightCount'
           : 'voice.pttStandbySpotlightCount',
+        megaphoneKey: isCoarsePointer
+          ? 'voice.pttStandbyTouchMegaphoneCount'
+          : 'voice.pttStandbyMegaphoneCount',
+        guestSpotlightKey: isCoarsePointer
+          ? 'voice.pttStandbyTouchGuestSpotlightCount'
+          : 'voice.pttStandbyGuestSpotlightCount',
         rangeKey: isCoarsePointer ? 'voice.pttStandbyTouchCount' : 'voice.pttStandbyCount',
         announce,
         inRangeCount,
@@ -3705,14 +3837,14 @@ export function createHudSession(bridge) {
   const REMOTE_NPC_REACTION_AUDIBLE_RANGE = 24;
 
   function playNpcEmoteAudio(npcReaction, remote = false) {
-    const pan = computeReactionPan(
-      self,
-      npcReaction,
-      world.yaw,
-      remote ? REMOTE_NPC_REACTION_AUDIBLE_RANGE : Infinity,
-    );
-    if (pan === null) return false;
-    cocoAudio.playNpcTalkChime?.(npcReaction.soundKind, pan);
+    const spatial = computeReactionAudio(self, npcReaction, world.yaw, {
+      maxRange: REMOTE_NPC_REACTION_AUDIBLE_RANGE,
+      maxFloorDiff: remote ? 3.0 : Infinity,
+      minGain: remote ? 0.03 : 0,
+    });
+    if (!spatial) return false;
+    const gainScale = remote ? spatial.gainScale : Math.max(0.15, spatial.gainScale);
+    cocoAudio.playNpcTalkChime?.(npcReaction.soundKind, spatial.pan, gainScale);
     return true;
   }
 
@@ -5544,6 +5676,7 @@ export function createHudSession(bridge) {
               notifyMicUnavailableInQuietMode,
               isRoomMicsLockedForSelf,
               notifyMicLockedByHost,
+              onBeforeUnmute: ensureActiveBeforeUnmute,
               hasActiveOrPendingClickToMove,
               cancelClickToMove,
               setTouchMode,
@@ -5920,12 +6053,14 @@ export function createHudSession(bridge) {
   const quickJumpModal = registerLazyModalOverlay({
     id: 'quick-jump',
     controlsId: 'quick-jump-modal',
-    trigger: canvas,
-    getSyncTriggers: () => [],
-    getLoaderTriggers: () => [],
+    trigger: quickJumpTrigger ?? canvas,
+    triggers: [quickJumpTrigger],
+    expandedTriggers: [quickJumpTrigger],
+    getSyncTriggers: () => [quickJumpTrigger],
+    getLoaderTriggers: () => [quickJumpTrigger],
     logLabel: 'quick jump',
     errorPrefix: 'quickJump',
-    retryOpener: canvas,
+    retryOpener: quickJumpTrigger ?? canvas,
     loadModal: ({ isOpen, onClose }) =>
       Promise.all([
         import('./hud-modal-chrome.css'),
@@ -5945,6 +6080,20 @@ export function createHudSession(bridge) {
           getWayfinding: () => wayfinding,
           getRoomSummary,
           getActiveRoomId,
+          getSavedRooms: () => {
+            savedRoomsState = loadSavedRooms(getLocalStorage());
+            return savedRoomsState;
+          },
+          getLocalOccupancy: () =>
+            self
+              ? {
+                  players: 1 + others.size,
+                  occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
+                    .filter((name) => typeof name === 'string' && name.trim())
+                    .slice(0, 4),
+                }
+              : null,
+          getRoomSettings: () => roomSettings,
           formatRoomName,
           districtOf,
           projectVisitorAvailability,
@@ -6186,8 +6335,10 @@ export function createHudSession(bridge) {
             getSelf: () => self,
             getVoice,
             isFollowing: (id) => Boolean(wayfinding?.isFollowing(id)),
+            getFollowInviteCooldownRemaining,
             locateVisitor,
             toggleFollowVisitor,
+            requestFollowInvite,
             requestTeleport,
             startDirectMessage,
             requestRing,
@@ -6200,6 +6351,7 @@ export function createHudSession(bridge) {
               syncOpenVisitorCard(id);
             },
             requestHostMutePeer,
+            requestHostSetSpotlight,
             requestHostLowerHand,
             requestHostTransfer,
             requestHostSetCoHost,
@@ -6213,6 +6365,10 @@ export function createHudSession(bridge) {
             isHostInCustomRoom,
             isModeratorInCustomRoom,
             getCoHostCount,
+            isPlayerSpotlighted,
+            getSpotlightSpeakerIds,
+            getSpotlightCount,
+            isPeerModerator: (id) => isPlayerRoomHost(id) || isPlayerRoomCoHost(id),
             focusWorld,
             presenceLabelFor,
             syncGroundRing,
@@ -6493,6 +6649,61 @@ export function createHudSession(bridge) {
     return { copied, url, statusText };
   }
 
+  function getLocalProfilePayload() {
+    if (self?.profile) {
+      return normalizeVisitorProfile(self.profile);
+    }
+    const prefs = loadSessionPreferences(getLocalStorage());
+    return normalizeVisitorProfile({
+      role: prefs.profileRole,
+      bio: prefs.profileBio,
+      links: prefs.profileLinks,
+    });
+  }
+
+  function updateProfileEditorUI() {
+    roomPopoverController?.updateProfileEditorControls(getLocalProfilePayload());
+  }
+
+  function applyProfileState(id, rawProfile) {
+    const profile = normalizeVisitorProfile(rawProfile);
+    if (self && id === self.id) {
+      self.profile = profile;
+      updateProfileEditorUI();
+      return;
+    }
+    const peer = others.get(id);
+    if (!peer) return;
+    peer.profile = profile;
+    syncOpenVisitorCard(id);
+  }
+
+  function sendProfileUpdate(rawProfile) {
+    if (!self) return;
+    const nextProfile = normalizeVisitorProfile(rawProfile);
+    const prevProfile = normalizeVisitorProfile(self.profile);
+    const changed = !visitorProfilesEqual(prevProfile, nextProfile);
+    self.profile = nextProfile;
+    saveSessionPreferences(getLocalStorage(), {
+      profileRole: nextProfile.role,
+      profileBio: nextProfile.bio,
+      profileLinks: nextProfile.links,
+    });
+    updateProfileEditorUI();
+    if (changed && socket?.readyState === WebSocket.OPEN) {
+      socket.send(
+        JSON.stringify({
+          type: 'profile',
+          profile: nextProfile,
+        }),
+      );
+    }
+  }
+
+  function announceProfileSaved() {
+    announcer.announcePolite(t('profile.savedAnnounce'));
+  }
+
   function applyPresenceState(id, status, afk, statusText, statusEmoji, statusExpiresAt) {
     const peer = others.get(id);
     const wasBusy = peer?.status === 'busy';
@@ -6585,12 +6796,51 @@ export function createHudSession(bridge) {
     }
   }
 
+  function ensureActiveBeforeUnmute() {
+    if (self?.status !== 'away') return;
+    sendPresenceStatus('active', false, { statusExpiresAt: null });
+  }
+
+  function autoMuteMicForPresence({ prevStatus, prevAfk, nextStatus, nextAfk }) {
+    const activeVoice = getVoice();
+    const plan = resolvePresenceAutoMute({
+      prevStatus,
+      prevAfk,
+      nextStatus,
+      nextAfk,
+      micMode: getSavedMicMode(),
+      micState,
+      transmitting: Boolean(activeVoice?.transmitting),
+      quietMode,
+    });
+    if (!plan.releasePtt && !plan.muteOpenMic) return;
+    if (plan.releasePtt) {
+      releaseTouchPttHold('all');
+      activeVoice?.setPushToTalk?.(false);
+    }
+    if (!plan.muteOpenMic) return;
+    localVoiceSpeaking = false;
+    if (activeVoice?.stopMic) {
+      activeVoice.stopMic();
+    } else if (micState !== 'off') {
+      showMic('off');
+    }
+    const isAway = plan.reason === 'away';
+    showToast(
+      t(isAway ? 'presence.autoMuteAwayTitle' : 'presence.autoMuteAfkTitle'),
+      t(isAway ? 'presence.autoMuteAwayDetail' : 'presence.autoMuteAfkDetail'),
+      { iconId: 'icon-mic-muted', scope: 'session' },
+    );
+  }
+
   function sendPresenceStatus(
     nextStatus,
     nextAfk,
     { statusText, statusEmoji, statusExpiresAt, persist = true } = {},
   ) {
     if (!self) return;
+    const prevStatus = self.status;
+    const prevAfk = Boolean(self.afk);
     const status = normalizePresenceStatus(nextStatus);
     const afk = Boolean(nextAfk);
     const prevStatusText = normalizeCustomStatusText(self.statusText);
@@ -6643,6 +6893,12 @@ export function createHudSession(bridge) {
         }),
       );
     }
+    autoMuteMicForPresence({
+      prevStatus,
+      prevAfk,
+      nextStatus: status,
+      nextAfk: afk,
+    });
   }
 
   function announcePresenceStatus(effective) {
@@ -7361,6 +7617,45 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'ring', targetId }));
   }
 
+  let followInviteController = null;
+  const ensureFollowInvite = createDeferredLoader(
+    () =>
+      import('./follow-invite.js').then((mod) => {
+        if (!followInviteController) {
+          followInviteController = mod.default([
+            () => self,
+            others,
+            blockedPeers,
+            () => socket,
+            () => quietMode,
+            ensureWayfinding,
+            t,
+            localizeRegion,
+            showToast,
+            markLocalActivity,
+            requestTeleport,
+            handleIncomingAlert,
+            ensureBackgroundAlerts,
+            (id) => {
+              const peer = others.get(id);
+              if (peer) rosterUi?.updatePeerVoice(id, peer);
+              syncOpenVisitorCard(id);
+            },
+          ]);
+        }
+        return followInviteController;
+      }),
+    { fallback: null, logLabel: 'follow invite' },
+  );
+
+  function runFollowInvite(method, arg) {
+    if (followInviteController) followInviteController[method](arg);
+    else void ensureFollowInvite().then((ctrl) => ctrl?.[method](arg));
+  }
+
+  const getFollowInviteCooldownRemaining = (targetId) => followInviteController?.cd(targetId) ?? 0;
+  const requestFollowInvite = (targetId) => runFollowInvite('req', targetId);
+
   function showRingToast({ fromId = '', fromName = '', rawArea = '' }) {
     const area = rawArea ? localizeRegion(rawArea).location : '';
     const live = fromId ? others.get(fromId) : null;
@@ -7623,9 +7918,9 @@ export function createHudSession(bridge) {
     const trimmed = text.trim();
     if (!trimmed) return false;
     if (socket?.readyState !== WebSocket.OPEN) {
-      showChatStatus(t('chat.editOffline'));
-      return false;
+      return { ok: false, errorKey: 'chat.editOffline' };
     }
+    if (!chatStatusTimer && chatStatus.textContent) clearChatStatus();
     socket.send(JSON.stringify({ type: 'chat_edit', messageId, text: trimmed }));
     return true;
   }
@@ -8154,6 +8449,7 @@ export function createHudSession(bridge) {
       onReact: typeof sendChatReaction === 'function' ? sendChatReaction : undefined,
       onEdit: typeof sendChatEdit === 'function' ? sendChatEdit : undefined,
       onDelete: typeof sendChatDelete === 'function' ? sendChatDelete : undefined,
+      announcer: typeof announcer !== 'undefined' ? announcer : null,
       renderAttachment:
         typeof renderChatAttachment === 'function' ? renderChatAttachment : undefined,
     };
@@ -8211,15 +8507,40 @@ export function createHudSession(bridge) {
       selfId: self?.id,
     });
     let messageHasSelfMention = false;
-    const handleLiveFeedback = (hasSelfMention) => {
-      messageHasSelfMention = Boolean(hasSelfMention);
-      if (!chatBody.hidden && (dm || hasSelfMention)) {
-        announcer.announcePolite(
-          t(dm ? 'chat.dmReceivedAnnounce' : 'chat.mentionAnnounce', { name: name ?? '' }),
-        );
+    let messageHasGroupMention = false;
+    let messageGroupMentionKind = null;
+    const handleLiveFeedback = (hasSelfMention, details = null) => {
+      const selfMention =
+        typeof hasSelfMention === 'object' && hasSelfMention !== null
+          ? Boolean(hasSelfMention.hasSelfMention)
+          : Boolean(hasSelfMention);
+      const groupMention = Boolean(
+        details?.hasGroupMention ??
+          (typeof hasSelfMention === 'object' && hasSelfMention !== null
+            ? hasSelfMention.hasGroupMention
+            : false),
+      );
+      const groupKind =
+        details?.groupMentionKind ??
+        (typeof hasSelfMention === 'object' && hasSelfMention !== null
+          ? hasSelfMention.groupMentionKind
+          : null);
+      messageHasSelfMention = selfMention;
+      messageHasGroupMention = groupMention;
+      messageGroupMentionKind = groupKind;
+      const isMentioned = selfMention || groupMention;
+      if (!chatBody.hidden && (dm || isMentioned)) {
+        const announceKey = dm
+          ? 'chat.dmReceivedAnnounce'
+          : selfMention
+            ? 'chat.mentionAnnounce'
+            : groupKind === 'nearby'
+              ? 'chat.groupMentionNearbyAnnounce'
+              : 'chat.groupMentionRoomAnnounce';
+        announcer.announcePolite(t(announceKey, { name: name ?? '' }));
       }
       if (chatAlertsEnabled && !quietMode && self?.status !== 'busy') {
-        const kind = dm ? 'dm' : hasSelfMention ? 'mention' : chatBody.hidden ? 'public' : null;
+        const kind = dm ? 'dm' : isMentioned ? 'mention' : chatBody.hidden ? 'public' : null;
         if (kind) cocoAudio.playChatAlert(kind);
       }
     };
@@ -8360,9 +8681,12 @@ export function createHudSession(bridge) {
       if (isRemoteLive) {
         const input = typeof text === 'string' ? text : '';
         const formatted = input.includes('@')
-          ? tokenizeChatText(input, { mentionNames: getMentionNames() })
-          : { hasSelfMention: false };
-        handleLiveFeedback(formatted.hasSelfMention);
+          ? tokenizeChatText(input, {
+              mentionNames: getMentionNames(),
+              channel: storeResult.channel,
+            })
+          : { hasSelfMention: false, hasGroupMention: false, groupMentionKind: null };
+        handleLiveFeedback(formatted.hasSelfMention, formatted);
       }
     }
 
@@ -8386,6 +8710,8 @@ export function createHudSession(bridge) {
         text: text ?? '',
         dm: Boolean(dm),
         hasSelfMention: messageHasSelfMention,
+        hasGroupMention: messageHasGroupMention,
+        groupMentionKind: messageGroupMentionKind,
         quietMode: Boolean(quietMode) || self?.status === 'busy',
         status: self?.status,
         chatAlertsEnabled,
@@ -8854,6 +9180,7 @@ export function createHudSession(bridge) {
     closeVisitorCard({ restoreFocus: false, announce: false });
     clearCustomStatusDebounce();
     clearStatusExpiryTimers();
+    followInviteController?.clrAll();
     others.clear();
     invalidateMentionNamesCache();
     cancelClickToMove({ clearHover: true });
@@ -8998,6 +9325,7 @@ export function createHudSession(bridge) {
     const preservedStatusExpiresAt = isRoomSwitch
       ? normalizeStatusExpiresAt(self?.statusExpiresAt)
       : null;
+    const preservedProfile = isRoomSwitch ? normalizeVisitorProfile(self?.profile) : null;
     const isFreshArrival = !isReconnect && !isRoomSwitch;
     const savedSessionPrefs = isFreshArrival ? loadSessionPreferences(getLocalStorage()) : null;
     const targetTouchMode =
@@ -9048,8 +9376,11 @@ export function createHudSession(bridge) {
       sitting: Boolean(packet.self?.sitting),
       handRaised: Boolean(packet.self?.handRaised),
       handRaisedAt: normalizeHandRaisedAt(packet.self?.handRaised, packet.self?.handRaisedAt),
+      profile: isRoomSwitch ? preservedProfile : normalizeVisitorProfile(packet.self?.profile),
     };
     invalidateMentionNamesCache();
+    syncMegaphoneToggle();
+    privateZoneHud.render();
     sitting = self.sitting;
     blockedPeers.clear();
     if (!isRoomSwitch) {
@@ -9067,6 +9398,14 @@ export function createHudSession(bridge) {
       self.statusText = savedSessionPrefs.statusText;
       self.statusEmoji = savedSessionPrefs.statusEmoji;
       self.statusExpiresAt = savedSessionPrefs.statusExpiresAt;
+      const savedProfile = normalizeVisitorProfile({
+        role: savedSessionPrefs.profileRole,
+        bio: savedSessionPrefs.profileBio,
+        links: savedSessionPrefs.profileLinks,
+      });
+      if (!hasVisitorProfile(self.profile) && hasVisitorProfile(savedProfile)) {
+        self.profile = savedProfile;
+      }
     }
     if (targetTouchMode === 'pad') {
       setTouchMode('pad', { persist: false });
@@ -9091,6 +9430,14 @@ export function createHudSession(bridge) {
             statusText: self.statusText,
             statusEmoji: self.statusEmoji,
             statusExpiresAt: self.statusExpiresAt,
+          }),
+        );
+      }
+      if (hasVisitorProfile(self.profile) && !hasVisitorProfile(packet.self?.profile)) {
+        socket.send(
+          JSON.stringify({
+            type: 'profile',
+            profile: self.profile,
           }),
         );
       }
@@ -9160,6 +9507,7 @@ export function createHudSession(bridge) {
     }
     updateQuietModeUI();
     updateStatusPickerUI();
+    updateProfileEditorUI();
     scheduleStatusExpiryTimer();
     updateRaiseHandUI();
     afkTracker.start();
@@ -9179,6 +9527,7 @@ export function createHudSession(bridge) {
         sitting: Boolean(player.sitting),
         handRaised: Boolean(player.handRaised),
         handRaisedAt: normalizeHandRaisedAt(player.handRaised, player.handRaisedAt),
+        profile: normalizeVisitorProfile(player.profile),
       };
       others.set(normalizedPlayer.id, normalizedPlayer);
       world.add(normalizedPlayer);
@@ -9405,6 +9754,8 @@ export function createHudSession(bridge) {
     roomSettings = { ...DEFAULT_ROOM_SETTINGS };
     roomTopicNotice.reset();
     resetRoomModerationUI();
+    syncMegaphoneToggle();
+    privateZoneHud.render();
     overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
     document.body.classList.remove('photo-mode-move');
     setPhotoMode(false, { reason: 'programmatic', announce: false });
@@ -9616,6 +9967,10 @@ export function createHudSession(bridge) {
         : getPendingInvite()
           ? { type: 'join', name, invite: getPendingInvite() }
           : { type: 'join', name };
+      const localProfile = getLocalProfilePayload();
+      if (hasVisitorProfile(localProfile)) {
+        payload.profile = localProfile;
+      }
       const effectivePasscode = passcode || get('room-passcode-input')?.value.trim() || '';
       const effectiveAdmissionToken = admissionToken || handoff?.admissionToken || '';
       if (!resumeToken && effectivePasscode) payload.passcode = effectivePasscode;
@@ -9729,6 +10084,7 @@ export function createHudSession(bridge) {
             isCoHost: Boolean(roomSettings.isCoHost),
             hostId: roomSettings.hostId ?? null,
             coHostKey: roomSettings.coHostIds.join(','),
+            spotlightKey: roomSettings.spotlightSpeakerIds.join(','),
             micsLocked: Boolean(roomSettings.micsLocked),
             camerasLocked: Boolean(roomSettings.camerasLocked),
             chatPaused: Boolean(roomSettings.chatPaused),
@@ -9754,6 +10110,7 @@ export function createHudSession(bridge) {
               packet.player.handRaised,
               packet.player.handRaisedAt,
             ),
+            profile: normalizeVisitorProfile(packet.player.profile),
           };
           others.set(joinedPlayer.id, joinedPlayer);
           invalidateMentionNamesCache();
@@ -9863,6 +10220,9 @@ export function createHudSession(bridge) {
             packet.statusExpiresAt,
           );
           break;
+        case 'profile':
+          applyProfileState(packet.id, packet.profile);
+          break;
         case 'quiet_mode':
           applyQuietState(packet.id, packet.enabled);
           break;
@@ -9916,6 +10276,7 @@ export function createHudSession(bridge) {
           break;
         case 'leave': {
           getVoice()?.forget(packet.id);
+          followInviteController?.clr(packet.id);
           const departed = others.get(packet.id);
           others.delete(packet.id);
           invalidateMentionNamesCache();
@@ -10095,6 +10456,7 @@ export function createHudSession(bridge) {
         case 'meeting_pointer':
         case 'meeting_screen':
         case 'meeting_screen_signal':
+        case 'meeting_screen_annotation':
         case 'meeting_zone_lock':
         case 'meeting_zone_knock':
           handleMeetingPacket(packet);
@@ -10127,48 +10489,23 @@ export function createHudSession(bridge) {
               dedupeKey: 'chat-paused-error',
               forceRepeat: true,
             });
-            if (packet.messageId) {
-              const entry = chatChannels.getMessageById(packet.messageId);
-              const line = findRenderedChatLineById(packet.messageId);
-              if (entry && line) {
-                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
-              }
-            }
-          } else if (
-            packet.code === 'edit_window_expired' ||
-            packet.code === 'edit_expired' ||
-            packet.code === 'edit_forbidden'
-          ) {
-            const editErrorKey =
-              packet.code === 'edit_window_expired'
-                ? 'chat.editWindowExpired'
-                : packet.code === 'edit_expired'
-                  ? 'chat.editExpired'
-                  : 'chat.editForbidden';
-            showChatStatus(t(editErrorKey));
-            if (packet.messageId) {
-              const entry = chatChannels.getMessageById(packet.messageId);
-              const line = findRenderedChatLineById(packet.messageId);
-              if (entry && line) {
-                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
-              }
+            const entry = packet.messageId && chatChannels.getMessageById(packet.messageId);
+            const line = entry && findRenderedChatLineById(packet.messageId);
+            if (line) {
+              populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
             }
           } else if (packet.code === 'edit_rate_limited') {
-            showChatStatus(t('chat.editRateLimited'));
-            if (packet.messageId) {
-              const line = findRenderedChatLineById(packet.messageId);
-              const editInput = line?.querySelector?.('.chat-edit-input');
-              if (line && editInput) {
-                line.dataset.editing = 'true';
-                editInput.focus?.();
-              }
+            const k = 'chat.editRateLimited';
+            const line = packet.messageId && findRenderedChatLineById(packet.messageId);
+            const editInput = line?.querySelector?.('.chat-edit-input');
+            const editError = line?.querySelector?.('.chat-edit-error');
+            if (editInput && editError) {
+              line.dataset.editing = 'true';
+              setChatEditError(editInput, editError, t(k), k, announcer);
+              editInput.focus?.();
+            } else {
+              showChatStatus(t(k), { persist: true });
             }
-          } else if (packet.code === 'delete_rate_limited') {
-            showChatStatus(t('chat.deleteRateLimited'));
-          } else if (packet.code === 'delete_expired') {
-            showChatStatus(t('chat.deleteExpired'));
-          } else if (packet.code === 'delete_forbidden') {
-            showChatStatus(t('chat.deleteForbidden'));
           } else if (packet.code === 'reaction_rate_limited') {
             showChatStatus(t('chat.reactionRateLimited'));
           } else if (packet.code === 'reaction_expired') {
@@ -10181,20 +10518,41 @@ export function createHudSession(bridge) {
             }
             clearChatReplyTarget({ announce: false });
             showChatStatus(t('chat.replyInvalid'));
-          } else if (packet.code === 'pin_host_only') {
-            showChatStatus(t('chat.pinHostOnly'));
-          } else if (packet.code === 'pin_rate_limited') {
-            showChatStatus(t('chat.pinRateLimited'));
-          } else if (packet.code === 'pin_unavailable') {
-            showChatStatus(t('chat.pinUnavailable'));
           } else if (packet.code === 'pin_limit_reached') {
             showChatStatus(t('chat.pinLimitReached', { max: CHAT_PIN_LIMIT }));
           } else {
-            if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
-              offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+            const editErrorKey = {
+              edit_window_expired: 'chat.editWindowExpired',
+              edit_expired: 'chat.editExpired',
+              edit_forbidden: 'chat.editForbidden',
+            }[packet.code];
+            const simpleChatErrorKey = {
+              delete_rate_limited: 'chat.deleteRateLimited',
+              delete_expired: 'chat.deleteExpired',
+              delete_forbidden: 'chat.deleteForbidden',
+              pin_host_only: 'chat.pinHostOnly',
+              pin_rate_limited: 'chat.pinRateLimited',
+              pin_unavailable: 'chat.pinUnavailable',
+            }[packet.code];
+            if (editErrorKey) {
+              showChatStatus(t(editErrorKey), { persist: true });
+              const entry = packet.messageId && chatChannels.getMessageById(packet.messageId);
+              const line = entry && findRenderedChatLineById(packet.messageId);
+              if (line) {
+                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
+              }
+            } else if (simpleChatErrorKey) {
+              showChatStatus(t(simpleChatErrorKey));
+            } else {
+              if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
+                offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+              }
+              showChatStatus(t('chat.errorGeneric'));
             }
-            showChatStatus(t('chat.errorGeneric'));
           }
+          break;
+        default:
+          if (packet.type?.startsWith('follow_invite')) runFollowInvite('pkt', packet);
           break;
       }
     };
@@ -10210,7 +10568,16 @@ export function createHudSession(bridge) {
     } else if (isRoomMicsLockedForSelf()) {
       notifyMicLockedByHost();
     } else {
+      if (micState !== 'on' && micState !== 'pending') {
+        ensureActiveBeforeUnmute();
+      }
       requestMicToggle({ trigger: micButton });
+    }
+    releaseHudFocus(event);
+  });
+  megaphoneButton?.addEventListener('click', (event) => {
+    if (self && isModeratorInCustomRoom()) {
+      requestHostSetMegaphone(!isPlayerSpotlighted(self.id));
     }
     releaseHudFocus(event);
   });
@@ -10319,6 +10686,7 @@ export function createHudSession(bridge) {
     updateMentionAutocomplete();
   });
   chatInput.addEventListener('input', (event) => {
+    if (!chatStatusTimer && chatStatus.textContent) clearChatStatus();
     handleLocalChatInput();
     if (!chatInputComposing && !event.isComposing) {
       updateMentionAutocomplete();
@@ -10563,6 +10931,10 @@ export function createHudSession(bridge) {
     overlayManager.open('invite-share', { opener });
   };
   hudInviteButton?.addEventListener('click', handleInviteClick);
+  quickJumpTrigger?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    overlayManager.open('quick-jump', { opener: quickJumpTrigger });
+  });
   mapToggle.addEventListener('click', (event) => {
     event.stopPropagation();
     overlayManager.open('district-map', { opener: mapToggle });
@@ -10640,6 +11012,9 @@ export function createHudSession(bridge) {
       if (isRoomMicsLockedForSelf()) {
         notifyMicLockedByHost();
         return;
+      }
+      if (micState !== 'on' && micState !== 'pending') {
+        ensureActiveBeforeUnmute();
       }
       requestMicToggle();
     },
@@ -10835,6 +11210,7 @@ export function createHudSession(bridge) {
       if (quietMode) {
         notifyMicUnavailableInQuietMode();
       } else {
+        ensureActiveBeforeUnmute();
         getVoice()?.setPushToTalk(true);
       }
       return true;
@@ -11507,6 +11883,7 @@ export function createHudSession(bridge) {
     lookHint.textContent = t(lookHintKey);
     updateAudioButton();
     updateVoiceButton();
+    syncMegaphoneToggle();
     renderMusicDuckingStatus();
     updateQuietModeUI();
     updateLiveCaptionsUI();
@@ -11770,6 +12147,7 @@ export function createHudSession(bridge) {
       privateZoneHud.reset();
       liveCaptions?.hud.reset();
       liveCaptions?.capture.close();
+      wayfinding?.dispose?.();
       chatLogLiveRegion.destroy();
       cleanupHudStackScrollObserver();
       cleanupOnboardingBodyScrollObserver();

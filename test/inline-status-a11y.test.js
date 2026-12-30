@@ -252,9 +252,9 @@ test('MEETING_SLIDE_READER_HTML exposes ARIA22 status semantics on notes status 
   assert.doesNotMatch(saveStateTag[0], /\bhidden\b/);
 
   const lockNoticeTag = MEETING_SLIDE_READER_HTML.match(
-    /<p[^>]*\bid="meeting-notes-lock-notice"[^>]*>/,
+    /<p[^>]*\bid="meeting-lock-banner-text"[^>]*>/,
   );
-  assert.ok(lockNoticeTag, 'expected #meeting-notes-lock-notice');
+  assert.ok(lockNoticeTag, 'expected #meeting-lock-banner-text');
   assert.match(lockNoticeTag[0], /\brole="status"/);
   assert.match(lockNoticeTag[0], /\baria-live="polite"/);
   assert.match(lockNoticeTag[0], /\baria-atomic="true"/);

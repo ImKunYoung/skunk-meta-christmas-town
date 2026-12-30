@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import {
+  CHAT_IMAGE_ALT_MAX_LENGTH,
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_ROOM_MAX_BYTES,
   formatChatFileSize,
@@ -2052,4 +2053,346 @@ test('chat image controller falls back to loading only non-hidden thumbnails whe
     '/api/rooms/main/chat-assets/fb-1',
   ]);
   assert.ok(harness.findImg(hiddenLi).src.startsWith('blob:'));
+});
+
+test('chat image alt text round-trips through upload and broadcast, drops filename fallback, truncates at 200 chars, and allows clearing on attach', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
+
+  // 1. Authored alt text round-trips through upload, WS broadcast, and history.
+  const authoredRes = await uploadImage(origin, 'main', alice.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/png',
+    alt: '  Golden marigold bridge at dusk\t\n ',
+  });
+  assert.equal(authoredRes.status, 201);
+  const authoredAttachment = (await authoredRes.json()).attachment;
+  assert.equal(authoredAttachment.alt, 'Golden marigold bridge at dusk');
+
+  alice.send({
+    type: 'chat',
+    text: 'Check this out',
+    scope: 'room',
+    attachment: { assetId: authoredAttachment.assetId, alt: authoredAttachment.alt },
+  });
+  const bobAuthored = await bob.nextPacket(
+    (m) => m.type === 'chat' && m.attachment?.assetId === authoredAttachment.assetId,
+  );
+  assert.equal(bobAuthored.attachment.alt, 'Golden marigold bridge at dusk');
+
+  const carol = await joinRoomClient(t, origin, 'Carol');
+  const historyMatch = carol.welcome.history.find((h) => h.messageId === bobAuthored.messageId);
+  assert.ok(historyMatch);
+  assert.equal(historyMatch.attachment.alt, 'Golden marigold bridge at dusk');
+
+  // 2. Omitting alt while providing filename never falls back to filename (WCAG F30).
+  const noAltRes = await uploadImage(origin, 'main', bob.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/png',
+    filename: 'IMG_0042.PNG',
+  });
+  assert.equal(noAltRes.status, 201);
+  const noAltAttachment = (await noAltRes.json()).attachment;
+  assert.equal(noAltAttachment.alt, '');
+
+  bob.send({
+    type: 'chat',
+    text: '',
+    scope: 'room',
+    attachment: { assetId: noAltAttachment.assetId, alt: '' },
+  });
+  const aliceNoAlt = await alice.nextPacket(
+    (m) => m.type === 'chat' && m.attachment?.assetId === noAltAttachment.assetId,
+  );
+  assert.equal(aliceNoAlt.attachment.alt, '');
+
+  // 3. Alt text longer than CHAT_IMAGE_ALT_MAX_LENGTH (200) is truncated.
+  const longAlt = 'A'.repeat(CHAT_IMAGE_ALT_MAX_LENGTH + 45);
+  const longRes = await uploadImage(origin, 'main', bob.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/png',
+    alt: longAlt,
+  });
+  assert.equal(longRes.status, 201);
+  const longAttachment = (await longRes.json()).attachment;
+  assert.equal(longAttachment.alt.length, CHAT_IMAGE_ALT_MAX_LENGTH);
+  assert.equal(longAttachment.alt, 'A'.repeat(CHAT_IMAGE_ALT_MAX_LENGTH));
+
+  // 4. finalizeAttachment allows clearing alt to empty string when rawAttachment.alt is ''.
+  await new Promise((r) => setTimeout(r, 450));
+  bob.send({
+    type: 'chat',
+    text: 'Cleared description',
+    scope: 'room',
+    attachment: { assetId: longAttachment.assetId, alt: '' },
+  });
+  const aliceCleared = await alice.nextPacket(
+    (m) => m.type === 'chat' && m.attachment?.assetId === longAttachment.assetId,
+  );
+  assert.equal(aliceCleared.attachment.alt, '');
+});
+
+test('staged chat image alt text input renders accessible markup, omits filename fallback, handles Enter/IME, disables while uploading, and updates thumbnail/lightbox accessible names', async (t) => {
+  const prevFileReader = globalThis.FileReader;
+  class MockFileReader {
+    readAsDataURL() {
+      queueMicrotask(() => {
+        this.result = `data:image/png;base64,${VALID_PNG_BYTES.toString('base64')}`;
+        this.onload?.();
+      });
+    }
+  }
+  globalThis.FileReader = MockFileReader;
+  t.after(() => {
+    globalThis.FileReader = prevFileReader;
+  });
+
+  // Part A: verify dynamically mounted #chat-staged-attachment markup contains H44 label, H67 decorative thumb, and i18n attrs.
+  const mountHarness = createChatImagesTestHarness(t);
+  createChatImageController({
+    hud: mountHarness.hud,
+    t: (key) => key,
+    formatChatTime: () => '9:42 PM',
+    doc: mountHarness.doc,
+    wireFocusTrap: null,
+    IntersectionObserverCtor: null,
+    fetchFn: null,
+  });
+  const mountedStaged = mountHarness.chatBody.children.find(
+    (el) => el.id === 'chat-staged-attachment',
+  );
+  assert.ok(mountedStaged, 'Expected dynamically mounted #chat-staged-attachment');
+  assert.match(
+    mountedStaged.innerHTML,
+    /<img id="chat-staged-thumb" class="chat-staged-thumb" alt="" \/>/,
+  );
+  assert.match(
+    mountedStaged.innerHTML,
+    /<label for="chat-staged-alt" class="chat-staged-alt-label" data-i18n="chat\.stagedAltLabel">/,
+  );
+  assert.match(
+    mountedStaged.innerHTML,
+    /<input id="chat-staged-alt" class="chat-staged-alt-input" type="text" maxlength="200" autocomplete="off" placeholder="chat\.stagedAltPlaceholder" data-i18n-placeholder="chat\.stagedAltPlaceholder" \/>/,
+  );
+
+  // Part B: interactive staging, upload, Enter/IME submit, disable-during-upload, clearStaged, and accessible names.
+  const harness = createChatImagesTestHarness(t);
+  const byIdExtra = new Map();
+  const makeInteractiveEl = (tagName, id) => {
+    const listeners = new Map();
+    const el = harness.doc.createElement(tagName);
+    el.id = id;
+    el.value = '';
+    el.disabled = false;
+    el.addEventListener = (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    };
+    el.dispatch = (type, event = {}) => {
+      for (const fn of listeners.get(type) ?? []) fn({ type, target: el, ...event });
+    };
+    byIdExtra.set(id, el);
+    return el;
+  };
+
+  const stagedEl = makeInteractiveEl('div', 'chat-staged-attachment');
+  stagedEl.hidden = true;
+  const stagedThumb = makeInteractiveEl('img', 'chat-staged-thumb');
+  stagedThumb.alt = '';
+  const stagedMeta = makeInteractiveEl('span', 'chat-staged-meta');
+  const stagedRemove = makeInteractiveEl('button', 'chat-staged-remove');
+  const stagedAltInput = makeInteractiveEl('input', 'chat-staged-alt');
+  const chatAttachBtn = makeInteractiveEl('button', 'chat-attach-btn');
+  const chatSubmit = makeInteractiveEl('button', 'chat-submit');
+  stagedEl.append(stagedThumb, stagedMeta, stagedRemove, stagedAltInput);
+  harness.chatBody.insertBefore(stagedEl, harness.doc.getElementById('chat-form'));
+
+  let requestSubmitCount = 0;
+  const chatForm = harness.doc.getElementById('chat-form');
+  chatForm.requestSubmit = () => {
+    requestSubmitCount += 1;
+  };
+
+  const origGetById = harness.doc.getElementById;
+  harness.doc.getElementById = (id) => byIdExtra.get(id) ?? origGetById(id);
+
+  const uploadedBodies = [];
+  let releaseUpload = null;
+  let disabledDuringUpload = false;
+  const tFn = (key, params = {}) => {
+    if (key === 'chat.imageOpenLightboxWithAltAria') {
+      return `View image from ${params.name} full size: ${params.alt}`;
+    }
+    if (key === 'chat.imageOpenLightboxAria') {
+      return `View image from ${params.name} full size`;
+    }
+    return key;
+  };
+
+  const controller = createChatImageController({
+    hud: harness.hud,
+    getActiveRoomId: () => 'main',
+    getSessionToken: () => 'tok-alt',
+    t: tFn,
+    formatChatTime: () => '9:42 PM',
+    doc: harness.doc,
+    wireFocusTrap: null,
+    IntersectionObserverCtor: null,
+    fetchFn: async (_url, opts) => {
+      const parsed = JSON.parse(opts.body);
+      uploadedBodies.push(parsed);
+      if (releaseUpload) {
+        disabledDuringUpload = stagedAltInput.disabled === true;
+        await releaseUpload.promise;
+      }
+      return {
+        ok: true,
+        async json() {
+          return {
+            attachment: {
+              assetId: `asset-${uploadedBodies.length}`,
+              url: `/api/rooms/main/chat-assets/asset-${uploadedBodies.length}`,
+              mimeType: 'image/png',
+              alt: parsed.alt,
+            },
+          };
+        },
+      };
+    },
+  });
+
+  const sampleFile = {
+    name: 'IMG_1234.png',
+    type: 'image/png',
+    size: VALID_PNG_BYTES.length,
+  };
+  assert.equal(controller.stageFile(sampleFile), true);
+  assert.equal(stagedThumb.alt, '');
+  assert.equal(stagedAltInput.value, '');
+
+  // Blank alt input uploads empty alt (never filename).
+  const blankUpload = await controller.uploadStaged();
+  assert.equal(blankUpload.ok, true);
+  assert.equal(uploadedBodies[0].alt, '');
+
+  // Authored alt text is normalized and sent.
+  stagedAltInput.value = '  Lanterns over the canal\t ';
+  stagedAltInput.dispatch('input');
+  const authoredUpload = await controller.uploadStaged();
+  assert.equal(authoredUpload.ok, true);
+  assert.equal(uploadedBodies[1].alt, 'Lanterns over the canal');
+
+  // Alt text exceeding 200 chars is truncated to CHAT_IMAGE_ALT_MAX_LENGTH.
+  stagedAltInput.value = 'z'.repeat(CHAT_IMAGE_ALT_MAX_LENGTH + 30);
+  stagedAltInput.dispatch('input');
+  const truncatedUpload = await controller.uploadStaged();
+  assert.equal(truncatedUpload.ok, true);
+  assert.equal(uploadedBodies[2].alt.length, CHAT_IMAGE_ALT_MAX_LENGTH);
+
+  // Enter during IME composition does not submit; non-composing Enter calls chatForm.requestSubmit().
+  let prevented = false;
+  stagedAltInput.dispatch('keydown', {
+    key: 'Enter',
+    isComposing: true,
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  assert.equal(requestSubmitCount, 0);
+  assert.equal(prevented, false);
+
+  stagedAltInput.dispatch('keydown', {
+    key: 'Enter',
+    isComposing: false,
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  assert.equal(requestSubmitCount, 1);
+  assert.equal(prevented, true);
+
+  // submitStaged disables #chat-staged-alt during upload and clears/re-enables after send.
+  stagedAltInput.value = 'Festival stage lighting';
+  stagedAltInput.dispatch('input');
+  let resolveUpload;
+  releaseUpload = {
+    promise: new Promise((resolve) => {
+      resolveUpload = resolve;
+    }),
+  };
+  const sentPayloads = [];
+  const submitPromise = controller.submitStaged({
+    text: 'Stage check',
+    target: null,
+    scope: 'room',
+    replyToId: null,
+    chatSubmit,
+    isSocketOpen: () => true,
+    sendPayload: (payload) => sentPayloads.push(payload),
+    onSent: () => {},
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(stagedAltInput.disabled, true);
+  resolveUpload();
+  await submitPromise;
+  releaseUpload = null;
+  assert.equal(disabledDuringUpload, true);
+  assert.equal(stagedAltInput.disabled, false);
+  assert.equal(stagedAltInput.value, '');
+  assert.equal(sentPayloads.length, 1);
+  assert.equal(sentPayloads[0].attachment.alt, 'Festival stage lighting');
+
+  // clearStaged resets #chat-staged-alt.
+  assert.equal(controller.stageFile(sampleFile), true);
+  stagedAltInput.value = 'Temporary draft description';
+  stagedAltInput.dispatch('input');
+  controller.clearStaged();
+  assert.equal(stagedAltInput.value, '');
+  assert.equal(chatAttachBtn.dataset.staged, undefined);
+
+  // renderAttachment and openLightbox expose authored alt text on thumbBtn aria-label, img.alt, and lightboxImg.alt.
+  const authoredLi = harness.doc.createElement('li');
+  const authoredPayload = {
+    messageId: 'msg-alt-1',
+    name: 'Mateo',
+    text: '',
+    timestamp: Date.now(),
+    attachment: {
+      assetId: 'a-1',
+      url: '/api/rooms/main/chat-assets/a-1',
+      alt: 'Sunset over plaza',
+    },
+  };
+  controller.renderAttachment(authoredLi, authoredPayload, harness.doc);
+  const authoredBtn = harness.findBtn(authoredLi);
+  const authoredImg = harness.findImg(authoredLi);
+  assert.equal(
+    authoredBtn.getAttribute('aria-label'),
+    'View image from Mateo full size: Sunset over plaza',
+  );
+  assert.equal(authoredImg.alt, 'Sunset over plaza');
+  controller.openLightbox(authoredPayload, authoredBtn);
+  assert.equal(harness.lightboxImg.alt, 'Sunset over plaza');
+
+  // Blank alt falls back to generic thumbBtn aria-label and chat.imageAltFallback.
+  const blankLi = harness.doc.createElement('li');
+  const blankPayload = {
+    messageId: 'msg-alt-2',
+    name: 'Mateo',
+    text: '',
+    timestamp: Date.now(),
+    attachment: {
+      assetId: 'a-2',
+      url: '/api/rooms/main/chat-assets/a-2',
+      alt: '',
+    },
+  };
+  controller.renderAttachment(blankLi, blankPayload, harness.doc);
+  const blankBtn = harness.findBtn(blankLi);
+  const blankImg = harness.findImg(blankLi);
+  assert.equal(blankBtn.getAttribute('aria-label'), 'View image from Mateo full size');
+  assert.equal(blankImg.alt, 'chat.imageAltFallback');
+  controller.openLightbox(blankPayload, blankBtn);
+  assert.equal(harness.lightboxImg.alt, 'chat.imageAltFallback');
 });

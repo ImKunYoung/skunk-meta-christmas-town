@@ -33,6 +33,8 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
     bloom: false,
     particleDensity: 0.25,
     drawDistance: 550,
+    environmentIntensity: 0.55,
+    anisotropy: 2,
   });
   assert.deepEqual(getGraphicsPreset('medium'), {
     preset: 'medium',
@@ -40,6 +42,8 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
     bloom: true,
     particleDensity: 0.5,
     drawDistance: 850,
+    environmentIntensity: 0.8,
+    anisotropy: 4,
   });
   assert.deepEqual(getGraphicsPreset('high'), {
     preset: 'high',
@@ -47,6 +51,8 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
     bloom: true,
     particleDensity: 1.0,
     drawDistance: 1400,
+    environmentIntensity: 1.0,
+    anisotropy: 8,
   });
   assert.equal(GRAPHICS_PRESETS.low.pixelRatioCap, 0.75);
   assert.equal(GRAPHICS_PRESETS.medium.pixelRatioCap, 1.0);
@@ -54,6 +60,12 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
   assert.equal(GRAPHICS_PRESETS.low.drawDistance, 550);
   assert.equal(GRAPHICS_PRESETS.medium.drawDistance, 850);
   assert.equal(GRAPHICS_PRESETS.high.drawDistance, 1400);
+  assert.equal(GRAPHICS_PRESETS.low.environmentIntensity, 0.55);
+  assert.equal(GRAPHICS_PRESETS.medium.environmentIntensity, 0.8);
+  assert.equal(GRAPHICS_PRESETS.high.environmentIntensity, 1.0);
+  assert.equal(GRAPHICS_PRESETS.low.anisotropy, 2);
+  assert.equal(GRAPHICS_PRESETS.medium.anisotropy, 4);
+  assert.equal(GRAPHICS_PRESETS.high.anisotropy, 8);
 });
 
 test('parsers fall back to high and preset default bloom when values are missing or invalid', () => {
@@ -81,6 +93,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 0.75,
     particleDensity: 0.25,
     drawDistance: 550,
+    environmentIntensity: 0.55,
+    anisotropy: 2,
     bloom: true,
   });
   assert.deepEqual(resolveGraphicsSettings({ preset: 'high', bloom: false }), {
@@ -88,6 +102,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
     drawDistance: 1400,
+    environmentIntensity: 1.0,
+    anisotropy: 8,
     bloom: false,
   });
   assert.deepEqual(resolveGraphicsSettings({ preset: 'invalid', bloom: 'nope' }), {
@@ -95,6 +111,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
     drawDistance: 1400,
+    environmentIntensity: 1.0,
+    anisotropy: 8,
     bloom: true,
   });
 
@@ -109,6 +127,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
     drawDistance: 1400,
+    environmentIntensity: 1.0,
+    anisotropy: 8,
     bloom: true,
   });
 
@@ -120,6 +140,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.0,
     particleDensity: 0.5,
     drawDistance: 850,
+    environmentIntensity: 0.8,
+    anisotropy: 4,
     bloom: false,
   });
 
@@ -128,6 +150,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
     drawDistance: 1400,
+    environmentIntensity: 1.0,
+    anisotropy: 8,
     bloom: true,
   });
   assert.deepEqual(saveGraphicsSettings({ preset: 'low', bloom: true }, null), {
@@ -135,6 +159,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 0.75,
     particleDensity: 0.25,
     drawDistance: 550,
+    environmentIntensity: 0.55,
+    anisotropy: 2,
     bloom: true,
   });
 
@@ -151,6 +177,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
     drawDistance: 1400,
+    environmentIntensity: 1.0,
+    anisotropy: 8,
     bloom: true,
   });
   assert.deepEqual(saveGraphicsSettings({ preset: 'low', bloom: true }, throwingStorage), {
@@ -158,6 +186,8 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     pixelRatioCap: 0.75,
     particleDensity: 0.25,
     drawDistance: 550,
+    environmentIntensity: 0.55,
+    anisotropy: 2,
     bloom: true,
   });
 });

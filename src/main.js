@@ -92,6 +92,8 @@ const visitorNameError = get('visitor-name-error');
 const roomPasscodeField = get('room-passcode-field');
 const roomPasscodeInput = get('room-passcode-input');
 const roomPasscodeError = get('room-passcode-error');
+const roomKnockNoteField = get('room-knock-note-field');
+const roomKnockNoteInput = get('room-knock-note-input');
 const coarsePointer = matchMedia('(pointer: coarse)');
 const arrivalControls = get('arrival-controls');
 const motionButton = get('motion-toggle');
@@ -321,8 +323,8 @@ function createLazyCocoAudio() {
     playPresenceAlert(kind) {
       return engine ? engine.playPresenceAlert(kind) : false;
     },
-    playNpcTalkChime(soundKind, pan = 0) {
-      return engine?.playNpcTalkChime(soundKind, pan);
+    playNpcTalkChime(soundKind, pan = 0, gainScale = 1) {
+      return engine?.playNpcTalkChime(soundKind, pan, gainScale);
     },
     playAlebrijeSwoop(pan = 0, archetype = null, gainScale = 1) {
       return engine?.playAlebrijeSwoop(pan, archetype, gainScale);
@@ -646,6 +648,8 @@ function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   activeRoomId = nextRoomId;
   invalidRoomUrlNotice = false;
   resetArrivalPasscodeField(roomPasscodeField, roomPasscodeInput);
+  if (roomKnockNoteField) roomKnockNoteField.hidden = true;
+  if (roomKnockNoteInput) roomKnockNoteInput.value = '';
   if (clearCustomInput && roomSlugInput) {
     roomSlugInput.value = '';
   }
@@ -673,6 +677,7 @@ function renderRoomOccupancy({ announce = true } = {}) {
   roomCurrentLabel.textContent = formatRoomName(activeRoomId);
   if (!roomSummary) {
     activeRoomLocked = false;
+    if (roomKnockNoteField) roomKnockNoteField.hidden = true;
     roomOccupancyCount.textContent = roomFetchFailed ? t('room.unavailable') : t('room.checking');
     roomStatusDot.dataset.state = roomFetchFailed ? 'offline' : 'checking';
     syncRoomOverflowNotice(invalidRoomUrlNotice ? t('room.invalidUrlNotice') : '', true, announce);
@@ -691,6 +696,7 @@ function renderRoomOccupancy({ announce = true } = {}) {
   });
   activeRoomLocked = Boolean(current.locked) && !invalidRoomUrlNotice && !isFull;
   syncArrivalPasscodeField(roomPasscodeField, current.hasPasscode);
+  if (roomKnockNoteField) roomKnockNoteField.hidden = !activeRoomLocked;
   roomOccupancyCount.textContent = t('room.occupancyOnline', {
     players: current.players,
     capacity: current.capacity,
@@ -1954,8 +1960,9 @@ get('join-form').addEventListener('submit', async (event) => {
   const admissionToken = pendingAdmissionToken;
   pendingAdmissionToken = '';
   if (activeRoomLocked && !admissionToken) {
+    const note = roomKnockNoteInput?.value?.trim() ?? '';
     const ctrl = await ensureArrivalKnock();
-    ctrl?.start({ roomId: activeRoomId, name, passcode });
+    ctrl?.start({ roomId: activeRoomId, name, passcode, note });
     return;
   }
   joining = true;

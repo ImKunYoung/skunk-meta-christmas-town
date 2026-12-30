@@ -16,6 +16,13 @@ import {
 export const LIVE_CAPTIONS_HTML = `<div id="voice-captions-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="voice-captions-tray" class="voice-captions-tray plaque" role="region" aria-label="Live voice captions" data-i18n-aria-label="captions.regionAria" hidden>
   <div id="voice-captions-list" class="voice-captions-list"></div>
+  <div id="voice-captions-status" class="voice-captions-status" hidden>
+    <span id="voice-captions-status-text" class="voice-captions-status-text"></span>
+    <div class="voice-captions-status-actions">
+      <button id="voice-captions-retry" type="button" class="voice-captions-retry-btn" data-i18n="captions.retry" hidden>Retry</button>
+      <button id="voice-captions-dismiss" type="button" class="voice-captions-dismiss-btn" aria-label="Dismiss caption notice" data-i18n-aria-label="captions.dismissAria" title="Dismiss caption notice" data-i18n-title="captions.dismissAria">×</button>
+    </div>
+  </div>
 </div>`;
 
 export function mountLiveCaptionsTray(container = null, doc = document) {
@@ -33,6 +40,10 @@ export function mountLiveCaptionsTray(container = null, doc = document) {
     tray: doc.getElementById('voice-captions-tray'),
     list: doc.getElementById('voice-captions-list'),
     liveRegion: doc.getElementById('voice-captions-live'),
+    statusBar: doc.getElementById('voice-captions-status'),
+    statusText: doc.getElementById('voice-captions-status-text'),
+    retryBtn: doc.getElementById('voice-captions-retry'),
+    dismissBtn: doc.getElementById('voice-captions-dismiss'),
   };
 }
 
@@ -130,6 +141,10 @@ export function createLiveCaptionsHudController({
   tray,
   list,
   liveRegion = null,
+  statusBar = null,
+  statusText = null,
+  retryBtn = null,
+  dismissBtn = null,
   drawer = null,
   drawerList = null,
   drawerEmpty = null,
@@ -149,6 +164,7 @@ export function createLiveCaptionsHudController({
   blockedPeers = null,
   isQuietMode = () => false,
   isEnabled = () => false,
+  getLanguage = () => CAPTION_LANGUAGE_AUTO,
   t = (key) => key,
   getLocale = () => 'en',
   localizeSpot = (spot) => ({ name: spot?.name ?? '' }),
@@ -184,6 +200,9 @@ export function createLiveCaptionsHudController({
   let lastAnnouncement = '';
   let drawerOpen = false;
   let languageError = '';
+  let captureStatus = null;
+  let noticeDismissed = false;
+  let lastCaptureAnnouncementKey = '';
 
   function cancelExpiryTimer() {
     if (expiryTimer !== null) {
@@ -214,7 +233,67 @@ export function createLiveCaptionsHudController({
     if (list && lastRenderKey !== '') {
       list.replaceChildren();
     }
+    if (statusBar) statusBar.hidden = true;
     lastRenderKey = '';
+  }
+
+  function hasActiveStatusNotice() {
+    if (noticeDismissed || !captureStatus) return false;
+    return (
+      captureStatus.status === 'fatal' ||
+      captureStatus.status === 'retrying' ||
+      captureStatus.status === 'unsupported'
+    );
+  }
+
+  function resolveCaptureStatusMessage(info) {
+    if (!info) return '';
+    if (info.status === 'unsupported') {
+      return t('hud.liveCaptionsUnsupportedCapture');
+    }
+    if (info.status === 'retrying') {
+      return t('captions.retrying', {
+        attempt: info.retryAttempt || 1,
+        max: info.maxRetries || 4,
+      });
+    }
+    if (info.status === 'fatal') {
+      const code = info.errorCode || '';
+      if (code === 'not-allowed') return t('captions.errorNotAllowed');
+      if (code === 'service-not-allowed') return t('captions.errorServiceNotAllowed');
+      if (code === 'language-not-supported') {
+        const langTag = resolveCaptionLocale(getLocale?.(), getLanguage?.());
+        return t('captions.errorLanguageNotSupported', { lang: langTag });
+      }
+      if (code === 'network') return t('captions.errorNetwork');
+      if (code === 'audio-capture') return t('captions.errorAudioCapture');
+      return t('captions.errorGeneric');
+    }
+    return '';
+  }
+
+  function renderStatusBar() {
+    if (!statusBar) return false;
+    const visible = Boolean(isEnabled()) && !isQuietMode() && hasActiveStatusNotice();
+    statusBar.hidden = !visible;
+    if (!visible) {
+      if (statusBar.dataset) delete statusBar.dataset.state;
+      if (statusText) statusText.textContent = '';
+      if (retryBtn) retryBtn.hidden = true;
+      return false;
+    }
+    if (statusBar.dataset) statusBar.dataset.state = captureStatus.status;
+    if (statusText) statusText.textContent = resolveCaptureStatusMessage(captureStatus);
+    if (retryBtn) {
+      retryBtn.hidden = captureStatus.status === 'unsupported';
+      retryBtn.textContent = t('captions.retry');
+    }
+    if (dismissBtn) {
+      const dismissAria = t('captions.dismissAria');
+      dismissBtn.setAttribute('aria-label', dismissAria);
+      dismissBtn.setAttribute('title', dismissAria);
+    }
+    return true;
   }
 
   function resolvePeer(id) {
@@ -268,10 +347,25 @@ export function createLiveCaptionsHudController({
     return range.isSpotlight ? range.peerSpotlightZone : null;
   }
 
-  function resolveSpotlightTag(spotlightZone) {
+  function resolveSpotlightTag(spotlightZone, spotlightMode = null) {
+    if (spotlightMode === 'megaphone') {
+      return t('activeSpeakers.megaphoneTag');
+    }
+    if (spotlightMode === 'spotlight') {
+      return t('activeSpeakers.guestSpotlightTag');
+    }
     if (!spotlightZone) return '';
     const venueName = String(localizeSpot(spotlightZone)?.name ?? '');
     return t('activeSpeakers.spotlightTag', { name: venueName });
+  }
+
+  function announceLive(message) {
+    if (!liveRegion || !message) return;
+    if (message === lastAnnouncement) {
+      liveRegion.textContent = '';
+    }
+    lastAnnouncement = message;
+    liveRegion.textContent = message;
   }
 
   function announceFinal(displayName, spotlightTag, text) {
@@ -279,11 +373,7 @@ export function createLiveCaptionsHudController({
     const announcement = spotlightTag
       ? t('captions.announceSpotlight', { name: displayName, tag: spotlightTag, text })
       : t('captions.announce', { name: displayName, text });
-    if (announcement === lastAnnouncement) {
-      liveRegion.textContent = '';
-    }
-    lastAnnouncement = announcement;
-    liveRegion.textContent = announcement;
+    announceLive(announcement);
   }
 
   function buildCaptionLine(item) {
@@ -309,8 +399,8 @@ export function createLiveCaptionsHudController({
 
     speaker.append(dot, nameEl);
 
-    if (spotlightZone) {
-      const tag = resolveSpotlightTag(spotlightZone);
+    const tag = resolveSpotlightTag(spotlightZone, entry.spotlightMode);
+    if (tag) {
       const stageEl = doc.createElement('span');
       stageEl.className = 'voice-caption-spotlight';
       stageEl.textContent = tag;
@@ -422,7 +512,7 @@ export function createLiveCaptionsHudController({
     }
 
     if (pillBtn) {
-      pillBtn.hidden = drawerOpen || visibleLiveItems.length > 0;
+      pillBtn.hidden = drawerOpen || visibleLiveItems.length > 0 || hasActiveStatusNotice();
     }
 
     if (!drawer) return;
@@ -501,8 +591,18 @@ export function createLiveCaptionsHudController({
 
   function renderTray(visibleItems) {
     if (!tray || !list || !doc) return;
-    if (visibleItems.length === 0 || (drawer && drawerOpen)) {
+    const statusVisible = renderStatusBar();
+    if ((visibleItems.length === 0 && !statusVisible) || (drawer && drawerOpen)) {
       clearTrayRender();
+      return;
+    }
+
+    tray.hidden = false;
+    if (visibleItems.length === 0) {
+      if (lastRenderKey !== '') {
+        list.replaceChildren();
+        lastRenderKey = '';
+      }
       return;
     }
 
@@ -514,7 +614,6 @@ export function createLiveCaptionsHudController({
       )
       .join('\n')}`;
 
-    tray.hidden = false;
     if (renderKey === lastRenderKey) return;
     lastRenderKey = renderKey;
 
@@ -590,6 +689,10 @@ export function createLiveCaptionsHudController({
       typeof packet.spotlightZoneId === 'string' && packet.spotlightZoneId
         ? packet.spotlightZoneId
         : null;
+    const spotlightMode =
+      packet.spotlightMode === 'megaphone' || packet.spotlightMode === 'spotlight'
+        ? packet.spotlightMode
+        : null;
 
     entries.set(packet.id, {
       id: packet.id,
@@ -598,11 +701,12 @@ export function createLiveCaptionsHudController({
       updatedAt: currentNow,
       expiresAt: currentNow + holdMs,
       spotlightZoneId,
+      spotlightMode,
     });
 
     if (isFinal) {
       const spotlightZone = resolveSpotlightZone(peer, spotlightZoneId);
-      const spotlightTag = resolveSpotlightTag(spotlightZone);
+      const spotlightTag = resolveSpotlightTag(spotlightZone, spotlightMode);
       transcript.push({
         id: packet.id,
         name: String(peer.name ?? ''),
@@ -645,6 +749,49 @@ export function createLiveCaptionsHudController({
       drawerError.textContent = languageError;
       drawerError.hidden = !languageError;
     }
+  }
+
+  function setCaptureStatus(info) {
+    const prevStatus = captureStatus?.status ?? 'idle';
+    const nextStatus = info?.status ?? 'idle';
+    const next = info ? { ...info, status: nextStatus } : null;
+    const isNoticeState =
+      nextStatus === 'fatal' || nextStatus === 'retrying' || nextStatus === 'unsupported';
+
+    if (isNoticeState) {
+      const announcementKey = `${nextStatus}:${next.errorCode ?? ''}:${next.retryAttempt ?? 0}:${next.exhausted ? 1 : 0}`;
+      if (announcementKey !== lastCaptureAnnouncementKey) {
+        noticeDismissed = false;
+        lastCaptureAnnouncementKey = announcementKey;
+        if (Boolean(isEnabled()) && !isQuietMode()) {
+          const msg = resolveCaptureStatusMessage(next);
+          if (msg) announceLive(msg);
+        }
+      }
+      captureStatus = next;
+    } else if (nextStatus === 'active') {
+      const wasBroken = prevStatus === 'fatal' || prevStatus === 'retrying';
+      captureStatus = null;
+      noticeDismissed = false;
+      lastCaptureAnnouncementKey = '';
+      if (wasBroken && Boolean(isEnabled()) && !isQuietMode()) {
+        announceLive(t('captions.recovered'));
+      }
+    } else if (captureStatus?.status !== 'unsupported' || !isEnabled()) {
+      captureStatus = null;
+      lastCaptureAnnouncementKey = '';
+    }
+    sync();
+  }
+
+  function dismissNotice() {
+    noticeDismissed = true;
+    sync();
+  }
+
+  function clearDismissedNotice() {
+    noticeDismissed = false;
+    lastCaptureAnnouncementKey = '';
   }
 
   function formatCurrentTranscript() {
@@ -714,6 +861,9 @@ export function createLiveCaptionsHudController({
     transcript.length = 0;
     drawerOpen = false;
     languageError = '';
+    captureStatus = null;
+    noticeDismissed = false;
+    lastCaptureAnnouncementKey = '';
     lastAnnouncement = '';
     lastTranscriptRenderKey = '';
     lastInterimRenderKey = '';
@@ -748,6 +898,9 @@ export function createLiveCaptionsHudController({
     setDrawerOpen,
     isDrawerOpen: () => drawerOpen,
     setLanguageError,
+    setCaptureStatus,
+    dismissNotice,
+    clearDismissedNotice,
     getTranscript: () => getVisibleTranscript().map((entry) => ({ ...entry })),
     formatTranscript: formatCurrentTranscript,
     copyTranscript,
@@ -857,6 +1010,10 @@ export function createLiveCaptionsSession({
   tray,
   list,
   liveRegion,
+  statusBar = null,
+  statusText = null,
+  retryBtn = null,
+  dismissBtn = null,
   getSelf,
   others,
   getVoice,
@@ -865,6 +1022,7 @@ export function createLiveCaptionsSession({
   isQuietMode,
   isEnabled,
   getLanguage = () => CAPTION_LANGUAGE_AUTO,
+  getSpeechRecognition = undefined,
   onLanguageChange = null,
   onLanguageError = null,
   onCaptureError = null,
@@ -874,10 +1032,16 @@ export function createLiveCaptionsSession({
   t,
   getLocale,
   localizeSpot,
+  setTimer = undefined,
+  clearTimer = undefined,
   doc = typeof document !== 'undefined' ? document : null,
 } = {}) {
   const mounted = mountTranscriptDrawer(tray, doc);
   const byId = (id) => doc?.getElementById?.(id) ?? null;
+  const resolvedStatusBar = statusBar ?? byId('voice-captions-status');
+  const resolvedStatusText = statusText ?? byId('voice-captions-status-text');
+  const resolvedRetryBtn = retryBtn ?? byId('voice-captions-retry');
+  const resolvedDismissBtn = dismissBtn ?? byId('voice-captions-dismiss');
   const drawer = byId('voice-transcript-drawer');
   const drawerList = byId('voice-transcript-list');
   const drawerEmpty = byId('voice-transcript-empty');
@@ -917,6 +1081,10 @@ export function createLiveCaptionsSession({
     tray,
     list,
     liveRegion,
+    statusBar: resolvedStatusBar,
+    statusText: resolvedStatusText,
+    retryBtn: resolvedRetryBtn,
+    dismissBtn: resolvedDismissBtn,
     drawer,
     drawerList,
     drawerEmpty,
@@ -936,13 +1104,17 @@ export function createLiveCaptionsSession({
     blockedPeers,
     isQuietMode,
     isEnabled,
+    getLanguage,
     onAnnounce,
     t,
     getLocale,
     localizeSpot,
+    ...(setTimer ? { setTimer } : {}),
+    ...(clearTimer ? { clearTimer } : {}),
     doc,
   });
   const capture = createVoiceCaptionCapture({
+    ...(getSpeechRecognition ? { getSpeechRecognition } : {}),
     getLocale,
     getLanguage,
     isEnabled: () => isEnabled() && !isQuietMode(),
@@ -952,6 +1124,9 @@ export function createLiveCaptionsSession({
       const sock = getSocket?.();
       if (sock?.readyState !== WebSocket.OPEN) return;
       sock.send(JSON.stringify({ type: 'voice_caption', text, isFinal: Boolean(isFinal), seq }));
+    },
+    onStatusChange: (statusInfo) => {
+      hud.setCaptureStatus(statusInfo);
     },
     onError: (event) => {
       if (event?.error === 'language-not-supported') {
@@ -963,6 +1138,18 @@ export function createLiveCaptionsSession({
       }
       onCaptureError?.(event);
     },
+    ...(setTimer ? { setTimer } : {}),
+    ...(clearTimer ? { clearTimer } : {}),
+  });
+
+  resolvedRetryBtn?.addEventListener?.('click', (event) => {
+    hud.clearDismissedNotice();
+    capture.restart();
+    onReleaseFocus?.(event);
+  });
+  resolvedDismissBtn?.addEventListener?.('click', (event) => {
+    hud.dismissNotice();
+    onReleaseFocus?.(event);
   });
 
   trayToggleBtn?.addEventListener?.('click', (event) => {

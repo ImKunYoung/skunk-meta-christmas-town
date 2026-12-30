@@ -47,9 +47,12 @@ export function createHudRosterUiController({
   createVoiceIconGroup,
   isPlayerRoomHost,
   isPlayerRoomCoHost = null,
+  isPlayerSpotlighted = null,
+  getSpotlightSpeakerIds = null,
   isHostInCustomRoom,
   isModeratorInCustomRoom = null,
   getCoHostCount = null,
+  getSpotlightCount = null,
   focusWorld,
   clearInput,
   announcer,
@@ -61,12 +64,15 @@ export function createHudRosterUiController({
   onSyncOpenVisitorCard,
   locateVisitor,
   toggleFollowVisitor,
+  requestFollowInvite = null,
+  getFollowInviteCooldownRemaining = null,
   requestTeleport,
   startDirectMessage,
   requestRing,
   syncVisitorMute,
   setPeerBlocked,
   requestHostMutePeer,
+  requestHostSetSpotlight = null,
   requestHostLowerHand,
   requestHostSetCoHost = null,
   requestHostTransfer,
@@ -132,6 +138,10 @@ export function createHudRosterUiController({
     updateVisitorRowPresence(row, player, { presenceLabelFor, t });
   }
 
+  function isPeerModerator(id) {
+    return Boolean(isPlayerRoomHost?.(id) || isPlayerRoomCoHost?.(id));
+  }
+
   function updateRowVoiceState(row, player) {
     return syncRosterRowVoiceState({
       row,
@@ -140,6 +150,8 @@ export function createHudRosterUiController({
       blockedPeers,
       voice: getVoice(),
       t,
+      spotlightSpeakerIds: getSpotlightSpeakerIds?.() ?? null,
+      isPeerModerator,
     });
   }
 
@@ -151,6 +163,8 @@ export function createHudRosterUiController({
       t,
       locale: getRosterLocaleKey(),
       precomputedRange,
+      spotlightSpeakerIds: getSpotlightSpeakerIds?.() ?? null,
+      isPeerModerator,
     });
   }
 
@@ -164,10 +178,14 @@ export function createHudRosterUiController({
       activeVoiceRangeSnapshot,
       isPlayerRoomHost,
       isPlayerRoomCoHost,
+      isPlayerSpotlighted,
+      getSpotlightSpeakerIds,
       isHostInCustomRoom,
       isModeratorInCustomRoom,
       getCoHostCount,
+      getSpotlightCount,
       isFollowing: (id) => Boolean(getWayfinding()?.isFollowing(id)),
+      getFollowInviteCooldownRemaining,
       focusWorld,
     });
   }
@@ -265,6 +283,7 @@ export function createHudRosterUiController({
     let blockButton = null;
     let hostActionsRow = null;
     let hostMuteButton = null;
+    let hostSpotlightButton = null;
     let hostLowerHandButton = null;
     let hostCoHostButton = null;
     let hostTransferButton = null;
@@ -272,6 +291,7 @@ export function createHudRosterUiController({
     let hostBanButton = null;
     let locateBtn = null;
     let followBtn = null;
+    let inviteFollowBtn = null;
     let jumpBtn = null;
     let messageBtn = null;
     let ringBtn = null;
@@ -295,6 +315,7 @@ export function createHudRosterUiController({
         blockButton,
         hostActionsRow,
         hostMuteButton,
+        hostSpotlightButton,
         hostLowerHandButton,
         hostCoHostButton,
         hostTransferButton,
@@ -302,6 +323,7 @@ export function createHudRosterUiController({
         hostBanButton,
         locateBtn,
         followBtn,
+        inviteFollowBtn,
         jumpBtn,
         messageBtn,
         ringBtn,
@@ -340,6 +362,7 @@ export function createHudRosterUiController({
       blockButton,
       hostActionsRow,
       hostMuteButton,
+      hostSpotlightButton,
       hostLowerHandButton,
       hostCoHostButton,
       hostTransferButton,
@@ -347,6 +370,7 @@ export function createHudRosterUiController({
       hostBanButton,
       locateBtn,
       followBtn,
+      inviteFollowBtn,
       jumpBtn,
       messageBtn,
       ringBtn,
@@ -365,6 +389,7 @@ export function createHudRosterUiController({
         isFollowing: (id) => Boolean(getWayfinding()?.isFollowing(id)),
         locateVisitor,
         toggleFollowVisitor,
+        requestFollowInvite,
         requestTeleport,
         startDirectMessage,
         requestRing,
@@ -377,12 +402,14 @@ export function createHudRosterUiController({
           onSyncOpenVisitorCard(id);
         },
         requestHostMutePeer,
+        requestHostSetSpotlight,
         requestHostLowerHand,
         requestHostSetCoHost,
         requestHostTransfer,
         requestHostKickPeer,
         requestHostBanPeer,
         isPlayerRoomCoHost,
+        isPlayerSpotlighted,
         onBeforeJump: () => {
           if (rosterEl.closest('details')) rosterEl.closest('details').open = false;
         },
@@ -419,6 +446,8 @@ export function createHudRosterUiController({
       blockedPeers,
       rangeByPeer,
       quantizeMetres: true,
+      spotlightSpeakerIds: getSpotlightSpeakerIds?.() ?? null,
+      isPeerModerator,
     });
 
     const selfItems = selfRow ? [selfRow.item] : [];
@@ -560,7 +589,8 @@ export function createHudRosterUiController({
       self && others.size > 0
         ? resolveSpotlightVoiceZone(self, DEFAULT_SPOTLIGHT_VOICE_ZONES)
         : null;
-    const rangeOpts = { selfZone, selfSpotlight };
+    const spotlightSpeakerIds = getSpotlightSpeakerIds?.() ?? null;
+    const rangeOpts = { selfZone, selfSpotlight, spotlightSpeakerIds, isPeerModerator };
     activeVoiceRangeSnapshot = rangeByPeer;
     try {
       for (const player of others.values()) {

@@ -118,6 +118,10 @@ export const HUD_SVG_SYMBOLS_HTML = `<symbol id="icon-chat" viewBox="0 0 24 24">
 <symbol id="icon-hand" viewBox="0 0 24 24">
   <path d="M18 11.5V6a1.5 1.5 0 0 0-3 0v4.5m0-5.5V4.5a1.5 1.5 0 0 0-3 0V10m0-4.5a1.5 1.5 0 0 0-3 0v6.5m0-3.5a1.5 1.5 0 0 0-3 0V14a6 6 0 0 0 12 0v-2.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
+<symbol id="icon-megaphone" viewBox="0 0 24 24">
+  <path d="M4 10.5v3a1.5 1.5 0 0 0 1.5 1.5H7l2.2 4.5a1 1 0 0 0 1.8-.8L9.6 15H11l8 3.5v-13L11 9H5.5A1.5 1.5 0 0 0 4 10.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M21 9.5a3.5 3.5 0 0 1 0 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+</symbol>
 <defs>
   <pattern id="map-skyway-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
     <rect width="6" height="6" fill="#45e3ce" fill-opacity="0.22"/>
@@ -185,6 +189,10 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           <span id="mic-label" data-i18n="hud.mic">Mic</span>
         </button>
+        <button id="megaphone-toggle" type="button" class="plaque button-quiet megaphone-toggle" data-state="off" aria-pressed="false" title="Megaphone" data-i18n-title="hud.megaphone" aria-label="Megaphone — broadcast voice room-wide" data-i18n-aria-label="hud.megaphoneAria" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-megaphone"/></svg>
+          <span id="megaphone-label" data-i18n="hud.megaphone">Megaphone</span>
+        </button>
         <button id="camera-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false" title="Camera" data-i18n-title="hud.webcam">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="13" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m16 10 5-2.6v9.2L16 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path class="camera-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           <span id="camera-label" data-i18n="hud.webcam">Camera</span>
@@ -207,7 +215,12 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
   <section id="webcam-bubble-strip" class="webcam-bubble-strip" role="region" aria-label="Nearby webcam videos" data-i18n-aria-label="webcam.stripAria" data-expanded="false" hidden></section>
 
   <div id="hud-stack" class="hud-stack" role="region" aria-label="Status notices" data-i18n-aria-label="hud.stackAria">
-    <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
+    <div class="hud-location-row">
+      <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
+      <button id="quick-jump-trigger" type="button" class="plaque quick-jump-trigger target-min" aria-haspopup="dialog" aria-expanded="false" aria-label="Open Quick Jump" data-i18n-aria-label="quickJump.openAria" title="Quick Jump (Cmd/Ctrl+K)" data-i18n-title="quickJump.openTitle">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+      </button>
+    </div>
     <div id="private-zone-badge" class="private-zone-badge plaque" hidden>
       <span class="private-zone-dot" aria-hidden="true"></span>
       <span id="private-zone-label" class="private-zone-label"></span>

@@ -11,6 +11,7 @@ import {
   TROLLEY_DECK_OFFSET_Y,
   TROLLEY_SPEED,
 } from '../shared/transit.js';
+import { getCharacterPbrTextures } from './character-pbr-textures.js';
 import {
   localizeCableCar,
   localizeStation,
@@ -91,11 +92,19 @@ export function computeCableCarEta(lineCars, endKey) {
   return Number.isFinite(bestEta) ? Math.max(0, bestEta) : null;
 }
 
-function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55) {
+const { brushedMetal: metalPbr, wood: woodPbr } = getCharacterPbrTextures();
+
+function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55, options = {}) {
+  const { metalness = 0, map, roughnessMap, bumpMap, bumpScale } = options;
   return new THREE.MeshStandardMaterial({
     color: hex,
     roughness,
+    metalness,
     ...(emissive ? { emissive, emissiveIntensity: emIntensity } : {}),
+    ...(map ? { map } : {}),
+    ...(roughnessMap ? { roughnessMap } : {}),
+    ...(bumpMap ? { bumpMap } : {}),
+    ...(bumpScale !== undefined ? { bumpScale } : {}),
   });
 }
 
@@ -113,105 +122,300 @@ function mergeBucket(geometries) {
   }
 }
 
-function buildTrolleyTemplateGeometries() {
-  const buckets = {
-    body: [],
-    trim: [],
-    stripe: [],
-    iron: [],
-    roof: [],
-    winGlow: [],
-    lampGlow: [],
-    ivory: [],
-    wood: [],
+function buildTemplateGeometriesFromParts(parts, bucketKeys) {
+  const buckets = Object.fromEntries(bucketKeys.map((key) => [key, []]));
+  for (const part of parts) {
+    let g;
+    if (part.kind === 'box') {
+      g = new THREE.BoxGeometry(part.w, part.h, part.d);
+    } else if (part.kind === 'cylinder') {
+      g = new THREE.CylinderGeometry(
+        part.radiusTop,
+        part.radiusBottom,
+        part.height,
+        part.radialSegments,
+      );
+      if (part.rotateZ) g.rotateZ(part.rotateZ);
+    } else if (part.kind === 'sphere') {
+      g = new THREE.SphereGeometry(part.radius, part.widthSegments, part.heightSegments);
+    }
+    g.translate(part.x, part.y, part.z);
+    buckets[part.bucket].push(g);
+  }
+  return Object.fromEntries(bucketKeys.map((key) => [key, mergeBucket(buckets[key])]));
+}
+
+export function getTrolleyTemplateParts() {
+  const parts = [];
+  const addBox = (name, w, h, d, x, y, z, bucket) => {
+    parts.push({ name, kind: 'box', w, h, d, x, y, z, bucket });
+  };
+  const addCylinder = (
+    name,
+    radiusTop,
+    radiusBottom,
+    height,
+    radialSegments,
+    x,
+    y,
+    z,
+    bucket,
+    rotateZ = 0,
+  ) => {
+    parts.push({
+      name,
+      kind: 'cylinder',
+      radiusTop,
+      radiusBottom,
+      height,
+      radialSegments,
+      x,
+      y,
+      z,
+      bucket,
+      rotateZ,
+    });
+  };
+  const addSphere = (name, radius, widthSegments, heightSegments, x, y, z, bucket) => {
+    parts.push({
+      name,
+      kind: 'sphere',
+      radius,
+      widthSegments,
+      heightSegments,
+      x,
+      y,
+      z,
+      bucket,
+    });
   };
 
-  const addBox = (w, h, d, x, y, z, key) => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    g.translate(x, y, z);
-    buckets[key].push(g);
-  };
+  // Anchor coordinates (all derived from rail Y = 0 and deck top Y = TROLLEY_DECK_OFFSET_Y = 0.810)
+  const wheelRadius = 0.32;
+  const wheelWidth = 0.16;
+  const wheelX = 0.88;
+  const wheelInnerX = wheelX - wheelWidth / 2; // 0.80
+  const deckTopY = TROLLEY_DECK_OFFSET_Y; // 0.810
+  const deckHeight = 0.16;
+  const deckBottomY = deckTopY - deckHeight; // 0.650 (clears wheel top 0.640)
+  const chassisBottomY = 0.225;
+  const chassisHeight = deckBottomY - chassisBottomY; // 0.425
+  const chassisCenterY = (chassisBottomY + deckBottomY) / 2; // 0.4375
 
-  // Undercarriage chassis & bogies
-  addBox(2.25, 0.45, 7.6, 0, 0.45, 0, 'iron');
+  // Undercarriage chassis with bogie cutouts around wz = ±2.4 (z ∈ [±2.04, ±2.76])
+  addBox('chassis-rear', 2.25, chassisHeight, 1.04, 0, chassisCenterY, -3.28, 'iron');
+  addBox('chassis-mid', 2.25, chassisHeight, 4.08, 0, chassisCenterY, 0, 'iron');
+  addBox('chassis-front', 2.25, chassisHeight, 1.04, 0, chassisCenterY, 3.28, 'iron');
   for (const wz of [-2.4, 2.4]) {
-    for (const wx of [-0.88, 0.88]) {
-      const wheel = new THREE.CylinderGeometry(0.32, 0.32, 0.16, 12);
-      wheel.rotateZ(Math.PI / 2);
-      wheel.translate(wx, 0.32, wz);
-      buckets.trim.push(wheel);
+    // Narrow central bogie beam & axle connecting both wheels without embedding them
+    addBox(
+      `bogie-beam-${wz < 0 ? 'rear' : 'front'}`,
+      1.44,
+      chassisHeight,
+      0.72,
+      0,
+      chassisCenterY,
+      wz,
+      'iron',
+    );
+    addBox(
+      `axle-${wz < 0 ? 'rear' : 'front'}`,
+      wheelInnerX * 2,
+      0.08,
+      0.08,
+      0,
+      wheelRadius,
+      wz,
+      'iron',
+    );
+    for (const wx of [-wheelX, wheelX]) {
+      addCylinder(
+        `wheel-${wz < 0 ? 'rear' : 'front'}-${wx < 0 ? 'left' : 'right'}`,
+        wheelRadius,
+        wheelRadius,
+        wheelWidth,
+        12,
+        wx,
+        wheelRadius,
+        wz,
+        'trim',
+        Math.PI / 2,
+      );
     }
   }
-  // Open observation floor deck (front & rear balconies like Miguel & Héctor's trolley in Image 4!)
-  addBox(2.42, 0.18, 8.2, 0, 0.72, 0, 'wood');
-  addBox(2.48, 0.1, 8.3, 0, 0.68, 0, 'stripe');
+
+  // Open observation floor deck (top flush with TROLLEY_DECK_OFFSET_Y = 0.810)
+  addBox('wood-deck', 2.42, deckHeight, 8.2, 0, deckBottomY + deckHeight / 2, 0, 'wood');
+  addBox('deck-stripe', 2.48, 0.1, 8.3, 0, deckBottomY + 0.05, 0, 'stripe');
 
   // Enclosed passenger cabin in middle (z ∈ [-2.3, +2.3])
-  addBox(2.38, 1.05, 4.6, 0, 1.32, 0, 'body');
-  addBox(2.44, 0.14, 4.7, 0, 1.88, 0, 'trim');
-  // Glowing cabin windows along both sides & ends
+  const cabinLowerY = 1.32;
+  const cabinLowerHeight = 1.05;
+  const cabinLowerTopY = cabinLowerY + cabinLowerHeight / 2; // 1.845
+  const roofCenterY = 3.35;
+  const roofHeight = 0.24;
+  const roofBottomY = roofCenterY - roofHeight / 2; // 3.230
+  const pillarHeight = roofBottomY - cabinLowerTopY; // 1.385
+  const pillarCenterY = (cabinLowerTopY + roofBottomY) / 2; // 2.5375
+
+  addBox('cabin-lower', 2.38, cabinLowerHeight, 4.6, 0, cabinLowerY, 0, 'body');
+  addBox('cabin-belt-trim', 2.44, 0.14, 4.7, 0, 1.88, 0, 'trim');
+
+  // Glowing cabin windows along both sides & full-height side pillars reaching roofBottomY (3.230)
+  const pillarZs = [-1.94, -0.94, 0.06, 1.06, 1.94];
   for (const sx of [-1.18, 1.18]) {
+    const sideLabel = sx < 0 ? 'left' : 'right';
     for (const wz of [-1.5, -0.5, 0.5, 1.5]) {
-      addBox(0.08, 0.96, 0.74, sx, 2.38, wz, 'winGlow');
-      addBox(0.11, 1.04, 0.1, sx, 2.38, wz - 0.44, 'body');
+      addBox(`side-window-${sideLabel}-${wz}`, 0.08, 0.96, 0.74, sx, 2.38, wz, 'winGlow');
+    }
+    for (const pz of pillarZs) {
+      addBox(
+        `side-pillar-${sideLabel}-${pz}`,
+        0.11,
+        pillarHeight,
+        0.1,
+        sx,
+        pillarCenterY,
+        pz,
+        'body',
+      );
     }
   }
   for (const ez of [-2.3, 2.3]) {
-    addBox(1.9, 1.0, 0.12, 0, 2.38, ez, 'winGlow');
-    addBox(2.38, 0.45, 0.16, 0, 3.05, ez, 'body');
-  }
-  // Upper clerestory arched roof + glowing fairy-light eaves
-  addBox(2.58, 0.24, 8.2, 0, 3.35, 0, 'roof');
-  addBox(1.85, 0.34, 6.4, 0, 3.62, 0, 'body');
-  addBox(1.92, 0.1, 6.5, 0, 3.5, 0, 'winGlow');
-  for (const sx of [-1.31, 1.31]) {
-    addBox(0.09, 0.11, 8.25, sx, 3.32, 0, 'stripe');
+    const endLabel = ez < 0 ? 'rear' : 'front';
+    addBox(`end-window-${endLabel}`, 1.9, 1.0, 0.12, 0, 2.38, ez, 'winGlow');
+    addBox(`end-header-${endLabel}`, 2.38, 0.45, 0.16, 0, 3.05, ez, 'body');
   }
 
-  // Open Front & Rear Observation Balconies (z = ±3.2..±4.05, iron railings & corner posts!)
+  // Upper clerestory arched roof + glowing fairy-light eaves
+  const clerestoryCenterY = 3.62;
+  const clerestoryHeight = 0.34;
+  const clerestoryTopY = clerestoryCenterY + clerestoryHeight / 2; // 3.790
+
+  addBox('main-roof', 2.58, roofHeight, 8.2, 0, roofCenterY, 0, 'roof');
+  addBox('clerestory-roof', 1.85, clerestoryHeight, 6.4, 0, clerestoryCenterY, 0, 'body');
+  addBox('clerestory-windows', 1.92, 0.1, 6.5, 0, 3.5, 0, 'winGlow');
+  for (const sx of [-1.31, 1.31]) {
+    addBox(`roof-eave-${sx < 0 ? 'left' : 'right'}`, 0.09, 0.11, 8.25, sx, 3.32, 0, 'stripe');
+  }
+
+  // Open Front & Rear Observation Balconies (z = ±3.2..±4.05, iron railings & corner posts)
   for (const sz of [-1, 1]) {
+    const endLabel = sz < 0 ? 'rear' : 'front';
     const endZ = sz * 4.02;
-    addBox(2.38, 0.1, 0.1, 0, 1.65, endZ, 'trim');
-    addBox(2.38, 0.62, 0.08, 0, 1.15, endZ, 'iron');
+    addBox(`balcony-end-rail-trim-${endLabel}`, 2.38, 0.1, 0.1, 0, 1.65, endZ, 'trim');
+    addBox(`balcony-end-rail-iron-${endLabel}`, 2.38, 0.62, 0.08, 0, 1.15, endZ, 'iron');
     for (const sx of [-1.12, 1.12]) {
-      addBox(0.09, 2.55, 0.09, sx, 2.02, endZ, 'iron');
-      addBox(0.09, 0.85, 1.65, sx, 1.22, sz * 3.18, 'iron');
-      addBox(0.11, 0.1, 1.72, sx, 1.66, sz * 3.18, 'trim');
+      const sideLabel = sx < 0 ? 'left' : 'right';
+      addBox(`balcony-post-${endLabel}-${sideLabel}`, 0.09, 2.55, 0.09, sx, 2.02, endZ, 'iron');
+      addBox(
+        `balcony-side-rail-iron-${endLabel}-${sideLabel}`,
+        0.09,
+        0.85,
+        1.65,
+        sx,
+        1.22,
+        sz * 3.18,
+        'iron',
+      );
+      addBox(
+        `balcony-side-rail-trim-${endLabel}-${sideLabel}`,
+        0.11,
+        0.1,
+        1.72,
+        sx,
+        1.66,
+        sz * 3.18,
+        'trim',
+      );
     }
     // Glowing brass headlamp & destination sign
-    const lamp = new THREE.SphereGeometry(0.24, 10, 8);
-    lamp.translate(0, 1.45, sz * 4.16);
-    buckets.lampGlow.push(lamp);
-    addBox(1.4, 0.26, 0.12, 0, 3.45, sz * 4.1, 'lampGlow');
+    addSphere(`headlamp-${endLabel}`, 0.24, 10, 8, 0, 1.45, sz * 4.16, 'lampGlow');
+    addBox(`dest-sign-${endLabel}`, 1.4, 0.26, 0.12, 0, 3.45, sz * 4.1, 'lampGlow');
   }
 
-  // Overhead trolley pantograph & glowing roof bell
-  addBox(0.12, 0.95, 0.12, 0, 4.15, 0, 'iron');
-  addBox(1.4, 0.1, 0.12, 0, 4.65, 0, 'trim');
-  const bell = new THREE.CylinderGeometry(0.12, 0.2, 0.24, 8);
-  bell.translate(0, 3.92, 2.6);
-  buckets.trim.push(bell);
+  // Overhead trolley pantograph & glowing roof bell seated on clerestoryTopY (3.790)
+  addBox('pantograph-mast', 0.12, 0.95, 0.12, 0, 4.15, 0, 'iron');
+  addBox('pantograph-bar', 1.4, 0.1, 0.12, 0, 4.65, 0, 'trim');
+  const bellHeight = 0.24;
+  addCylinder(
+    'roof-bell',
+    0.12,
+    0.2,
+    bellHeight,
+    8,
+    0,
+    clerestoryTopY + bellHeight / 2,
+    2.6,
+    'trim',
+  );
 
-  // Charming Skeleton Conductor on front deck!
-  const condHead = new THREE.SphereGeometry(0.19, 8, 7);
-  condHead.translate(-0.55, 2.15, 3.25);
-  buckets.ivory.push(condHead);
-  addBox(0.36, 0.72, 0.24, -0.55, 1.55, 3.25, 'iron');
-  const condHat = new THREE.CylinderGeometry(0.2, 0.23, 0.14, 8);
-  condHat.translate(-0.55, 2.36, 3.25);
-  buckets.trim.push(condHat);
+  // Skeleton Conductor on front deck anchored to deckTopY (0.810)
+  const condX = -0.55;
+  const condZ = 3.25;
+  const bootHeight = 0.1;
+  const bootTopY = deckTopY + bootHeight; // 0.910
+  const torsoBottomY = 1.19;
+  const legHeight = torsoBottomY - bootTopY; // 0.280
+  const torsoHeight = 0.72;
+  const torsoTopY = torsoBottomY + torsoHeight; // 1.910
+  const headRadius = 0.19;
+  const headCenterY = 2.15;
+  const neckTopY = headCenterY - headRadius + 0.03; // 1.990 (embeds cleanly into sphere base)
+  const neckHeight = neckTopY - torsoTopY; // 0.080
 
-  return {
-    body: mergeBucket(buckets.body),
-    trim: mergeBucket(buckets.trim),
-    stripe: mergeBucket(buckets.stripe),
-    iron: mergeBucket(buckets.iron),
-    roof: mergeBucket(buckets.roof),
-    winGlow: mergeBucket(buckets.winGlow),
-    lampGlow: mergeBucket(buckets.lampGlow),
-    ivory: mergeBucket(buckets.ivory),
-    wood: mergeBucket(buckets.wood),
-  };
+  for (const dx of [-0.09, 0.09]) {
+    const legLabel = dx < 0 ? 'left' : 'right';
+    addBox(
+      `conductor-boot-${legLabel}`,
+      0.11,
+      bootHeight,
+      0.2,
+      condX + dx,
+      deckTopY + bootHeight / 2,
+      condZ + 0.02,
+      'iron',
+    );
+    addBox(
+      `conductor-leg-${legLabel}`,
+      0.1,
+      legHeight,
+      0.12,
+      condX + dx,
+      bootTopY + legHeight / 2,
+      condZ,
+      'iron',
+    );
+  }
+  addBox(
+    'conductor-torso',
+    0.36,
+    torsoHeight,
+    0.24,
+    condX,
+    torsoBottomY + torsoHeight / 2,
+    condZ,
+    'iron',
+  );
+  addBox('conductor-neck', 0.1, neckHeight, 0.1, condX, torsoTopY + neckHeight / 2, condZ, 'ivory');
+  addSphere('conductor-head', headRadius, 8, 7, condX, headCenterY, condZ, 'ivory');
+  addCylinder('conductor-hat', 0.2, 0.23, 0.14, 8, condX, 2.36, condZ, 'trim');
+
+  return parts;
+}
+
+export function buildTrolleyTemplateGeometries() {
+  return buildTemplateGeometriesFromParts(getTrolleyTemplateParts(), [
+    'body',
+    'trim',
+    'stripe',
+    'iron',
+    'roof',
+    'winGlow',
+    'lampGlow',
+    'ivory',
+    'wood',
+  ]);
 }
 
 function makeInstancedMesh(geometry, material, count) {
@@ -220,51 +424,80 @@ function makeInstancedMesh(geometry, material, count) {
   return mesh;
 }
 
-function buildGondolaTemplateGeometries() {
-  const buckets = {
-    iron: [],
-    gold: [],
-    accent: [],
-    cabin: [],
-    glow: [],
+export function getGondolaTemplateParts() {
+  const parts = [];
+  const addBox = (name, w, h, d, x, y, z, bucket) => {
+    parts.push({ name, kind: 'box', w, h, d, x, y, z, bucket });
+  };
+  const addSphere = (name, radius, widthSegments, heightSegments, x, y, z, bucket) => {
+    parts.push({
+      name,
+      kind: 'sphere',
+      radius,
+      widthSegments,
+      heightSegments,
+      x,
+      y,
+      z,
+      bucket,
+    });
   };
 
-  const addBox = (w, h, d, x, y, z, key) => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    g.translate(x, y, z);
-    buckets[key].push(g);
-  };
+  const roofCenterY = -1.72;
+  const roofHeight = 0.24;
+  const roofBottomY = roofCenterY - roofHeight / 2; // -1.840
+  const floorHeight = 0.18;
+  const floorTopY = CABLE_CABIN_OFFSET_Y; // -4.070
+  const floorCenterY = floorTopY - floorHeight / 2; // -4.160
+  const lanternRadius = 0.2;
+  const lanternCenterY = -2.1;
+  const lanternTopY = lanternCenterY + lanternRadius; // -1.900
+  const rodTopY = roofBottomY + 0.01; // -1.830 (embeds cleanly into cabin roof)
+  const rodBottomY = lanternTopY - 0.01; // -1.910 (embeds cleanly into lantern sphere)
+  const rodHeight = rodTopY - rodBottomY; // 0.080
 
   // Overhead cable clamp wheel & suspension hanger arm
-  addBox(0.45, 0.32, 1.15, 0, 0.05, 0, 'gold');
-  addBox(0.14, 1.65, 0.14, 0, -0.82, 0, 'iron');
+  addBox('cable-clamp', 0.45, 0.32, 1.15, 0, 0.05, 0, 'gold');
+  addBox('hanger-arm', 0.14, 1.65, 0.14, 0, -0.82, 0, 'iron');
   // Ornate cabin roof with glowing fairy lights
-  addBox(2.55, 0.24, 2.75, 0, -1.72, 0, 'cabin');
-  addBox(2.65, 0.11, 2.85, 0, -1.7, 0, 'accent');
+  addBox('cabin-roof', 2.55, roofHeight, 2.75, 0, roofCenterY, 0, 'cabin');
+  addBox('roof-accent', 2.65, 0.11, 2.85, 0, -1.7, 0, 'accent');
   // Open panoramic window corner posts
   for (const sx of [-1.15, 1.15]) {
     for (const sz of [-1.25, 1.25]) {
-      addBox(0.12, 2.35, 0.12, sx, -2.95, sz, 'iron');
+      addBox(
+        `corner-post-${sx < 0 ? 'left' : 'right'}-${sz < 0 ? 'rear' : 'front'}`,
+        0.12,
+        2.35,
+        0.12,
+        sx,
+        -2.95,
+        sz,
+        'iron',
+      );
     }
   }
-  // Waist-high cabin walls & floor (floor at y = -4.12!)
-  addBox(2.42, 0.92, 0.12, 0, -3.65, -1.26, 'cabin');
-  addBox(2.42, 0.92, 0.12, 0, -3.65, 1.26, 'cabin');
-  addBox(0.12, 0.92, 2.52, -1.18, -3.65, 0, 'cabin');
-  addBox(0.12, 0.92, 2.52, 1.18, -3.65, 0, 'cabin');
-  addBox(2.48, 0.18, 2.66, 0, -4.16, 0, 'gold');
-  // Warm interior hanging lantern
-  const lamp = new THREE.SphereGeometry(0.2, 8, 6);
-  lamp.translate(0, -2.1, 0);
-  buckets.glow.push(lamp);
+  // Waist-high cabin walls & floor (floor top at y = CABLE_CABIN_OFFSET_Y = -4.070)
+  addBox('wall-rear', 2.42, 0.92, 0.12, 0, -3.65, -1.26, 'cabin');
+  addBox('wall-front', 2.42, 0.92, 0.12, 0, -3.65, 1.26, 'cabin');
+  addBox('wall-left', 0.12, 0.92, 2.52, -1.18, -3.65, 0, 'cabin');
+  addBox('wall-right', 0.12, 0.92, 2.52, 1.18, -3.65, 0, 'cabin');
+  addBox('cabin-floor', 2.48, floorHeight, 2.66, 0, floorCenterY, 0, 'gold');
+  // Warm interior hanging lantern & suspension rod bridging roofBottomY (-1.840) to lanternTopY (-1.900)
+  addBox('lantern-rod', 0.05, rodHeight, 0.05, 0, (rodTopY + rodBottomY) / 2, 0, 'iron');
+  addSphere('interior-lantern', lanternRadius, 8, 6, 0, lanternCenterY, 0, 'glow');
 
-  return {
-    iron: mergeBucket(buckets.iron),
-    gold: mergeBucket(buckets.gold),
-    accent: mergeBucket(buckets.accent),
-    cabin: mergeBucket(buckets.cabin),
-    glow: mergeBucket(buckets.glow),
-  };
+  return parts;
+}
+
+export function buildGondolaTemplateGeometries() {
+  return buildTemplateGeometriesFromParts(getGondolaTemplateParts(), [
+    'iron',
+    'gold',
+    'accent',
+    'cabin',
+    'glow',
+  ]);
 }
 
 export function createTransitSystem(scene) {
@@ -273,7 +506,10 @@ export function createTransitSystem(scene) {
   const trolleyInstancedMeshes = [];
   const gondolaSharedInstancedMeshes = [];
   const gondolaAccentInstancedMeshes = [];
+  const ownedGeometries = [];
+  const ownedMaterials = [];
   const trolleyStations = transit.trolley?.stations ?? [];
+  let disposed = false;
 
   if (transit.trolley?.points?.length >= 4) {
     const activeSpecs = [];
@@ -283,17 +519,39 @@ export function createTransitSystem(scene) {
     }
     if (activeSpecs.length > 0) {
       const trolleyTemplates = buildTrolleyTemplateGeometries();
+      ownedGeometries.push(...Object.values(trolleyTemplates));
       const trolleySharedMats = {
-        iron: makeMat(0x1f2d3d, 0, 0, 0.48),
+        iron: makeMat(0x1f2d3d, 0, 0, 0.48, {
+          metalness: 0.78,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.018,
+        }),
         roof: makeMat(0x3a2648, 0, 0, 0.6),
         winGlow: makeMat(0xffe19c, 0xffc14d, 2.3, 0.2),
         lampGlow: makeMat(0xfff4c8, 0xffdb7a, 3.2, 0.2),
         ivory: makeMat(0xfff0cc, 0, 0, 0.7),
-        wood: makeMat(0x5d3028, 0, 0, 0.65),
+        wood: makeMat(0x5d3028, 0, 0, 0.65, {
+          map: woodPbr.map,
+          roughnessMap: woodPbr.roughnessMap,
+          bumpMap: woodPbr.bumpMap,
+          bumpScale: 0.022,
+        }),
       };
       const count = activeSpecs.length;
-      const bodyMat = makeMat(0xffffff, 0, 0, 0.52);
-      const trimMat = makeMat(0xffffff, 0, 0, 0.45);
+      const bodyMat = makeMat(0xffffff, 0, 0, 0.52, {
+        metalness: 0.18,
+        roughnessMap: metalPbr.roughnessMap,
+        bumpMap: metalPbr.bumpMap,
+        bumpScale: 0.01,
+      });
+      const trimMat = makeMat(0xffffff, 0, 0, 0.45, {
+        metalness: 0.62,
+        roughnessMap: metalPbr.roughnessMap,
+        bumpMap: metalPbr.bumpMap,
+        bumpScale: 0.016,
+      });
+      ownedMaterials.push(bodyMat, trimMat, ...Object.values(trolleySharedMats));
       const bodyInstanced = makeInstancedMesh(trolleyTemplates.body, bodyMat, count);
       const trimInstanced = makeInstancedMesh(trolleyTemplates.trim, trimMat, count);
       trolleyInstancedMeshes.push(
@@ -318,6 +576,7 @@ export function createTransitSystem(scene) {
 
         const mesh = new THREE.Group();
         const stripeMat = makeMat(s.stripe, s.stripe, 0.65, 0.35);
+        ownedMaterials.push(stripeMat);
         mesh.add(new THREE.Mesh(trolleyTemplates.stripe, stripeMat));
         scene.add(mesh);
 
@@ -357,12 +616,29 @@ export function createTransitSystem(scene) {
     const totalCars = lineEntries.reduce((sum, entry) => sum + entry.cars.length, 0);
     if (totalCars > 0) {
       const gondolaTemplates = buildGondolaTemplateGeometries();
+      ownedGeometries.push(...Object.values(gondolaTemplates));
       const gondolaSharedMats = {
-        iron: makeMat(0x1f3042, 0, 0, 0.45),
-        gold: makeMat(0xf0ad58, 0xf0ad58, 0.35, 0.4),
-        cabin: makeMat(0x8e2a5c, 0, 0, 0.55),
+        iron: makeMat(0x1f3042, 0, 0, 0.45, {
+          metalness: 0.82,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.018,
+        }),
+        gold: makeMat(0xf0ad58, 0xf0ad58, 0.35, 0.4, {
+          metalness: 0.72,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.015,
+        }),
+        cabin: makeMat(0x8e2a5c, 0, 0, 0.55, {
+          metalness: 0.15,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.01,
+        }),
         glow: makeMat(0xffe7a8, 0xffbf48, 2.4, 0.2),
       };
+      ownedMaterials.push(...Object.values(gondolaSharedMats));
       gondolaSharedInstancedMeshes.push(
         makeInstancedMesh(gondolaTemplates.iron, gondolaSharedMats.iron, totalCars),
         makeInstancedMesh(gondolaTemplates.gold, gondolaSharedMats.gold, totalCars),
@@ -379,6 +655,7 @@ export function createTransitSystem(scene) {
         const lineCycleOffset = entryIndex / lineEntries.length;
         const accentHex = resolveCableCarAccentColor(line.color);
         const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
+        ownedMaterials.push(accentMat);
         const accentMesh = makeInstancedMesh(gondolaTemplates.accent, accentMat, cars.length);
         const accentIndex = gondolaAccentInstancedMeshes.length;
         gondolaAccentInstancedMeshes.push(accentMesh);
@@ -750,7 +1027,7 @@ export function createTransitSystem(scene) {
   function getRiderPose(ride) {
     if (ride.kind === 'trolley') {
       const tr = ride.vehicle;
-      // Stand right on the open observation balcony deck (3.1m rear of center, +0.85m above rail)!
+      // Stand right on the open observation balcony deck (3.15m rear of center, +0.81m above rail)
       tmpRiderPos.set(0, TROLLEY_DECK_OFFSET_Y, -3.15).applyMatrix4(tr.mesh.matrixWorld);
       let nearStation = tr.stoppedAt;
       if (!nearStation) {
@@ -833,11 +1110,49 @@ export function createTransitSystem(scene) {
     return toPlatformDestination(pose.nextStation);
   }
 
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    const detach = (obj) => {
+      if (obj.parent) obj.parent.remove(obj);
+      else scene?.remove?.(obj);
+    };
+    for (const im of trolleyInstancedMeshes) {
+      detach(im);
+      im.dispose();
+    }
+    for (const im of gondolaSharedInstancedMeshes) {
+      detach(im);
+      im.dispose();
+    }
+    for (const im of gondolaAccentInstancedMeshes) {
+      detach(im);
+      im.dispose();
+    }
+    for (const tr of trolleys) {
+      detach(tr.mesh);
+    }
+    for (const geo of ownedGeometries) {
+      geo.dispose();
+    }
+    for (const mat of ownedMaterials) {
+      mat.dispose();
+    }
+    trolleyInstancedMeshes.length = 0;
+    gondolaSharedInstancedMeshes.length = 0;
+    gondolaAccentInstancedMeshes.length = 0;
+    trolleys.length = 0;
+    cablecars.length = 0;
+    ownedGeometries.length = 0;
+    ownedMaterials.length = 0;
+  }
+
   return {
     update,
     nearestBoardable,
     getRiderPose,
     getDisembarkPlatform,
     getNextStationPlatform,
+    dispose,
   };
 }

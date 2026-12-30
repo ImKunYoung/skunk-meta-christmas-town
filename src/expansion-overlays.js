@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { benches as districtBenches } from '../shared/navigation.js';
 import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
+import { getCharacterPbrTextures } from './character-pbr-textures.js';
 
 const DEFAULT_ACCENT = 0xffc845;
 const DEFAULT_SECONDARY = 0x45fff4;
@@ -41,14 +42,32 @@ function createResourcePool(createValue) {
   };
 }
 
+const { bone: bonePbr, brushedMetal: metalPbr, wood: woodPbr } = getCharacterPbrTextures();
+
 const SHARED_MATERIAL_PRESETS = {
-  stone: { color: 0x3b2854, roughness: 0.72 },
-  iron: { color: 0x262936, roughness: 0.55, metalness: 0.45 },
+  stone: {
+    color: 0x3b2854,
+    roughness: 0.72,
+    roughnessMap: bonePbr.roughnessMap,
+    bumpMap: bonePbr.bumpMap,
+    bumpScale: 0.02,
+  },
+  iron: {
+    color: 0x262936,
+    roughness: 0.55,
+    metalness: 0.55,
+    roughnessMap: metalPbr.roughnessMap,
+    bumpMap: metalPbr.bumpMap,
+    bumpScale: 0.015,
+  },
   trim: {
     color: 0xffffff,
     emissive: 0x3a2040,
     emissiveIntensity: 0.25,
     roughness: 0.45,
+    roughnessMap: metalPbr.roughnessMap,
+    bumpMap: metalPbr.bumpMap,
+    bumpScale: 0.012,
   },
   'lantern-glow': {
     color: 0xffffff,
@@ -939,6 +958,7 @@ function buildRuntimeBenchGeometry() {
   const indicesPerBox = 36;
   const positions = new Float32Array(partCount * vertsPerBox * 3);
   const normals = new Float32Array(partCount * vertsPerBox * 3);
+  const uvs = new Float32Array(partCount * vertsPerBox * 2);
   const colors = new Float32Array(partCount * vertsPerBox * 3);
   const indices = new Uint16Array(partCount * indicesPerBox);
   const color = new THREE.Color();
@@ -948,6 +968,7 @@ function buildRuntimeBenchGeometry() {
     const box = new THREE.BoxGeometry(sx, sy, sz);
     const posAttr = box.attributes.position;
     const normAttr = box.attributes.normal;
+    const uvAttr = box.attributes.uv;
     const idxAttr = box.index;
     const vOff = p * vertsPerBox;
     color.setHex(hex);
@@ -959,6 +980,9 @@ function buildRuntimeBenchGeometry() {
       normals[dst] = normAttr.getX(v);
       normals[dst + 1] = normAttr.getY(v);
       normals[dst + 2] = normAttr.getZ(v);
+      const uvDst = (vOff + v) * 2;
+      uvs[uvDst] = uvAttr.getX(v);
+      uvs[uvDst + 1] = uvAttr.getY(v);
       colors[dst] = color.r;
       colors[dst + 1] = color.g;
       colors[dst + 2] = color.b;
@@ -973,6 +997,7 @@ function buildRuntimeBenchGeometry() {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeBoundingSphere();
@@ -987,6 +1012,9 @@ export function createRuntimeBenches(scene, defs = districtBenches) {
     vertexColors: true,
     roughness: 0.62,
     metalness: 0.14,
+    roughnessMap: woodPbr.roughnessMap,
+    bumpMap: woodPbr.bumpMap,
+    bumpScale: 0.022,
   });
   const mesh = new THREE.InstancedMesh(geo, mat, runtimeDefs.length);
   mesh.name = 'runtime-hillside-benches';

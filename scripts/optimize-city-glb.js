@@ -14,7 +14,8 @@ const DRACO_EXT = 'KHR_draco_mesh_compression';
 const DEFAULT_GLB_PATH = fileURLToPath(new URL('../public/assets/ciudad.glb', import.meta.url));
 
 const DRACO_POSITION_QUANTIZATION = 13;
-const DRACO_NORMAL_QUANTIZATION = 10;
+const DRACO_NORMAL_QUANTIZATION = 8;
+const DRACO_TEXCOORD_QUANTIZATION = 9;
 const DRACO_ENCODE_SPEED = 0;
 const DRACO_DECODE_SPEED = 0;
 const FLAT_NORMAL_TOLERANCE = 0.02;
@@ -122,6 +123,49 @@ function toUint16Unit(value) {
   return Math.round(clampUnit(value) * 65535);
 }
 
+function extractGltfTextureSet(matDef) {
+  const pbr = matDef.pbrMetallicRoughness ?? {};
+  const baseColorTex = pbr.baseColorTexture ?? null;
+  const metallicRoughnessTex = pbr.metallicRoughnessTexture ?? null;
+  const normalTex = matDef.normalTexture ?? null;
+  const occlusionTex = matDef.occlusionTexture ?? null;
+  const pbrSet = typeof matDef.extras?.pbrSet === 'string' ? matDef.extras.pbrSet : null;
+
+  const hasMergeableTextures = Boolean(
+    baseColorTex || metallicRoughnessTex || normalTex || occlusionTex || pbrSet,
+  );
+  if (!hasMergeableTextures) {
+    return { key: null, pbrSet: null, textureRefs: null };
+  }
+
+  const texSig = (t) => (t ? `${t.index}:${t.texCoord ?? 0}` : '-');
+  const key = [
+    pbrSet ?? '-',
+    texSig(baseColorTex),
+    texSig(metallicRoughnessTex),
+    texSig(normalTex),
+    texSig(occlusionTex),
+    normalTex?.scale !== undefined ? quantizePbrScalar(normalTex.scale) : '-',
+    occlusionTex?.strength !== undefined ? quantizePbrScalar(occlusionTex.strength) : '-',
+  ].join(',');
+
+  return {
+    key,
+    pbrSet,
+    textureRefs:
+      baseColorTex || metallicRoughnessTex || normalTex || occlusionTex
+        ? {
+            baseColorTexture: baseColorTex ? structuredClone(baseColorTex) : undefined,
+            metallicRoughnessTexture: metallicRoughnessTex
+              ? structuredClone(metallicRoughnessTex)
+              : undefined,
+            normalTexture: normalTex ? structuredClone(normalTex) : undefined,
+            occlusionTexture: occlusionTex ? structuredClone(occlusionTex) : undefined,
+          }
+        : null,
+  };
+}
+
 export function classifyGltfMaterial(matDef, matIndex) {
   if (!matDef) {
     return {
@@ -134,6 +178,8 @@ export function classifyGltfMaterial(matDef, matIndex) {
       roughness: 1,
       metalness: 1,
       isOfflineVertexColor: false,
+      pbrSet: null,
+      textureRefs: null,
     };
   }
 
@@ -155,13 +201,8 @@ export function classifyGltfMaterial(matDef, matIndex) {
   const metalness = pbr.metallicFactor ?? 1;
   const color = [baseColor[0] ?? 1, baseColor[1] ?? 1, baseColor[2] ?? 1];
 
-  const hasTextures = Boolean(
-    pbr.baseColorTexture ||
-      pbr.metallicRoughnessTexture ||
-      matDef.normalTexture ||
-      matDef.occlusionTexture ||
-      matDef.emissiveTexture,
-  );
+  const hasUnsupportedTextures = Boolean(matDef.emissiveTexture);
+  const textureSet = extractGltfTextureSet(matDef);
   const hasUnsupportedExt = Boolean(
     matDef.extensions &&
       UNSUPPORTED_MERGE_MATERIAL_EXTENSIONS.some((ext) => ext in matDef.extensions),
@@ -177,9 +218,16 @@ export function classifyGltfMaterial(matDef, matIndex) {
     roughness,
     metalness,
     isOfflineVertexColor: false,
+    pbrSet: textureSet.pbrSet,
+    textureRefs: textureSet.textureRefs,
   };
 
-  if (alphaMode !== 'OPAQUE' || (baseColor[3] ?? 1) !== 1 || hasTextures || hasUnsupportedExt) {
+  if (
+    alphaMode !== 'OPAQUE' ||
+    (baseColor[3] ?? 1) !== 1 ||
+    hasUnsupportedTextures ||
+    hasUnsupportedExt
+  ) {
     return fallback;
   }
 
@@ -208,13 +256,17 @@ export function classifyGltfMaterial(matDef, matIndex) {
     effectiveEmissiveIntensity = scale * emissiveStrength;
   }
 
-  const key = [
+  const keyParts = [
     'pbr',
     `s:${side}`,
     `r:${quantizePbrScalar(roughness)}`,
     `m:${quantizePbrScalar(metalness)}`,
     `e:${emissiveMode}`,
-  ].join('|');
+  ];
+  if (textureSet.key !== null) {
+    keyParts.push(`tex:${textureSet.key}`);
+  }
+  const key = keyParts.join('|');
 
   return {
     mergeable: true,
@@ -227,6 +279,8 @@ export function classifyGltfMaterial(matDef, matIndex) {
     metalness,
     hasExplicitMetalness: pbr.metallicFactor !== undefined,
     isOfflineVertexColor: matDef.extras?.offlineVertexColor === true,
+    pbrSet: textureSet.pbrSet,
+    textureRefs: textureSet.textureRefs,
   };
 }
 
@@ -458,6 +512,20 @@ function extractDracoFloat3Attribute(decModule, decoder, mesh, attr, numPoints) 
   }
 }
 
+function extractDracoFloat2Attribute(decModule, decoder, mesh, attr, numPoints) {
+  const dracoArr = new decModule.DracoFloat32Array();
+  try {
+    decoder.GetAttributeFloatForAllPoints(mesh, attr, dracoArr);
+    const out = new Float32Array(numPoints * 2);
+    for (let i = 0; i < out.length; i++) {
+      out[i] = dracoArr.GetValue(i);
+    }
+    return out;
+  } finally {
+    decModule.destroy(dracoArr);
+  }
+}
+
 function extractDracoColor4UInt16(decModule, decoder, mesh, attr, numPoints) {
   const numComponents = attr.num_components();
   const dataType = attr.data_type();
@@ -532,6 +600,22 @@ function decodeDracoPrimitive(decModule, dracoBytes, dracoExt) {
       }
     }
 
+    let uvs = null;
+    if (dracoExt.attributes.TEXCOORD_0 !== undefined) {
+      const uvAttr = decoder.GetAttributeByUniqueId(mesh, dracoExt.attributes.TEXCOORD_0);
+      if (uvAttr) {
+        uvs = extractDracoFloat2Attribute(decModule, decoder, mesh, uvAttr, numPoints);
+      }
+    }
+
+    let uv1s = null;
+    if (dracoExt.attributes.TEXCOORD_1 !== undefined) {
+      const uv1Attr = decoder.GetAttributeByUniqueId(mesh, dracoExt.attributes.TEXCOORD_1);
+      if (uv1Attr) {
+        uv1s = extractDracoFloat2Attribute(decModule, decoder, mesh, uv1Attr, numPoints);
+      }
+    }
+
     const indices = new Uint32Array(numFaces * 3);
     const face = new decModule.DracoInt32Array();
     try {
@@ -545,7 +629,7 @@ function decodeDracoPrimitive(decModule, dracoBytes, dracoExt) {
       decModule.destroy(face);
     }
 
-    return { positions, normals, colors, indices, numPoints, numFaces };
+    return { positions, normals, colors, uvs, uv1s, indices, numPoints, numFaces };
   } finally {
     decModule.destroy(mesh);
     decModule.destroy(decBuf);
@@ -618,7 +702,7 @@ export function isFlatShadedPrimitive(
   return true;
 }
 
-function compactSubmesh(positions, normals, colors, faceIndices) {
+function compactSubmesh(positions, normals, colors, faceIndices, uvs = null, uv1s = null) {
   const numVertices = positions.length / 3;
   const remap = new Int32Array(numVertices).fill(-1);
   const outIndices = new Uint32Array(faceIndices.length);
@@ -638,6 +722,8 @@ function compactSubmesh(positions, normals, colors, faceIndices) {
   const outPositions = new Float32Array(usedOldVertices.length * 3);
   const outNormals = normals ? new Float32Array(usedOldVertices.length * 3) : null;
   const outColors = colors ? new Uint16Array(usedOldVertices.length * 4) : null;
+  const outUvs = uvs ? new Float32Array(usedOldVertices.length * 2) : null;
+  const outUv1s = uv1s ? new Float32Array(usedOldVertices.length * 2) : null;
 
   for (let newVi = 0; newVi < usedOldVertices.length; newVi++) {
     const oldVi = usedOldVertices[newVi];
@@ -655,21 +741,37 @@ function compactSubmesh(positions, normals, colors, faceIndices) {
       outColors[newVi * 4 + 2] = colors[oldVi * 4 + 2];
       outColors[newVi * 4 + 3] = colors[oldVi * 4 + 3];
     }
+    if (outUvs) {
+      outUvs[newVi * 2] = uvs[oldVi * 2];
+      outUvs[newVi * 2 + 1] = uvs[oldVi * 2 + 1];
+    }
+    if (outUv1s) {
+      outUv1s[newVi * 2] = uv1s[oldVi * 2];
+      outUv1s[newVi * 2 + 1] = uv1s[oldVi * 2 + 1];
+    }
   }
 
   return {
     positions: outPositions,
     normals: outNormals,
     colors: outColors,
+    uvs: outUvs,
+    uv1s: outUv1s,
     indices: outIndices,
   };
 }
 
-function splitFlatAndSmoothFaces(decoded, tolerance = FLAT_NORMAL_TOLERANCE) {
-  const { positions, normals, colors, indices } = decoded;
+function splitFlatAndSmoothFaces(
+  decoded,
+  tolerance = FLAT_NORMAL_TOLERANCE,
+  { preserveNormals = false } = {},
+) {
+  const { positions, normals, colors, uvs = null, uv1s = null, indices } = decoded;
   if (!normals || indices.length < 3) {
     return { flat: decoded, smooth: null };
   }
+
+  const keepFlatNormals = preserveNormals || Boolean(uvs);
 
   const flatIndices = [];
   const smoothIndices = [];
@@ -686,7 +788,7 @@ function splitFlatAndSmoothFaces(decoded, tolerance = FLAT_NORMAL_TOLERANCE) {
 
   if (smoothIndices.length === 0) {
     return {
-      flat: { positions, normals: null, colors, indices },
+      flat: { positions, normals: keepFlatNormals ? normals : null, colors, uvs, uv1s, indices },
       smooth: null,
     };
   }
@@ -698,8 +800,15 @@ function splitFlatAndSmoothFaces(decoded, tolerance = FLAT_NORMAL_TOLERANCE) {
   }
 
   return {
-    flat: compactSubmesh(positions, null, colors, flatIndices),
-    smooth: compactSubmesh(positions, normals, colors, smoothIndices),
+    flat: compactSubmesh(
+      positions,
+      keepFlatNormals ? normals : null,
+      colors,
+      flatIndices,
+      uvs,
+      uv1s,
+    ),
+    smooth: compactSubmesh(positions, normals, colors, smoothIndices, uvs, uv1s),
   };
 }
 
@@ -711,6 +820,10 @@ export function weldPositions(
     minGridStep = 0,
     colors = null,
     colorComponents = 4,
+    uvs = null,
+    uv1s = null,
+    normals = null,
+    uvQuantizationBits = DRACO_TEXCOORD_QUANTIZATION,
   } = {},
 ) {
   let minX = Infinity;
@@ -741,10 +854,15 @@ export function weldPositions(
   const quantStep = useQuantized && maxRange > 0 ? maxRange / maxQuantized : 0;
   const gridStep = Math.max(quantStep, minGridStep, 0);
   const invStep = gridStep > 0 ? 1 / gridStep : 0;
+  const uvScale =
+    Number.isInteger(uvQuantizationBits) && uvQuantizationBits > 0 ? 1 << uvQuantizationBits : 1024;
 
   const uniqueMap = new Map();
   const uniqueCoords = [];
+  const uniqueNormals = normals ? [] : null;
   const uniqueColors = colors ? [] : null;
+  const uniqueUvs = uvs ? [] : null;
+  const uniqueUv1s = uv1s ? [] : null;
   const preliminaryIndices = new Uint32Array(indices.length);
 
   for (let i = 0; i < indices.length; i++) {
@@ -761,6 +879,13 @@ export function weldPositions(
     } else {
       key = `${x},${y},${z}`;
     }
+    if (normals) {
+      const nBase = oldIdx * 3;
+      const qnx = Math.round((normals[nBase] || 0) * 256);
+      const qny = Math.round((normals[nBase + 1] || 0) * 256);
+      const qnz = Math.round((normals[nBase + 2] || 0) * 256);
+      key += `|n:${qnx},${qny},${qnz}`;
+    }
     if (colors) {
       const cBase = oldIdx * colorComponents;
       let colorSuffix = '';
@@ -769,17 +894,41 @@ export function weldPositions(
       }
       key += `|${colorSuffix}`;
     }
+    if (uvs) {
+      const uBase = oldIdx * 2;
+      const qu = Math.round((uvs[uBase] || 0) * uvScale);
+      const qv = Math.round((uvs[uBase + 1] || 0) * uvScale);
+      key += `|u:${qu},${qv}`;
+    }
+    if (uv1s) {
+      const u1Base = oldIdx * 2;
+      const qu1 = Math.round((uv1s[u1Base] || 0) * uvScale);
+      const qv1 = Math.round((uv1s[u1Base + 1] || 0) * uvScale);
+      key += `|u1:${qu1},${qv1}`;
+    }
 
     let newIdx = uniqueMap.get(key);
     if (newIdx === undefined) {
       newIdx = uniqueMap.size;
       uniqueMap.set(key, newIdx);
       uniqueCoords.push(x, y, z);
+      if (uniqueNormals) {
+        const nBase = oldIdx * 3;
+        uniqueNormals.push(normals[nBase], normals[nBase + 1], normals[nBase + 2]);
+      }
       if (uniqueColors) {
         const cBase = oldIdx * colorComponents;
         for (let c = 0; c < colorComponents; c++) {
           uniqueColors.push(colors[cBase + c]);
         }
+      }
+      if (uniqueUvs) {
+        const uBase = oldIdx * 2;
+        uniqueUvs.push(uvs[uBase], uvs[uBase + 1]);
+      }
+      if (uniqueUv1s) {
+        const u1Base = oldIdx * 2;
+        uniqueUv1s.push(uv1s[u1Base], uv1s[u1Base + 1]);
       }
     }
     preliminaryIndices[i] = newIdx;
@@ -804,9 +953,10 @@ export function weldPositions(
       positions: new Float32Array(uniqueCoords),
       indices: preliminaryIndices,
     };
-    if (uniqueColors) {
-      result.colors = new Uint16Array(uniqueColors);
-    }
+    if (uniqueNormals) result.normals = new Float32Array(uniqueNormals);
+    if (uniqueColors) result.colors = new Uint16Array(uniqueColors);
+    if (uniqueUvs) result.uvs = new Float32Array(uniqueUvs);
+    if (uniqueUv1s) result.uv1s = new Float32Array(uniqueUv1s);
     return result;
   }
 
@@ -814,7 +964,10 @@ export function weldPositions(
   const remap = new Int32Array(uniqueMap.size).fill(-1);
   const compactIndices = new Uint32Array(keptIndices.length);
   const compactCoords = [];
+  const compactNormals = uniqueNormals ? [] : null;
   const compactColors = uniqueColors ? [] : null;
+  const compactUvs = uniqueUvs ? [] : null;
+  const compactUv1s = uniqueUv1s ? [] : null;
   let nextVert = 0;
 
   for (let i = 0; i < keptIndices.length; i++) {
@@ -824,11 +977,24 @@ export function weldPositions(
       mapped = nextVert++;
       remap[vi] = mapped;
       compactCoords.push(uniqueCoords[vi * 3], uniqueCoords[vi * 3 + 1], uniqueCoords[vi * 3 + 2]);
+      if (compactNormals) {
+        compactNormals.push(
+          uniqueNormals[vi * 3],
+          uniqueNormals[vi * 3 + 1],
+          uniqueNormals[vi * 3 + 2],
+        );
+      }
       if (compactColors) {
         const cBase = vi * colorComponents;
         for (let c = 0; c < colorComponents; c++) {
           compactColors.push(uniqueColors[cBase + c]);
         }
+      }
+      if (compactUvs) {
+        compactUvs.push(uniqueUvs[vi * 2], uniqueUvs[vi * 2 + 1]);
+      }
+      if (compactUv1s) {
+        compactUv1s.push(uniqueUv1s[vi * 2], uniqueUv1s[vi * 2 + 1]);
       }
     }
     compactIndices[i] = mapped;
@@ -838,9 +1004,10 @@ export function weldPositions(
     positions: new Float32Array(compactCoords),
     indices: compactIndices,
   };
-  if (compactColors) {
-    result.colors = new Uint16Array(compactColors);
-  }
+  if (compactNormals) result.normals = new Float32Array(compactNormals);
+  if (compactColors) result.colors = new Uint16Array(compactColors);
+  if (compactUvs) result.uvs = new Float32Array(compactUvs);
+  if (compactUv1s) result.uv1s = new Float32Array(compactUv1s);
   return result;
 }
 
@@ -857,7 +1024,16 @@ function canStripFlatNormals(prim, dracoExt) {
   return true;
 }
 
-function encodeDracoPrimitive(encModule, decModule, positions, normals, indices, colors = null) {
+function encodeDracoPrimitive(
+  encModule,
+  decModule,
+  positions,
+  normals,
+  indices,
+  colors = null,
+  uvs = null,
+  uv1s = null,
+) {
   const numVertices = positions.length / 3;
   const numFaces = indices.length / 3;
   const meshBuilder = new encModule.MeshBuilder();
@@ -889,12 +1065,35 @@ function encodeDracoPrimitive(encModule, decModule, positions, normals, indices,
       colorAttrId = meshBuilder.AddUInt16Attribute(mesh, encModule.COLOR, numVertices, 4, colors);
       meshBuilder.SetNormalizedFlagForAttribute(mesh, colorAttrId, true);
     }
+    let uvAttrId;
+    if (uvs) {
+      uvAttrId = meshBuilder.AddFloatAttributeToMesh(
+        mesh,
+        encModule.TEX_COORD,
+        numVertices,
+        2,
+        uvs,
+      );
+    }
+    let uv1AttrId;
+    if (uv1s) {
+      uv1AttrId = meshBuilder.AddFloatAttributeToMesh(
+        mesh,
+        encModule.TEX_COORD,
+        numVertices,
+        2,
+        uv1s,
+      );
+    }
 
     encoder.SetEncodingMethod(encModule.MESH_EDGEBREAKER_ENCODING);
     encoder.SetSpeedOptions(DRACO_ENCODE_SPEED, DRACO_DECODE_SPEED);
     encoder.SetAttributeQuantization(encModule.POSITION, DRACO_POSITION_QUANTIZATION);
     if (normals) {
       encoder.SetAttributeQuantization(encModule.NORMAL, DRACO_NORMAL_QUANTIZATION);
+    }
+    if (uvs || uv1s) {
+      encoder.SetAttributeQuantization(encModule.TEX_COORD, DRACO_TEXCOORD_QUANTIZATION);
     }
 
     const encodedLen = encoder.EncodeMeshToDracoBuffer(mesh, encodedData);
@@ -910,6 +1109,8 @@ function encodeDracoPrimitive(encModule, decModule, positions, normals, indices,
     const dracoAttrs = { POSITION: posAttrId };
     if (normAttrId !== undefined) dracoAttrs.NORMAL = normAttrId;
     if (colorAttrId !== undefined) dracoAttrs.COLOR_0 = colorAttrId;
+    if (uvAttrId !== undefined) dracoAttrs.TEXCOORD_0 = uvAttrId;
+    if (uv1AttrId !== undefined) dracoAttrs.TEXCOORD_1 = uv1AttrId;
 
     // Decode back once to verify integrity and obtain exact post-encoding point/face counts & bounds.
     const verified = decodeDracoPrimitive(decModule, bytes, { attributes: dracoAttrs });
@@ -934,6 +1135,8 @@ function encodeDracoPrimitive(encModule, decModule, positions, normals, indices,
       indexCount: verified.numFaces * 3,
       hasNormals: Boolean(verified.normals),
       hasColors: Boolean(verified.colors),
+      hasUvs: Boolean(verified.uvs),
+      hasUv1s: Boolean(verified.uv1s),
       min,
       max,
     };
@@ -970,10 +1173,10 @@ function rescaleVertexColorAlpha(colors, alphaScale) {
 }
 
 function transformAndAppend(bucket, decoded, worldMatrix, fillRgba16 = null, alphaScale = 1) {
-  const { positions, normals, colors, indices } = decoded;
+  const { positions, normals, colors, uvs = null, uv1s = null, indices } = decoded;
   const vertexCount = positions.length / 3;
   const outPos = new Float32Array(positions.length);
-  const outNorm = normals ? new Float32Array(normals.length) : null;
+  const outNorm = normals && bucket.normalChunks ? new Float32Array(normals.length) : null;
   const outIdx = new Uint32Array(indices.length);
 
   const isIdentity = worldMatrix === null || worldMatrix.equals(new THREE.Matrix4());
@@ -1025,6 +1228,12 @@ function transformAndAppend(bucket, decoded, worldMatrix, fillRgba16 = null, alp
       bucket.colorChunks.push(fillVertexColor4UInt16(vertexCount, fillRgba16));
     }
   }
+  if (bucket.uvChunks && uvs) {
+    bucket.uvChunks.push(uvs);
+  }
+  if (bucket.uv1Chunks && uv1s) {
+    bucket.uv1Chunks.push(uv1s);
+  }
   bucket.indexChunks.push(outIdx);
   bucket.totalVertices += vertexCount;
   bucket.totalIndices += indices.length;
@@ -1051,12 +1260,14 @@ export function partitionMergedGeometryBySpatialGrid(
     minCoarseTriangles = minCellTriangles,
     minSuperTriangles = minCoarseTriangles,
     colors = null,
+    uvs = null,
+    uv1s = null,
   } = {},
 ) {
   const totalFaces = indices.length / 3;
   if (totalFaces === 0) return [];
   if (cellSize <= 0 || totalFaces < minSplitTriangles) {
-    return [{ spatialCell: 'all', positions, normals, colors, indices }];
+    return [{ spatialCell: 'all', positions, normals, colors, uvs, uv1s, indices }];
   }
 
   const faceCellKeys = new Array(totalFaces);
@@ -1081,7 +1292,7 @@ export function partitionMergedGeometryBySpatialGrid(
 
   if (fineCellCounts.size <= 1) {
     const [onlyKey] = fineCellCounts.keys();
-    return [{ spatialCell: `f:${onlyKey}`, positions, normals, colors, indices }];
+    return [{ spatialCell: `f:${onlyKey}`, positions, normals, colors, uvs, uv1s, indices }];
   }
 
   // Tier 1 -> Tier 2: fine cells meeting minCellTriangles stay fine; smaller cells route to 2x2 coarse cells.
@@ -1156,7 +1367,7 @@ export function partitionMergedGeometryBySpatialGrid(
 
   if (targetFaceLists.size <= 1) {
     const [onlyTarget] = targetFaceLists.keys();
-    return [{ spatialCell: onlyTarget, positions, normals, colors, indices }];
+    return [{ spatialCell: onlyTarget, positions, normals, colors, uvs, uv1s, indices }];
   }
 
   const numVertices = positions.length / 3;
@@ -1187,6 +1398,8 @@ export function partitionMergedGeometryBySpatialGrid(
     const cellPositions = new Float32Array(usedOldVertices.length * 3);
     const cellNormals = normals ? new Float32Array(usedOldVertices.length * 3) : null;
     const cellColors = colors ? new Uint16Array(usedOldVertices.length * 4) : null;
+    const cellUvs = uvs ? new Float32Array(usedOldVertices.length * 2) : null;
+    const cellUv1s = uv1s ? new Float32Array(usedOldVertices.length * 2) : null;
     for (let newVi = 0; newVi < usedOldVertices.length; newVi++) {
       const oldVi = usedOldVertices[newVi];
       cellPositions[newVi * 3] = positions[oldVi * 3];
@@ -1203,6 +1416,14 @@ export function partitionMergedGeometryBySpatialGrid(
         cellColors[newVi * 4 + 2] = colors[oldVi * 4 + 2];
         cellColors[newVi * 4 + 3] = colors[oldVi * 4 + 3];
       }
+      if (cellUvs) {
+        cellUvs[newVi * 2] = uvs[oldVi * 2];
+        cellUvs[newVi * 2 + 1] = uvs[oldVi * 2 + 1];
+      }
+      if (cellUv1s) {
+        cellUv1s[newVi * 2] = uv1s[oldVi * 2];
+        cellUv1s[newVi * 2 + 1] = uv1s[oldVi * 2 + 1];
+      }
     }
 
     chunks.push({
@@ -1210,6 +1431,8 @@ export function partitionMergedGeometryBySpatialGrid(
       positions: cellPositions,
       normals: cellNormals,
       colors: cellColors,
+      uvs: cellUvs,
+      uv1s: cellUv1s,
       indices: cellIndices,
     });
   }
@@ -1221,7 +1444,13 @@ function canUseOfflineMaterialMerge(prim) {
   if ((prim.mode ?? 4) !== 4) return false;
   if (!prim.extensions?.[DRACO_EXT]) return false;
   for (const attrName of Object.keys(prim.attributes ?? {})) {
-    if (attrName !== 'POSITION' && attrName !== 'NORMAL' && attrName !== 'COLOR_0') {
+    if (
+      attrName !== 'POSITION' &&
+      attrName !== 'NORMAL' &&
+      attrName !== 'COLOR_0' &&
+      attrName !== 'TEXCOORD_0' &&
+      attrName !== 'TEXCOORD_1'
+    ) {
       return false;
     }
   }
@@ -1233,6 +1462,7 @@ function createOfflineMergedMaterialDef(group) {
   const sideTag = group.side === 'double' ? 'Double' : 'Front';
   const rTag = Math.round((group.roughness ?? 0) * 100);
   const mTag = Math.round((group.metalness ?? 0) * 100);
+  const pbrTag = group.pbrSet ? `_${group.pbrSet}` : '';
   const pbrMetallicRoughness = {
     baseColorFactor: [1, 1, 1, 1],
     roughnessFactor: group.roughness,
@@ -1240,16 +1470,31 @@ function createOfflineMergedMaterialDef(group) {
   if (group.hasExplicitMetalness || group.metalness !== 1) {
     pbrMetallicRoughness.metallicFactor = group.metalness;
   }
+  if (group.textureRefs?.baseColorTexture) {
+    pbrMetallicRoughness.baseColorTexture = structuredClone(group.textureRefs.baseColorTexture);
+  }
+  if (group.textureRefs?.metallicRoughnessTexture) {
+    pbrMetallicRoughness.metallicRoughnessTexture = structuredClone(
+      group.textureRefs.metallicRoughnessTexture,
+    );
+  }
 
   const extras = { offlineVertexColor: true };
   if (isEmissive) extras.emissiveVColor = true;
   if (group.side === 'double') extras.openSheet = true;
+  if (group.pbrSet) extras.pbrSet = group.pbrSet;
 
   const matDef = {
-    name: `Coco | VCol_${isEmissive ? 'Emissive' : 'PBR'}_${sideTag}_r${rTag}_m${mTag}`,
+    name: `Coco | VCol_${isEmissive ? 'Emissive' : 'PBR'}_${sideTag}_r${rTag}_m${mTag}${pbrTag}`,
     pbrMetallicRoughness,
     extras,
   };
+  if (group.textureRefs?.normalTexture) {
+    matDef.normalTexture = structuredClone(group.textureRefs.normalTexture);
+  }
+  if (group.textureRefs?.occlusionTexture) {
+    matDef.occlusionTexture = structuredClone(group.textureRefs.occlusionTexture);
+  }
   if (group.side === 'double') {
     matDef.doubleSided = true;
   }
@@ -1398,6 +1643,8 @@ export async function optimizeCityGlbBuffer(
         maxEffectiveEmissive: 0,
         sourceMaterials: new Set(),
         hasOfflineVertexColor: false,
+        pbrSet: info.pbrSet ?? null,
+        textureRefs: info.textureRefs ?? null,
       };
       flatMaterialGroups.set(info.key, group);
     }
@@ -1589,6 +1836,20 @@ export async function optimizeCityGlbBuffer(
         type: 'VEC4',
       };
     }
+    if (encoded.hasUvs) {
+      attributeDefs.TEXCOORD_0 = {
+        componentType: 5126, // FLOAT
+        count: encoded.vertexCount,
+        type: 'VEC2',
+      };
+    }
+    if (encoded.hasUv1s) {
+      attributeDefs.TEXCOORD_1 = {
+        componentType: 5126, // FLOAT
+        count: encoded.vertexCount,
+        type: 'VEC2',
+      };
+    }
     const attributes = {};
     for (const name of Object.keys(attributeDefs).sort()) {
       attributes[name] = internAccessor(attributeDefs[name]);
@@ -1689,57 +1950,96 @@ export async function optimizeCityGlbBuffer(
       const entries = groupedFlatPrims.get(groupKey);
       const mergedGroup = activeMergedGroups.get(groupKey);
 
-      // Fast-path: single primitive already using the canonical vertex-color material and COLOR_0.
-      if (
-        entries.length === 1 &&
-        entries[0].prim.material === mergedGroup.materialIndex &&
-        entries[0].prim.attributes.COLOR_0 !== undefined &&
-        entries[0].prim.attributes.NORMAL === undefined
-      ) {
-        newPrimitives.push(
-          buildPassthroughDracoPrimitive(
-            entries[0].prim,
-            entries[0].dracoExt,
-            entries[0].dracoBytes,
-          ),
+      // Sub-partition by UV/normal attribute layout so attributes stay uniform per primitive.
+      const layoutGroups = new Map();
+      for (const entry of entries) {
+        const hasUvs = entry.prim.attributes.TEXCOORD_0 !== undefined;
+        const hasUv1s = entry.prim.attributes.TEXCOORD_1 !== undefined;
+        const keepNormals = hasUvs && entry.prim.attributes.NORMAL !== undefined;
+        const layoutKey = `u:${hasUvs ? 1 : 0}|u1:${hasUv1s ? 1 : 0}|n:${keepNormals ? 1 : 0}`;
+        let sub = layoutGroups.get(layoutKey);
+        if (!sub) {
+          sub = { hasUvs, hasUv1s, keepNormals, entries: [] };
+          layoutGroups.set(layoutKey, sub);
+        }
+        sub.entries.push(entry);
+      }
+
+      for (const layoutKey of [...layoutGroups.keys()].sort()) {
+        const { hasUvs, hasUv1s, keepNormals, entries: subEntries } = layoutGroups.get(layoutKey);
+
+        // Fast-path: single primitive already using the canonical vertex-color material and matching layout.
+        if (
+          subEntries.length === 1 &&
+          subEntries[0].prim.material === mergedGroup.materialIndex &&
+          subEntries[0].prim.attributes.COLOR_0 !== undefined &&
+          Boolean(subEntries[0].prim.attributes.NORMAL !== undefined) === keepNormals
+        ) {
+          newPrimitives.push(
+            buildPassthroughDracoPrimitive(
+              subEntries[0].prim,
+              subEntries[0].dracoExt,
+              subEntries[0].dracoBytes,
+            ),
+          );
+          continue;
+        }
+
+        const merged = {
+          positionChunks: [],
+          normalChunks: keepNormals ? [] : null,
+          colorChunks: [],
+          uvChunks: hasUvs ? [] : null,
+          uv1Chunks: hasUv1s ? [] : null,
+          indexChunks: [],
+          totalVertices: 0,
+          totalIndices: 0,
+        };
+        for (const { prim, dracoExt, dracoBytes } of subEntries) {
+          const decoded = getDecodedPrimitive(dracoExt, dracoBytes);
+          const flatDecoded =
+            !keepNormals && decoded.normals ? { ...decoded, normals: null } : decoded;
+          const { fillRgba16, alphaScale } = getSourceColorParams(prim.material, mergedGroup);
+          transformAndAppend(merged, flatDecoded, null, fillRgba16, alphaScale);
+        }
+
+        const positions = concatTypedArrays(
+          Float32Array,
+          merged.positionChunks,
+          merged.totalVertices * 3,
         );
-        continue;
+        const normals = keepNormals
+          ? concatTypedArrays(Float32Array, merged.normalChunks, merged.totalVertices * 3)
+          : null;
+        const colors = concatTypedArrays(Uint16Array, merged.colorChunks, merged.totalVertices * 4);
+        const uvs = hasUvs
+          ? concatTypedArrays(Float32Array, merged.uvChunks, merged.totalVertices * 2)
+          : null;
+        const uv1s = hasUv1s
+          ? concatTypedArrays(Float32Array, merged.uv1Chunks, merged.totalVertices * 2)
+          : null;
+        const indices = concatTypedArrays(Uint32Array, merged.indexChunks, merged.totalIndices);
+
+        const welded = weldPositions(positions, indices, {
+          normals,
+          colors,
+          colorComponents: 4,
+          uvs,
+          uv1s,
+        });
+        if (welded.indices.length === 0) continue;
+        const encoded = encodeDracoPrimitive(
+          encModule,
+          decModule,
+          welded.positions,
+          welded.normals ?? null,
+          welded.indices,
+          welded.colors,
+          welded.uvs ?? null,
+          welded.uv1s ?? null,
+        );
+        newPrimitives.push(buildEncodedDracoPrimitive(encoded, mergedGroup.materialIndex, 4));
       }
-
-      const merged = {
-        positionChunks: [],
-        normalChunks: null,
-        colorChunks: [],
-        indexChunks: [],
-        totalVertices: 0,
-        totalIndices: 0,
-      };
-      for (const { prim, dracoExt, dracoBytes } of entries) {
-        const decoded = getDecodedPrimitive(dracoExt, dracoBytes);
-        const flatDecoded = decoded.normals ? { ...decoded, normals: null } : decoded;
-        const { fillRgba16, alphaScale } = getSourceColorParams(prim.material, mergedGroup);
-        transformAndAppend(merged, flatDecoded, null, fillRgba16, alphaScale);
-      }
-
-      const positions = concatTypedArrays(
-        Float32Array,
-        merged.positionChunks,
-        merged.totalVertices * 3,
-      );
-      const colors = concatTypedArrays(Uint16Array, merged.colorChunks, merged.totalVertices * 4);
-      const indices = concatTypedArrays(Uint32Array, merged.indexChunks, merged.totalIndices);
-
-      const welded = weldPositions(positions, indices, { colors, colorComponents: 4 });
-      if (welded.indices.length === 0) continue;
-      const encoded = encodeDracoPrimitive(
-        encModule,
-        decModule,
-        welded.positions,
-        null,
-        welded.indices,
-        welded.colors,
-      );
-      newPrimitives.push(buildEncodedDracoPrimitive(encoded, mergedGroup.materialIndex, 4));
     }
 
     const newMeshDef = { primitives: newPrimitives };
@@ -1760,6 +2060,8 @@ export async function optimizeCityGlbBuffer(
         mode: init.mode ?? 4,
         hasColors: Boolean(init.hasColors),
         hasNormals: Boolean(init.hasNormals),
+        hasUvs: Boolean(init.hasUvs),
+        hasUv1s: Boolean(init.hasUv1s),
         mergedGroup: init.mergedGroup ?? null,
         sources: [],
       };
@@ -1771,14 +2073,19 @@ export async function optimizeCityGlbBuffer(
   for (const src of singleUseSources) {
     const { prim, dracoExt, dracoBytes } = src;
     const mode = prim.mode ?? 4;
+    const hasUvs = prim.attributes.TEXCOORD_0 !== undefined;
+    const hasUv1s = prim.attributes.TEXCOORD_1 !== undefined;
+    const uvTag = `u:${hasUvs ? 1 : 0}|u1:${hasUv1s ? 1 : 0}`;
 
     if (!canUseOfflineMaterialMerge(prim)) {
       const attrKey = Object.keys(prim.attributes).sort().join(',');
       const bucket = getOrCreateSingleUseBucket(`raw|${prim.material ?? -1}|${mode}|${attrKey}`, {
         material: prim.material,
         mode,
-        hasColors: false,
+        hasColors: prim.attributes.COLOR_0 !== undefined,
         hasNormals: prim.attributes.NORMAL !== undefined,
+        hasUvs,
+        hasUv1s,
       });
       bucket.sources.push({ ...src, decoded: null });
       continue;
@@ -1788,30 +2095,43 @@ export async function optimizeCityGlbBuffer(
 
     if (prim.attributes.NORMAL === undefined) {
       if (mergedGroup) {
-        const bucket = getOrCreateSingleUseBucket(`flat-merged|${mergedGroup.key}`, {
+        const bucket = getOrCreateSingleUseBucket(`flat-merged|${mergedGroup.key}|${uvTag}`, {
           material: mergedGroup.materialIndex,
           mode,
           hasColors: true,
           hasNormals: false,
+          hasUvs,
+          hasUv1s,
           mergedGroup,
         });
         bucket.sources.push({ ...src, decoded: null });
       } else {
-        const bucket = getOrCreateSingleUseBucket(`flat-single|${prim.material ?? -1}`, {
+        const bucket = getOrCreateSingleUseBucket(`flat-single|${prim.material ?? -1}|${uvTag}`, {
           material: prim.material,
           mode,
           hasColors: false,
           hasNormals: false,
+          hasUvs,
+          hasUv1s,
         });
         bucket.sources.push({ ...src, decoded: null });
       }
     } else if (prim.extras?.spatialGridTier === SPATIAL_GRID_TIER_VERSION) {
-      const bucket = getOrCreateSingleUseBucket(`smooth|${prim.material ?? -1}`, {
-        material: prim.material,
-        mode,
-        hasColors: false,
-        hasNormals: true,
-      });
+      const isMergedNorm = Boolean(mergedGroup && hasUvs && prim.attributes.COLOR_0 !== undefined);
+      const bucket = getOrCreateSingleUseBucket(
+        isMergedNorm
+          ? `flat-merged-n|${mergedGroup.key}|${uvTag}`
+          : `smooth|${prim.material ?? -1}|${uvTag}`,
+        {
+          material: isMergedNorm ? mergedGroup.materialIndex : prim.material,
+          mode,
+          hasColors: isMergedNorm || prim.attributes.COLOR_0 !== undefined,
+          hasNormals: true,
+          hasUvs,
+          hasUv1s,
+          mergedGroup: isMergedNorm ? mergedGroup : null,
+        },
+      );
       bucket.sources.push({
         ...src,
         decoded: null,
@@ -1820,26 +2140,37 @@ export async function optimizeCityGlbBuffer(
     } else {
       const split = getSplitPrimitive(dracoExt, dracoBytes);
       if (split.flat) {
+        const flatHasNormals = Boolean(split.flat.normals);
         if (mergedGroup) {
-          const bucket = getOrCreateSingleUseBucket(`flat-merged|${mergedGroup.key}`, {
-            material: mergedGroup.materialIndex,
-            mode,
-            hasColors: true,
-            hasNormals: false,
-            mergedGroup,
-          });
+          const bucket = getOrCreateSingleUseBucket(
+            `flat-merged${flatHasNormals ? '-n' : ''}|${mergedGroup.key}|${uvTag}`,
+            {
+              material: mergedGroup.materialIndex,
+              mode,
+              hasColors: true,
+              hasNormals: flatHasNormals,
+              hasUvs,
+              hasUv1s,
+              mergedGroup,
+            },
+          );
           bucket.sources.push({
             ...src,
             decoded: split.flat,
             wasSplit: Boolean(split.smooth),
           });
         } else {
-          const bucket = getOrCreateSingleUseBucket(`flat-single|${prim.material ?? -1}`, {
-            material: prim.material,
-            mode,
-            hasColors: false,
-            hasNormals: false,
-          });
+          const bucket = getOrCreateSingleUseBucket(
+            `flat-single${flatHasNormals ? '-n' : ''}|${prim.material ?? -1}|${uvTag}`,
+            {
+              material: prim.material,
+              mode,
+              hasColors: false,
+              hasNormals: flatHasNormals,
+              hasUvs,
+              hasUv1s,
+            },
+          );
           bucket.sources.push({
             ...src,
             decoded: split.flat,
@@ -1848,11 +2179,13 @@ export async function optimizeCityGlbBuffer(
         }
       }
       if (split.smooth) {
-        const bucket = getOrCreateSingleUseBucket(`smooth|${prim.material ?? -1}`, {
+        const bucket = getOrCreateSingleUseBucket(`smooth|${prim.material ?? -1}|${uvTag}`, {
           material: prim.material,
           mode,
           hasColors: false,
           hasNormals: true,
+          hasUvs,
+          hasUv1s,
         });
         bucket.sources.push({
           ...src,
@@ -1936,6 +2269,8 @@ export async function optimizeCityGlbBuffer(
         positionChunks: [],
         normalChunks: bucket.hasNormals ? [] : null,
         colorChunks: bucket.hasColors ? [] : null,
+        uvChunks: bucket.hasUvs ? [] : null,
+        uv1Chunks: bucket.hasUv1s ? [] : null,
         indexChunks: [],
         totalVertices: 0,
         totalIndices: 0,
@@ -1964,6 +2299,12 @@ export async function optimizeCityGlbBuffer(
       let colors = bucket.hasColors
         ? concatTypedArrays(Uint16Array, merged.colorChunks, merged.totalVertices * 4)
         : null;
+      let uvs = bucket.hasUvs
+        ? concatTypedArrays(Float32Array, merged.uvChunks, merged.totalVertices * 2)
+        : null;
+      let uv1s = bucket.hasUv1s
+        ? concatTypedArrays(Float32Array, merged.uv1Chunks, merged.totalVertices * 2)
+        : null;
       let indices = concatTypedArrays(Uint32Array, merged.indexChunks, merged.totalIndices);
 
       if (bucket.mode === 4 && !normals) {
@@ -1971,10 +2312,14 @@ export async function optimizeCityGlbBuffer(
           minGridStep: 0.065,
           colors,
           colorComponents: 4,
+          uvs,
+          uv1s,
         });
         positions = welded.positions;
         indices = welded.indices;
         if (colors) colors = welded.colors;
+        if (uvs) uvs = welded.uvs;
+        if (uv1s) uv1s = welded.uv1s;
       }
 
       if (indices.length === 0) continue;
@@ -1986,29 +2331,40 @@ export async function optimizeCityGlbBuffer(
         minCoarseTriangles,
         minSuperTriangles,
         colors,
+        uvs,
+        uv1s,
       });
 
       for (const chunk of spatialChunks) {
         let chunkPos = chunk.positions;
+        const chunkNorm = chunk.normals;
         let chunkIndices = chunk.indices;
         let chunkColors = chunk.colors;
-        if (bucket.mode === 4 && !chunk.normals) {
+        let chunkUvs = chunk.uvs;
+        let chunkUv1s = chunk.uv1s;
+        if (bucket.mode === 4 && !chunkNorm) {
           const chunkWelded = weldPositions(chunkPos, chunkIndices, {
             colors: chunkColors,
             colorComponents: 4,
+            uvs: chunkUvs,
+            uv1s: chunkUv1s,
           });
           chunkPos = chunkWelded.positions;
           chunkIndices = chunkWelded.indices;
           if (chunkColors) chunkColors = chunkWelded.colors;
+          if (chunkUvs) chunkUvs = chunkWelded.uvs;
+          if (chunkUv1s) chunkUv1s = chunkWelded.uv1s;
         }
         if (chunkIndices.length === 0) continue;
         const encoded = encodeDracoPrimitive(
           encModule,
           decModule,
           chunkPos,
-          chunk.normals,
+          chunkNorm,
           chunkIndices,
           chunkColors,
+          chunkUvs,
+          chunkUv1s,
         );
         const newPrim = buildEncodedDracoPrimitive(encoded, bucket.material, bucket.mode);
         newPrim.extras = {
@@ -2110,6 +2466,19 @@ export async function optimizeCityGlbBuffer(
     extensionsUsed.push('KHR_materials_emissive_strength');
   }
 
+  let outImages;
+  if (Array.isArray(gltf.images) && gltf.images.length > 0) {
+    outImages = gltf.images.map((img) => {
+      const next = structuredClone(img);
+      if (next.bufferView !== undefined) {
+        const bv = gltf.bufferViews[next.bufferView];
+        const imgBytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+        next.bufferView = internBufferView(imgBytes);
+      }
+      return next;
+    });
+  }
+
   const outBin = Buffer.concat(outBinChunks);
   const outGltf = {
     asset: {
@@ -2127,6 +2496,9 @@ export async function optimizeCityGlbBuffer(
     ],
     nodes: outNodes,
     materials: outMaterials,
+    ...(gltf.textures?.length ? { textures: structuredClone(gltf.textures) } : {}),
+    ...(outImages ? { images: outImages } : {}),
+    ...(gltf.samplers?.length ? { samplers: structuredClone(gltf.samplers) } : {}),
     meshes: outMeshes,
     accessors: outAccessors,
     bufferViews: outBufferViews,

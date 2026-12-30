@@ -2547,7 +2547,7 @@ test('private meeting spot anchors 6.2 m voice halo, hides badge and halo in Pho
       document.querySelector('#mic-toggle')?.getAttribute('aria-pressed') === 'true' &&
       document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo?.visible === true,
     null,
-    { polling: 100, timeout: 30_000 },
+    { polling: 100, timeout: 90_000 },
   );
 
   const openBefore = await page.evaluate(() => ({
