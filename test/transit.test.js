@@ -14,7 +14,9 @@ import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
+  CABLE_PASSING_OFFSET,
   findVehiclePlatform,
+  getCablePassingOffset,
   getTransitVehicle,
   getTrolleySpecs,
   isPositionOnVehicleRoute,
@@ -24,7 +26,12 @@ import {
 import '../src/i18n.js';
 import { nearestTransitPlatform } from '../src/journal.js';
 import { createLocalPathfinder } from '../src/pathfinding.js';
-import { computeCableCarEta, createTransitSystem } from '../src/transit.js';
+import {
+  computeCableCarEta,
+  createTransitSystem,
+  getGondolaTemplateParts,
+  getTrolleyTemplateParts,
+} from '../src/transit.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
 function countGeometryTriangles(geom) {
@@ -55,7 +62,7 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
   }
 
   // Temporary primitive geometries must be disposed after merging template buckets
-  const expectedDisposed = (trolleyCount > 0 ? 60 : 0) + (cableLineCount > 0 ? 14 : 0);
+  const expectedDisposed = (trolleyCount > 0 ? 73 : 0) + (cableLineCount > 0 ? 15 : 0);
   assert.equal(
     disposedTempCount,
     expectedDisposed,
@@ -193,14 +200,14 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
     assert.equal(tmpColor.getHex(), trolleySpecs[i].trim);
   }
 
-  // Verify exact per-trolley triangle count (8 instanced buckets + 1 stripe bucket = 1,244)
+  // Verify exact per-trolley triangle count (8 instanced buckets + 1 stripe bucket = 1,400)
   const trolleyGeometries = new Set([stripeGeo, ...trolleyInstanced.map((im) => im.geometry)]);
   assert.equal(trolleyGeometries.size, 9, 'expected 9 unique template geometries per trolley');
   let trolleyTris = 0;
   for (const g of trolleyGeometries) {
     trolleyTris += countGeometryTriangles(g);
   }
-  assert.equal(trolleyTris, 1244, 'each trolley must preserve exact 1,244 triangle count');
+  assert.equal(trolleyTris, 1400, 'each trolley must preserve exact 1,400 triangle count');
 
   // Verify gondola accent buckets share template geometry with distinct per-line materials
   for (let i = 1; i < gondolaAccentInstanced.length; i++) {
@@ -216,7 +223,7 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
     );
   }
 
-  // Verify exact per-gondola triangle count (4 shared instanced buckets + 1 accent bucket = 236)
+  // Verify exact per-gondola triangle count (4 shared instanced buckets + 1 accent bucket = 248)
   const gondolaGeometries = new Set([
     gondolaAccentInstanced[0].geometry,
     ...gondolaSharedInstanced.map((im) => im.geometry),
@@ -226,7 +233,7 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
   for (const g of gondolaGeometries) {
     gondolaTris += countGeometryTriangles(g);
   }
-  assert.equal(gondolaTris, 236, 'each gondola must preserve exact 236 triangle count');
+  assert.equal(gondolaTris, 248, 'each gondola must preserve exact 248 triangle count');
 });
 
 test('update and getRiderPose perform zero Vector3.clone calls and zero per-call Vector3 allocations', () => {
@@ -1926,4 +1933,255 @@ test('West Mirador and Lower City infill stops provide < 60 m default-budget A* 
       `expected walking distance from ${nearest.id} to ${spotId} < 60 m, got ${walkDist.toFixed(1)} m`,
     );
   }
+});
+
+test('opposing cable car gondolas maintain >= 1.0 m horizontal clearance across full cycle and match server route validation', () => {
+  // Deterministic lateral offset endpoints & midpoint peak
+  assert.equal(getCablePassingOffset(0, 0), 0);
+  assert.equal(getCablePassingOffset(1, 0), 0);
+  assert.equal(getCablePassingOffset(0, 1), 0);
+  assert.equal(getCablePassingOffset(1, 1), 0);
+  assert.ok(Math.abs(getCablePassingOffset(0.5, 0) - CABLE_PASSING_OFFSET) < 1e-12);
+  assert.ok(Math.abs(getCablePassingOffset(0.5, 1) + CABLE_PASSING_OFFSET) < 1e-12);
+
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  const lines = transit.cablecars ?? [];
+  assert.equal(lines.length, 2, 'expected both teleferico-norte and teleferico-este');
+
+  // Collect all 4 gondola vehicles via docked boardable lookups
+  const byLine = new Map();
+  for (const line of lines) {
+    byLine.set(line.id, []);
+  }
+  for (const probeTime of [0, CABLE_CYCLE * 0.5]) {
+    sys.update(probeTime, 0, null, 0);
+    for (const line of lines) {
+      for (const endKey of ['start', 'end']) {
+        const match = sys
+          .nearestBoardable(...line[endKey].platform)
+          .find((m) => m.lineId === line.id && m.boardable);
+        if (match && !byLine.get(line.id).some((v) => v.id === match.vehicle.id)) {
+          byLine.get(line.id).push(match.vehicle);
+        }
+      }
+    }
+  }
+
+  for (const line of lines) {
+    const cars = byLine.get(line.id);
+    assert.equal(cars.length, 2, `expected 2 gondolas on ${line.id}`);
+  }
+
+  const cabinWidth = 2.55;
+  const stepDt = 0.1;
+  const steps = Math.round((2 * CABLE_CYCLE) / stepDt);
+
+  for (const line of lines) {
+    const [c0, c1] = byLine.get(line.id);
+    let minCenterDist = Infinity;
+
+    for (let i = 0; i <= steps; i++) {
+      const tSec = Number((i * stepDt).toFixed(4));
+      sys.update(tSec, stepDt, null, 0);
+
+      const horizDist = Math.hypot(c0.pos.x - c1.pos.x, c0.pos.z - c1.pos.z);
+      if (horizDist < minCenterDist) minCenterDist = horizDist;
+
+      // Both cars' rendered rider poses must pass server-side route validation
+      for (const cc of [c0, c1]) {
+        const pose = sys.getRiderPose({ kind: 'cablecar', vehicle: cc });
+        assert.equal(
+          isPositionOnVehicleRoute(cc.id, pose.x, pose.north, pose.floor),
+          true,
+          `rendered rider pose for ${cc.id} at t=${tSec} (u=${cc.u.toFixed(4)}) must pass isPositionOnVehicleRoute`,
+        );
+      }
+    }
+
+    const minClearance = minCenterDist - cabinWidth;
+    assert.ok(
+      minClearance >= 1.0,
+      `${line.id} opposing cabins must keep >= 1.0 m horizontal clearance (center dist ${minCenterDist.toFixed(3)} m, clearance ${minClearance.toFixed(3)} m)`,
+    );
+  }
+});
+
+test('trolley and gondola templates have zero floating parts, zero wheel embedding, complete pillars, and 0.00 m rider deck float', () => {
+  const partToAabb = (p) => {
+    if (p.kind === 'box') {
+      return {
+        minX: p.x - p.w / 2,
+        maxX: p.x + p.w / 2,
+        minY: p.y - p.h / 2,
+        maxY: p.y + p.h / 2,
+        minZ: p.z - p.d / 2,
+        maxZ: p.z + p.d / 2,
+      };
+    }
+    if (p.kind === 'sphere') {
+      return {
+        minX: p.x - p.radius,
+        maxX: p.x + p.radius,
+        minY: p.y - p.radius,
+        maxY: p.y + p.radius,
+        minZ: p.z - p.radius,
+        maxZ: p.z + p.radius,
+      };
+    }
+    const r = Math.max(p.radiusTop, p.radiusBottom);
+    if (Math.abs(Math.abs(p.rotateZ ?? 0) - Math.PI / 2) < 1e-6) {
+      return {
+        minX: p.x - p.height / 2,
+        maxX: p.x + p.height / 2,
+        minY: p.y - r,
+        maxY: p.y + r,
+        minZ: p.z - r,
+        maxZ: p.z + r,
+      };
+    }
+    return {
+      minX: p.x - r,
+      maxX: p.x + r,
+      minY: p.y - p.height / 2,
+      maxY: p.y + p.height / 2,
+      minZ: p.z - r,
+      maxZ: p.z + r,
+    };
+  };
+
+  const aabbTouches = (a, b, eps = 1e-6) =>
+    a.minX <= b.maxX + eps &&
+    a.maxX >= b.minX - eps &&
+    a.minY <= b.maxY + eps &&
+    a.maxY >= b.minY - eps &&
+    a.minZ <= b.maxZ + eps &&
+    a.maxZ >= b.minZ - eps;
+
+  const aabbStrictlyOverlaps = (a, b, eps = 1e-6) =>
+    a.minX < b.maxX - eps &&
+    a.maxX > b.minX + eps &&
+    a.minY < b.maxY - eps &&
+    a.maxY > b.minY + eps &&
+    a.minZ < b.maxZ - eps &&
+    a.maxZ > b.minZ + eps;
+
+  const assertSingleConnectedComponent = (parts, label) => {
+    const boxes = parts.map(partToAabb);
+    const visited = new Set([0]);
+    const queue = [0];
+    while (queue.length > 0) {
+      const idx = queue.shift();
+      for (let j = 0; j < boxes.length; j++) {
+        if (!visited.has(j) && aabbTouches(boxes[idx], boxes[j])) {
+          visited.add(j);
+          queue.push(j);
+        }
+      }
+    }
+    const disconnected = parts.filter((_, idx) => !visited.has(idx)).map((p) => p.name);
+    assert.deepEqual(disconnected, [], `${label} must have 0 floating/disconnected parts`);
+  };
+
+  // 1. Trolley template audit
+  const trolleyParts = getTrolleyTemplateParts();
+  assertSingleConnectedComponent(trolleyParts, 'trolley template');
+
+  const trolleyByName = new Map(trolleyParts.map((p) => [p.name, partToAabb(p)]));
+  const woodDeck = trolleyByName.get('wood-deck');
+  const mainRoof = trolleyByName.get('main-roof');
+  const clerestoryRoof = trolleyByName.get('clerestory-roof');
+  const roofBell = trolleyByName.get('roof-bell');
+
+  // Rider deck float = 0.00 m
+  assert.equal(TROLLEY_DECK_OFFSET_Y, 0.81);
+  assert.ok(
+    Math.abs(woodDeck.maxY - TROLLEY_DECK_OFFSET_Y) < 1e-9,
+    'trolley rider deck float must be 0.00 m',
+  );
+
+  // Zero wheel-to-chassis or wheel-to-deck embedding
+  const wheels = trolleyParts.filter((p) => p.name.startsWith('wheel-'));
+  assert.equal(wheels.length, 4, 'expected 4 trolley wheels');
+  for (const wheel of wheels) {
+    const wheelBox = partToAabb(wheel);
+    for (const other of trolleyParts) {
+      if (other === wheel) continue;
+      assert.equal(
+        aabbStrictlyOverlaps(wheelBox, partToAabb(other)),
+        false,
+        `${wheel.name} must not embed into ${other.name}`,
+      );
+    }
+  }
+
+  // Side pillars reach roof bottom (Y = 3.230) and include rear pillar at z = +1.94
+  const expectedPillarZs = [-1.94, -0.94, 0.06, 1.06, 1.94];
+  for (const side of ['left', 'right']) {
+    for (const pz of expectedPillarZs) {
+      const pillar = trolleyByName.get(`side-pillar-${side}-${pz}`);
+      assert.ok(pillar, `missing side-pillar-${side}-${pz}`);
+      assert.ok(
+        Math.abs(pillar.maxY - mainRoof.minY) < 1e-9,
+        `side-pillar-${side}-${pz} top (${pillar.maxY}) must meet roof bottom (${mainRoof.minY})`,
+      );
+    }
+  }
+
+  // Roof bell seated flush on clerestory roof (Y = 3.790)
+  assert.ok(
+    Math.abs(roofBell.minY - clerestoryRoof.maxY) < 1e-9,
+    `roof bell bottom (${roofBell.minY}) must sit flush on clerestory top (${clerestoryRoof.maxY})`,
+  );
+
+  // Conductor boots anchored to wood deck (Y = 0.810) with legs and neck connecting torso to head
+  for (const side of ['left', 'right']) {
+    const boot = trolleyByName.get(`conductor-boot-${side}`);
+    const leg = trolleyByName.get(`conductor-leg-${side}`);
+    assert.ok(boot && leg, `expected conductor ${side} boot and leg`);
+    assert.ok(
+      Math.abs(boot.minY - woodDeck.maxY) < 1e-9,
+      `conductor ${side} boot must rest on wood deck`,
+    );
+    assert.ok(Math.abs(leg.minY - boot.maxY) < 1e-9, `conductor ${side} leg must meet boot top`);
+    assert.ok(
+      Math.abs(leg.maxY - trolleyByName.get('conductor-torso').minY) < 1e-9,
+      `conductor ${side} leg must meet torso bottom`,
+    );
+  }
+  const neck = trolleyByName.get('conductor-neck');
+  assert.ok(neck, 'expected conductor neck');
+  assert.ok(
+    Math.abs(neck.minY - trolleyByName.get('conductor-torso').maxY) < 1e-9,
+    'conductor neck must meet torso top',
+  );
+  assert.ok(
+    neck.maxY >= trolleyByName.get('conductor-head').minY,
+    'conductor neck must reach conductor head',
+  );
+
+  // 2. Gondola template audit
+  const gondolaParts = getGondolaTemplateParts();
+  assertSingleConnectedComponent(gondolaParts, 'gondola template');
+
+  const gondolaByName = new Map(gondolaParts.map((p) => [p.name, partToAabb(p)]));
+  const cabinRoof = gondolaByName.get('cabin-roof');
+  const cabinFloor = gondolaByName.get('cabin-floor');
+  const lanternRod = gondolaByName.get('lantern-rod');
+  const lantern = gondolaByName.get('interior-lantern');
+
+  // Rider floor float = 0.00 m
+  assert.equal(CABLE_CABIN_OFFSET_Y, -4.07);
+  assert.ok(
+    Math.abs(cabinFloor.maxY - CABLE_CABIN_OFFSET_Y) < 1e-9,
+    'gondola rider floor float must be 0.00 m',
+  );
+
+  // Suspension rod connects interior lantern (Y = -1.900) to cabin roof bottom (Y = -1.840)
+  assert.ok(lanternRod, 'expected gondola lantern suspension rod');
+  assert.ok(lanternRod.maxY >= cabinRoof.minY, 'lantern rod must reach cabin roof bottom (-1.840)');
+  assert.ok(
+    lanternRod.minY <= lantern.maxY,
+    'lantern rod must reach interior lantern top (-1.900)',
+  );
 });
