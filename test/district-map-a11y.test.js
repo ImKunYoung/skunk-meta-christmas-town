@@ -1753,7 +1753,7 @@ test('District Map legend renders inline aria-hidden SVG swatches matching map p
   const swatchSvgs = Array.from(
     legendHtml.matchAll(/<svg\b[^>]*class="[^"]*\blegend-swatch\b[^"]*"[^>]*>/g),
   );
-  assert.equal(swatchSvgs.length, 13, 'expected 13 inline SVG legend swatches');
+  assert.equal(swatchSvgs.length, 15, 'expected 15 inline SVG legend swatches');
   for (const [tag] of swatchSvgs) {
     assert.match(tag, /\baria-hidden="true"/, `legend SVG swatch must be aria-hidden: ${tag}`);
   }
@@ -1771,6 +1771,14 @@ test('District Map legend renders inline aria-hidden SVG swatches matching map p
   assert.match(
     legendHtml,
     /<rect\b[^>]*class="walk-route tier-summit"[^>]*data-pattern="map-tier-summit-cross"/,
+  );
+  assert.match(
+    legendHtml,
+    /<rect\b[^>]*class="walk-route tier-battlement"[^>]*data-pattern="map-tier-battlement-diag"/,
+  );
+  assert.match(
+    legendHtml,
+    /<rect\b[^>]*class="walk-route tier-spire"[^>]*data-pattern="map-tier-spire-diamond"/,
   );
   assert.match(legendHtml, /<line\b[^>]*class="transit-route"/);
   assert.match(legendHtml, /<line\b[^>]*class="cable-route"/);
@@ -1798,6 +1806,8 @@ test('District Map legend renders inline aria-hidden SVG swatches matching map p
     'map.legendTierMid',
     'map.legendTierUpper',
     'map.legendTierSummit',
+    'map.legendTierBattlement',
+    'map.legendTierSpire',
     'map.legendTrolley',
     'map.legendCableCar',
     'map.trolleyStation',

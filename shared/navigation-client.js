@@ -30,6 +30,13 @@ export let eventCount = 0;
 
 let navigationEngine = null;
 
+const UNINDEXED_FLOOR_BOUNDS = Object.freeze({
+  minH: 0,
+  maxH: -1,
+  minFloor: Infinity,
+  maxFloor: -Infinity,
+});
+
 const navigation = {
   allTransitPlatforms: () => collectTransitPlatforms(transit),
 };
@@ -38,6 +45,7 @@ for (const [method, fallback] of [
   ['clipCameraSegment', 1],
   ['findStandableOffset', null],
   ['floorAt'],
+  ['getFloorBounds', UNINDEXED_FLOOR_BOUNDS],
   ['isIndexed', false],
   ['moveFloor'],
   ['regionAt'],
@@ -63,6 +71,7 @@ export const {
   clipCameraSegment,
   findStandableOffset,
   floorAt,
+  getFloorBounds,
   isIndexed,
   moveFloor,
   regionAt,

@@ -8,6 +8,7 @@ import {
   clipCameraSegment,
   findStandableOffset,
   floorAt,
+  getFloorBounds,
   isIndexed,
   moveFloor,
   RUN_SPEED,
@@ -1168,6 +1169,7 @@ test('shared/navigation-client.js exports all navigation functions matching shar
     clipCameraSegment,
     findStandableOffset,
     floorAt,
+    getFloorBounds,
     isIndexed,
     moveFloor,
     regionAt,
@@ -1177,6 +1179,40 @@ test('shared/navigation-client.js exports all navigation functions matching shar
   for (const [name, fn] of Object.entries(exportedFunctions)) {
     assert.equal(typeof fn, 'function', `expected shared/navigation.js to export function ${name}`);
   }
+});
+
+test('getFloorBounds returns unindexed state lazily and live walkable bounds after indexing', () => {
+  const towerNav = createNavigation({
+    walks: [
+      ['courtyard', -6, 6, -6, 6, -2],
+      ['spire-deck', -4, 4, -4, 4, 58],
+    ],
+    boxes: [],
+    obbs: [],
+    circles: [],
+  });
+
+  // Must not trigger spatial indexing before the first spatial query.
+  assert.equal(towerNav.isIndexed(), false);
+  const unindexed = towerNav.getFloorBounds();
+  assert.equal(towerNav.isIndexed(), false, 'getFloorBounds must not trigger ensureSpatialIndex');
+  assert.ok(unindexed.maxH < unindexed.minH, 'unindexed bounds must report maxH < minH');
+
+  // First spatial query builds the index; getFloorBounds reflects live minH/maxH and meter spans.
+  assert.equal(towerNav.floorAt(0, 0, 58), 58);
+  assert.equal(towerNav.isIndexed(), true);
+  const indexedBounds = towerNav.getFloorBounds();
+  assert.equal(indexedBounds.minH, -1);
+  assert.equal(indexedBounds.maxH, 29);
+  assert.equal(indexedBounds.minFloor, -2);
+  assert.equal(indexedBounds.maxFloor, 60);
+
+  // Empty district keeps maxH < minH even after indexing.
+  const emptyNav = createNavigation({ walks: [], quads: [], boxes: [], obbs: [], circles: [] });
+  assert.equal(emptyNav.floorAt(0, 0, 0), undefined);
+  assert.equal(emptyNav.isIndexed(), true);
+  const emptyBounds = emptyNav.getFloorBounds();
+  assert.ok(emptyBounds.maxH < emptyBounds.minH);
 });
 
 function createReferenceNavigation(data) {

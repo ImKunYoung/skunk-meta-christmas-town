@@ -288,11 +288,12 @@ function setupDistrictMapHarness({
   }
 
   const elevationBar = register('div', 'map-elevation-bar');
-  for (const tierId of ['all', 'street', 'mid', 'upper', 'summit']) {
+  for (const tierId of ['all', 'street', 'mid', 'upper', 'summit', 'battlement', 'spire']) {
     const chip = createMockElement('button');
     chip.className = tierId === 'all' ? 'map-elevation-chip is-active' : 'map-elevation-chip';
     chip.setAttribute('data-elevation-tier', tierId);
     chip.setAttribute('aria-pressed', tierId === 'all' ? 'true' : 'false');
+    if (tierId === 'battlement' || tierId === 'spire') chip.hidden = true;
     elevationBar.append(chip);
   }
   const myLevelBtn = register('button', 'map-elevation-my-level');
@@ -3306,7 +3307,7 @@ test('District Map modal Escape dismisses open #map-detail-card before allowing 
   }
 });
 
-test('buildElevationMapGeometry buckets all walks and quads into four non-overwriting elevation tiers', () => {
+test('buildElevationMapGeometry buckets all walks and quads into non-overwriting elevation tiers', () => {
   assert.equal(classifyElevationTier(-3.6), 'street');
   assert.equal(classifyElevationTier(0), 'street');
   assert.equal(classifyElevationTier(2.7), 'street');
@@ -3316,9 +3317,17 @@ test('buildElevationMapGeometry buckets all walks and quads into four non-overwr
   assert.equal(classifyElevationTier(20.0), 'upper');
   assert.equal(classifyElevationTier(20.01), 'summit');
   assert.equal(classifyElevationTier(25.16), 'summit');
+  assert.equal(classifyElevationTier(35.0), 'summit');
+  assert.equal(classifyElevationTier(35.01), 'battlement');
+  assert.equal(classifyElevationTier(50.0), 'battlement');
+  assert.equal(classifyElevationTier(50.01), 'spire');
+  assert.equal(classifyElevationTier(64.0), 'spire');
   assert.equal(matchesElevationTier(18, 'all'), true);
   assert.equal(matchesElevationTier(18, 'upper'), true);
   assert.equal(matchesElevationTier(18, 'summit'), false);
+  assert.equal(matchesElevationTier(42, 'battlement'), true);
+  assert.equal(matchesElevationTier(42, 'spire'), false);
+  assert.equal(matchesElevationTier(58, 'spire'), true);
 
   const elevGeom = buildElevationMapGeometry();
   const baseGeom = buildMapGeometry();
@@ -3326,15 +3335,21 @@ test('buildElevationMapGeometry buckets all walks and quads into four non-overwr
   assert.equal(elevGeom.trolleyPath, baseGeom.trolleyPath);
   assert.deepEqual(elevGeom.cablePaths, baseGeom.cablePaths);
 
+  const occupiedDefaultTiers = new Set(['street', 'mid', 'upper', 'summit']);
   for (const tier of ELEVATION_TIERS) {
-    assert.ok(
-      elevGeom.tiers[tier.id].length > 0,
-      `expected non-empty SVG path for elevation tier "${tier.id}"`,
-    );
-    assert.ok(
-      elevGeom.tierCounts[tier.id] > 0,
-      `expected positive outline count for elevation tier "${tier.id}"`,
-    );
+    if (occupiedDefaultTiers.has(tier.id)) {
+      assert.ok(
+        elevGeom.tiers[tier.id].length > 0,
+        `expected non-empty SVG path for elevation tier "${tier.id}"`,
+      );
+      assert.ok(
+        elevGeom.tierCounts[tier.id] > 0,
+        `expected positive outline count for elevation tier "${tier.id}"`,
+      );
+    } else {
+      assert.equal(typeof elevGeom.tiers[tier.id], 'string');
+      assert.ok(elevGeom.tierCounts[tier.id] >= 0);
+    }
   }
 
   // Verify stacked walk footprints are preserved on every tier they occupy instead of overwritten globally
@@ -3395,8 +3410,17 @@ test('District Map elevation switcher highlights active tier paths, filters all 
     assert.deepEqual(
       tierPaths.map((p) => p.getAttribute('data-elevation-tier')),
       ['street', 'mid', 'upper', 'summit'],
-      'modal map regions must render all 4 elevation tiers in ascending order',
+      'modal map regions must render all occupied elevation tiers in ascending order',
     );
+    const elevationBar = byId.get('map-elevation-bar');
+    const battlementChip = elevationBar
+      .querySelectorAll('[data-elevation-tier]')
+      .find((b) => b.dataset.elevationTier === 'battlement');
+    const spireChip = elevationBar
+      .querySelectorAll('[data-elevation-tier]')
+      .find((b) => b.dataset.elevationTier === 'spire');
+    assert.equal(battlementChip?.hidden, true, 'empty battlement tier chip must stay hidden');
+    assert.equal(spireChip?.hidden, true, 'empty spire tier chip must stay hidden');
 
     const landmarksLayer = byId.get('modal-map-landmarks');
     const transitLayer = byId.get('modal-map-transit');
@@ -3434,7 +3458,6 @@ test('District Map elevation switcher highlights active tier paths, filters all 
     );
 
     // Switch to Upper Terraces (10-20m) via elevation bar click
-    const elevationBar = byId.get('map-elevation-bar');
     const upperBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'upper');
     elevationBar.dispatchEvent({ type: 'click', target: upperBtn });
 
@@ -3624,11 +3647,15 @@ test('District Map My level toggle selects player floor tier, announces via poli
       'map.tierMid',
       'map.tierUpper',
       'map.tierSummit',
+      'map.tierBattlement',
+      'map.tierSpire',
       'map.tierMyLevel',
       'map.legendTierStreet',
       'map.legendTierMid',
       'map.legendTierUpper',
       'map.legendTierSummit',
+      'map.legendTierBattlement',
+      'map.legendTierSpire',
       'map.elevationAnnounceAll',
       'map.elevationAnnounceTier',
       'map.elevationAnnounceMyLevel',

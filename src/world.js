@@ -12,6 +12,7 @@ import {
   canStand,
   clipCameraSegment,
   floorAt,
+  getFloorBounds,
   meetingScreens as meetingScreenDefs,
   overlays as overlayDefs,
 } from '../shared/navigation.js';
@@ -58,6 +59,7 @@ const START_PITCH = 0.045;
 const THIRD_PERSON_DISTANCE = 3.5;
 const THIRD_PERSON_SIT_DISTANCE = 2.75;
 const THIRD_PERSON_SELFIE_DISTANCE = 2.55;
+const GROUND_PICK_FLOOR_PADDING = 4;
 const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
 const CAMERA_COLLISION_MARGIN = 0.24;
@@ -1873,13 +1875,26 @@ export function createWorld(canvas, names, initialGraphics) {
     pickGround(clientX, clientY) {
       const ray = preparePointerRay(clientX, clientY, pickGroundPointFn);
       if (!ray) return null;
-      return pickGroundPointFn({
+      const bounds = getFloorBounds();
+      const pickOptions = {
         origin: ray.origin,
         direction: ray.direction,
         floorAt,
         canStand,
         clipCameraSegment,
-      });
+      };
+      if (
+        bounds &&
+        Number.isFinite(bounds.minH) &&
+        Number.isFinite(bounds.maxH) &&
+        bounds.maxH >= bounds.minH &&
+        Number.isFinite(bounds.minFloor) &&
+        Number.isFinite(bounds.maxFloor)
+      ) {
+        pickOptions.minFloor = bounds.minFloor - GROUND_PICK_FLOOR_PADDING;
+        pickOptions.maxFloor = bounds.maxFloor + GROUND_PICK_FLOOR_PADDING;
+      }
+      return pickGroundPointFn(pickOptions);
     },
     getCameraPoseVersion() {
       return cameraPoseVersion;
