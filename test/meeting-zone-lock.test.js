@@ -1024,3 +1024,221 @@ test('locked zone suppresses viewer_limit, start, and stop notifications for una
   await presenter.client.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'stop');
   await outsider.client.expectNone((p) => p.type === 'meeting_screen', 120);
 });
+
+test('in-zone moves emit zero duplicate meeting_zone_knock frames and re-entry delivers pending knocks once', async (t) => {
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    zoneKnockTtlMs: 15_000,
+  });
+  const roomId = 'in-zone-move-knocks-room';
+  const host = await joinPeer(t, srv.origin, 'Host', 'meeting-consejo', roomId);
+  const coHost = await joinPeer(t, srv.origin, 'CoHost', 'meeting-consejo', roomId);
+
+  // Lock meeting-consejo with two admitted occupants so Host can leave without auto-unlocking.
+  host.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await host.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await coHost.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+
+  // Queue 4 pending knocks from outsiders inside the knock halo.
+  const knockIds = new Set();
+  for (let i = 0; i < 4; i += 1) {
+    const knocker = await joinPeer(t, srv.origin, `Knocker${i}`, OUTSIDE_SPOT_ID, roomId);
+    await teleportToSpot(knocker.client, 'meeting-consejo');
+    knocker.client.send({ type: 'meeting_zone_knock', spotId: 'meeting-consejo', action: 'knock' });
+    const pending = await knocker.client.nextPacket(
+      (p) => p.type === 'meeting_zone_knock' && p.action === 'pending',
+    );
+    knockIds.add(pending.knockId);
+    await host.client.nextPacket(
+      (p) =>
+        p.type === 'meeting_zone_knock' && p.action === 'request' && p.knockId === pending.knockId,
+    );
+  }
+  assert.equal(knockIds.size, 4);
+
+  // Record host's current pose via a teleport inside meeting-consejo (same zone -> no duplicate knocks).
+  const pose = await teleportToSpot(host.client, 'meeting-consejo');
+  await host.client.expectNone(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+    120,
+  );
+
+  // Perform 20 accepted in-zone moves spaced by 45ms (> MOVE_INTERVAL=40ms).
+  let acceptedMoves = 0;
+  for (let step = 1; step <= 20; step += 1) {
+    const angle = (step * 0.25) % (Math.PI * 2);
+    const offset = step % 2 === 0 ? 0.02 : -0.02;
+    host.client.send({
+      type: 'move',
+      x: pose.x + offset,
+      north: pose.north,
+      angle,
+    });
+    const observed = await coHost.client.nextPacket(
+      (p) =>
+        (p.type === 'move' && p.id === host.id) ||
+        (p.type === 'moves' &&
+          Array.isArray(p.moves) &&
+          p.moves.some((entry) => entry.id === host.id)),
+      1_000,
+    );
+    if (observed) acceptedMoves += 1;
+    await new Promise((r) => setTimeout(r, 45));
+  }
+  assert.equal(acceptedMoves, 20);
+
+  // Zero duplicate knock request frames should have been delivered to Host during the 20 moves.
+  await host.client.expectNone(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+    150,
+  );
+
+  // Host leaves the locked zone -> occupancy drops to 1, no knock frames sent.
+  await teleportToSpot(host.client, OUTSIDE_SPOT_ID);
+  const leftOcc = await coHost.client.nextPacket(
+    (p) => p.type === 'meeting_zone_lock' && p.reason === 'occupancy' && p.admittedCount === 1,
+  );
+  assert.equal(leftOcc.admittedCount, 1);
+  await host.client.expectNone(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+    100,
+  );
+
+  // Host re-enters the locked zone -> receives each of the 4 pending knocks exactly once.
+  await teleportToSpot(host.client, 'meeting-consejo');
+  const redeliveredIds = new Set();
+  for (let i = 0; i < 4; i += 1) {
+    const req = await host.client.nextPacket(
+      (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+    );
+    redeliveredIds.add(req.knockId);
+  }
+  assert.deepEqual(redeliveredIds, knockIds);
+  await host.client.expectNone(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+    120,
+  );
+});
+
+test('broadcastMeetingZoneLock preserves per-peer admitted flags with at most 2 JSON.stringify calls per broadcast', async (t) => {
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
+  const roomId = 'preserialize-lock-room';
+  const admittedPeers = [
+    await joinPeer(t, srv.origin, 'Admitted0', 'meeting-consejo', roomId),
+    await joinPeer(t, srv.origin, 'Admitted1', 'meeting-consejo', roomId),
+    await joinPeer(t, srv.origin, 'Admitted2', 'meeting-consejo', roomId),
+  ];
+  const outsiderPeers = [
+    await joinPeer(t, srv.origin, 'Outsider0', OUTSIDE_SPOT_ID, roomId),
+    await joinPeer(t, srv.origin, 'Outsider1', OUTSIDE_SPOT_ID, roomId),
+    await joinPeer(t, srv.origin, 'Outsider2', OUTSIDE_SPOT_ID, roomId),
+    await joinPeer(t, srv.origin, 'Outsider3', OUTSIDE_SPOT_ID, roomId),
+    await joinPeer(t, srv.origin, 'Outsider4', OUTSIDE_SPOT_ID, roomId),
+  ];
+
+  const origStringify = JSON.stringify;
+  let lockStringifyCalls = 0;
+  JSON.stringify = function spyStringify(value, ...rest) {
+    if (
+      value &&
+      typeof value === 'object' &&
+      value.type === 'meeting_zone_lock' &&
+      typeof value.locked === 'boolean'
+    ) {
+      lockStringifyCalls += 1;
+    }
+    return origStringify.call(this, value, ...rest);
+  };
+  t.after(() => {
+    JSON.stringify = origStringify;
+  });
+
+  // 1. Lock creation: 8 peers (3 admitted, 5 unadmitted) -> at most 2 serializations.
+  lockStringifyCalls = 0;
+  admittedPeers[0].client.send({
+    type: 'meeting_zone_lock',
+    spotId: 'meeting-consejo',
+    action: 'lock',
+  });
+  const lockedAdmittedPkts = await Promise.all(
+    admittedPeers.map((peer) =>
+      peer.client.nextPacket(
+        (p) =>
+          p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.locked === true,
+      ),
+    ),
+  );
+  const lockedOutsiderPkts = await Promise.all(
+    outsiderPeers.map((peer) =>
+      peer.client.nextPacket(
+        (p) =>
+          p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.locked === true,
+      ),
+    ),
+  );
+  for (const pkt of lockedAdmittedPkts) {
+    assert.equal(pkt.admitted, true);
+    assert.equal(pkt.admittedCount, 3);
+    assert.equal(pkt.reason, 'locked');
+  }
+  for (const pkt of lockedOutsiderPkts) {
+    assert.equal(pkt.admitted, false);
+    assert.equal(pkt.admittedCount, 3);
+    assert.equal(pkt.reason, 'locked');
+  }
+  assert.equal(lockStringifyCalls, 2);
+
+  // 2. Occupancy broadcast on zone exit: 8 peers -> at most 2 serializations.
+  lockStringifyCalls = 0;
+  await teleportToSpot(admittedPeers[2].client, OUTSIDE_SPOT_ID);
+  const occAdmittedPkts = await Promise.all(
+    admittedPeers.map((peer) =>
+      peer.client.nextPacket(
+        (p) =>
+          p.type === 'meeting_zone_lock' &&
+          p.spotId === 'meeting-consejo' &&
+          p.reason === 'occupancy',
+      ),
+    ),
+  );
+  const occOutsiderPkts = await Promise.all(
+    outsiderPeers.map((peer) =>
+      peer.client.nextPacket(
+        (p) =>
+          p.type === 'meeting_zone_lock' &&
+          p.spotId === 'meeting-consejo' &&
+          p.reason === 'occupancy',
+      ),
+    ),
+  );
+  for (const pkt of occAdmittedPkts) {
+    assert.equal(pkt.admitted, true);
+    assert.equal(pkt.admittedCount, 2);
+  }
+  for (const pkt of occOutsiderPkts) {
+    assert.equal(pkt.admitted, false);
+    assert.equal(pkt.admittedCount, 2);
+  }
+  assert.equal(lockStringifyCalls, 2);
+
+  // 3. Unlock broadcast: 8 peers -> exactly 1 serialization with admitted: true for everyone.
+  lockStringifyCalls = 0;
+  admittedPeers[0].client.send({
+    type: 'meeting_zone_lock',
+    spotId: 'meeting-consejo',
+    action: 'unlock',
+  });
+  const unlockedPkts = await Promise.all(
+    [...admittedPeers, ...outsiderPeers].map((peer) =>
+      peer.client.nextPacket(
+        (p) =>
+          p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.locked === false,
+      ),
+    ),
+  );
+  for (const pkt of unlockedPkts) {
+    assert.equal(pkt.admitted, true);
+    assert.equal(pkt.admittedCount, 0);
+  }
+  assert.equal(lockStringifyCalls, 1);
+});
