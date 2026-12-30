@@ -35,6 +35,8 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
           <button type="button" class="map-elevation-chip" data-elevation-tier="mid" aria-pressed="false" data-i18n="map.tierMid">Mid</button>
           <button type="button" class="map-elevation-chip" data-elevation-tier="upper" aria-pressed="false" data-i18n="map.tierUpper">Upper</button>
           <button type="button" class="map-elevation-chip" data-elevation-tier="summit" aria-pressed="false" data-i18n="map.tierSummit">Summit</button>
+          <button type="button" class="map-elevation-chip" data-elevation-tier="battlement" aria-pressed="false" data-i18n="map.tierBattlement" hidden>Battlement</button>
+          <button type="button" class="map-elevation-chip" data-elevation-tier="spire" aria-pressed="false" data-i18n="map.tierSpire" hidden>Spire</button>
           <button id="map-elevation-my-level" type="button" class="map-elevation-chip map-elevation-my-level" data-elevation-action="my-level" aria-pressed="false" data-i18n="map.tierMyLevel">My level</button>
         </div>
         <p id="map-elevation-status" class="sr-only" role="status" aria-live="polite"></p>
@@ -57,6 +59,14 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
                 <pattern id="map-tier-summit-cross" width="7" height="7" patternUnits="userSpaceOnUse">
                   <rect width="7" height="7" fill="#c49bff" fill-opacity="0.22"/>
                   <path d="M0 0 L7 7 M7 0 L0 7" fill="none" stroke="#c49bff" stroke-opacity="0.72" stroke-width="1.1"/>
+                </pattern>
+                <pattern id="map-tier-battlement-diag" width="7" height="7" patternUnits="userSpaceOnUse">
+                  <rect width="7" height="7" fill="#ff96c5" fill-opacity="0.22"/>
+                  <path d="M0 7 L7 0" fill="none" stroke="#ff96c5" stroke-opacity="0.76" stroke-width="1.2"/>
+                </pattern>
+                <pattern id="map-tier-spire-diamond" width="8" height="8" patternUnits="userSpaceOnUse">
+                  <rect width="8" height="8" fill="#ffe082" fill-opacity="0.24"/>
+                  <path d="M4 1 L7 4 L4 7 L1 4 Z" fill="none" stroke="#ffe082" stroke-opacity="0.8" stroke-width="1.1"/>
                 </pattern>
               </defs>
               <rect x="-400" y="-600" width="1200" height="1200" fill="url(#modal-map-grid)"/>
@@ -161,7 +171,19 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
               <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
                 <rect class="walk-route tier-summit" x="1" y="2" width="22" height="8" rx="1.5" data-pattern="map-tier-summit-cross"/>
               </svg>
-              <span data-i18n="map.legendTierSummit">Summit (>20m)</span>
+              <span data-i18n="map.legendTierSummit">Summit (20–35m)</span>
+            </span>
+            <span class="legend-item" data-elevation-legend-tier="battlement" hidden>
+              <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                <rect class="walk-route tier-battlement" x="1" y="2" width="22" height="8" rx="1.5" data-pattern="map-tier-battlement-diag"/>
+              </svg>
+              <span data-i18n="map.legendTierBattlement">Battlement (35–50m)</span>
+            </span>
+            <span class="legend-item" data-elevation-legend-tier="spire" hidden>
+              <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                <rect class="walk-route tier-spire" x="1" y="2" width="22" height="8" rx="1.5" data-pattern="map-tier-spire-diamond"/>
+              </svg>
+              <span data-i18n="map.legendTierSpire">Spire (&gt;50m)</span>
             </span>
             <span class="legend-item">
               <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
