@@ -499,6 +499,20 @@ test('Label in Name: #map-detail-warp accessible name starts with visible label 
       jumpAria.startsWith(jumpVisible),
       `Expected teleport.jumpToAria (${jumpAria}) to start with teleport.jumpTo (${jumpVisible}) in ${locale}`,
     );
+
+    const prevVisible = MESSAGES[locale]['map.quotePrev'];
+    const prevAria = MESSAGES[locale]['map.quotePrevAria'];
+    assert.ok(
+      prevAria.startsWith(prevVisible),
+      `Expected map.quotePrevAria (${prevAria}) to start with map.quotePrev (${prevVisible}) in ${locale}`,
+    );
+
+    const nextVisible = MESSAGES[locale]['map.quoteNext'];
+    const nextAria = MESSAGES[locale]['map.quoteNextAria'];
+    assert.ok(
+      nextAria.startsWith(nextVisible),
+      `Expected map.quoteNextAria (${nextAria}) to start with map.quoteNext (${nextVisible}) in ${locale}`,
+    );
   }
 });
 

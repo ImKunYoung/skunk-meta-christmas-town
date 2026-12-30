@@ -47,7 +47,13 @@ import {
   localizeStation,
   t,
 } from './i18n-core.js';
-import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
+import {
+  buildResidentDistrictOptions,
+  districtOf,
+  groupByDistrict,
+  nearestTransitPlatform,
+  spotCategory,
+} from './journal.js';
 import { getTransitLabelLayout } from './map-geometry.js';
 import { createRemotePinCoalescer } from './minimap.js';
 import { formatMinimapWaypointLabel } from './navigation-helpers.js';
@@ -67,6 +73,37 @@ import { createSearchFieldController } from './search-field.js';
 
 function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
+}
+
+function localizedResidentNeighborhood(parentKey) {
+  if (parentKey === 'East Hills') return t('map.neighborhoodEastHills');
+  if (parentKey === 'West Hills') return t('map.neighborhoodWestHills');
+  return localizedDistrict(parentKey);
+}
+
+const NPC_QUOTE_CONTEXT_ENTRIES = [
+  ['repeat', 'map.quoteTagRepeat'],
+  ['district', 'map.quoteTagDistrict'],
+  ['discovered', 'map.quoteTagDiscovered'],
+  ['alebrije', 'map.quoteTagAlebrije'],
+];
+
+function collectNpcQuotes(loc) {
+  const quotes = [];
+  if (Array.isArray(loc?.lines)) {
+    for (const line of loc.lines) {
+      const text = typeof line === 'string' ? line.trim() : '';
+      if (text) quotes.push({ text, tagKey: 'map.quoteTagCore' });
+    }
+  }
+  const ctx = loc?.context;
+  if (ctx && typeof ctx === 'object') {
+    for (const [key, tagKey] of NPC_QUOTE_CONTEXT_ENTRIES) {
+      const text = typeof ctx[key] === 'string' ? ctx[key].trim() : '';
+      if (text) quotes.push({ text, tagKey });
+    }
+  }
+  return quotes;
 }
 
 function localizedCategoryLabel(category) {
@@ -387,6 +424,11 @@ export function createDistrictMap({
   const detailTitle = get('map-detail-title');
   const detailMeta = get('map-detail-meta');
   const detailExtra = get('map-detail-extra');
+  const detailQuoteStepper = get('map-detail-quote-stepper');
+  const detailQuoteTag = get('map-detail-quote-tag');
+  const detailQuoteCounter = get('map-detail-quote-counter');
+  const detailQuotePrevBtn = get('map-detail-quote-prev');
+  const detailQuoteNextBtn = get('map-detail-quote-next');
   const detailFollowBtn = get('map-detail-follow');
   const detailWarpBtn = get('map-detail-warp');
   const detailCopyLinkBtn = get('map-detail-copy-link');
@@ -418,6 +460,8 @@ export function createDistrictMap({
   const journalViewNpcsBtn = get('journal-view-npcs');
   const journalViewAlebrijesBtn = get('journal-view-alebrijes');
   const journalDistrictSelect = get('journal-district-filter');
+  const journalPerformersToggle = get('journal-performers-toggle');
+  const journalPerformersOnly = get('journal-performers-only');
   const journalUndiscoveredToggle = get('journal-undiscovered-only');
   const journalList = get('journal-list');
   const visitorsList = get('modal-visitors-list');
@@ -444,9 +488,12 @@ export function createDistrictMap({
   let activeTab = 'journal';
   let journalView = 'landmarks';
   let selectedDistrictFilter = 'all';
+  let residentDistrictMatcher = null;
+  let performersOnly = false;
   let undiscoveredOnly = false;
   let searchQuery = '';
   let selectedPin = null; // { kind: 'spot'|'transit'|'visitor'|'event', id, title, x, north, floor, district, ... }
+  let selectedNpcQuoteIndex = 0;
   let waypoint = null; // { kind, id, title, x, north, floor }
   let zoom = 1;
   let centerX = vbX + vbW / 2;
@@ -801,11 +848,35 @@ export function createDistrictMap({
   // Build district filter dropdown options
   function populateDistrictOptions() {
     const items = getJournalSource();
+    const prev = selectedDistrictFilter;
+    journalDistrictSelect.replaceChildren();
+    if (journalView === 'npcs') {
+      const { options, matchDistrict } = buildResidentDistrictOptions(
+        items,
+        localizedResidentNeighborhood,
+      );
+      residentDistrictMatcher = matchDistrict;
+      const allOpt = document.createElement('option');
+      allOpt.value = 'all';
+      allOpt.textContent = t('map.allDistricts', { count: options.length });
+      journalDistrictSelect.append(allOpt);
+      for (const entry of options) {
+        const opt = document.createElement('option');
+        opt.value = entry.value;
+        opt.textContent = entry.isOther
+          ? t('map.otherNeighborhoods', { count: entry.count })
+          : `${entry.label} (${entry.count})`;
+        journalDistrictSelect.append(opt);
+      }
+      const validValues = new Set(options.map((entry) => entry.value));
+      selectedDistrictFilter = validValues.has(prev) ? prev : 'all';
+      journalDistrictSelect.value = selectedDistrictFilter;
+      return;
+    }
+    residentDistrictMatcher = null;
     const districts = Array.from(new Set(items.map((i) => i.district))).sort((a, b) =>
       localizedDistrict(a).localeCompare(localizedDistrict(b)),
     );
-    const prev = selectedDistrictFilter;
-    journalDistrictSelect.replaceChildren();
     const allOpt = document.createElement('option');
     allOpt.value = 'all';
     allOpt.textContent = t('map.allDistricts', { count: districts.length });
@@ -818,6 +889,26 @@ export function createDistrictMap({
     }
     selectedDistrictFilter = districts.includes(prev) ? prev : 'all';
     journalDistrictSelect.value = selectedDistrictFilter;
+  }
+
+  function matchesJournalDistrict(view, item) {
+    if (selectedDistrictFilter === 'all') return true;
+    if (view === 'npcs' && typeof residentDistrictMatcher === 'function') {
+      return residentDistrictMatcher(item.district, selectedDistrictFilter);
+    }
+    return item.district === selectedDistrictFilter;
+  }
+
+  function syncPerformersToggleVisibility() {
+    if (!journalPerformersToggle) return;
+    const shouldHide = journalView !== 'npcs';
+    if (shouldHide) {
+      setElementHidden(journalPerformersToggle, true, {
+        candidates: [journalDistrictSelect, journalUndiscoveredToggle, journalViewNpcsBtn],
+      });
+    } else if (journalPerformersToggle.hidden) {
+      journalPerformersToggle.hidden = false;
+    }
   }
 
   function cancelScheduledViewBox() {
@@ -2291,7 +2382,24 @@ export function createDistrictMap({
       ? t('map.copyLinkAria', { name: selectedPin.title })
       : '';
 
-    const detailRenderKey = `${selectedPin.kind}|${selectedPin.id}|${selectedPin.title}|${metaKey}|${extraText}|${isCurrentWaypoint ? '1' : '0'}|${waypointBtnText}|${followVisible ? '1' : '0'}|${following ? '1' : '0'}|${canFollow ? '1' : '0'}|${followBtnText}|${followBtnTitle}|${followBtnAria}|${canJump ? '1' : '0'}|${warpBtnText}|${warpBtnTitle}|${warpBtnAria}|${copyLinkVisible ? '1' : '0'}|${copyLinkBtnText}|${copyLinkBtnAria}`;
+    const npcQuotes =
+      isNpc && Array.isArray(selectedPin.quotes) && selectedPin.quotes.length > 1
+        ? selectedPin.quotes
+        : null;
+    const npcQuoteIndex = npcQuotes
+      ? Math.max(0, Math.min(selectedPin.quoteIndex ?? 0, npcQuotes.length - 1))
+      : 0;
+    const activeNpcQuote = npcQuotes ? npcQuotes[npcQuoteIndex] : null;
+    const quoteTagText = activeNpcQuote ? t(activeNpcQuote.tagKey) : '';
+    const quoteCounterText = npcQuotes
+      ? t('map.quoteCounter', { index: npcQuoteIndex + 1, total: npcQuotes.length })
+      : '';
+    const quotePrevText = npcQuotes ? t('map.quotePrev') : '';
+    const quotePrevAria = npcQuotes ? t('map.quotePrevAria') : '';
+    const quoteNextText = npcQuotes ? t('map.quoteNext') : '';
+    const quoteNextAria = npcQuotes ? t('map.quoteNextAria') : '';
+
+    const detailRenderKey = `${selectedPin.kind}|${selectedPin.id}|${selectedPin.title}|${metaKey}|${extraText}|${quoteTagText}|${quoteCounterText}|${quotePrevText}|${quotePrevAria}|${quoteNextText}|${quoteNextAria}|${isCurrentWaypoint ? '1' : '0'}|${waypointBtnText}|${followVisible ? '1' : '0'}|${following ? '1' : '0'}|${canFollow ? '1' : '0'}|${followBtnText}|${followBtnTitle}|${followBtnAria}|${canJump ? '1' : '0'}|${warpBtnText}|${warpBtnTitle}|${warpBtnAria}|${copyLinkVisible ? '1' : '0'}|${copyLinkBtnText}|${copyLinkBtnAria}`;
     if (!detailCard.hidden && detailRenderKey === lastDetailRenderKey) {
       if (forceMeasure) syncDetailCardOffset({ forceMeasure: true });
       return;
@@ -2348,6 +2456,32 @@ export function createDistrictMap({
     } else {
       setTextIfChanged(detailExtra, '');
       detailExtra.hidden = true;
+    }
+
+    if (detailQuoteStepper) {
+      if (npcQuotes) {
+        if (detailQuoteStepper.hidden) detailQuoteStepper.hidden = false;
+        if (detailQuoteTag) setTextIfChanged(detailQuoteTag, quoteTagText);
+        if (detailQuoteCounter) setTextIfChanged(detailQuoteCounter, quoteCounterText);
+        if (detailQuotePrevBtn) {
+          setTextIfChanged(detailQuotePrevBtn, quotePrevText);
+          setAttrIfChanged(detailQuotePrevBtn, 'aria-label', quotePrevAria);
+        }
+        if (detailQuoteNextBtn) {
+          setTextIfChanged(detailQuoteNextBtn, quoteNextText);
+          setAttrIfChanged(detailQuoteNextBtn, 'aria-label', quoteNextAria);
+        }
+      } else {
+        setElementHidden(detailQuoteStepper, true, {
+          candidates: [
+            detailWaypointBtn,
+            detailWarpBtn,
+            detailFollowBtn,
+            detailCopyLinkBtn,
+            detailCloseBtn,
+          ],
+        });
+      }
     }
 
     setTextIfChanged(detailWaypointBtn, waypointBtnText);
@@ -2475,6 +2609,7 @@ export function createDistrictMap({
       restoreFocus && Boolean(active) && (detailCard.contains(active) || active === detailCloseBtn);
     const opener = detailReturnFocusTo;
     npcDialogueRequestId += 1;
+    selectedNpcQuoteIndex = 0;
     selectedPin = null;
     detailReturnFocusTo = null;
     clearDetailCopyStatus();
@@ -2504,6 +2639,7 @@ export function createDistrictMap({
       }
     }
     npcDialogueRequestId += 1;
+    selectedNpcQuoteIndex = 0;
     selectedPin = pin;
     clearDetailCopyStatus();
     if (center) focusCoordinates(pin.x, pin.north, Math.max(zoom, 2.3));
@@ -2524,9 +2660,18 @@ export function createDistrictMap({
         if (!metNpcs.has(npcId)) return;
         const npc = enrichedNpcs.find((n) => n.id === npcId);
         if (!npc) return;
-        const { title, role, soundLabel, isMusical, extra } =
-          JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc);
-        Object.assign(selectedPin, { title, role, soundLabel, isMusical, extra });
+        selectedNpcQuoteIndex = 0;
+        const { title, role, soundLabel, isMusical, extra, quotes, quoteIndex } =
+          JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc, selectedNpcQuoteIndex);
+        Object.assign(selectedPin, {
+          title,
+          role,
+          soundLabel,
+          isMusical,
+          extra,
+          quotes,
+          quoteIndex,
+        });
         renderDetailCard({ forceMeasure: true });
       })
       .catch(() => {});
@@ -2560,7 +2705,7 @@ export function createDistrictMap({
     },
     npc: {
       discoveredSet: metNpcs,
-      resolve(npc) {
+      resolve(npc, quoteIndex = 0) {
         const loc = localizeNpc(npc);
         const met = metNpcs.has(npc.id);
         const isMusical = isMusicalPerformer(npc);
@@ -2568,12 +2713,15 @@ export function createDistrictMap({
         const soundLabel = soundCategory ? t(`map.residentSound.${soundCategory}`) : '';
         const transitText = formatNearestTransit(npc.x, npc.north, npc.floor, '');
         let storyText = '';
+        let quotes = [];
+        let safeIndex = 0;
         if (!met) {
           storyText = t('map.residentLockedHint');
         } else if (hasNpcDialogue(getLocale())) {
-          const primaryQuote = loc.lines?.[0]?.trim() || '';
-          if (primaryQuote) {
-            storyText = `“${primaryQuote}”`;
+          quotes = collectNpcQuotes(loc);
+          if (quotes.length > 0) {
+            safeIndex = ((quoteIndex % quotes.length) + quotes.length) % quotes.length;
+            storyText = `“${quotes[safeIndex].text}”`;
           }
         }
         const extra =
@@ -2586,6 +2734,8 @@ export function createDistrictMap({
           soundLabel,
           isMusical,
           extra,
+          quotes,
+          quoteIndex: safeIndex,
         };
       },
     },
@@ -2613,8 +2763,8 @@ export function createDistrictMap({
     if (!descriptor || !entity) return;
     if (kind === 'npc') refreshNpcSnapshot();
     else if (kind === 'alebrije') refreshAlebrijeSnapshot();
-    const { title, extra, archetype, colA, colB, role, soundLabel, isMusical } =
-      descriptor.resolve(entity);
+    const { title, extra, archetype, colA, colB, role, soundLabel, isMusical, quotes, quoteIndex } =
+      descriptor.resolve(entity, 0);
     selectPin(
       {
         kind,
@@ -2626,7 +2776,7 @@ export function createDistrictMap({
           ? { orbitFloor: entity.orbitFloor }
           : {}),
         ...(kind === 'alebrije' ? { archetype, colA, colB } : {}),
-        ...(kind === 'npc' ? { role, soundLabel, isMusical } : {}),
+        ...(kind === 'npc' ? { role, soundLabel, isMusical, quotes, quoteIndex } : {}),
         x: entity.x,
         north: entity.north,
         ...discoveryStatus(descriptor.discoveredSet.has(entity.id)),
@@ -3876,6 +4026,7 @@ export function createDistrictMap({
 
     const counts = searchCounts ?? computeSearchCounts();
     updateSearchTabCounts(counts);
+    syncPerformersToggleVisibility();
     const subtabs = [
       [journalViewLandmarksBtn, journalView === 'landmarks'],
       [journalViewEventsBtn, journalView === 'events'],
@@ -3893,8 +4044,10 @@ export function createDistrictMap({
 
     const source = getJournalSource();
     const filtered = source.filter((item) => {
-      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter)
+      if (!matchesJournalDistrict(journalView, item)) return false;
+      if (journalView === 'npcs' && performersOnly && !isMusicalPerformer(item)) {
         return false;
+      }
       if (undiscoveredOnly && isJournalItemFound(journalView, item.id)) {
         return false;
       }
@@ -4076,9 +4229,18 @@ export function createDistrictMap({
       if (selectedPin.kind === 'npc') {
         const npc = enrichedNpcs.find((n) => n.id === selectedPin.id);
         if (npc) {
-          const { title, role, soundLabel, isMusical, extra } =
-            JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc);
-          Object.assign(selectedPin, { title, role, soundLabel, isMusical, extra });
+          const { title, role, soundLabel, isMusical, extra, quotes, quoteIndex } =
+            JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc, selectedNpcQuoteIndex);
+          selectedNpcQuoteIndex = quoteIndex;
+          Object.assign(selectedPin, {
+            title,
+            role,
+            soundLabel,
+            isMusical,
+            extra,
+            quotes,
+            quoteIndex,
+          });
         }
         renderDetailCard({ forceMeasure: true });
         if (found) ensureSelectedMetNpcDialogue(selectedPin.id);
@@ -4673,6 +4835,43 @@ export function createDistrictMap({
     dismissDetailCard({ restoreFocus: true });
   });
 
+  function stepSelectedNpcQuote(delta) {
+    if (selectedPin?.kind !== 'npc' || !Array.isArray(selectedPin.quotes)) return;
+    const total = selectedPin.quotes.length;
+    if (total < 2) return;
+    const npc = enrichedNpcs.find((n) => n.id === selectedPin.id);
+    if (!npc) return;
+    selectedNpcQuoteIndex = (((selectedNpcQuoteIndex + delta) % total) + total) % total;
+    const { title, role, soundLabel, isMusical, extra, quotes, quoteIndex } =
+      JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc, selectedNpcQuoteIndex);
+    selectedNpcQuoteIndex = quoteIndex;
+    Object.assign(selectedPin, {
+      title,
+      role,
+      soundLabel,
+      isMusical,
+      extra,
+      quotes,
+      quoteIndex,
+    });
+    renderDetailCard({ forceMeasure: true });
+    const activeQuote = quotes[quoteIndex];
+    if (activeQuote) {
+      announcer?.announce?.(
+        t('map.quoteAnnounce', {
+          tag: t(activeQuote.tagKey),
+          index: quoteIndex + 1,
+          total: quotes.length,
+          quote: activeQuote.text,
+        }),
+        { dedupeKey: 'map-npc-quote' },
+      );
+    }
+  }
+
+  detailQuotePrevBtn?.addEventListener('click', () => stepSelectedNpcQuote(-1));
+  detailQuoteNextBtn?.addEventListener('click', () => stepSelectedNpcQuote(1));
+
   tabJournalBtn.addEventListener('click', () => setTab('journal'));
   tabVisitorsBtn.addEventListener('click', () => setTab('visitors'));
   wireTablist(tabJournalBtn.parentElement, {
@@ -4680,13 +4879,24 @@ export function createDistrictMap({
     onSelect: (tabEl) => setTab(tabEl === tabJournalBtn ? 'journal' : 'visitors'),
   });
 
-  function countCategorySearchMatches(entities, matchesSearch, discoveredSet) {
+  function countCategorySearchMatches(entities, matchesSearch, discoveredSet, view = null) {
     let filtered = 0;
     let unfiltered = 0;
     for (const item of entities) {
       if (!matchesSearch(item, searchQuery)) continue;
       unfiltered += 1;
-      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
+      if (view && !matchesJournalDistrict(view, item)) continue;
+      if (!view && selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) {
+        continue;
+      }
+      if (
+        view === 'npcs' &&
+        journalView === 'npcs' &&
+        performersOnly &&
+        !isMusicalPerformer(item)
+      ) {
+        continue;
+      }
       if (undiscoveredOnly && discoveredSet.has(item.id)) continue;
       filtered += 1;
     }
@@ -4730,19 +4940,27 @@ export function createDistrictMap({
       enrichedSpots,
       matchesSpotSearch,
       discoveredSpots,
+      'landmarks',
     );
     const { filtered: eventsCount, unfiltered: unfilteredEvents } = countCategorySearchMatches(
       enrichedEvents,
       matchesEventSearch,
       triggeredEvents,
+      'events',
     );
     const { filtered: npcsCount, unfiltered: unfilteredNpcs } = countCategorySearchMatches(
       enrichedNpcs,
       matchesNpcSearch,
       metNpcs,
+      'npcs',
     );
     const { filtered: alebrijesCount, unfiltered: unfilteredAlebrijes } =
-      countCategorySearchMatches(enrichedAlebrijes, matchesAlebrijeSearch, spottedAlebrijes);
+      countCategorySearchMatches(
+        enrichedAlebrijes,
+        matchesAlebrijeSearch,
+        spottedAlebrijes,
+        'alebrijes',
+      );
 
     let visitors = 0;
     if (self) {
@@ -4961,6 +5179,7 @@ export function createDistrictMap({
   function setJournalView(nextView) {
     if (journalView === nextView) return;
     journalView = nextView;
+    syncPerformersToggleVisibility();
     populateDistrictOptions();
     renderJournalSidebar();
   }
@@ -4971,6 +5190,10 @@ export function createDistrictMap({
   journalViewAlebrijesBtn?.addEventListener('click', () => setJournalView('alebrijes'));
   journalDistrictSelect.addEventListener('change', () => {
     selectedDistrictFilter = journalDistrictSelect.value;
+    renderJournalSidebar();
+  });
+  journalPerformersOnly?.addEventListener('change', () => {
+    performersOnly = Boolean(journalPerformersOnly.checked);
     renderJournalSidebar();
   });
   journalUndiscoveredToggle.addEventListener('change', () => {
