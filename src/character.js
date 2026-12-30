@@ -31,6 +31,7 @@ import {
   getCharacterPbrTextures,
 } from './character-pbr-textures.js';
 import { restoreFocusBeforeHide } from './focus.js';
+import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { t } from './i18n-core.js';
 import {
   beginNameplateFrame,
@@ -50,14 +51,17 @@ const ringTone = new MeshStandardMaterial({
 });
 const { fabric: fabricPbr } = getCharacterPbrTextures();
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
-const sharedCoatMat = new MeshStandardMaterial({
-  color: 0xffffff,
-  roughness: 0.81,
-  map: fabricPbr.map,
-  roughnessMap: fabricPbr.roughnessMap,
-  bumpMap: fabricPbr.bumpMap,
-  bumpScale: 0.018,
-});
+const sharedCoatMat = applyFresnelRimShader(
+  new MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.81,
+    map: fabricPbr.map,
+    roughnessMap: fabricPbr.roughnessMap,
+    bumpMap: fabricPbr.bumpMap,
+    bumpScale: 0.018,
+  }),
+  FRESNEL_RIM_PRESETS.character,
+);
 
 const EMOTE_DURATION = 2.0;
 const CHAT_BUBBLE_MS = 5000;
@@ -1267,14 +1271,17 @@ export function createCharacterSystem(scene, names, options = {}) {
 }
 
 export function createCharacter(scene, names, player) {
-  const coat = new MeshStandardMaterial({
-    color: player.color,
-    roughness: 0.81,
-    map: fabricPbr.map,
-    roughnessMap: fabricPbr.roughnessMap,
-    bumpMap: fabricPbr.bumpMap,
-    bumpScale: 0.018,
-  });
+  const coat = applyFresnelRimShader(
+    new MeshStandardMaterial({
+      color: player.color,
+      roughness: 0.81,
+      map: fabricPbr.map,
+      roughnessMap: fabricPbr.roughnessMap,
+      bumpMap: fabricPbr.bumpMap,
+      bumpScale: 0.018,
+    }),
+    FRESNEL_RIM_PRESETS.character,
+  );
   const { root, body, limbs } = buildCalaveraRig(coat);
   root.position.set(player.x, player.floor, -player.north);
   scene.add(root);

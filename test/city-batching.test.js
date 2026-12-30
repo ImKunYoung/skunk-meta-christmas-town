@@ -16,6 +16,11 @@ import {
 import district from '../shared/district.json' with { type: 'json' };
 import { optimizeInstancingAsync } from '../src/city-batching.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
+import {
+  applyFresnelRimToObject,
+  buildFresnelRimCacheKey,
+  FRESNEL_RIM_PRESETS,
+} from '../src/fresnel-rim.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { freezeStaticMatrices } from '../src/world.js';
 import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
@@ -2865,4 +2870,59 @@ test('optimizeCityGlbBuffer preserves TEXCOORD_0, TEXCOORD_1, and NORMAL through
     decModule.destroy(decBuf);
     decModule.destroy(decoder);
   }
+});
+
+test('post-batching Fresnel rim shader preserves ciudad.glb batch count and chains emissive vertex-color hooks', async () => {
+  const { city } = reconstructCiudadScene();
+  await optimizeInstancingAsync(city);
+  freezeStaticMatrices(city);
+
+  const countVisibleMeshes = (root) => {
+    let batches = 0;
+    root.traverse((obj) => {
+      if (obj.isMesh && obj.visible) batches++;
+    });
+    return batches;
+  };
+
+  const batchesBefore = countVisibleMeshes(city);
+  const patchedCount = applyFresnelRimToObject(city, FRESNEL_RIM_PRESETS.architecture);
+  const batchesAfter = countVisibleMeshes(city);
+
+  assert.equal(
+    batchesAfter,
+    batchesBefore,
+    `cityStats.batches must remain identical after Fresnel rim patching (${batchesBefore} vs ${batchesAfter})`,
+  );
+  assert.ok(patchedCount > 0, 'expected opaque city batch materials to receive Fresnel rim');
+
+  const archKey = buildFresnelRimCacheKey(FRESNEL_RIM_PRESETS.architecture);
+  let emissiveChainedCount = 0;
+  let nonEmissiveCount = 0;
+  const seen = new Set();
+  city.traverse((obj) => {
+    if (!obj.isMesh || !obj.material || obj.material.transparent || seen.has(obj.material)) return;
+    seen.add(obj.material);
+    const key = obj.material.customProgramCacheKey();
+    assert.ok(key.includes(archKey), `expected deterministic Fresnel rim cache key on ${obj.name}`);
+    const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+    obj.material.onBeforeCompile(shader, null);
+    assert.match(shader.fragmentShader, /cocoRimRadiance/);
+    if (obj.material.userData?.emissiveVColorShaderApplied) {
+      emissiveChainedCount++;
+      assert.ok(
+        key.includes('city-batch-emissive-vcolor'),
+        'emissive vcolor cache key must be preserved in combined key',
+      );
+      assert.match(
+        shader.fragmentShader,
+        /totalEmissiveRadiance \*= vColor\.rgb \* vColor\.a;/,
+        'emissive vcolor shader hook must remain active alongside Fresnel rim',
+      );
+    } else {
+      nonEmissiveCount++;
+    }
+  });
+  assert.ok(emissiveChainedCount > 0, 'expected merged emissive vcolor batches to chain cleanly');
+  assert.ok(nonEmissiveCount > 0, 'expected non-emissive standard batches to patch cleanly');
 });

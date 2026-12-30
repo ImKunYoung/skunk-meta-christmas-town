@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { createSoaringAlebrijes } from '../src/alebrijes.js';
+import { boneMat, cheekMat, eyeMat, pantsMat, shoeMat } from '../src/calavera.js';
+import { createCharacter, createCharacterSystem } from '../src/character.js';
+import { applyPbrMacroVariationShader } from '../src/city-pbr.js';
+import {
+  applyFresnelRimShader,
+  applyFresnelRimToObject,
+  buildFresnelRimCacheKey,
+  FRESNEL_RIM_PRESETS,
+} from '../src/fresnel-rim.js';
+import { createNpcSystem } from '../src/npcs.js';
+import { BLOOM_CONFIG, computeZoneFillFactor } from '../src/world.js';
+import { withMockDom } from './helpers/mock-dom.js';
+
+test('FRESNEL_RIM_PRESETS uses stronger rim on characters than architecture and stays strictly below bloom threshold', () => {
+  assert.ok(
+    FRESNEL_RIM_PRESETS.character.strength > FRESNEL_RIM_PRESETS.architecture.strength,
+    'character rim strength must exceed architecture rim strength',
+  );
+  for (const [name, preset] of Object.entries(FRESNEL_RIM_PRESETS)) {
+    assert.ok(
+      preset.maxRadiance < 1.2 && preset.maxRadiance < BLOOM_CONFIG.threshold,
+      `${name} maxRadiance (${preset.maxRadiance}) must stay strictly below bloom threshold`,
+    );
+  }
+});
+
+test('applyFresnelRimShader sets deterministic customProgramCacheKey, is idempotent, and chains prior hooks', () => {
+  const mat = new THREE.MeshStandardMaterial({ color: 0x221a30, roughness: 0.8 });
+  applyPbrMacroVariationShader(mat);
+
+  const prevKey = mat.customProgramCacheKey();
+  assert.equal(prevKey, 'city-pbr-macro');
+
+  applyFresnelRimShader(mat, FRESNEL_RIM_PRESETS.architecture);
+  const expectedRimKey = buildFresnelRimCacheKey(FRESNEL_RIM_PRESETS.architecture);
+  assert.equal(mat.customProgramCacheKey(), `city-pbr-macro|${expectedRimKey}`);
+
+  // Idempotent on repeated application
+  applyFresnelRimShader(mat, FRESNEL_RIM_PRESETS.architecture);
+  assert.equal(mat.customProgramCacheKey(), `city-pbr-macro|${expectedRimKey}`);
+
+  const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+  mat.onBeforeCompile(shader, null);
+  assert.match(shader.fragmentShader, /cocoMacroMod/, 'preserves chained PBR macro shader');
+  assert.match(shader.fragmentShader, /cocoRimRadiance/, 'injects Fresnel rim radiance');
+  assert.match(shader.fragmentShader, /outgoingLight \+= cocoRimRadiance;/);
+  assert.equal(
+    (shader.fragmentShader.match(/cocoRimRadiance/g) ?? []).length,
+    2,
+    'must not duplicate rim snippet',
+  );
+  mat.dispose();
+});
+
+test('applyFresnelRimShader skips transparent and non-MeshStandardMaterial materials', () => {
+  const transparentMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.5,
+  });
+  applyFresnelRimShader(transparentMat, FRESNEL_RIM_PRESETS.architecture);
+  assert.equal(transparentMat.onBeforeCompile, THREE.Material.prototype.onBeforeCompile);
+  assert.equal(
+    transparentMat.customProgramCacheKey,
+    THREE.Material.prototype.customProgramCacheKey,
+  );
+
+  const basicMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  applyFresnelRimShader(basicMat, FRESNEL_RIM_PRESETS.architecture);
+  assert.equal(basicMat.onBeforeCompile, THREE.Material.prototype.onBeforeCompile);
+
+  transparentMat.dispose();
+  basicMat.dispose();
+});
+
+test('shared calavera, visitor, NPC, and alebrije materials all carry deterministic Fresnel rim hooks', () => {
+  const charKey = buildFresnelRimCacheKey(FRESNEL_RIM_PRESETS.character);
+  const alebrijeKey = buildFresnelRimCacheKey(FRESNEL_RIM_PRESETS.alebrije);
+
+  for (const mat of [boneMat, cheekMat, pantsMat, eyeMat, shoeMat]) {
+    assert.equal(mat.customProgramCacheKey(), charKey);
+    const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+    mat.onBeforeCompile(shader, null);
+    assert.match(shader.fragmentShader, /cocoRimRadiance/);
+  }
+
+  withMockDom(({ namesContainer: names }) => {
+    const scene = new THREE.Scene();
+    const localChar = createCharacter(scene, names, {
+      id: 'local-1',
+      name: 'Coco',
+      color: '#442266',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+    });
+    const localMaterials = new Set();
+    scene.traverse((obj) => {
+      if (
+        obj.isMesh &&
+        obj.geometry?.type !== 'RingGeometry' &&
+        obj.material?.isMeshStandardMaterial &&
+        !obj.material.transparent
+      ) {
+        localMaterials.add(obj.material);
+      }
+    });
+    assert.ok(localMaterials.size >= 6, 'expected local avatar coat and calavera materials');
+    for (const mat of localMaterials) {
+      assert.ok(
+        mat.customProgramCacheKey().includes(charKey),
+        'local avatar material must have character Fresnel rim key',
+      );
+    }
+    localChar.destroy?.();
+
+    const charSystem = createCharacterSystem(scene, names);
+    charSystem.add({
+      id: 'remote-1',
+      name: 'Miguel',
+      color: '#cc4422',
+      x: 1,
+      north: 2,
+      floor: 0,
+      angle: 0,
+    });
+    let remoteMeshCount = 0;
+    scene.traverse((obj) => {
+      if (
+        obj.isInstancedMesh &&
+        obj.geometry?.type !== 'RingGeometry' &&
+        obj.material?.isMeshStandardMaterial &&
+        !obj.material.transparent
+      ) {
+        remoteMeshCount++;
+        assert.ok(
+          obj.material.customProgramCacheKey().includes(charKey),
+          'instanced remote visitor material must have character Fresnel rim key',
+        );
+      }
+    });
+    assert.ok(remoteMeshCount > 0, 'expected instanced remote visitor meshes');
+    charSystem.dispose();
+
+    const npcScene = new THREE.Scene();
+    const npcs = createNpcSystem(npcScene, names);
+    let npcMatCount = 0;
+    const npcSeen = new Set();
+    npcScene.traverse((obj) => {
+      if (
+        obj.isInstancedMesh &&
+        obj.material?.isMeshStandardMaterial &&
+        !obj.material.transparent
+      ) {
+        if (!npcSeen.has(obj.material)) {
+          npcSeen.add(obj.material);
+          npcMatCount++;
+          assert.ok(
+            obj.material.customProgramCacheKey().includes(charKey),
+            'instanced NPC material must have character Fresnel rim key',
+          );
+        }
+      }
+    });
+    assert.ok(npcMatCount >= 5, `expected >= 5 shared NPC materials, got ${npcMatCount}`);
+    npcs.dispose();
+  });
+
+  const alebrijeScene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(alebrijeScene);
+  let alebrijeMats = 0;
+  const seenAlebrije = new Set();
+  alebrijeScene.traverse((obj) => {
+    if (obj.isInstancedMesh && obj.material?.isMeshStandardMaterial) {
+      if (!seenAlebrije.has(obj.material)) {
+        seenAlebrije.add(obj.material);
+        alebrijeMats++;
+        assert.equal(
+          obj.material.customProgramCacheKey(),
+          `alebrije-emissive-vcolor|${alebrijeKey}`,
+        );
+        const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+        obj.material.onBeforeCompile(shader, null);
+        assert.match(shader.fragmentShader, /totalEmissiveRadiance \*= vColor\.rgb;/);
+        assert.match(shader.fragmentShader, /cocoRimRadiance/);
+      }
+    }
+  });
+  assert.equal(alebrijeMats, 2);
+  alebrijes.dispose();
+});
+
+test('computeZoneFillFactor eases smoothly between open plazas, stairways, Lower City, and enclosed moods', () => {
+  assert.equal(computeZoneFillFactor(null, 'outdoor'), 0, 'landing vista stays at baseline');
+  assert.equal(
+    computeZoneFillFactor({ floor: 0.9 }, 'outdoor'),
+    0,
+    'Plaza of Memories stays at baseline',
+  );
+  assert.equal(
+    computeZoneFillFactor({ floor: 8.1 }, 'outdoor'),
+    0,
+    'Crown Overlook stays at baseline',
+  );
+  assert.equal(
+    computeZoneFillFactor({ floor: 0 }, 'outdoor'),
+    0,
+    'Marigold Bridge stays at baseline',
+  );
+  assert.equal(
+    computeZoneFillFactor({ floor: -3.6 }, 'outdoor'),
+    1,
+    'Lower City corridor reaches full alley fill',
+  );
+  const midStair = computeZoneFillFactor({ floor: -1.9 }, 'outdoor');
+  assert.ok(midStair > 0.4 && midStair < 0.6, `expected smooth mid-stair ramp, got ${midStair}`);
+  assert.equal(computeZoneFillFactor({ floor: 2.7 }, 'tunnel'), 1, 'tunnel mood engages fill');
+  assert.equal(computeZoneFillFactor({ floor: 2.7 }, 'cave'), 1, 'cave mood engages fill');
+});
+
+test('applyFresnelRimToObject patches unique opaque MeshStandardMaterials across a hierarchy', () => {
+  const root = new THREE.Group();
+  const sharedMat = new THREE.MeshStandardMaterial({ color: 0x332244 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.4,
+  });
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  root.add(
+    new THREE.Mesh(geo, sharedMat),
+    new THREE.Mesh(geo, sharedMat),
+    new THREE.Mesh(geo, glassMat),
+  );
+
+  assert.equal(applyFresnelRimToObject(root, FRESNEL_RIM_PRESETS.architecture), 1);
+  assert.equal(applyFresnelRimToObject(root, FRESNEL_RIM_PRESETS.architecture), 0);
+  geo.dispose();
+  sharedMat.dispose();
+  glassMat.dispose();
+});

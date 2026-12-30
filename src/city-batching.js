@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
+import { applyFresnelRimToObject, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
+
+export const applyCityRim = (city) =>
+  applyFresnelRimToObject(city, FRESNEL_RIM_PRESETS.architecture);
 
 const SPATIAL_BATCH_CELL_SIZE = 140;
 const SPATIAL_BATCH_MAX_CELL_SPAN = 180;

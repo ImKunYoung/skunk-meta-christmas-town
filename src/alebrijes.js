@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { alebrijes as alebrijeDefs, clipCameraSegment } from '../shared/navigation.js';
+import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { scaleParticleCount } from './graphics.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 
@@ -116,7 +117,7 @@ function createAlebrijeMaterial(emissiveIntensity) {
       '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
     );
   };
-  return material;
+  return applyFresnelRimShader(material, FRESNEL_RIM_PRESETS.alebrije);
 }
 
 const FALLBACK_ALEBRIJE_ORBITS = [
