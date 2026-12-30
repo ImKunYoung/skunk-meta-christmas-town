@@ -19,6 +19,7 @@ from coco_geom import (
     build_pergola,
     bunting,
     candle,
+    column_plinth,
     deck,
     deck_rails,
     flowers,
@@ -334,7 +335,9 @@ def winding_alley(
 
         # Support piers underneath tall elevated alley spans — ONLY when clear of lower walkable streets!
         if i % 4 == 2 and not _point_near_other_surface(mx, my, mz - 10.0, 2.2, 12.0, 9.2):
-            mesh.box(mx, my, (mz - 0.58 - 20.0) * 0.5, 1.4, max(1.8, widths[i] * 0.55), mz + 19.5, 'basalt', ang)
+            pier_d = max(1.8, widths[i] * 0.55)
+            mesh.box(mx, my, (mz - 0.58 - 20.0) * 0.5, 1.4, pier_d, mz + 19.5, 'basalt', ang)
+            column_plinth(mesh, mx, my, -20.0, 1.4, pier_d, angle=ang, shade='basalt', trim='bronze', height=0.60, collar=False)
             mesh.box(mx, my, mz - 0.62, 1.8, max(2.2, widths[i] * 0.72), 0.32, 'bronze', ang)
 
         # Occasional glowing floor candles & marigold petal clusters tucked cleanly inside curb
@@ -348,7 +351,8 @@ def winding_alley(
         # Overhead festive Papel Picado banners with grounded wrought-iron support posts (zero floating strings!)
         if arches and i % 5 == 2 and 2 <= i <= n - 3:
             for post_pt in (l0, r0):
-                mesh.box(post_pt[0], post_pt[1], z0 + 2.95, 0.10, 0.10, 4.10, 'iron', ang)
+                mesh.box(post_pt[0], post_pt[1], z0 + 2.50, 0.10, 0.10, 5.00, 'iron', ang)
+                column_plinth(mesh, post_pt[0], post_pt[1], z0, 0.12, 0.12, angle=ang, shade='basalt', trim='bronze', height=0.26)
                 mesh.gem(post_pt[0], post_pt[1], z0 + 5.08, 0.12, 0.12, 0.12, 'neon-gold', 6, 3)
             bunting(mesh, l0[0], l0[1], r0[0], r0[1], z0 + 4.9, 0.68)
 
@@ -495,8 +499,10 @@ def hillside(mesh, inst_col, archetypes, x, y, span, tiers):
             if n_houses:
                 slab(mesh, end, x1, v0, v1, z, pave=False)
                 if not top:
-                    mesh.box(x1 - 0.30, v1 - 0.24 if j > 0 else v0 + 0.24, z + (HILL_RISE - 0.52) / 2,
+                    py_post = v1 - 0.24 if j > 0 else v0 + 0.24
+                    mesh.box(x1 - 0.30, py_post, z + (HILL_RISE - 0.52) / 2,
                              0.48, 0.48, HILL_RISE - 0.52, 'stone')
+                    column_plinth(mesh, x1 - 0.30, py_post, z, 0.48, 0.48, shade='basalt', trim='bronze', height=0.34)
             front = v0 if j > 0 else v1
             rail(mesh, x0, front, end, front, z, sparse=True)
             for i in range(n_houses):
@@ -671,7 +677,7 @@ def lower_city_and_hills(mesh, collection, inst_col, materials, archetypes):
     # Build enterable hillside terraces into one clean mesh per row
     from coco_geom import Mesh
     for y, plots in blocks.items():
-        terraces = Mesh(f'06 | Hillside terraces · {y} m north', mesh.layout)
+        terraces = Mesh(f'06 | Hillside terraces · {y} m north', mesh.layout, inst_col=inst_col, archetypes=archetypes)
         for x, span, tiers in plots:
             hillside(terraces, inst_col, archetypes, x, y, span, tiers)
         terraces.finish(collection, materials)
@@ -1037,6 +1043,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     # Calisthenics pull-up bars & glowing fitness pads
     for px in (53.0, 59.0):
         mesh.box(px, 85.0, 2.7 + 1.3, 0.14, 0.14, 2.6, 'iron')
+        column_plinth(mesh, px, 85.0, 2.7, 0.14, 0.14, shade='basalt', trim='bronze', height=0.24)
     mesh.box(56.0, 85.0, 2.7 + 2.55, 6.2, 0.12, 0.12, 'neon-gold')
     mesh.box(56.0, 85.0, 2.7 + 0.04, 8.0, 4.5, 0.08, 'teal')
     place_bench(inst_col, mesh.layout, archetypes, 'gym-bench', 'Plaza Fit Rest Bench West', 50.5, 79.0, 2.7, pi)
@@ -1480,6 +1487,7 @@ def build_transit_network(mesh):
             if i % 5 == 0 and mz > 3.5 and not over_marigold and _is_clear(pier_clear_rects, mx, my, 2.8):
                 pier_h = mz + 19.6
                 mesh.box(mx, my, (mz - 0.6 - 20.0) * 0.5, 1.35, 3.2, pier_h, 'iron', ang)
+                column_plinth(mesh, mx, my, -20.0, 1.35, 3.2, angle=ang, shade='basalt', trim='bronze', height=0.75, collar=False)
                 # Grounded tiered capital corbel supporting the girder cleanly
                 mesh.box(mx, my, mz - 1.0, 2.2, 3.8, 0.55, 'bronze', ang)
                 mesh.box(mx, my, mz - 1.55, 3.4, 3.4, 0.45, 'iron', ang)
@@ -1650,6 +1658,7 @@ def build_transit_network(mesh):
                     mesh.gem(px + side, py, z_top + 0.55, 0.28, 0.28, 0.28, line['color'], 6, 3)
             else:
                 mesh.box(px, py, z_base + h * 0.5, 1.1, 1.1, h, 'iron')
+                column_plinth(mesh, px, py, z_base, 1.1, 1.1, shade='basalt', trim='bronze', height=0.80)
                 mesh.box(px, py, z_top, 4.4, 0.75, 0.55, 'bronze')
                 for side in (-1.9, 1.9):
                     mesh.gem(px + side, py, z_top + 0.5, 0.25, 0.25, 0.25, line['color'], 6, 3)
