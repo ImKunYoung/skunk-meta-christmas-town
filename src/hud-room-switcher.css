@@ -672,6 +672,19 @@ html[lang="ko"] .hud-room-note {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.status-expiry-hint[data-state="active"] {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffb55422;
+  color: #ffd9b0;
+}
+.status-expiry-hint[data-state="armed"] {
+  font-weight: 500;
+  color: var(--dim);
+  white-space: normal;
+}
 .status-expiry-hint[hidden] {
   display: none;
 }

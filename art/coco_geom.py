@@ -1260,9 +1260,48 @@ def stairs(mesh, x0, x1, y0, y1, low, high, axis, flip=False, suspended=False):
             mesh.box(x, y, low - 1 + slate_h / 2, max(0.05, w - 0.02), max(0.05, d - 0.02), slate_h, 'slate')
         mesh.box(x, y, h - thickness / 2, w + 0.012, d + 0.012, thickness, 'stone')
         if axis == 'y':
-            mesh.box(x, y - d / 2 + 0.018, h + 0.005, w - 0.12, 0.075, 0.04, 'gold')
+            mesh.box(x, y + (-1 if not flip else 1) * (d / 2 - 0.018), h + 0.005, w - 0.12, 0.075, 0.04, 'gold')
         else:
             mesh.box(x + (-1 if not flip else 1) * (w / 2 - 0.018), y, h + 0.005, 0.08, d - 0.12, 0.04, 'gold')
+    if suspended:
+        xmin, xmax = min(x0, x1), max(x0, x1)
+        ymin, ymax = min(y0, y1), max(y0, y1)
+        z_lo, z_hi = min(low, high), max(low, high)
+        start_z, end_z = (z_hi, z_lo) if flip else (z_lo, z_hi)
+        if axis == 'y':
+            run = ymax - ymin
+            if run > 0.05:
+                beams = (
+                    (xmin, 0.12, -0.30, -0.02),
+                    (xmax, 0.12, -0.30, -0.02),
+                    ((xmin + xmax) / 2, 0.16, -0.34, -0.06),
+                )
+                for bx, bw, bot_off, top_off in beams:
+                    pt = frame(bx, ymin, pi / 2)
+                    mesh.strip(
+                        pt,
+                        [(0, start_z + bot_off), (run, end_z + bot_off)],
+                        [(0, start_z + top_off), (run, end_z + top_off)],
+                        bw,
+                        'basalt',
+                    )
+        else:
+            run = xmax - xmin
+            if run > 0.05:
+                beams = (
+                    (ymin, 0.12, -0.30, -0.02),
+                    (ymax, 0.12, -0.30, -0.02),
+                    ((ymin + ymax) / 2, 0.16, -0.34, -0.06),
+                )
+                for by, bw, bot_off, top_off in beams:
+                    pt = frame(xmin, by, 0.0)
+                    mesh.strip(
+                        pt,
+                        [(0, start_z + bot_off), (run, end_z + bot_off)],
+                        [(0, start_z + top_off), (run, end_z + top_off)],
+                        bw,
+                        'basalt',
+                    )
 
 
 def mirrored(side, x0, x1):
