@@ -572,6 +572,11 @@ export function createHudSettingsPopoverController(bridge) {
   const voiceVolumeValue = get('voice-volume-value');
   const webcamDeviceSelect = get('webcam-device');
   const webcamPreviewToggle = get('webcam-preview-toggle');
+  const webcamPreviewLabel = get('webcam-preview-label');
+  const webcamSettingsPreview = get('webcam-settings-preview');
+  const webcamSettingsPreviewVideo = get('webcam-settings-preview-video');
+  const webcamSettingsStatus = get('webcam-settings-status');
+  const webcamSettingsRecovery = get('webcam-settings-recovery');
   const webcamBlurGroup = get('webcam-blur-group');
   const webcamLowBandwidthInput = get('webcam-low-bandwidth');
   const lookSensitivityInput = get('look-sensitivity');
@@ -942,11 +947,57 @@ export function createHudSettingsPopoverController(bridge) {
   });
   function syncWebcamBlurButtons(mode) {
     if (!webcamBlurGroup) return;
-    const active = mode || 'off';
+    const active = mode === null ? null : mode || 'off';
     const buttons = webcamBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? [];
     for (const btn of buttons) {
-      btn.setAttribute('aria-pressed', String(btn.dataset?.blurMode === active));
+      btn.setAttribute('aria-pressed', String(active !== null && btn.dataset?.blurMode === active));
     }
+  }
+  function renderWebcamPreviewState(snapshot) {
+    if (!snapshot) return;
+    const active = snapshot.state === 'on';
+    const pending = snapshot.state === 'pending';
+    const errorText = snapshot.errorKey ? t(snapshot.errorKey) : '';
+    const statusText = pending
+      ? t('webcam.previewPending')
+      : active
+        ? t('webcam.previewActive')
+        : '';
+    if (webcamPreviewToggle) {
+      syncToggleButton(webcamPreviewToggle, {
+        pressed: active,
+        state: snapshot.state || 'off',
+        label: active ? t('arrival.stopCameraPreview') : t('arrival.testCamera'),
+        labelEl: webcamPreviewLabel,
+        ariaLabel: null,
+      });
+    }
+    if (webcamSettingsPreview) {
+      webcamSettingsPreview.hidden = !active;
+    }
+    if (webcamSettingsPreviewVideo) {
+      const nextStream = active ? (snapshot.stream ?? null) : null;
+      if (webcamSettingsPreviewVideo.srcObject !== nextStream) {
+        webcamSettingsPreviewVideo.srcObject = nextStream;
+      }
+      if (nextStream && typeof webcamSettingsPreviewVideo.play === 'function') {
+        void webcamSettingsPreviewVideo.play().catch(() => {});
+      }
+    }
+    if (webcamSettingsStatus) {
+      webcamSettingsStatus.hidden = !statusText;
+      webcamSettingsStatus.textContent = statusText;
+    }
+    if (webcamSettingsRecovery) {
+      webcamSettingsRecovery.hidden = !errorText;
+      webcamSettingsRecovery.textContent = errorText;
+    }
+    if (webcamLowBandwidthInput) {
+      webcamLowBandwidthInput.checked = Boolean(snapshot.lowBandwidth);
+    }
+    syncWebcamBlurButtons(
+      snapshot.blurPending || snapshot.blurPaused ? null : snapshot.blurMode || 'off',
+    );
   }
   webcamBlurGroup?.addEventListener('click', (event) => {
     const btn = event.target?.closest?.('[data-blur-mode]');
@@ -974,8 +1025,13 @@ export function createHudSettingsPopoverController(bridge) {
             : getSavedWebcamLowBandwidth?.(),
         );
       }
+      const rt = getWebcamRuntime?.();
       syncWebcamBlurButtons(
-        getWebcamRuntime?.() ? getWebcamRuntime().rtc.blurMode : getSavedWebcamBlur?.(),
+        rt
+          ? rt.rtc.blurPending || rt.rtc.blurPaused
+            ? null
+            : rt.rtc.blurMode
+          : getSavedWebcamBlur?.(),
       );
       void refreshCameraDevices?.();
     } else {
@@ -1184,5 +1240,6 @@ export function createHudSettingsPopoverController(bridge) {
     setMicModeValue: (mode) => {
       if (micModeSelect) micModeSelect.value = mode;
     },
+    renderWebcamPreviewState,
   };
 }

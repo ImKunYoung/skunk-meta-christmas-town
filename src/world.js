@@ -1407,7 +1407,9 @@ export function createWorld(canvas, names, initialGraphics) {
   const ensureGothicCastle = createSingleFlightLoader(() =>
     import('./gothic-castle-modules.js').then((m) => {
       if (disposed) return null;
-      gothicCastle = m.buildGothicCastleModules(scene, gothicModuleDefs);
+      gothicCastle = m.buildGothicCastleModules(scene, gothicModuleDefs, undefined, {
+        cellSize: 48,
+      });
       gothicCastle.updateLod(camera.position, graphics);
       return gothicCastle;
     }),
@@ -2123,6 +2125,7 @@ export function createWorld(canvas, names, initialGraphics) {
           { scene: city },
           {
             applyCityRim,
+            clearGothicCastleCorridor,
             optimizeInstancingAsync,
             applyAltitudeFogToCity,
             createCityFarLodController,
@@ -2136,6 +2139,7 @@ export function createWorld(canvas, names, initialGraphics) {
           disposeObjectSubtree(city);
           return;
         }
+        clearGothicCastleCorridor(city);
         report({ stage: 'optimize', ratio: 0.9 });
         cityPbr?.dispose();
         cityPbr = createCityPbrManager({
