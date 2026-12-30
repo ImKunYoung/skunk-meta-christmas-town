@@ -189,7 +189,7 @@ test('ground-ring and voice-range-halo have zero degenerate triangles and strict
   try {
     const decalAudit = auditCoplanarRenderOrders([ring.group, halo.group]);
     assert.ok(
-      decalAudit.checkedMeshes >= 10,
+      decalAudit.checkedMeshes >= 3,
       'expected to inspect ground ring and voice halo meshes',
     );
     assert.equal(
@@ -246,6 +246,7 @@ test('ground-ring and voice-range-halo align to the 28.8 degree Estación Centra
   const expectedNormalVec = new THREE.Vector3(normal.x, normal.y, normal.z);
   const ring = createGroundRing();
   const halo = createVoiceRangeHalo();
+  const conformedHalo = createVoiceRangeHalo({ sampleFloor: floorAt });
   try {
     ring.update({
       hover: { x, north, floor: rampFloor },
@@ -258,12 +259,29 @@ test('ground-ring and voice-range-halo align to the 28.8 degree Estación Centra
       visible: true,
       reducedMotion: true,
     });
+    conformedHalo.update({
+      player: { x, north, floor: rampFloor },
+      visible: true,
+      reducedMotion: true,
+    });
 
     ring.group.updateMatrixWorld(true);
     halo.group.updateMatrixWorld(true);
+    conformedHalo.group.updateMatrixWorld(true);
 
-    // Check every ground ring subgroup + voice halo aligns its local +Y to the ramp normal.
-    for (const subGroup of [...ring.group.children, halo.group]) {
+    // Check every ground-ring shader slot normal + blockedGroup + standalone voice halo align to ramp normal.
+    const uniforms = ring.groundDiscMesh.material.uniforms;
+    for (const [label, uniformVec] of [
+      ['uHoverNormal', uniforms.uHoverNormal.value],
+      ['uTargetNormal', uniforms.uTargetNormal.value],
+      ['uBlockedNormal', uniforms.uBlockedNormal.value],
+    ]) {
+      assert.ok(
+        uniformVec.dot(expectedNormalVec) > 0.9999,
+        `${label} (${uniformVec.toArray().map((n) => n.toFixed(4))}) did not align with ramp normal`,
+      );
+    }
+    for (const subGroup of [ring.blockedGroup, halo.group]) {
       const alignedUp = new THREE.Vector3(0, 1, 0).applyQuaternion(subGroup.quaternion).normalize();
       assert.ok(
         alignedUp.dot(expectedNormalVec) > 0.9999,
@@ -271,27 +289,34 @@ test('ground-ring and voice-range-halo align to the 28.8 degree Estación Centra
       );
     }
 
-    // Verify perimeter vertices on the ramp stay above the ramp plane with zero clipping and
-    // within 0.05 m perpendicular distance (or exact nominal clearance) from the walkable surface.
-    const upSlopeLocal = new THREE.Vector3(0, 0, -0.64);
-    const downSlopeLocal = new THREE.Vector3(0, 0, 0.64);
-    const targetGroup = ring.group.getObjectByName('ground-destination-ring');
-    for (const localPt of [upSlopeLocal, downSlopeLocal]) {
-      const worldPt = localPt.clone().applyMatrix4(targetGroup.matrixWorld);
+    // Verify perimeter vertices rotated by the ground-ring shader's alignXZToNormal stay above the
+    // 28.8° ramp plane with zero clipping and within 0.05 m perpendicular distance.
+    const targetPos = uniforms.uTargetPos.value;
+    const n = uniforms.uTargetNormal.value;
+    const k = 1 / (1 + n.y);
+    const colX = new THREE.Vector3(1 - n.x * n.x * k, -n.x, -n.x * n.z * k);
+    const colZ = new THREE.Vector3(-n.x * n.z * k, -n.z, 1 - n.z * n.z * k);
+    for (const [lx, lz] of [
+      [0, -0.64],
+      [0, 0.64],
+    ]) {
+      const worldPt = new THREE.Vector3(targetPos.x, targetPos.y, targetPos.z)
+        .addScaledVector(colX, lx)
+        .addScaledVector(colZ, lz);
       const surfaceAtPt = 2.7 + ((-worldPt.z - 101) / 8) * 4.4;
       const verticalClearance = worldPt.y - surfaceAtPt;
       const perpClearance = verticalClearance * expectedNormalVec.y;
       assert.ok(
         verticalClearance > 0,
-        `ground-destination-ring clipped below 28.8° ramp by ${(-verticalClearance).toFixed(4)} m`,
+        `ground-ring-disc clipped below 28.8° ramp by ${(-verticalClearance).toFixed(4)} m`,
       );
       assert.ok(
         perpClearance <= 0.05,
-        `ground-destination-ring perpendicular clearance ${perpClearance.toFixed(4)} m exceeded 0.05 m`,
+        `ground-ring-disc perpendicular clearance ${perpClearance.toFixed(4)} m exceeded 0.05 m`,
       );
     }
 
-    // Verify voice-range-halo 3 m inner ring stays parallel to the 28.8° ramp with zero clipping.
+    // Verify standalone voice-range-halo 3 m inner ring stays parallel to the 28.8° ramp with zero clipping.
     for (const localPt of [new THREE.Vector3(0, 0, -3.0), new THREE.Vector3(0, 0, 3.0)]) {
       const worldPt = localPt.clone().applyMatrix4(halo.group.matrixWorld);
       const rampPlaneY = 2.7 + ((-worldPt.z - 101) / 8) * 4.4;
@@ -305,9 +330,16 @@ test('ground-ring and voice-range-halo align to the 28.8 degree Estación Centra
         `voice-range-halo deviated from ramp plane: clearance=${verticalClearance.toFixed(4)} m`,
       );
     }
+
+    // Verify terrain-conforming voice-range-halo keeps identity quaternion (no double-tilt) and conforms on ramp.
+    assert.ok(
+      new THREE.Vector3(0, 1, 0).applyQuaternion(conformedHalo.group.quaternion).y > 0.9999,
+      'terrain-conforming voice-range-halo must keep identity quaternion to avoid double-tilting',
+    );
   } finally {
     ring.dispose();
     halo.dispose();
+    conformedHalo.dispose();
   }
 });
 

@@ -298,62 +298,21 @@ test('createVoiceRangeHalo builds concentric 3 m and 12 m rings at floor + 0.06 
 
   const halo = createVoiceRangeHalo();
   assert.equal(halo.group.visible, false);
-  assert.deepEqual(halo.group.children, [
-    halo.fadeZone,
-    halo.innerFill,
-    halo.innerRing,
-    halo.outerRing,
-  ]);
+  assert.deepEqual(halo.group.children, [halo.haloMesh]);
 
-  const expectedLayers = [
-    {
-      mesh: halo.innerFill,
-      name: 'voice-range-inner-fill',
-      color: 0x45dfa4,
-      opacity: 0.08,
-      polygonOffset: -1,
-      renderOrder: 2,
-    },
-    {
-      mesh: halo.innerRing,
-      name: 'voice-range-inner-ring',
-      color: 0x45dfa4,
-      opacity: 0.78,
-      polygonOffset: -2,
-      renderOrder: 3,
-    },
-    {
-      mesh: halo.fadeZone,
-      name: 'voice-range-fade-zone',
-      color: 0x45dfa4,
-      opacity: 0.03,
-      polygonOffset: -1,
-      renderOrder: 1,
-    },
-    {
-      mesh: halo.outerRing,
-      name: 'voice-range-outer-ring',
-      color: 0xffc58a,
-      opacity: 0.68,
-      polygonOffset: -2,
-      renderOrder: 4,
-    },
-  ];
-
-  for (const expected of expectedLayers) {
-    const { mesh } = expected;
-    assert.equal(mesh.name, expected.name);
-    assert.equal(mesh.rotation.x, -Math.PI / 2);
-    assert.equal(mesh.renderOrder, expected.renderOrder);
-    assert.equal(mesh.material.color.getHex(), expected.color);
-    assert.equal(mesh.material.opacity, expected.opacity);
-    assert.equal(mesh.material.transparent, true);
-    assert.equal(mesh.material.side, THREE.DoubleSide);
-    assert.equal(mesh.material.depthWrite, false);
-    assert.equal(mesh.material.polygonOffset, true);
-    assert.equal(mesh.material.polygonOffsetFactor, expected.polygonOffset);
-    assert.equal(mesh.material.polygonOffsetUnits, expected.polygonOffset);
-  }
+  const mesh = halo.haloMesh;
+  assert.equal(mesh.name, 'voice-range-halo-disc');
+  assert.equal(mesh.renderOrder, 3);
+  assert.equal(mesh.material.transparent, true);
+  assert.equal(mesh.material.side, THREE.DoubleSide);
+  assert.equal(mesh.material.depthWrite, false);
+  assert.equal(mesh.material.polygonOffset, true);
+  assert.equal(mesh.material.polygonOffsetFactor, -2);
+  assert.equal(mesh.material.polygonOffsetUnits, -2);
+  assert.equal(mesh.material.toneMapped, false);
+  assert.equal(mesh.material.fog, false);
+  assert.equal(mesh.material.uniforms.uInnerColor.value.getHex(), 0x45dfa4);
+  assert.equal(mesh.material.uniforms.uOuterColor.value.getHex(), 0xffc58a);
 
   const player = { x: 4.5, north: -12.25, floor: 3.1 };
   const activeState = halo.update({
@@ -387,7 +346,7 @@ test('createVoiceRangeHalo builds concentric 3 m and 12 m rings at floor + 0.06 
   });
   assert.equal(pausedStateA.innerScale, 1);
   assert.equal(pausedStateB.innerScale, 1);
-  assert.equal(halo.innerRing.scale.x, 1);
+  assert.equal(mesh.material.uniforms.uInnerScale.value, 1);
 
   // Turning off hides immediately.
   const hiddenState = halo.update({
@@ -401,23 +360,61 @@ test('createVoiceRangeHalo builds concentric 3 m and 12 m rings at floor + 0.06 
   assert.equal(halo.group.visible, false);
 
   const disposalCounts = new Map();
-  for (const { mesh } of expectedLayers) {
-    for (const resource of [mesh.geometry, mesh.material]) {
-      disposalCounts.set(resource, 0);
-      const originalDispose = resource.dispose.bind(resource);
-      resource.dispose = () => {
-        disposalCounts.set(resource, disposalCounts.get(resource) + 1);
-        return originalDispose();
-      };
-    }
+  for (const resource of [mesh.geometry, mesh.material]) {
+    disposalCounts.set(resource, 0);
+    const originalDispose = resource.dispose.bind(resource);
+    resource.dispose = () => {
+      disposalCounts.set(resource, disposalCounts.get(resource) + 1);
+      return originalDispose();
+    };
   }
 
   halo.dispose();
 
-  assert.equal(disposalCounts.size, expectedLayers.length * 2);
+  assert.equal(disposalCounts.size, 2);
   for (const count of disposalCounts.values()) {
     assert.equal(count, 1);
   }
+});
+
+test('createVoiceRangeHalo conforms to sloped terrain and clips vertices past cliff drop-offs', () => {
+  // Synthetic elevated terrace: walkable slope for x <= 4, cliff void for x > 4.
+  const sampleFloor = (wx) => {
+    if (wx > 4) return undefined;
+    return 10 + wx * 0.1;
+  };
+  const halo = createVoiceRangeHalo({ sampleFloor });
+  halo.update({
+    player: { x: 0, north: 0, floor: 10 },
+    visible: true,
+    standby: false,
+    ambientTime: 0,
+    reducedMotion: true,
+  });
+
+  const posAttr = halo.haloMesh.geometry.attributes.position;
+  const maskAttr = halo.haloMesh.geometry.attributes.aSurfaceMask;
+  let clippedCount = 0;
+  let conformedCount = 0;
+  for (let i = 0; i < posAttr.count; i++) {
+    const lx = posAttr.getX(i);
+    const dy = posAttr.getY(i);
+    const mask = maskAttr.getX(i);
+    if (lx > 4) {
+      assert.equal(mask, 0, `expected vertex past cliff (lx=${lx}) to be clipped`);
+      clippedCount += 1;
+    } else if (Math.abs(lx * 0.1) <= 2.5) {
+      assert.equal(mask, 1, `expected walkable terrace vertex (lx=${lx}) to remain visible`);
+      assert.ok(
+        Math.abs(dy - lx * 0.1) < 1e-4,
+        `expected vertex dy=${dy} to match slope ${lx * 0.1}`,
+      );
+      conformedCount += 1;
+    }
+  }
+  assert.ok(clippedCount > 0, 'expected cliff vertices to be clipped');
+  assert.ok(conformedCount > 0, 'expected walkable terrace vertices to conform to slope');
+  halo.dispose();
 });
 
 test('EN and KO localization strings exist for live mic status, roster voice groups, and range badges', () => {
@@ -793,18 +790,9 @@ test('createVoiceRangeHalo anchors to meeting room boundary at 6.2 m, hides oute
   assert.ok(consejo && mirador);
 
   const halo = createVoiceRangeHalo();
-  const initialGeometries = [
-    halo.innerFill.geometry,
-    halo.innerRing.geometry,
-    halo.fadeZone.geometry,
-    halo.outerRing.geometry,
-  ];
-  const initialMaterials = [
-    halo.innerFill.material,
-    halo.innerRing.material,
-    halo.fadeZone.material,
-    halo.outerRing.material,
-  ];
+  const initialGeometry = halo.haloMesh.geometry;
+  const initialMaterial = halo.haloMesh.material;
+  const uniforms = initialMaterial.uniforms;
 
   // Enter meeting-consejo while player is offset from room center.
   const playerInConsejo = { x: consejo.x + 2.4, north: consejo.north - 1.8, floor: consejo.floor };
@@ -832,13 +820,11 @@ test('createVoiceRangeHalo anchors to meeting room boundary at 6.2 m, hides oute
   assert.equal(halo.group.position.x, consejo.x);
   assert.ok(Math.abs(halo.group.position.y - (consejo.floor + VOICE_HALO_FLOOR_OFFSET)) < 1e-6);
   assert.equal(halo.group.position.z, -consejo.north);
-  assert.ok(Math.abs(halo.innerRing.scale.x - expectedScale) < 1e-6);
-  assert.ok(Math.abs(halo.innerFill.scale.x - expectedScale) < 1e-6);
+  assert.ok(Math.abs(uniforms.uInnerScale.value - expectedScale) < 1e-6);
   assert.ok(Math.abs(consejoState.innerScale - expectedScale) < 1e-6);
-  assert.equal(halo.fadeZone.visible, false);
-  assert.equal(halo.outerRing.visible, false);
-  const activeRingOpacity = halo.innerRing.material.opacity;
-  const activeFillOpacity = halo.innerFill.material.opacity;
+  assert.equal(uniforms.uShowOuter.value, 0);
+  const activeRingOpacity = uniforms.uInnerRingOpacity.value;
+  const activeFillOpacity = uniforms.uInnerFillOpacity.value;
 
   // Motion running pulses around the 6.2 m scale; standby dims opacity in private-zone mode.
   const pulsedStandby = halo.update({
@@ -856,10 +842,20 @@ test('createVoiceRangeHalo anchors to meeting room boundary at 6.2 m, hides oute
   assert.ok(Math.abs(pulsedStandby.y - (mirador.floor + VOICE_HALO_FLOOR_OFFSET)) < 1e-6);
   assert.equal(pulsedStandby.z, -mirador.north);
   assert.ok(pulsedStandby.innerScale > expectedScale);
-  assert.ok(halo.innerRing.material.opacity < activeRingOpacity);
-  assert.ok(halo.innerFill.material.opacity < activeFillOpacity);
-  assert.equal(halo.fadeZone.visible, false);
-  assert.equal(halo.outerRing.visible, false);
+  assert.ok(uniforms.uInnerRingOpacity.value < activeRingOpacity);
+  assert.ok(uniforms.uInnerFillOpacity.value < activeFillOpacity);
+  assert.equal(uniforms.uShowOuter.value, 0);
+
+  // Locked private zone switches ring color to warm amber (0xffb95f).
+  halo.update({
+    player: playerInConsejo,
+    visible: true,
+    standby: false,
+    ambientTime: 0.75,
+    reducedMotion: true,
+    privateZone: { ...consejo, locked: true },
+  });
+  assert.equal(uniforms.uInnerColor.value.getHex(), 0xffb95f);
 
   // Leaving meeting spot restores player-centered 3 m / 12 m rings immediately.
   const openPlayer = { x: 10.5, north: 74.2, floor: 0.9 };
@@ -881,30 +877,13 @@ test('createVoiceRangeHalo anchors to meeting room boundary at 6.2 m, hides oute
   assert.equal(openState.x, openPlayer.x);
   assert.ok(Math.abs(openState.y - (openPlayer.floor + VOICE_HALO_FLOOR_OFFSET)) < 1e-6);
   assert.equal(openState.z, -openPlayer.north);
-  assert.equal(halo.innerRing.scale.x, 1);
-  assert.equal(halo.innerFill.scale.x, 1);
-  assert.equal(halo.fadeZone.visible, true);
-  assert.equal(halo.outerRing.visible, true);
+  assert.equal(uniforms.uInnerScale.value, 1);
+  assert.equal(uniforms.uShowOuter.value, 1);
+  assert.equal(uniforms.uInnerColor.value.getHex(), 0x45dfa4);
 
-  // Verify geometries and materials were reused without reallocation.
-  assert.deepEqual(
-    [
-      halo.innerFill.geometry,
-      halo.innerRing.geometry,
-      halo.fadeZone.geometry,
-      halo.outerRing.geometry,
-    ],
-    initialGeometries,
-  );
-  assert.deepEqual(
-    [
-      halo.innerFill.material,
-      halo.innerRing.material,
-      halo.fadeZone.material,
-      halo.outerRing.material,
-    ],
-    initialMaterials,
-  );
+  // Verify geometry and material were reused without reallocation.
+  assert.equal(halo.haloMesh.geometry, initialGeometry);
+  assert.equal(halo.haloMesh.material, initialMaterial);
 
   halo.dispose();
 });

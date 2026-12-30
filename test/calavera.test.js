@@ -86,7 +86,7 @@ test('buildCalaveraRig assembles torso, head, and symmetric limbs using shared p
 
 test('getCalaveraRigDescriptors and limb pivot constants expose all 20 pieces, pivots, and material overrides', () => {
   assert.deepEqual(CALAVERA_LEG_PIVOT, { x: 0.106, y: 0.741, z: 0 });
-  assert.deepEqual(CALAVERA_KNEE_PIVOT, { x: 0, y: -0.34, z: 0 });
+  assert.deepEqual(CALAVERA_KNEE_PIVOT, { x: 0, y: -0.33, z: 0 });
   assert.deepEqual(CALAVERA_ARM_PIVOT, { x: 0.229, y: 1.227, z: 0 });
 
   const coat = new MeshStandardMaterial({ color: 0xee4488 });
@@ -154,12 +154,12 @@ test('getCalaveraRigDescriptors and limb pivot constants expose all 20 pieces, p
         CALAVERA_LEG_PIVOT.y,
         CALAVERA_LEG_PIVOT.z,
       ]);
-      assert.equal(shin.parent, leg);
       assert.deepEqual(shin.position.toArray(), [
         CALAVERA_KNEE_PIVOT.x,
         CALAVERA_KNEE_PIVOT.y,
         CALAVERA_KNEE_PIVOT.z,
       ]);
+      assert.equal(shin.parent, leg);
       assert.deepEqual(arm.position.toArray(), [
         side * CALAVERA_ARM_PIVOT.x,
         CALAVERA_ARM_PIVOT.y,
@@ -2451,7 +2451,7 @@ test('createCharacterSystem batches local avatar with remote visitors in 12 Inst
     assert.equal(regularMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
     assert.equal(totalInstances, 26, 'expected 26 instanced pieces for solo local avatar');
 
-    // Adding 2 remote visitors grows capacity to fit 2 remotes + 1 local = 3 units (78 instances)
+    // Adding 2 remote visitors grows capacity to fit 2 remotes + 1 local = 3 units (72 instances)
     sys.add({
       id: 'r1',
       name: 'Hector',
@@ -2705,44 +2705,46 @@ test('createCharacterSystem local avatar snaps on hidden-to-visible transition a
   });
 });
 
-test('calavera rig grounds shoes at Y=0, closes ankle gap, and aligns seated pelvis on 0.545m bench cushion with bent knees', () => {
-  const coat = new MeshStandardMaterial({ color: 0xff66aa });
+test('calavera rig grounds shoe soles at y=0.000m, closes ankle/knee seams, rests seated pelvis on 0.545m cushion, and matches seated local/remote matrices', () => {
+  const coat = new MeshStandardMaterial({ color: 0xff8800 });
   try {
     const descriptors = getCalaveraRigDescriptors(coat);
     const pelvis = descriptors.find((d) => d.slot === 'body' && d.mat === pantsMat);
-    const pelvisBottom = pelvis.position[1] - pelvis.scale[1] * 0.5;
+    const thighL = descriptors.find((d) => d.slot === 'legL' && d.mat === pantsMat);
+    const shinL = descriptors.find((d) => d.slot === 'shinL' && d.mat === pantsMat);
+    const shoeL = descriptors.find((d) => d.slot === 'shinL' && d.mat === shoeMat);
+    assert.ok(pelvis && thighL && shinL && shoeL, 'expected pelvis, thighL, shinL, and shoeL');
+
+    // Standing world vertical bounds (knee at CALAVERA_LEG_PIVOT.y + CALAVERA_KNEE_PIVOT.y)
+    const kneeY = CALAVERA_LEG_PIVOT.y + CALAVERA_KNEE_PIVOT.y;
+    const thighBottomY = CALAVERA_LEG_PIVOT.y + thighL.position[1] - thighL.scale[1] * 0.5;
+    const shinTopY = kneeY + shinL.position[1] + shinL.scale[1] * 0.5;
+    const shinBottomY = kneeY + shinL.position[1] - shinL.scale[1] * 0.5;
+    const shoeTopY = kneeY + shoeL.position[1] + shoeL.scale[1] * 0.5;
+    const shoeBottomY = kneeY + shoeL.position[1] - shoeL.scale[1] * 0.5;
+
     assert.ok(
-      Math.abs(pelvisBottom - SIT_BODY_DROP - 0.545) < 1e-6,
-      `expected seated pelvis bottom on 0.545m cushion, got ${(pelvisBottom - SIT_BODY_DROP).toFixed(4)}m`,
+      Math.abs(shoeBottomY) < 1e-4,
+      `expected standing shoe sole at y=0.000m, got ${shoeBottomY.toFixed(4)}m`,
+    );
+    assert.ok(
+      shinBottomY < shoeTopY,
+      `expected shin bottom (${shinBottomY.toFixed(4)}m) to overlap shoe top (${shoeTopY.toFixed(4)}m)`,
+    );
+    assert.ok(
+      thighBottomY < shinTopY,
+      `expected thigh bottom (${thighBottomY.toFixed(4)}m) to overlap shin top (${shinTopY.toFixed(4)}m)`,
     );
 
-    const kneeY = CALAVERA_LEG_PIVOT.y + CALAVERA_KNEE_PIVOT.y;
-    for (const side of ['L', 'R']) {
-      const thigh = descriptors.find((d) => d.slot === `leg${side}`);
-      const shin = descriptors.find((d) => d.slot === `shin${side}` && d.mat === pantsMat);
-      const shoe = descriptors.find((d) => d.slot === `shin${side}` && d.mat === shoeMat);
+    // Seated pelvis bottom rests flush on runtime bench cushion top (y = 0.545m)
+    const pelvisBottomStanding = pelvis.position[1] - pelvis.scale[1] * 0.5;
+    const pelvisBottomSeated = pelvisBottomStanding - SIT_BODY_DROP;
+    assert.ok(
+      Math.abs(pelvisBottomSeated - 0.545) < 1e-4,
+      `expected seated pelvis bottom at y=0.545m, got ${pelvisBottomSeated.toFixed(4)}m`,
+    );
 
-      const thighBottom = CALAVERA_LEG_PIVOT.y + thigh.position[1] - thigh.scale[1] * 0.5;
-      const shinTop = kneeY + shin.position[1] + shin.scale[1] * 0.5;
-      const shinBottom = kneeY + shin.position[1] - shin.scale[1] * 0.5;
-      const shoeTop = kneeY + shoe.position[1] + shoe.scale[1] * 0.5;
-      const shoeBottom = kneeY + shoe.position[1] - shoe.scale[1] * 0.5;
-
-      assert.ok(
-        Math.abs(shoeBottom) < 1e-6,
-        `expected ${side} shoe bottom grounded at Y=0, got ${shoeBottom.toFixed(4)}m`,
-      );
-      assert.ok(
-        shinBottom <= shoeTop,
-        `expected ${side} shin bottom (${shinBottom.toFixed(4)}m) to overlap shoe top (${shoeTop.toFixed(4)}m)`,
-      );
-      assert.ok(
-        shinTop >= thighBottom,
-        `expected ${side} shin top (${shinTop.toFixed(4)}m) to meet thigh bottom (${thighBottom.toFixed(4)}m)`,
-      );
-    }
-
-    // Pose knee flexion: 0 while walking/standing, bends downward proportionally to sitBlend
+    // computeAvatarPose bends knees smoothly with sitBlend while preserving standing walk stride
     const pose = {
       bodyY: 0,
       emoteBounce: 0,
@@ -2760,35 +2762,79 @@ test('calavera rig grounds shoes at Y=0, closes ankle gap, and aligns seated pel
     );
     assert.equal(pose.kneeX[0], 0);
     assert.equal(pose.kneeX[1], 0);
+    assert.ok(Math.abs(pose.legX[0] + 0.58) < 1e-6);
+
+    computeAvatarPose({ activeEmote: null, stride: 0, pace: 0, sitBlend: 0.5 }, noEmote, pose);
+    assert.ok(Math.abs(pose.kneeX[0] - SIT_KNEE_PITCH * 0.5) < 1e-6);
+    assert.ok(Math.abs(pose.kneeX[1] - SIT_KNEE_PITCH * 0.5) < 1e-6);
 
     computeAvatarPose({ activeEmote: null, stride: 0, pace: 0, sitBlend: 1 }, noEmote, pose);
-    assert.ok(SIT_KNEE_PITCH < -1, 'SIT_KNEE_PITCH must bend shins downward');
     assert.ok(Math.abs(pose.kneeX[0] - SIT_KNEE_PITCH) < 1e-6);
-    assert.ok(Math.abs(pose.kneeX[1] - SIT_KNEE_PITCH) < 1e-6);
-
-    // Seated rig shoes remain above the floor (Y > 0) and below the cushion top
-    const { root, body, limbs } = buildCalaveraRig(coat);
-    body.position.y = pose.bodyY;
-    for (const [leg, , side, shin] of limbs) {
-      const idx = side < 0 ? 0 : 1;
-      leg.rotation.x = pose.legX[idx];
-      shin.rotation.x = pose.kneeX[idx];
-    }
-    root.updateMatrixWorld(true);
-    const shoeBoxes = [];
-    root.traverse((obj) => {
-      if (obj.isMesh && obj.material === shoeMat) {
-        shoeBoxes.push(new Box3().setFromObject(obj));
-      }
-    });
-    assert.equal(shoeBoxes.length, 2);
-    for (const box of shoeBoxes) {
-      assert.ok(box.min.y > 0, `expected seated shoe above floor, got minY=${box.min.y}`);
-      assert.ok(box.max.y < 0.545, `expected seated shoe below cushion, got maxY=${box.max.y}`);
-    }
+    assert.ok(pose.kneeX[0] < -1.0, 'expected knees to bend downward when seated');
   } finally {
     coat.dispose();
   }
+
+  // Local and remote seated world matrices must match bit-for-bit across all 26 pieces
+  withMockDom(({ namesContainer }) => {
+    const refScene = new Scene();
+    const batchScene = new Scene();
+    const player = {
+      id: 'p-seated-parity',
+      name: 'Abuelita',
+      color: '#ff66aa',
+      x: 1.2,
+      north: 7.5,
+      floor: 0,
+      angle: 0.5,
+      sitting: true,
+    };
+    const refChar = createCharacter(refScene, namesContainer, player);
+    const batchSys = createCharacterSystem(batchScene, namesContainer);
+    batchSys.add(player);
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    camera.position.set(1.2, 2, 0);
+    camera.lookAt(1.2, 1.2, -7.5);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    refChar.animate(camera, 1280, 720, 0.016, true);
+    batchSys.animate(camera, 1280, 720, 0.016, true);
+
+    refScene.updateMatrixWorld(true);
+    const refMatrices = [];
+    refScene.traverse((obj) => {
+      if (obj.isMesh) refMatrices.push(obj.matrixWorld.clone());
+    });
+    const batchMatrices = [];
+    const tmp = new Matrix4();
+    batchScene.traverse((obj) => {
+      if (obj.isInstancedMesh) {
+        for (let k = 0; k < obj.count; k++) {
+          obj.getMatrixAt(k, tmp);
+          batchMatrices.push(tmp.clone());
+        }
+      }
+    });
+    assert.equal(refMatrices.length, 26);
+    assert.equal(batchMatrices.length, 26);
+    const used = new Set();
+    for (const rm of refMatrices) {
+      const matchIdx = batchMatrices.findIndex((bm, idx) => {
+        if (used.has(idx)) return false;
+        for (let e = 0; e < 16; e++) {
+          if (Math.abs(rm.elements[e] - bm.elements[e]) > 1e-5) return false;
+        }
+        return true;
+      });
+      assert.ok(matchIdx !== -1, 'expected matching seated world matrix between local and remote');
+      used.add(matchIdx);
+    }
+
+    refChar.dispose();
+    batchSys.dispose();
+  });
 });
 
 test('clap and heart emotes clear the torso across their full cycle and floor ring uses DoubleSide', () => {

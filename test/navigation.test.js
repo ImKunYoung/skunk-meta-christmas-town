@@ -3738,3 +3738,341 @@ test('terrace-bridge overlays have zero 3D deck volume overlaps in shared/distri
     `expected zero terrace-bridge 3D volume overlaps, found: ${overlaps.join(', ')}`,
   );
 });
+
+const STRUCTURAL_STEP_HEIGHT = 0.18;
+const STRUCTURAL_PLAYER_RADIUS = 0.33;
+const STRUCTURAL_PLAYER_HEIGHT = 1.76;
+
+function assertContinuousWalk(nav, waypoints, startFloor, label, stepSize = 0.4) {
+  let [curX, curN] = waypoints[0];
+  let curF = startFloor;
+  assert.ok(
+    nav.canStand(curX, curN, curF),
+    `${label}: start (${curX.toFixed(2)}, ${curN.toFixed(2)}, ${curF.toFixed(2)}) must be standable`,
+  );
+  for (let w = 1; w < waypoints.length; w++) {
+    const sx = curX;
+    const sn = curN;
+    const [tx, tn] = waypoints[w];
+    const dist = Math.hypot(tx - sx, tn - sn);
+    const steps = Math.max(1, Math.ceil(dist / stepSize));
+    for (let i = 1; i <= steps; i++) {
+      const nx = sx + ((tx - sx) * i) / steps;
+      const nn = sn + ((tn - sn) * i) / steps;
+      const fAt = nav.floorAt(nx, nn, curF);
+      assert.ok(
+        Number.isFinite(fAt),
+        `${label}: unwalkable gap at (${nx.toFixed(2)}, ${nn.toFixed(2)}) from floor ${curF.toFixed(2)}`,
+      );
+      const nextF = nav.moveFloor(curX, curN, nx, nn, curF);
+      assert.ok(
+        Number.isFinite(nextF) && nav.canStand(nx, nn, nextF),
+        `${label}: blocked seam transition (${curX.toFixed(2)}, ${curN.toFixed(2)}) -> (${nx.toFixed(2)}, ${nn.toFixed(2)}) at floor ${curF.toFixed(2)}`,
+      );
+      const delta = Math.abs(nextF - curF);
+      assert.ok(
+        delta <= STRUCTURAL_STEP_HEIGHT + 1e-4,
+        `${label}: seam step delta ${delta.toFixed(3)} m exceeds STEP_HEIGHT (${STRUCTURAL_STEP_HEIGHT} m) at (${nx.toFixed(2)}, ${nn.toFixed(2)})`,
+      );
+      curX = nx;
+      curN = nn;
+      curF = nextF;
+    }
+  }
+  return curF;
+}
+
+test('structural bridge and viaduct deck seams stay flush within STEP_HEIGHT (0.18 m) with zero unwalkable gaps', () => {
+  const prodNav = { floorAt, moveFloor, canStand };
+
+  // 1. Marigold Bridge main viaduct through Arrival Gate stairs into Plaza of Memories.
+  const plazaEndFloor = assertContinuousWalk(
+    prodNav,
+    [
+      [0, 1.0],
+      [0, 36.0],
+      [0, 44.0],
+      [0, 68.0],
+    ],
+    0,
+    'Marigold Bridge viaduct -> Arrival Gate -> Plaza',
+    0.45,
+  );
+  assertFloor(plazaEndFloor, 0.9, 'Marigold Bridge arrival at Plaza of Memories');
+
+  // 2. All 33 terrace-bridge spans: continuous centerline walk + abutting collinear/T-junction seams.
+  const bridges = district.overlays.filter((o) => o.kind === 'terrace-bridge');
+  assert.equal(bridges.length, 33, 'expected 33 terrace-bridge overlays');
+
+  for (const b of bridges) {
+    const minX = Math.min(b.x0, b.x1);
+    const maxX = Math.max(b.x0, b.x1);
+    const minN = Math.min(b.n0, b.n1);
+    const maxN = Math.max(b.n0, b.n1);
+    const alongX = maxX - minX >= maxN - minN;
+    const midX = (minX + maxX) * 0.5;
+    const midN = (minN + maxN) * 0.5;
+    const inset = STRUCTURAL_PLAYER_RADIUS + 0.05;
+
+    const start = alongX ? [minX + inset, midN] : [midX, minN + inset];
+    const end = alongX ? [maxX - inset, midN] : [midX, maxN - inset];
+    const endF = assertContinuousWalk(
+      prodNav,
+      [start, end],
+      b.floor,
+      `terrace-bridge ${b.id}`,
+      0.5,
+    );
+    assert.ok(
+      Math.abs(endF - b.floor) <= 1e-4,
+      `terrace-bridge ${b.id} must stay flat at ${b.floor}, ended at ${endF}`,
+    );
+  }
+
+  // Verify every abutting same-floor bridge-to-bridge seam (collinear and perpendicular T-junctions).
+  const ABUT_EPS = 0.08;
+  const FLOOR_EPS = 0.05;
+  let verifiedBridgeSeams = 0;
+  for (let i = 0; i < bridges.length; i++) {
+    const a = bridges[i];
+    const ax0 = Math.min(a.x0, a.x1);
+    const ax1 = Math.max(a.x0, a.x1);
+    const an0 = Math.min(a.n0, a.n1);
+    const an1 = Math.max(a.n0, a.n1);
+    const aAlongX = ax1 - ax0 >= an1 - an0;
+    for (let j = i + 1; j < bridges.length; j++) {
+      const b = bridges[j];
+      if (Math.abs(a.floor - b.floor) > FLOOR_EPS) continue;
+      const bx0 = Math.min(b.x0, b.x1);
+      const bx1 = Math.max(b.x0, b.x1);
+      const bn0 = Math.min(b.n0, b.n1);
+      const bn1 = Math.max(b.n0, b.n1);
+      const bAlongX = bx1 - bx0 >= bn1 - bn0;
+
+      const ox0 = Math.max(ax0, bx0);
+      const ox1 = Math.min(ax1, bx1);
+      const on0 = Math.max(an0, bn0);
+      const on1 = Math.min(an1, bn1);
+
+      if (ox1 - ox0 > 0.8 && (Math.abs(an1 - bn0) <= ABUT_EPS || Math.abs(bn1 - an0) <= ABUT_EPS)) {
+        const seamX = (ox0 + ox1) * 0.5;
+        const seamN = Math.abs(an1 - bn0) <= ABUT_EPS ? an1 : bn1;
+        assertContinuousWalk(
+          prodNav,
+          [
+            [seamX, seamN - 0.5],
+            [seamX, seamN + 0.5],
+          ],
+          a.floor,
+          `bridge seam ${a.id} <-> ${b.id}`,
+          0.25,
+        );
+        verifiedBridgeSeams += 1;
+      } else if (
+        on1 - on0 > 0.8 &&
+        (Math.abs(ax1 - bx0) <= ABUT_EPS || Math.abs(bx1 - ax0) <= ABUT_EPS)
+      ) {
+        const seamN = (on0 + on1) * 0.5;
+        const seamX = Math.abs(ax1 - bx0) <= ABUT_EPS ? ax1 : bx1;
+        assertContinuousWalk(
+          prodNav,
+          [
+            [seamX - 0.5, seamN],
+            [seamX + 0.5, seamN],
+          ],
+          a.floor,
+          `bridge seam ${a.id} <-> ${b.id}`,
+          0.25,
+        );
+        verifiedBridgeSeams += 1;
+      } else if (aAlongX !== bAlongX && ox1 - ox0 > 0.5 && on1 - on0 > 0.5) {
+        verifiedBridgeSeams += 1;
+      }
+    }
+  }
+  assert.ok(
+    verifiedBridgeSeams >= 4,
+    `expected at least 4 abutting bridge-to-bridge seams verified, got ${verifiedBridgeSeams}`,
+  );
+
+  // 3. All 8 station-stair spans: continuous walk from z0 to z1 across stair deck and landings.
+  const stationStairs = district.overlays.filter((o) => o.kind === 'station-stair');
+  assert.equal(stationStairs.length, 8, 'expected 8 station-stair overlays');
+  for (const st of stationStairs) {
+    const midX = (st.x0 + st.x1) * 0.5;
+    const midN = (st.n0 + st.n1) * 0.5;
+    const p0 = st.axis === 'x' ? [st.x0, midN] : [midX, st.n0];
+    const p1 = st.axis === 'x' ? [st.x1, midN] : [midX, st.n1];
+    const endF = assertContinuousWalk(prodNav, [p0, p1], st.z0, `station-stair ${st.id}`, 0.2);
+    assert.ok(
+      Math.abs(endF - st.z1) <= 0.05,
+      `station-stair ${st.id}: expected top elevation ${st.z1}, reached ${endF}`,
+    );
+  }
+
+  // 4. All 6 trolley-infill-station switchback flights: continuous walk from flight start to end.
+  const infillStations = district.overlays.filter((o) => o.kind === 'trolley-infill-station');
+  assert.equal(infillStations.length, 6, 'expected 6 trolley-infill-station overlays');
+  for (const st of infillStations) {
+    for (let fi = 0; fi < (st.flights ?? []).length; fi++) {
+      const [fx0, fx1, fn0, fn1, hStart, hEnd, axis] = st.flights[fi];
+      const midX = (fx0 + fx1) * 0.5;
+      const midN = (fn0 + fn1) * 0.5;
+      const p0 = axis === 'x' ? [fx0, midN] : [midX, fn0];
+      const p1 = axis === 'x' ? [fx1, midN] : [midX, fn1];
+      const endF = assertContinuousWalk(prodNav, [p0, p1], hStart, `${st.id} flight[${fi}]`, 0.2);
+      assert.ok(
+        Math.abs(endF - hEnd) <= 0.05,
+        `${st.id} flight[${fi}]: expected end elevation ${hEnd}, reached ${endF}`,
+      );
+    }
+  }
+});
+
+test('player-scale clearance (1.76 m height, 0.33 m radius) passes cleanly through Gothic archways, stairs, and viaduct approaches', () => {
+  // 1. Connected Gothic archway -> ribbed viaduct corridor -> Gothic staircase -> upper balcony.
+  const gothicNav = createNavigation({
+    walks: [
+      ['Approach', -4, 4, -6, 1.5, 0],
+      ['Upper Landing', -4, 4, 24.0, 28.0, 3.6],
+    ],
+    quads: [],
+    boxes: [],
+    obbs: [],
+    circles: [],
+    gothicModules: [
+      {
+        id: 'test-archway',
+        kind: 'pointed-archway',
+        x: 0,
+        north: 0,
+        floor: 0,
+        openingWidth: 3.4,
+        height: 4.8,
+        depth: 2.0,
+      },
+      {
+        id: 'test-viaduct',
+        kind: 'ribbed-corridor',
+        x: 0,
+        north: 7.0,
+        floor: 0,
+        width: 4.4,
+        length: 12.0,
+        height: 4.8,
+      },
+      {
+        id: 'test-stair',
+        kind: 'gothic-staircase',
+        x: 0,
+        north: 18.2,
+        floor: 0,
+        width: 2.8,
+        run: 7.2,
+        rise: 3.6,
+        landingDepth: 1.6,
+      },
+      {
+        id: 'test-balcony',
+        kind: 'gothic-balcony',
+        x: 0,
+        north: 24.8,
+        floor: 3.6,
+        width: 5.4,
+        depth: 2.8,
+      },
+    ],
+  });
+
+  // Walk continuously through the archway, ribbed viaduct, staircase, and onto the upper balcony.
+  const balconyFloor = assertContinuousWalk(
+    gothicNav,
+    [
+      [0, -4.0],
+      [0, 0.0],
+      [0, 12.5],
+      [0, 18.2],
+      [0, 25.0],
+    ],
+    0,
+    'Gothic archway -> viaduct -> staircase -> balcony',
+    0.25,
+  );
+  assert.ok(
+    Math.abs(balconyFloor - 3.6) < 1e-4,
+    `expected Gothic balcony elevation 3.6, got ${balconyFloor}`,
+  );
+
+  // Verify exact lateral PLAYER_RADIUS (0.33 m) clearance inside the 3.4 m archway opening.
+  const halfOpening = 3.4 * 0.5;
+  assert.equal(
+    gothicNav.canStand(halfOpening - STRUCTURAL_PLAYER_RADIUS - 0.02, 0, 0),
+    true,
+    'player cylinder just inside archway clear opening must pass',
+  );
+  assert.equal(
+    gothicNav.canStand(-(halfOpening - STRUCTURAL_PLAYER_RADIUS - 0.02), 0, 0),
+    true,
+    'player cylinder just inside west archway clear opening must pass',
+  );
+  assert.equal(
+    gothicNav.canStand(halfOpening - STRUCTURAL_PLAYER_RADIUS + 0.05, 0, 0),
+    false,
+    'player cylinder intruding into archway pier must be blocked',
+  );
+
+  // Verify exact vertical PLAYER_HEIGHT (1.76 m) lintel boundary through an archway.
+  const clearLintelNav = createNavigation({
+    walks: [['Corridor', -3, 3, -4, 4, 0]],
+    quads: [],
+    boxes: [[-3, 3, -0.5, 0.5, STRUCTURAL_PLAYER_HEIGHT, 3.2]],
+    obbs: [],
+    circles: [],
+  });
+  assert.ok(
+    Number.isFinite(clearLintelNav.moveFloor(0, -2, 0, 2, 0)),
+    'overhead lintel at exact PLAYER_HEIGHT (1.76 m) must clear cleanly',
+  );
+
+  const lowLintelNav = createNavigation({
+    walks: [['Corridor', -3, 3, -4, 4, 0]],
+    quads: [],
+    boxes: [[-3, 3, -0.5, 0.5, STRUCTURAL_PLAYER_HEIGHT - 0.02, 3.2]],
+    obbs: [],
+    circles: [],
+  });
+  assert.equal(
+    lowLintelNav.moveFloor(0, -2, 0, 2, 0),
+    undefined,
+    'overhead lintel below PLAYER_HEIGHT (1.74 m) must block passage',
+  );
+
+  // 2. Production viaduct approaches and primary staircases in shared/district.json.
+  const prodNav = { floorAt, moveFloor, canStand };
+  // Arrival Gate archway approach and passage
+  assertContinuousWalk(
+    prodNav,
+    [
+      [0, 34.0],
+      [0, 44.0],
+      [0, 50.0],
+    ],
+    0,
+    'Production Arrival Gate archway approach',
+    0.3,
+  );
+  // Belfry Walk -> Terrace Stair -> Lantern Quarter -> Sky Stair -> Crown Overlook
+  const crownFloor = assertContinuousWalk(
+    prodNav,
+    [
+      [27.69, 86.5],
+      [27.69, 113.0],
+      [0.33, 113.0],
+      [0.33, 156.5],
+    ],
+    2.7,
+    'Production Belfry Walk -> Terrace Stair -> Lantern Quarter -> Sky Stair -> Crown Overlook',
+    0.3,
+  );
+  assertFloor(crownFloor, 8.1, 'Production Crown Overlook arrival');
+});
