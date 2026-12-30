@@ -20,6 +20,7 @@ import {
   prepareCustomSlideDeckUpload,
 } from '../src/hud-meeting-runtime.js';
 import { t as translateHud } from '../src/i18n.js';
+import { createSlideImageLoader } from '../src/slide-image-loader.js';
 import { VALID_JPEG_BYTES, VALID_PNG_BYTES, VALID_WEBP_BYTES } from './helpers/image-fixtures.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
@@ -2206,6 +2207,7 @@ test('renderSlide avoids duplicating slide.title in slideImageEl.alt, preserves 
     getSlide: () => activeSlide,
     getPresenter: () => presenterLock,
     getSelfId: () => 'p1',
+    slideImageLoader: createSlideImageLoader(),
   });
 
   // Empty alt renders alt="" instead of repeating slide.title.

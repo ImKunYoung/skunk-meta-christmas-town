@@ -4,11 +4,13 @@ import {
   computeScreenShareViewerBitrate,
   DEFAULT_MEETING_ICE_SERVERS,
   MEETING_SCREEN_ICE_CANDIDATE_MAX_LENGTH,
+  MEETING_SCREEN_MAX_SHARERS,
   MEETING_SCREEN_MAX_TOTAL_BITRATE_BPS,
   MEETING_SCREEN_MIN_VIEWER_BITRATE_BPS,
   MEETING_SCREEN_SDP_MAX_LENGTH,
   MEETING_SCREEN_WS_NON_SIGNAL_MAX_BYTES,
   normalizeMeetingScreenShare,
+  normalizeMeetingScreenShares,
   parseIceServersConfig,
   validateMeetingScreenAction,
   validateMeetingScreenSignal,
@@ -42,6 +44,17 @@ test('shared/meeting.js validates screen share actions, SDP/ICE signals, bitrate
     action: 'stop',
     sessionId: 'sess-1',
   });
+  assert.deepEqual(validateMeetingScreenAction({ action: 'watch', sessionId: 'sess-1' }), {
+    ok: true,
+    action: 'watch',
+    sessionId: 'sess-1',
+  });
+  assert.deepEqual(validateMeetingScreenAction({ action: 'unwatch', sessionId: 'sess-1' }), {
+    ok: true,
+    action: 'unwatch',
+    sessionId: 'sess-1',
+  });
+  assert.equal(MEETING_SCREEN_MAX_SHARERS, 4);
   assert.equal(validateMeetingScreenAction({ action: 'invalid' }).ok, false);
   assert.equal(
     validateMeetingScreenAction({ action: 'start', sessionId: 'x'.repeat(80) }).ok,
@@ -143,6 +156,27 @@ test('shared/meeting.js validates screen share actions, SDP/ICE signals, bitrate
     }),
     { sessionId: 's1', presenterId: 'p1', presenterName: 'Maya', startedAt: 1000 },
   );
+  assert.deepEqual(
+    normalizeMeetingScreenShare([
+      { sessionId: 's1', presenterId: 'p1', presenterName: ' Maya ', startedAt: 1000 },
+      { sessionId: 's2', presenterId: 'p2', presenterName: 'Jordan', startedAt: 2000 },
+      { sessionId: 's1', presenterId: 'p1', presenterName: 'Dup', startedAt: 3000 },
+    ]),
+    [
+      { sessionId: 's1', presenterId: 'p1', presenterName: 'Maya', startedAt: 1000 },
+      { sessionId: 's2', presenterId: 'p2', presenterName: 'Jordan', startedAt: 2000 },
+    ],
+  );
+  assert.equal(
+    normalizeMeetingScreenShares([
+      { sessionId: 's1', presenterId: 'p1', presenterName: 'A', startedAt: 1 },
+      { sessionId: 's2', presenterId: 'p2', presenterName: 'B', startedAt: 2 },
+      { sessionId: 's3', presenterId: 'p3', presenterName: 'C', startedAt: 3 },
+      { sessionId: 's4', presenterId: 'p4', presenterName: 'D', startedAt: 4 },
+      { sessionId: 's5', presenterId: 'p5', presenterName: 'E', startedAt: 5 },
+    ]).length,
+    4,
+  );
 });
 
 test('server/room.js enforces 2 KiB non-signaling limit while allowing SDP signals up to 16 KiB and scoping to meeting spot', async (t) => {
@@ -167,7 +201,7 @@ test('server/room.js enforces 2 KiB non-signaling limit while allowing SDP signa
     'Oversized non-signaling message must not be broadcast',
   );
 
-  // Presenter starts screen share in meeting-consejo
+  // Presenter starts screen share in meeting-consejo (decoupled from meeting_presenter slide lock)
   presenter.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
   const presenterStart = await presenter.nextPacket(
     (m) => m.type === 'meeting_screen' && m.action === 'start',
@@ -175,13 +209,12 @@ test('server/room.js enforces 2 KiB non-signaling limit while allowing SDP signa
   const viewerStart = await viewer.nextPacket(
     (m) => m.type === 'meeting_screen' && m.action === 'start',
   );
-  const lockMsg = await viewer.nextPacket((m) => m.type === 'meeting_presenter');
 
   assert.equal(presenterStart.spotId, CONSEJO.id);
   assert.equal(presenterStart.screen.presenterId, presenter.id);
   assert.deepEqual(presenterStart.viewerIds, [viewer.id]);
   assert.equal(viewerStart.screen.sessionId, presenterStart.screen.sessionId);
-  assert.equal(lockMsg.presenterId, presenter.id);
+  await viewer.expectNone((m) => m.type === 'meeting_presenter', 80);
 
   // Outsider outside the meeting spot must NOT receive meeting_screen start
   await new Promise((r) => setTimeout(r, 80));
@@ -298,33 +331,30 @@ test('server/room.js handles late joiners, viewer exit, host force-stop, present
     '3rd signal beyond burst must be rate-limited',
   );
 
-  // Host force-stops presenter's share -> everyone gets stop and presenter lock releases
-  host.send({ type: 'meeting_screen', action: 'stop', spotId: CONSEJO.id });
+  // Host force-stops presenter's share -> everyone gets stop
+  host.send({
+    type: 'meeting_screen',
+    action: 'stop',
+    spotId: CONSEJO.id,
+    sessionId: startAck.screen.sessionId,
+  });
   const hostStoppedPresenter = await presenter.nextPacket(
     (m) => m.type === 'meeting_screen' && m.action === 'stop',
   );
   const hostStoppedLate = await lateJoiner.nextPacket(
     (m) => m.type === 'meeting_screen' && m.action === 'stop',
   );
-  const lockReleased = await host.nextPacket(
-    (m) => m.type === 'meeting_presenter' && m.presenterId === null,
-  );
   assert.equal(hostStoppedPresenter.reason, 'host_stopped');
   assert.equal(hostStoppedLate.reason, 'host_stopped');
-  assert.equal(lockReleased.spotId, CONSEJO.id);
 
-  // Presenter restarts, then goes AFK -> share stops & lock releases automatically
+  // Presenter restarts, then goes AFK -> share stops automatically
   presenter.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
   await presenter.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
   await host.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
 
   presenter.send({ type: 'status', afk: true });
   const afkStop = await host.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'stop');
-  const afkUnlock = await host.nextPacket(
-    (m) => m.type === 'meeting_presenter' && m.presenterId === null,
-  );
   assert.equal(afkStop.spotId, CONSEJO.id);
-  assert.equal(afkUnlock.spotId, CONSEJO.id);
 
   // Un-AFK, start again, then teleport to MIRADOR -> share stops cleanly
   presenter.send({ type: 'status', afk: false });
@@ -509,10 +539,14 @@ test('isScreenShareSupported enforces HTTPS or loopback origin and meeting-scree
 test('MEETING_SLIDE_READER_HTML exposes Screen tab, 16:9 video stage, and share/stop/audio/fullscreen/PiP controls', () => {
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-toggle"[^>]*role="tab"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-body"[^>]*role="tabpanel"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-switcher"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-sharer-tabs"[^>]*role="tablist"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-switcher-hint"/);
   assert.match(MEETING_SLIDE_READER_HTML, /<video[^>]*id="meeting-screen-video"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-share-btn"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-audio-toggle"[^>]*type="checkbox"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-stop-btn"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-force-stop-btn"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-audio-controls"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-audio-mute-btn"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-audio-status"/);
@@ -1183,4 +1217,369 @@ test('createPrivateZoneHudController keeps presenter muted, enables viewer audio
   assert.equal(videoEl.muted, true);
   assert.equal(videoEl.volume, 0);
   assert.equal(audioStatusEl.textContent, 'Tab audio muted');
+});
+
+test('server/room.js supports up to 4 concurrent sharers decoupled from slide lock, rejects 5th with share_limit, routes watch/unwatch & signals by sessionId, and scopes host force-stop', async (t) => {
+  const { origin } = await startRoomServer(t, SERVER_OPTIONS);
+
+  const host = await joinRoomClient(t, origin, 'Host', {
+    roomId: 'multi-sharer-room',
+    spotId: CONSEJO.id,
+  });
+  const sharer1 = await joinRoomClient(t, origin, 'Maya', {
+    roomId: 'multi-sharer-room',
+    spotId: CONSEJO.id,
+  });
+  const sharer2 = await joinRoomClient(t, origin, 'Jordan', {
+    roomId: 'multi-sharer-room',
+    spotId: CONSEJO.id,
+  });
+  const sharer3 = await joinRoomClient(t, origin, 'Elena', {
+    roomId: 'multi-sharer-room',
+    spotId: CONSEJO.id,
+  });
+  const sharer4 = await joinRoomClient(t, origin, 'Mateo', {
+    roomId: 'multi-sharer-room',
+    spotId: CONSEJO.id,
+  });
+  const sharer5 = await joinRoomClient(t, origin, 'Sofia', {
+    roomId: 'multi-sharer-room',
+    spotId: CONSEJO.id,
+  });
+
+  // Host locks slide presenter controls -> must NOT block others from screen sharing
+  host.send({ type: 'meeting_slide', action: 'claim', spotId: CONSEJO.id });
+  await sharer1.nextPacket((m) => m.type === 'meeting_presenter' && m.presenterId === host.id);
+
+  // 4 participants start screen shares concurrently without presenter_locked errors
+  const starts = [];
+  for (const sharer of [sharer1, sharer2, sharer3, sharer4]) {
+    sharer.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+    const ack = await sharer.nextPacket(
+      (m) =>
+        m.type === 'meeting_screen' && m.action === 'start' && m.screen?.presenterId === sharer.id,
+    );
+    starts.push(ack);
+  }
+  assert.equal(starts.length, 4);
+  const [s1, s2, s3, s4] = starts.map((a) => a.screen.sessionId);
+
+  // 5th participant receives share_limit error without disrupting active shares
+  sharer5.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+  const limitErr = await sharer5.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'error',
+  );
+  assert.equal(limitErr.reason, 'share_limit');
+  assert.equal(limitErr.maxSharers, 4);
+
+  // Late joiner receives array of all 4 active shares in welcome.meetingScreens[CONSEJO.id]
+  const lateJoiner = await joinRoomClient(t, origin, 'QA', {
+    roomId: 'multi-sharer-room',
+    spotId: CONSEJO.id,
+  });
+  const welcomeShares = lateJoiner.welcome.meetingScreens?.[CONSEJO.id];
+  assert.ok(Array.isArray(welcomeShares), 'welcome.meetingScreens[spotId] must be an array');
+  assert.equal(welcomeShares.length, 4);
+  assert.deepEqual(
+    welcomeShares.map((s) => s.sessionId),
+    [s1, s2, s3, s4],
+  );
+
+  // Late joiner was subscribed to s1 by default; switching to s2 sends viewer_left to sharer1 and viewer_joined to sharer2
+  lateJoiner.send({ type: 'meeting_screen', action: 'unwatch', spotId: CONSEJO.id, sessionId: s1 });
+  const leftS1 = await sharer1.nextPacket(
+    (m) =>
+      m.type === 'meeting_screen' && m.action === 'viewer_left' && m.viewerId === lateJoiner.id,
+  );
+  assert.equal(leftS1.sessionId, s1);
+
+  lateJoiner.send({ type: 'meeting_screen', action: 'watch', spotId: CONSEJO.id, sessionId: s2 });
+  const joinedS2 = await sharer2.nextPacket(
+    (m) =>
+      m.type === 'meeting_screen' && m.action === 'viewer_joined' && m.viewerId === lateJoiner.id,
+  );
+  assert.equal(joinedS2.sessionId, s2);
+
+  // WebRTC signal routes strictly by spotId + sessionId
+  sharer2.send({
+    type: 'meeting_screen_signal',
+    spotId: CONSEJO.id,
+    sessionId: s2,
+    targetId: lateJoiner.id,
+    signalType: 'offer',
+    sdp: { type: 'offer', sdp: 'v=0\r\ns2-offer\r\n' },
+  });
+  const s2Offer = await lateJoiner.nextPacket(
+    (m) => m.type === 'meeting_screen_signal' && m.sessionId === s2,
+  );
+  assert.equal(s2Offer.fromId, sharer2.id);
+
+  // Host force-stops ONLY s2 -> sharer2 stops, sharer1/3/4 remain live
+  host.send({ type: 'meeting_screen', action: 'stop', spotId: CONSEJO.id, sessionId: s2 });
+  const stoppedS2 = await lateJoiner.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'stop' && m.sessionId === s2,
+  );
+  assert.equal(stoppedS2.reason, 'host_stopped');
+
+  // Now sharer5 can start sharing because the spot dropped to 3 active shares
+  sharer5.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+  const s5Ack = await sharer5.nextPacket(
+    (m) =>
+      m.type === 'meeting_screen' && m.action === 'start' && m.screen?.presenterId === sharer5.id,
+  );
+  assert.ok(s5Ack.screen.sessionId);
+});
+
+test('createMeetingScreenShareController supports simultaneous presenter + viewer, tab switching with unwatch/watch, and automatic fallback on stop', async () => {
+  const sentActions = [];
+  const createdPcs = [];
+
+  const mockVideoTrack = {
+    id: 'local-v',
+    kind: 'video',
+    readyState: 'live',
+    onended: null,
+    getSettings: () => ({ frameRate: 30 }),
+    stop() {
+      this.readyState = 'ended';
+    },
+  };
+  const mockLocalStream = {
+    id: 'local-stream',
+    getVideoTracks: () => [mockVideoTrack],
+    getAudioTracks: () => [],
+    getTracks: () => [mockVideoTrack],
+  };
+
+  class DualMockPC {
+    constructor() {
+      this.closed = false;
+      this.remoteDescription = null;
+      this.senderParams = { encodings: [{}] };
+      createdPcs.push(this);
+    }
+    addTrack() {
+      return {
+        getParameters: () => this.senderParams,
+        setParameters: async (params) => {
+          this.senderParams = params;
+        },
+      };
+    }
+    async createOffer() {
+      return { type: 'offer', sdp: 'v=0\r\noffer' };
+    }
+    async createAnswer() {
+      return { type: 'answer', sdp: 'v=0\r\nanswer' };
+    }
+    async setLocalDescription() {}
+    async setRemoteDescription(desc) {
+      this.remoteDescription = desc;
+    }
+    async addIceCandidate() {}
+    close() {
+      this.closed = true;
+    }
+  }
+
+  const ctrl = createMeetingScreenShareController({
+    getSelfId: () => 'self-1',
+    getActiveZoneId: () => CONSEJO.id,
+    sendScreenAction: (spotId, payload) => {
+      sentActions.push({ spotId, payload });
+      return true;
+    },
+    sendScreenSignal: () => true,
+    mediaDevices: { getDisplayMedia: async () => mockLocalStream },
+    PeerConnection: DualMockPC,
+    win: { isSecureContext: true, location: { hostname: 'coco.example.com' } },
+    nav: { mediaDevices: { getDisplayMedia: async () => mockLocalStream } },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  // Hydrate 2 remote shares from welcome -> subscribes to first (sess-a)
+  ctrl.hydrateFromWelcome(CONSEJO.id, [
+    { sessionId: 'sess-a', presenterId: 'p-a', presenterName: 'Maya', startedAt: 1000 },
+    { sessionId: 'sess-b', presenterId: 'p-b', presenterName: 'Jordan', startedAt: 2000 },
+  ]);
+  assert.equal(ctrl.getState().shares.length, 2);
+  assert.equal(ctrl.getState().selectedSessionId, 'sess-a');
+  assert.equal(ctrl.getState().role, 'viewer');
+
+  // Switch tab to sess-b -> sends unwatch(sess-a) then watch(sess-b)
+  ctrl.selectShare('sess-b');
+  assert.equal(sentActions[0].payload.action, 'unwatch');
+  assert.equal(sentActions[0].payload.sessionId, 'sess-a');
+  assert.equal(sentActions[1].payload.action, 'watch');
+  assert.equal(sentActions[1].payload.sessionId, 'sess-b');
+  assert.equal(ctrl.getState().selectedSessionId, 'sess-b');
+
+  // Start own screen share while remote shares are active -> preserves remote shares in list
+  const startRes = await ctrl.startShare(CONSEJO.id);
+  assert.equal(startRes.ok, true);
+  ctrl.handleScreenPacket({
+    type: 'meeting_screen',
+    action: 'start',
+    spotId: CONSEJO.id,
+    screen: { sessionId: 'sess-self', presenterId: 'self-1', presenterName: 'Me', startedAt: 3000 },
+    viewerIds: ['v1'],
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(ctrl.getState().isPresenting, true);
+  assert.equal(ctrl.getState().role, 'presenter');
+  assert.equal(ctrl.getState().shares.length, 3);
+  assert.equal(ctrl.getState().localViewerCount, 1);
+  const presenterPc = createdPcs.at(-1);
+  assert.equal(presenterPc.closed, false);
+
+  // While presenting, select Maya's tab (sess-a) -> watches Maya while keeping own presenter PC open!
+  sentActions.length = 0;
+  ctrl.selectShare('sess-a');
+  assert.equal(sentActions[0].payload.action, 'watch');
+  assert.equal(sentActions[0].payload.sessionId, 'sess-a');
+  assert.equal(ctrl.getState().isPresenting, true);
+  assert.equal(ctrl.getState().isViewingRemote, true);
+  assert.equal(ctrl.getState().role, 'viewer');
+  assert.equal(ctrl.getState().selectedSessionId, 'sess-a');
+  assert.equal(
+    presenterPc.closed,
+    false,
+    'local presenter PC must stay open while viewing another tab',
+  );
+
+  // Maya stops sharing -> automatic fallback to next available share (sess-b)
+  sentActions.length = 0;
+  ctrl.handleScreenPacket({
+    type: 'meeting_screen',
+    action: 'stop',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-a',
+    presenterId: 'p-a',
+  });
+  assert.equal(ctrl.getState().shares.length, 2);
+  assert.equal(ctrl.getState().selectedSessionId, 'sess-b');
+  assert.equal(sentActions[0].payload.action, 'watch');
+  assert.equal(sentActions[0].payload.sessionId, 'sess-b');
+  assert.equal(presenterPc.closed, false);
+});
+
+test('createPrivateZoneHudController renders sharer switcher tabs, keeps Share screen enabled while viewing, and disables at 4 sharers', () => {
+  setLocale('en');
+  const createdButtons = [];
+  const mockDoc = {
+    createElement(tag) {
+      const attrs = new Map();
+      const listeners = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        type: '',
+        className: '',
+        textContent: '',
+        dataset: {},
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+        },
+        getAttribute(k) {
+          return attrs.get(k) ?? null;
+        },
+        addEventListener(evt, fn) {
+          listeners.set(evt, fn);
+        },
+        click() {
+          listeners.get('click')?.();
+        },
+      };
+      createdButtons.push(el);
+      return el;
+    },
+  };
+  function makeEl(extra = {}) {
+    return {
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      dataset: {},
+      children: [],
+      ownerDocument: mockDoc,
+      replaceChildren(...nodes) {
+        this.children = nodes;
+      },
+      ...extra,
+    };
+  }
+
+  const liveLabelEl = makeEl();
+  const switcherEl = makeEl({ hidden: true });
+  const sharerTabsEl = makeEl();
+  const switcherHintEl = makeEl();
+  const shareBtnEl = makeEl();
+  const stopBtnEl = makeEl({ hidden: true });
+
+  const selectedCalls = [];
+  let mockState = {
+    role: 'viewer',
+    status: 'live',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-1',
+    selectedSessionId: 'sess-1',
+    presenterName: 'Maya',
+    stream: { id: 'remote-1' },
+    hasAudio: false,
+    viewerCount: 0,
+    fps: 30,
+    errorReason: null,
+    isSupported: true,
+    supportReason: 'ok',
+    isPresenting: false,
+    isViewingRemote: true,
+    maxSharers: 4,
+    shares: [
+      { sessionId: 'sess-1', presenterId: 'p1', presenterName: 'Maya', startedAt: 1 },
+      { sessionId: 'sess-2', presenterId: 'p2', presenterName: 'Jordan', startedAt: 2 },
+    ],
+  };
+
+  const hud = createPrivateZoneHudController({
+    screenLiveLabelEl: liveLabelEl,
+    screenSwitcherEl: switcherEl,
+    screenSharerTabsEl: sharerTabsEl,
+    screenSwitcherHintEl: switcherHintEl,
+    screenShareBtnEl: shareBtnEl,
+    screenStopBtnEl: stopBtnEl,
+    getScreenState: () => mockState,
+    getSelfId: () => 'viewer-1',
+    onSelectScreenShare: (sid) => selectedCalls.push(sid),
+  });
+
+  hud.setActiveZone(CONSEJO);
+
+  assert.equal(liveLabelEl.textContent, 'Live · 2 sharing');
+  assert.equal(switcherEl.hidden, false);
+  assert.equal(sharerTabsEl.children.length, 2);
+  assert.equal(sharerTabsEl.children[0].getAttribute('aria-selected'), 'true');
+  assert.equal(sharerTabsEl.children[1].getAttribute('aria-selected'), 'false');
+  assert.equal(switcherHintEl.textContent, 'You can also share');
+  assert.equal(shareBtnEl.hidden, false, 'Share screen button must stay visible while viewing');
+  assert.equal(shareBtnEl.disabled, false, 'Share screen button must stay enabled under 4 sharers');
+
+  // Clicking second tab invokes onSelectScreenShare
+  sharerTabsEl.children[1].click();
+  assert.deepEqual(selectedCalls, ['sess-2']);
+
+  // At 4 active sharers, Share screen button is disabled
+  mockState = {
+    ...mockState,
+    shares: [
+      { sessionId: 'sess-1', presenterId: 'p1', presenterName: 'Maya', startedAt: 1 },
+      { sessionId: 'sess-2', presenterId: 'p2', presenterName: 'Jordan', startedAt: 2 },
+      { sessionId: 'sess-3', presenterId: 'p3', presenterName: 'Elena', startedAt: 3 },
+      { sessionId: 'sess-4', presenterId: 'p4', presenterName: 'Mateo', startedAt: 4 },
+    ],
+  };
+  hud.syncScreen(CONSEJO.id);
+  assert.equal(liveLabelEl.textContent, 'Live · 4 sharing');
+  assert.equal(shareBtnEl.hidden, false);
+  assert.equal(shareBtnEl.disabled, true);
+  assert.equal(switcherHintEl.textContent, '4 / 4 sharing');
 });
