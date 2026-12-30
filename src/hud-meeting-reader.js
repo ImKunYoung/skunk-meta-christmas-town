@@ -309,6 +309,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <div class="meeting-board-toolbar reflow-row">
       <div class="meeting-board-tools" role="group" aria-label="Whiteboard drawing tools" data-i18n-aria-label="meeting.boardToolsAria">
         <button id="meeting-board-tool-select" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="select" aria-pressed="false" data-i18n="meeting.boardToolSelect">Select</button>
+        <button id="meeting-board-tool-hand" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="hand" aria-pressed="false" data-i18n="meeting.boardToolHand">Hand</button>
         <button id="meeting-board-tool-pen" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="pen" aria-pressed="true" data-i18n="meeting.boardToolPen">Pen</button>
         <button id="meeting-board-tool-eraser" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="eraser" aria-pressed="false" data-i18n="meeting.boardToolEraser">Eraser</button>
         <button id="meeting-board-tool-sticky" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="sticky" aria-pressed="false" data-i18n="meeting.boardToolSticky">Sticky</button>
@@ -331,13 +332,27 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button id="meeting-board-export" type="button" class="meeting-tool-btn meeting-board-export-btn target-min reflow-btn" data-i18n="meeting.boardExportPng">Export PNG</button>
       </div>
     </div>
+    <div id="meeting-board-pages-bar" class="meeting-board-pages-bar reflow-row">
+      <div id="meeting-board-pages-tabs" class="meeting-board-pages-tabs" role="tablist" aria-label="Whiteboard pages" data-i18n-aria-label="meeting.boardPagesAria"></div>
+      <div class="meeting-board-pages-meta">
+        <span id="meeting-board-pages-count" class="meeting-board-pages-count">1 / 6 pages</span>
+        <button id="meeting-board-page-add" type="button" class="meeting-board-page-add-btn target-min reflow-btn" data-i18n="meeting.boardPageAdd" aria-label="Add whiteboard page" data-i18n-aria-label="meeting.boardPageAddAria">+ Page</button>
+      </div>
+    </div>
     <div id="meeting-board-stage" class="meeting-board-stage">
       <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria"></canvas>
       <div id="meeting-board-items-layer" class="meeting-board-items-layer" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
+      <div id="meeting-board-zoom-controls" class="meeting-board-zoom-pill" role="group" aria-label="Whiteboard zoom controls" data-i18n-aria-label="meeting.boardZoomControlsAria">
+        <button id="meeting-board-zoom-out" type="button" class="meeting-board-zoom-btn target-min" aria-label="Zoom out" data-i18n-aria-label="meeting.boardZoomOutAria"><span aria-hidden="true">-</span></button>
+        <span id="meeting-board-zoom-level" class="meeting-board-zoom-level">100%</span>
+        <button id="meeting-board-zoom-in" type="button" class="meeting-board-zoom-btn target-min" aria-label="Zoom in" data-i18n-aria-label="meeting.boardZoomInAria"><span aria-hidden="true">+</span></button>
+        <span class="meeting-board-zoom-divider" aria-hidden="true"></span>
+        <button id="meeting-board-zoom-reset" type="button" class="meeting-board-zoom-reset-btn target-min" data-i18n="meeting.boardZoomReset" aria-label="Reset view" data-i18n-aria-label="meeting.boardZoomResetAria">Reset</button>
+      </div>
     </div>
     <div class="meeting-board-footer reflow-row">
       <p id="meeting-board-status" class="meeting-board-status">Shared board · Empty · Synced</p>
-      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Enter to add · Arrows to nudge</span>
+      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Space + drag to pan · Scroll to zoom</span>
     </div>
   </div>
 </div>`;

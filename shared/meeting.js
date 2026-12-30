@@ -30,6 +30,12 @@ export const MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE = 128;
 export const MEETING_WHITEBOARD_MAX_ITEMS = 100;
 export const MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH = 160;
 export const MEETING_WHITEBOARD_MAX_HISTORY = 50;
+export const MEETING_WHITEBOARD_MAX_PAGES = 6;
+export const MEETING_WHITEBOARD_PAGE_TITLE_MAX_LENGTH = 32;
+export const MEETING_WHITEBOARD_DEFAULT_PAGE_ID = 'page-1';
+export const MEETING_WHITEBOARD_MIN_ZOOM = 0.5;
+export const MEETING_WHITEBOARD_MAX_ZOOM = 3;
+export const MEETING_WHITEBOARD_ZOOM_STEP = 0.25;
 export const MEETING_WHITEBOARD_COLORS = Object.freeze([
   '#3ce8c9',
   '#fabc45',
@@ -47,6 +53,7 @@ export const MEETING_WHITEBOARD_ITEM_TYPES = Object.freeze([
 ]);
 export const MEETING_WHITEBOARD_INTERACTION_TOOLS = Object.freeze([
   'select',
+  'hand',
   'pen',
   'eraser',
   'sticky',
@@ -562,10 +569,71 @@ export function normalizeMeetingWhiteboardText(value) {
   return cleaned.slice(0, MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH).trimEnd();
 }
 
-export function createEmptyMeetingWhiteboard({ revision = 0 } = {}) {
+export function normalizeMeetingWhiteboardPageTitle(value, fallbackIndex = 0) {
+  const fallback = `Page ${Math.max(1, (Number.isInteger(fallbackIndex) ? fallbackIndex : 0) + 1)}`;
+  if (typeof value !== 'string') return fallback;
+  const cleaned = normalizeMeetingWhiteboardText(value)
+    .replace(/\n+/g, ' ')
+    .replace(MULTI_SPACE_RE, ' ')
+    .trim();
+  if (!cleaned) return fallback;
+  return cleaned.slice(0, MEETING_WHITEBOARD_PAGE_TITLE_MAX_LENGTH).trimEnd() || fallback;
+}
+
+export function createMeetingWhiteboardPage({
+  id = MEETING_WHITEBOARD_DEFAULT_PAGE_ID,
+  title = 'Page 1',
+  strokes = [],
+  items = [],
+} = {}) {
+  const normalizedId =
+    typeof id === 'string' && id.trim()
+      ? id.trim().slice(0, 64)
+      : MEETING_WHITEBOARD_DEFAULT_PAGE_ID;
   return {
+    id: normalizedId,
+    title: normalizeMeetingWhiteboardPageTitle(title, 0),
+    strokes: Array.isArray(strokes) ? strokes : [],
+    items: Array.isArray(items) ? items : [],
+  };
+}
+
+export function resolveMeetingWhiteboardPage(board, pageId = null) {
+  if (!board || typeof board !== 'object') {
+    return createMeetingWhiteboardPage();
+  }
+  const pages = Array.isArray(board.pages) && board.pages.length > 0 ? board.pages : null;
+  if (pages) {
+    if (typeof pageId === 'string' && pageId) {
+      const exact = pages.find((page) => page?.id === pageId);
+      if (exact) return exact;
+    }
+    if (typeof board.activePageId === 'string' && board.activePageId) {
+      const active = pages.find((page) => page?.id === board.activePageId);
+      if (active) return active;
+    }
+    return pages[0];
+  }
+  return createMeetingWhiteboardPage({
+    id: MEETING_WHITEBOARD_DEFAULT_PAGE_ID,
+    title: 'Page 1',
+    strokes: Array.isArray(board.strokes) ? board.strokes : [],
+    items: Array.isArray(board.items) ? board.items : [],
+  });
+}
+
+export function createEmptyMeetingWhiteboard({ revision = 0 } = {}) {
+  const firstPage = createMeetingWhiteboardPage({
+    id: MEETING_WHITEBOARD_DEFAULT_PAGE_ID,
+    title: 'Page 1',
     strokes: [],
     items: [],
+  });
+  return {
+    pages: [firstPage],
+    activePageId: firstPage.id,
+    strokes: firstPage.strokes,
+    items: firstPage.items,
     revision: Number.isInteger(revision) && revision >= 0 ? revision : 0,
     updatedById: null,
     updatedByName: '',
@@ -766,14 +834,12 @@ export function validateMeetingWhiteboardItemPatch(rawPatch, existingItem) {
   return validateMeetingWhiteboardItem(merged);
 }
 
-export function normalizeMeetingWhiteboard(raw) {
-  if (!raw || typeof raw !== 'object') return createEmptyMeetingWhiteboard();
-  const revision = Number.isInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0;
-  const rawStrokes = Array.isArray(raw.strokes) ? raw.strokes : [];
+function normalizeMeetingWhiteboardStrokesList(rawStrokes) {
+  const source = Array.isArray(rawStrokes) ? rawStrokes : [];
   const strokes = [];
-  const startIndex = Math.max(0, rawStrokes.length - MEETING_WHITEBOARD_MAX_STROKES);
-  for (let i = startIndex; i < rawStrokes.length; i += 1) {
-    const item = rawStrokes[i];
+  const startIndex = Math.max(0, source.length - MEETING_WHITEBOARD_MAX_STROKES);
+  for (let i = startIndex; i < source.length; i += 1) {
+    const item = source[i];
     const validated = validateMeetingWhiteboardStroke(item);
     if (!validated.ok) continue;
     const id =
@@ -788,11 +854,15 @@ export function normalizeMeetingWhiteboard(raw) {
       createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
     });
   }
-  const rawItems = Array.isArray(raw.items) ? raw.items : [];
+  return strokes;
+}
+
+function normalizeMeetingWhiteboardItemsList(rawItems) {
+  const source = Array.isArray(rawItems) ? rawItems : [];
   const items = [];
-  const itemStartIndex = Math.max(0, rawItems.length - MEETING_WHITEBOARD_MAX_ITEMS);
-  for (let i = itemStartIndex; i < rawItems.length; i += 1) {
-    const rawItem = rawItems[i];
+  const itemStartIndex = Math.max(0, source.length - MEETING_WHITEBOARD_MAX_ITEMS);
+  for (let i = itemStartIndex; i < source.length; i += 1) {
+    const rawItem = source[i];
     const validated = validateMeetingWhiteboardItem(rawItem);
     if (!validated.ok) continue;
     const id =
@@ -808,9 +878,55 @@ export function normalizeMeetingWhiteboard(raw) {
       updatedAt: Number.isFinite(rawItem.updatedAt) ? rawItem.updatedAt : null,
     });
   }
+  return items;
+}
+
+export function normalizeMeetingWhiteboard(raw) {
+  if (!raw || typeof raw !== 'object') return createEmptyMeetingWhiteboard();
+  const revision = Number.isInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0;
+  const pages = [];
+  if (Array.isArray(raw.pages) && raw.pages.length > 0) {
+    const seenIds = new Set();
+    for (let i = 0; i < raw.pages.length && pages.length < MEETING_WHITEBOARD_MAX_PAGES; i += 1) {
+      const rawPage = raw.pages[i];
+      if (!rawPage || typeof rawPage !== 'object') continue;
+      let pageId =
+        typeof rawPage.id === 'string' && rawPage.id.trim()
+          ? rawPage.id.trim().slice(0, 64)
+          : `page-${pages.length + 1}`;
+      if (seenIds.has(pageId)) {
+        pageId = `page-${pages.length + 1}`;
+        while (seenIds.has(pageId)) {
+          pageId = `${pageId}-x`;
+        }
+      }
+      seenIds.add(pageId);
+      pages.push({
+        id: pageId,
+        title: normalizeMeetingWhiteboardPageTitle(rawPage.title, pages.length),
+        strokes: normalizeMeetingWhiteboardStrokesList(rawPage.strokes),
+        items: normalizeMeetingWhiteboardItemsList(rawPage.items),
+      });
+    }
+  }
+  if (pages.length === 0) {
+    pages.push({
+      id: MEETING_WHITEBOARD_DEFAULT_PAGE_ID,
+      title: 'Page 1',
+      strokes: normalizeMeetingWhiteboardStrokesList(raw.strokes),
+      items: normalizeMeetingWhiteboardItemsList(raw.items),
+    });
+  }
+  const activePage =
+    (typeof raw.activePageId === 'string' &&
+      raw.activePageId &&
+      pages.find((page) => page.id === raw.activePageId)) ||
+    pages[0];
   return {
-    strokes,
-    items,
+    pages,
+    activePageId: activePage.id,
+    strokes: activePage.strokes,
+    items: activePage.items,
     revision,
     updatedById: typeof raw.updatedById === 'string' && raw.updatedById ? raw.updatedById : null,
     updatedByName: typeof raw.updatedByName === 'string' ? raw.updatedByName.trim() : '',
