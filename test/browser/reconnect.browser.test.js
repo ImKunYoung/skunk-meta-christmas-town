@@ -395,6 +395,9 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
 
   const context = await browser.newContext({
     viewport: { width: 1280, height: 760 },
+    // Keep simulation time paused (simDt = 0) so world.frame() running after checkInteractions()
+    // on the pre-disconnect frame cannot advance the trolley across a 1-second ETA boundary.
+    reducedMotion: 'reduce',
   });
   const page = await context.newPage();
   const errors = [];
