@@ -1748,6 +1748,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function buildMeetingZoneKnockRequestPacket(spotId, knock, pendingCount) {
+      return {
+        type: 'meeting_zone_knock',
+        action: 'request',
+        spotId,
+        knockId: knock.id,
+        requesterId: knock.requesterId,
+        requesterName: knock.requesterName,
+        ...(knock.note ? { note: knock.note } : {}),
+        expiresAt: knock.expiresAt,
+        pendingCount,
+      };
+    }
+
     function sendZoneKnockToAdmittedOccupants(spot, payload, { requesterId = null } = {}) {
       const lock = meetingZoneLocks[spot.id];
       if (!lock) return;
@@ -1937,16 +1951,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
             if (movedPeer.blockedIds.has(knock.requesterId)) continue;
             send(
               movedSocket,
-              JSON.stringify({
-                type: 'meeting_zone_knock',
-                action: 'request',
-                spotId: spot.id,
-                knockId: knock.id,
-                requesterId: knock.requesterId,
-                requesterName: knock.requesterName,
-                expiresAt: knock.expiresAt,
-                pendingCount: lock.pendingKnocks.size,
-              }),
+              JSON.stringify(
+                buildMeetingZoneKnockRequestPacket(spot.id, knock, lock.pendingKnocks.size),
+              ),
             );
           }
         }
@@ -7209,17 +7216,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         );
         sendZoneKnockToAdmittedOccupants(
           spot,
-          {
-            type: 'meeting_zone_knock',
-            action: 'request',
-            spotId: spot.id,
-            knockId,
-            requesterId: peer.player.id,
-            requesterName: peer.player.name,
-            ...(note ? { note } : {}),
-            expiresAt,
-            pendingCount: lock.pendingKnocks.size,
-          },
+          buildMeetingZoneKnockRequestPacket(spot.id, knock, lock.pendingKnocks.size),
           { requesterId: peer.player.id },
         );
         return;

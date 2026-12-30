@@ -2079,3 +2079,208 @@ test('createHudToastController supports inline declinePrompt preset chips and cu
   assert.deepEqual(submitted, [['deny', 'Wrapping up in 5m']]);
   assert.equal(interactiveToast.hidden, true);
 });
+
+test('createHudToastController closes declinePrompt row on Escape from preset chips, text input, or send button while keeping Enter submit on input', () => {
+  setLocale('en');
+  const doc = {
+    activeElement: null,
+    createElement: (tag) => makeNode(tag),
+    createTextNode: (str) => ({ textContent: str }),
+  };
+
+  function makeNode(tag) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const classes = new Set();
+    const node = {
+      tagName: tag.toUpperCase(),
+      hidden: false,
+      value: '',
+      children: [],
+      parentElement: null,
+      classList: {
+        add: (...cs) => {
+          for (const c of cs) classes.add(c);
+        },
+        remove: (...cs) => {
+          for (const c of cs) classes.delete(c);
+        },
+        toggle: (c, force) => {
+          const next = force === undefined ? !classes.has(c) : Boolean(force);
+          if (next) classes.add(c);
+          else classes.delete(c);
+          return next;
+        },
+        contains: (c) => classes.has(c),
+      },
+      get className() {
+        return [...classes].join(' ');
+      },
+      set className(val) {
+        classes.clear();
+        for (const c of String(val).split(/\s+/).filter(Boolean)) classes.add(c);
+      },
+      textContent: '',
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      click() {
+        for (const fn of listeners.get('click') ?? []) {
+          fn({ stopPropagation() {}, preventDefault() {} });
+        }
+      },
+      emit(type, ev = {}) {
+        let stopped = false;
+        const event = {
+          target: node,
+          defaultPrevented: false,
+          propagationStopped: false,
+          preventDefault() {
+            event.defaultPrevented = true;
+          },
+          stopPropagation() {
+            stopped = true;
+            event.propagationStopped = true;
+          },
+          ...ev,
+        };
+        let curr = node;
+        while (curr && !stopped) {
+          event.currentTarget = curr;
+          for (const fn of curr._listeners.get(type) ?? []) {
+            fn(event);
+          }
+          curr = curr.parentElement;
+        }
+        return event;
+      },
+      append(...items) {
+        for (const item of items) {
+          if (typeof item === 'object' && item) item.parentElement = node;
+          this.children.push(item);
+        }
+      },
+      replaceChildren(...items) {
+        this.children = [];
+        this.append(...items);
+      },
+      querySelector(sel) {
+        const match = (n) => {
+          if (!n || typeof n !== 'object') return false;
+          if (sel.startsWith('.')) return n.classList?.contains?.(sel.slice(1));
+          return false;
+        };
+        const walk = (n) => {
+          for (const child of n.children ?? []) {
+            if (match(child)) return child;
+            const found = walk(child);
+            if (found) return found;
+          }
+          return null;
+        };
+        return walk(node);
+      },
+      querySelectorAll(sel) {
+        const results = [];
+        const walk = (n) => {
+          for (const child of n.children ?? []) {
+            if (child && typeof child === 'object') {
+              if (sel.startsWith('.') && child.classList?.contains?.(sel.slice(1))) {
+                results.push(child);
+              }
+              walk(child);
+            }
+          }
+        };
+        walk(node);
+        return results;
+      },
+      contains(target) {
+        if (!target) return false;
+        if (target === node) return true;
+        return node.children.some((child) => child?.contains?.(target));
+      },
+      focus() {
+        doc.activeElement = node;
+      },
+      _listeners: listeners,
+    };
+    return node;
+  }
+
+  const interactiveToast = makeNode('div');
+  const statusToast = makeNode('div');
+  const controller = createHudToastController({
+    statusToast,
+    interactiveToast,
+    doc,
+    announcer: { announcePolite() {} },
+    t,
+    buildLangNodes: (segs) =>
+      segs.map((s) => doc.createTextNode(typeof s === 'string' ? s : s.text)),
+    segmentText: (str) => [String(str ?? '')],
+    createVoiceIcon: () => makeNode('svg'),
+    restoreFocusBeforeHide: () => false,
+    isTrackableToastReturnFocus: () => false,
+    focusWorld: () => {},
+  });
+
+  const submitted = [];
+  controller.showToast('Marisol is knocking', 'Waiting to enter', {
+    key: 'knock:k-esc',
+    actions: [
+      { label: 'Admit', onAction: () => submitted.push(['admit']) },
+      {
+        label: 'Deny',
+        secondary: true,
+        declinePrompt: {
+          presets: ['Wrapping up in 5m', 'Private 1:1'],
+          placeholder: 'Or type a short reason…',
+          sendLabel: 'Send decline',
+          onSubmit: (reason) => submitted.push(['deny', reason]),
+        },
+      },
+    ],
+  });
+
+  const actionBtns = interactiveToast.querySelectorAll('.event-toast-action');
+  const denyBtn = actionBtns.find((b) => b.textContent === 'Deny');
+  const declineRow = interactiveToast.querySelector('.event-toast-decline-row');
+  const chips = interactiveToast.querySelectorAll('.event-toast-reason-chip');
+  const reasonInput = interactiveToast.querySelector('.event-toast-reason-input');
+  const sendBtn = interactiveToast.querySelector('.event-toast-decline-send');
+
+  for (const control of [chips[0], reasonInput, sendBtn]) {
+    denyBtn.click();
+    assert.equal(declineRow.hidden, false);
+    assert.equal(denyBtn.getAttribute('aria-expanded'), 'true');
+    control.focus();
+    const ev = control.emit('keydown', { key: 'Escape' });
+    assert.equal(ev.defaultPrevented, true);
+    assert.equal(ev.propagationStopped, true);
+    assert.equal(declineRow.hidden, true);
+    assert.equal(denyBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(doc.activeElement, denyBtn);
+    assert.equal(interactiveToast.hidden, false);
+  }
+
+  // Enter on reasonInput still submits the custom decline reason.
+  denyBtn.click();
+  reasonInput.value = 'In a 1:1 right now';
+  const enterEv = reasonInput.emit('keydown', { key: 'Enter' });
+  assert.equal(enterEv.defaultPrevented, true);
+  assert.equal(enterEv.propagationStopped, true);
+  assert.deepEqual(submitted, [['deny', 'In a 1:1 right now']]);
+  assert.equal(interactiveToast.hidden, true);
+});
