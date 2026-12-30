@@ -467,13 +467,47 @@ export const MESSAGES = {
   ko: {},
 };
 
+export const FEATURE_LOCALE_SCOPES = [
+  'meeting',
+  'map',
+  'help',
+  'invite',
+  'photo',
+  'quickJump',
+  'onboarding',
+  'captions',
+  'webcam',
+  'wayfinding',
+];
+const FEATURE_LOCALE_SCOPE_SET = new Set(FEATURE_LOCALE_SCOPES);
+
 const DEFAULT_LOCALE_MESSAGE_LOADERS = {
   en: {
     hud: () => import('./i18n-en-hud.js'),
+    meeting: () => import('./i18n-en-meeting.js'),
+    map: () => import('./i18n-en-map.js'),
+    help: () => import('./i18n-en-help.js'),
+    invite: () => import('./i18n-en-invite.js'),
+    photo: () => import('./i18n-en-photo.js'),
+    quickJump: () => import('./i18n-en-quick-jump.js'),
+    onboarding: () => import('./i18n-en-onboarding.js'),
+    captions: () => import('./i18n-en-captions.js'),
+    webcam: () => import('./i18n-en-webcam.js'),
+    wayfinding: () => import('./i18n-en-wayfinding.js'),
   },
   ko: {
     startup: () => import('./i18n-ko-startup.js'),
     hud: () => import('./i18n-ko-hud.js'),
+    meeting: () => import('./i18n-ko-meeting.js'),
+    map: () => import('./i18n-ko-map.js'),
+    help: () => import('./i18n-ko-help.js'),
+    invite: () => import('./i18n-ko-invite.js'),
+    photo: () => import('./i18n-ko-photo.js'),
+    quickJump: () => import('./i18n-ko-quick-jump.js'),
+    onboarding: () => import('./i18n-ko-onboarding.js'),
+    captions: () => import('./i18n-ko-captions.js'),
+    webcam: () => import('./i18n-ko-webcam.js'),
+    wayfinding: () => import('./i18n-ko-wayfinding.js'),
   },
 };
 
@@ -489,45 +523,60 @@ const loadedMessageScopes = {
 };
 const localeMessagesPromises = new Map();
 
+function normalizeMessageScope(scope) {
+  if (scope === 'startup' || scope === 'hud' || FEATURE_LOCALE_SCOPE_SET.has(scope)) {
+    return scope;
+  }
+  return 'all';
+}
+
 function notifyListeners() {
   for (const fn of listeners) fn(currentLocale);
 }
 
 function rebuildLocaleMessages(locale) {
   const tables = loadedMessageTables[locale];
-  const base = locale === 'en' ? MESSAGES_EN_STARTUP : {};
-  MESSAGES[locale] = {
-    ...base,
+  const next = {
+    ...(locale === 'en' ? MESSAGES_EN_STARTUP : {}),
     ...(tables.all ?? {}),
     ...(tables.startup ?? {}),
     ...(tables.hud ?? {}),
   };
+  for (const scope of FEATURE_LOCALE_SCOPES) {
+    if (tables[scope]) Object.assign(next, tables[scope]);
+  }
+  MESSAGES[locale] = next;
 }
 
-function isHudScopeActive() {
+function isScopeActive(scope) {
   return (
-    loadedMessageScopes.en.has('hud') ||
-    loadedMessageScopes.ko.has('hud') ||
-    localeMessagesPromises.has('en:hud') ||
-    localeMessagesPromises.has('ko:hud')
+    loadedMessageScopes.en.has(scope) ||
+    loadedMessageScopes.ko.has(scope) ||
+    localeMessagesPromises.has(`en:${scope}`) ||
+    localeMessagesPromises.has(`ko:${scope}`)
   );
 }
 
 export function registerLocaleMessages(locale, table, scope = 'all') {
   if (locale !== 'en' && locale !== 'ko') return;
-  const normalizedScope = scope === 'startup' || scope === 'hud' ? scope : 'all';
+  const normalizedScope = normalizeMessageScope(scope);
   if (!table) {
     localeMessagesResetGen += 1;
-    if (locale === 'en') {
-      loadedMessageTables.en.hud = null;
-      loadedMessageTables.en.all = null;
-      loadedMessageScopes.en.delete('hud');
-      localeMessagesPromises.delete('en:hud');
-      localeMessagesPromises.delete('en:all');
-      rebuildLocaleMessages('en');
-      return;
-    }
     if (normalizedScope === 'all') {
+      if (locale === 'en') {
+        loadedMessageTables.en.hud = null;
+        loadedMessageTables.en.all = null;
+        loadedMessageScopes.en.delete('hud');
+        localeMessagesPromises.delete('en:hud');
+        localeMessagesPromises.delete('en:all');
+        for (const featureScope of FEATURE_LOCALE_SCOPES) {
+          loadedMessageTables.en[featureScope] = null;
+          loadedMessageScopes.en.delete(featureScope);
+          localeMessagesPromises.delete(`en:${featureScope}`);
+        }
+        rebuildLocaleMessages('en');
+        return;
+      }
       loadedMessageTables.ko.startup = null;
       loadedMessageTables.ko.hud = null;
       loadedMessageTables.ko.all = null;
@@ -535,15 +584,20 @@ export function registerLocaleMessages(locale, table, scope = 'all') {
       localeMessagesPromises.delete('ko:startup');
       localeMessagesPromises.delete('ko:hud');
       localeMessagesPromises.delete('ko:all');
+      for (const featureScope of FEATURE_LOCALE_SCOPES) {
+        loadedMessageTables.ko[featureScope] = null;
+        localeMessagesPromises.delete(`ko:${featureScope}`);
+      }
       MESSAGES.ko = {};
       return;
     }
-    loadedMessageTables.ko[normalizedScope] = null;
-    loadedMessageTables.ko.all = null;
-    loadedMessageScopes.ko.delete(normalizedScope);
-    localeMessagesPromises.delete(`ko:${normalizedScope}`);
-    localeMessagesPromises.delete('ko:all');
-    rebuildLocaleMessages('ko');
+    if (locale === 'en' && normalizedScope === 'startup') return;
+    loadedMessageTables[locale][normalizedScope] = null;
+    loadedMessageTables[locale].all = null;
+    loadedMessageScopes[locale].delete(normalizedScope);
+    localeMessagesPromises.delete(`${locale}:${normalizedScope}`);
+    localeMessagesPromises.delete(`${locale}:all`);
+    rebuildLocaleMessages(locale);
     return;
   }
   if (normalizedScope === 'all') {
@@ -560,16 +614,22 @@ export function registerLocaleMessages(locale, table, scope = 'all') {
 export function hasLocaleMessages(locale = currentLocale, scope = 'all') {
   if (locale !== 'en' && locale !== 'ko') return false;
   const scopes = loadedMessageScopes[locale];
-  if (scope === 'startup' || scope === 'hud') {
-    return scopes.has(scope);
+  const normalizedScope = normalizeMessageScope(scope);
+  if (normalizedScope !== 'all') {
+    return scopes.has(normalizedScope);
   }
   return scopes.has('startup') && scopes.has('hud');
 }
 
 function extractMessageTable(mod) {
-  return (
-    mod?.MESSAGES_EN_HUD ?? mod?.MESSAGES_KO_STARTUP ?? mod?.MESSAGES_KO_HUD ?? mod?.default ?? mod
-  );
+  if (!mod || typeof mod !== 'object') return mod;
+  if (mod.default && typeof mod.default === 'object') return mod.default;
+  for (const [key, value] of Object.entries(mod)) {
+    if (key.startsWith('MESSAGES_') && value && typeof value === 'object') {
+      return value;
+    }
+  }
+  return mod;
 }
 
 function loadLocaleMessageScope(locale, scope, loader, { notify = true } = {}) {
@@ -595,7 +655,7 @@ function loadLocaleMessageScope(locale, scope, loader, { notify = true } = {}) {
 
 export function loadLocaleMessages(locale = currentLocale, scope = 'all', loader = null) {
   const targetLocale = locale === 'ko' ? 'ko' : 'en';
-  const targetScope = scope === 'startup' || scope === 'hud' || scope === 'all' ? scope : 'all';
+  const targetScope = normalizeMessageScope(scope);
 
   if (targetLocale === 'en' && targetScope === 'startup') {
     return Promise.resolve(MESSAGES.en);
@@ -606,7 +666,7 @@ export function loadLocaleMessages(locale = currentLocale, scope = 'all', loader
   if (typeof loader === 'function') {
     return loadLocaleMessageScope(targetLocale, targetScope, loader);
   }
-  if (targetScope === 'startup' || targetScope === 'hud') {
+  if (targetScope !== 'all') {
     const defaultLoader = DEFAULT_LOCALE_MESSAGE_LOADERS[targetLocale]?.[targetScope];
     if (!defaultLoader) return Promise.resolve(MESSAGES[targetLocale]);
     return loadLocaleMessageScope(targetLocale, targetScope, defaultLoader);
@@ -688,7 +748,7 @@ export function setLocale(next) {
   syncDocumentLang();
   notifyListeners();
   if (next === 'ko') {
-    if (isHudScopeActive()) {
+    if (isScopeActive('hud')) {
       if (!hasLocaleMessages('ko', 'all')) {
         void loadLocaleMessages('ko', 'all').catch(() => {});
       }
@@ -704,8 +764,13 @@ export function setLocale(next) {
         })
         .catch(() => {});
     }
-  } else if (isHudScopeActive() && !hasLocaleMessages('en', 'hud')) {
+  } else if (isScopeActive('hud') && !hasLocaleMessages('en', 'hud')) {
     void loadLocaleMessages('en', 'hud').catch(() => {});
+  }
+  for (const scope of FEATURE_LOCALE_SCOPES) {
+    if (isScopeActive(scope) && !hasLocaleMessages(next, scope)) {
+      void loadLocaleMessages(next, scope).catch(() => {});
+    }
   }
   if (!hasLocaleData(next)) {
     void loadLocaleData(next)

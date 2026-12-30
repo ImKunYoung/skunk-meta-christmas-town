@@ -122,6 +122,7 @@ import {
   hasNpcDialogue,
   loadDistrictKo,
   loadLocaleData,
+  loadLocaleMessages,
   loadNpcDialogue,
   localizeAlebrije,
   localizeBench,
@@ -884,11 +885,29 @@ export function createHudSession(bridge) {
   }
   privateZoneHud.refreshLocale();
 
+  const loadFeatureLocale = (scope) => loadLocaleMessages(getLocale(), scope);
+  const appliedFeatureStaticLocales = new Map();
+  function syncFeatureStaticLocale(scope, ...roots) {
+    const mounted = roots.filter(Boolean);
+    if (mounted.length === 0) return;
+    const locale = getLocale();
+    const target = hasLocaleMessages(locale, scope)
+      ? locale
+      : hasLocaleMessages('en', scope)
+        ? 'en'
+        : null;
+    if (!target || appliedFeatureStaticLocales.get(scope) === target) return;
+    for (const root of mounted) applyStaticLocale(root);
+    appliedFeatureStaticLocales.set(scope, target);
+  }
+
   const ensureMeetingSlideReader = createDeferredLoader(
     () =>
-      Promise.all([import('./hud-meeting-reader.css'), import('./hud-meeting-reader.js')]).then(
-        ([, mod]) => mod,
-      ),
+      Promise.all([
+        import('./hud-meeting-reader.css'),
+        import('./hud-meeting-reader.js'),
+        loadFeatureLocale('meeting'),
+      ]).then(([, mod]) => mod),
     {
       fallback: null,
       triggers: () => [privateZoneBadge].filter(Boolean),
@@ -1156,6 +1175,7 @@ export function createHudSession(bridge) {
       import('./webcam-bubbles.css'),
       import('./camera-preview.css'),
       import('./webcam-runtime.js'),
+      loadFeatureLocale('webcam'),
     ])
       .then(([, , mod]) => {
         if (webcamRuntime) return webcamRuntime;
@@ -1252,55 +1272,57 @@ export function createHudSession(bridge) {
   let liveCaptions = null;
   const ensureLiveCaptions = createDeferredLoader(
     () =>
-      Promise.all([import('./live-captions-hud.css'), import('./live-captions-hud.js')]).then(
-        ([, { createLiveCaptionsSession, mountLiveCaptionsTray }]) => {
-          if (!liveCaptions) {
-            const mounted = mountLiveCaptionsTray(
-              hud?.querySelector?.('.hud-bottom-center') ?? null,
-              document,
-            );
-            voiceCaptionsTray = mounted.tray;
-            voiceCaptionsList = mounted.list;
-            voiceCaptionsLive = mounted.liveRegion;
-            if (voiceCaptionsTray && getLocale() !== 'en') {
-              applyStaticLocale(voiceCaptionsTray);
-            }
-            liveCaptions = createLiveCaptionsSession({
-              tray: voiceCaptionsTray,
-              list: voiceCaptionsList,
-              liveRegion: voiceCaptionsLive,
-              getSelf: () => self,
-              others,
-              getVoice: () => getVoice(),
-              getSocket: () => socket,
-              blockedPeers,
-              isQuietMode: () => quietMode,
-              isEnabled: () => liveCaptionsEnabled,
-              getLanguage: () => captionLanguage,
-              onLanguageChange: (val) => setCaptionLanguage(val),
-              onLanguageError: (tag) => {
-                captionLanguageUnsupportedTag = tag;
-                updateLiveCaptionsUI();
-              },
-              onReleaseFocus: releaseHudFocus,
-              onRestoreFocus: focusWorld,
-              onMountDrawer: (...els) => {
-                if (getLocale() !== 'en') {
-                  for (const el of els) {
-                    if (el) applyStaticLocale(el);
-                  }
-                }
-              },
-              onAnnounce: (msg) => announcer.announcePolite(msg),
-              t,
-              getLocale,
-              localizeSpot,
-              doc: document,
-            });
+      Promise.all([
+        import('./live-captions-hud.css'),
+        import('./live-captions-hud.js'),
+        loadFeatureLocale('captions'),
+      ]).then(([, { createLiveCaptionsSession, mountLiveCaptionsTray }]) => {
+        if (!liveCaptions) {
+          const mounted = mountLiveCaptionsTray(
+            hud?.querySelector?.('.hud-bottom-center') ?? null,
+            document,
+          );
+          voiceCaptionsTray = mounted.tray;
+          voiceCaptionsList = mounted.list;
+          voiceCaptionsLive = mounted.liveRegion;
+          if (voiceCaptionsTray && getLocale() !== 'en') {
+            applyStaticLocale(voiceCaptionsTray);
           }
-          return liveCaptions;
-        },
-      ),
+          liveCaptions = createLiveCaptionsSession({
+            tray: voiceCaptionsTray,
+            list: voiceCaptionsList,
+            liveRegion: voiceCaptionsLive,
+            getSelf: () => self,
+            others,
+            getVoice: () => getVoice(),
+            getSocket: () => socket,
+            blockedPeers,
+            isQuietMode: () => quietMode,
+            isEnabled: () => liveCaptionsEnabled,
+            getLanguage: () => captionLanguage,
+            onLanguageChange: (val) => setCaptionLanguage(val),
+            onLanguageError: (tag) => {
+              captionLanguageUnsupportedTag = tag;
+              updateLiveCaptionsUI();
+            },
+            onReleaseFocus: releaseHudFocus,
+            onRestoreFocus: focusWorld,
+            onMountDrawer: (...els) => {
+              if (getLocale() !== 'en') {
+                for (const el of els) {
+                  if (el) applyStaticLocale(el);
+                }
+              }
+            },
+            onAnnounce: (msg) => announcer.announcePolite(msg),
+            t,
+            getLocale,
+            localizeSpot,
+            doc: document,
+          });
+        }
+        return liveCaptions;
+      }),
     { fallback: null, logLabel: 'live captions' },
   );
   if (liveCaptionsEnabled) {
@@ -1537,7 +1559,7 @@ export function createHudSession(bridge) {
 
   const ensurePhotoShell = createDeferredLoader(
     () =>
-      import('./hud-photo-shell.js').then((mod) => {
+      Promise.all([import('./hud-photo-shell.js'), loadFeatureLocale('photo')]).then(([mod]) => {
         if (!photoController) {
           photoController = mod.createHudPhotoController({
             doc: document,
@@ -4941,6 +4963,7 @@ export function createHudSession(bridge) {
         import('./hud-modal-chrome.css'),
         import('./district-map-modal.css'),
         import('./district-map.js'),
+        loadFeatureLocale('map'),
       ]).then(([, , { createDistrictMap, mountDistrictMapModal }]) => {
         districtMapModal = mountDistrictMapModal(hud);
         districtMapOverlay.element = districtMapModal;
@@ -5335,95 +5358,97 @@ export function createHudSession(bridge) {
 
   const ensureOnboardingChecklist = createDeferredLoader(
     () =>
-      Promise.all([import('./hud-onboarding.css'), import('./hud-onboarding.js')]).then(
-        ([, { createOnboardingChecklistController, mountOnboardingChecklist }]) => {
-          if (!onboardingChecklist) {
-            onboardingChecklistEl = mountOnboardingChecklist(hudStack);
-            if (onboardingChecklistEl && getLocale() !== 'en') {
-              applyStaticLocale(onboardingChecklistEl);
-            }
-            onboardingTitleEl = get('onboarding-checklist-title');
-            onboardingProgressEl = get('onboarding-checklist-progress');
-            onboardingCompleteMsg = get('onboarding-complete-msg');
-            onboardingToggleBtn = get('onboarding-toggle-btn');
-            onboardingBodyEl = get('onboarding-checklist-body');
-            onboardingHelpBtn = get('onboarding-help-btn');
-            onboardingDismissBtn = get('onboarding-dismiss-btn');
-            onboardingStepElements = {
-              move: {
-                item: get('onboarding-step-move'),
-                title: get('onboarding-step-move-title'),
-                hint: get('onboarding-step-move-hint'),
-                iconUse: get('onboarding-step-move-icon'),
-                status: get('onboarding-step-move-status'),
-              },
-              map: {
-                item: get('onboarding-step-map'),
-                title: get('onboarding-step-map-title'),
-                hint: get('onboarding-step-map-hint'),
-                iconUse: get('onboarding-step-map-icon'),
-                status: get('onboarding-step-map-status'),
-              },
-              communicate: {
-                item: get('onboarding-step-communicate'),
-                title: get('onboarding-step-communicate-title'),
-                hint: get('onboarding-step-communicate-hint'),
-                iconUse: get('onboarding-step-communicate-icon'),
-                status: get('onboarding-step-communicate-status'),
-              },
-              emote: {
-                item: get('onboarding-step-emote'),
-                title: get('onboarding-step-emote-title'),
-                hint: get('onboarding-step-emote-hint'),
-                iconUse: get('onboarding-step-emote-icon'),
-                status: get('onboarding-step-emote-status'),
-              },
-            };
-            onboardingChecklist = createOnboardingChecklistController({
-              element: onboardingChecklistEl,
-              titleEl: onboardingTitleEl,
-              progressEl: onboardingProgressEl,
-              completeEl: onboardingCompleteMsg,
-              toggleButton: onboardingToggleBtn,
-              bodyEl: onboardingBodyEl,
-              stepElements: onboardingStepElements,
-              helpButton: onboardingHelpBtn,
-              dismissButton: onboardingDismissBtn,
-              readStorage,
-              writeStorage,
-              t,
-              announcer,
-              isCoarsePointer: () => coarsePointer.matches,
-              isCompactLayout: isCompactOnboardingViewport,
-              isReducedMotion: () =>
-                Boolean(
-                  motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches,
-                ),
-              doc: document,
-              onRestoreFocus: focusWorld,
-            });
-            onboardingBodyScrollObserver = observeScrollableFocusability(onboardingBodyEl);
-            window.addEventListener('pagehide', cleanupOnboardingBodyScrollObserver);
-            onboardingToggleBtn?.addEventListener('click', (event) => {
-              event.stopPropagation();
-              onboardingChecklist?.toggleCollapsed();
-              onboardingBodyScrollObserver?.sync();
-            });
-            onboardingHelpBtn?.addEventListener('click', (event) => {
-              event.stopPropagation();
-              overlayManager.open('controls-help', { opener: onboardingHelpBtn });
-            });
-            onboardingDismissBtn?.addEventListener('click', (event) => {
-              onboardingChecklist?.dismiss();
-              onboardingBodyScrollObserver?.sync();
-              releaseHudFocus(event);
-            });
-            overlayManager.attachTrigger('controls-help', onboardingHelpBtn);
-            controlsHelpModal.syncTriggers();
+      Promise.all([
+        import('./hud-onboarding.css'),
+        import('./hud-onboarding.js'),
+        loadFeatureLocale('onboarding'),
+      ]).then(([, { createOnboardingChecklistController, mountOnboardingChecklist }]) => {
+        if (!onboardingChecklist) {
+          onboardingChecklistEl = mountOnboardingChecklist(hudStack);
+          if (onboardingChecklistEl && getLocale() !== 'en') {
+            applyStaticLocale(onboardingChecklistEl);
           }
-          return onboardingChecklist;
-        },
-      ),
+          onboardingTitleEl = get('onboarding-checklist-title');
+          onboardingProgressEl = get('onboarding-checklist-progress');
+          onboardingCompleteMsg = get('onboarding-complete-msg');
+          onboardingToggleBtn = get('onboarding-toggle-btn');
+          onboardingBodyEl = get('onboarding-checklist-body');
+          onboardingHelpBtn = get('onboarding-help-btn');
+          onboardingDismissBtn = get('onboarding-dismiss-btn');
+          onboardingStepElements = {
+            move: {
+              item: get('onboarding-step-move'),
+              title: get('onboarding-step-move-title'),
+              hint: get('onboarding-step-move-hint'),
+              iconUse: get('onboarding-step-move-icon'),
+              status: get('onboarding-step-move-status'),
+            },
+            map: {
+              item: get('onboarding-step-map'),
+              title: get('onboarding-step-map-title'),
+              hint: get('onboarding-step-map-hint'),
+              iconUse: get('onboarding-step-map-icon'),
+              status: get('onboarding-step-map-status'),
+            },
+            communicate: {
+              item: get('onboarding-step-communicate'),
+              title: get('onboarding-step-communicate-title'),
+              hint: get('onboarding-step-communicate-hint'),
+              iconUse: get('onboarding-step-communicate-icon'),
+              status: get('onboarding-step-communicate-status'),
+            },
+            emote: {
+              item: get('onboarding-step-emote'),
+              title: get('onboarding-step-emote-title'),
+              hint: get('onboarding-step-emote-hint'),
+              iconUse: get('onboarding-step-emote-icon'),
+              status: get('onboarding-step-emote-status'),
+            },
+          };
+          onboardingChecklist = createOnboardingChecklistController({
+            element: onboardingChecklistEl,
+            titleEl: onboardingTitleEl,
+            progressEl: onboardingProgressEl,
+            completeEl: onboardingCompleteMsg,
+            toggleButton: onboardingToggleBtn,
+            bodyEl: onboardingBodyEl,
+            stepElements: onboardingStepElements,
+            helpButton: onboardingHelpBtn,
+            dismissButton: onboardingDismissBtn,
+            readStorage,
+            writeStorage,
+            t,
+            announcer,
+            isCoarsePointer: () => coarsePointer.matches,
+            isCompactLayout: isCompactOnboardingViewport,
+            isReducedMotion: () =>
+              Boolean(
+                motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches,
+              ),
+            doc: document,
+            onRestoreFocus: focusWorld,
+          });
+          onboardingBodyScrollObserver = observeScrollableFocusability(onboardingBodyEl);
+          window.addEventListener('pagehide', cleanupOnboardingBodyScrollObserver);
+          onboardingToggleBtn?.addEventListener('click', (event) => {
+            event.stopPropagation();
+            onboardingChecklist?.toggleCollapsed();
+            onboardingBodyScrollObserver?.sync();
+          });
+          onboardingHelpBtn?.addEventListener('click', (event) => {
+            event.stopPropagation();
+            overlayManager.open('controls-help', { opener: onboardingHelpBtn });
+          });
+          onboardingDismissBtn?.addEventListener('click', (event) => {
+            onboardingChecklist?.dismiss();
+            onboardingBodyScrollObserver?.sync();
+            releaseHudFocus(event);
+          });
+          overlayManager.attachTrigger('controls-help', onboardingHelpBtn);
+          controlsHelpModal.syncTriggers();
+        }
+        return onboardingChecklist;
+      }),
     {
       fallback: null,
       triggers: () =>
@@ -5985,6 +6010,7 @@ export function createHudSession(bridge) {
         import('./hud-modal-chrome.css'),
         import('./controls-help-modal.css'),
         import('./controls-help-modal.js'),
+        loadFeatureLocale('help'),
       ]).then(([, , { createControlsHelpModal }]) =>
         createControlsHelpModal({
           container: hud,
@@ -6051,6 +6077,7 @@ export function createHudSession(bridge) {
         import('./hud-modal-chrome.css'),
         import('./invite-share-modal.css'),
         import('./invite-share-modal.js'),
+        loadFeatureLocale('invite'),
       ]).then(([, , { createInviteShareModal }]) =>
         createInviteShareModal({
           container: hud,
@@ -6091,6 +6118,7 @@ export function createHudSession(bridge) {
         import('./hud-modal-chrome.css'),
         import('./quick-jump-modal.css'),
         import('./quick-jump-modal.js'),
+        loadFeatureLocale('quickJump'),
       ]).then(([, , { createHudQuickJumpModal }]) =>
         createHudQuickJumpModal({
           container: hud,
@@ -6194,50 +6222,52 @@ export function createHudSession(bridge) {
 
   const ensureWayfinding = createDeferredLoader(
     () =>
-      Promise.all([import('./wayfinding.css'), import('./wayfinding.js')]).then(
-        ([, { createWayfindingController, mountWayfindingHud }]) => {
-          pendingWayfindingRetry = null;
-          const mounted = mountWayfindingHud(hudStack, hud);
-          if (getLocale() !== 'en') {
-            if (mounted.pill) applyStaticLocale(mounted.pill);
-            if (mounted.edgeArrow) applyStaticLocale(mounted.edgeArrow);
-          }
-          wayfinding = createWayfindingController({
-            getSelf: () => self,
-            getOthers: () => others,
-            blockedPeers,
-            getWorld: () => world,
-            getDistrictMap: () => districtMap,
-            ensureDistrictMap,
-            isPhotoMode: () => photoMode,
-            isRiding: () => Boolean(riding),
-            isSitting: () => sitting,
-            clearSitting: () => {
-              if (sitting) dirty = true;
-              sitting = false;
-              if (self) self.sitting = false;
-              world.setSitting(false);
-            },
-            areaFor,
-            showToast,
-            announcer,
-            requestTeleport,
-            onFollowUIUpdate: () => {
-              rosterUi?.updateAllVoices();
-              syncOpenVisitorCard();
-            },
-            onAngleChanged: (nextYaw) => {
-              if (self && self.angle !== nextYaw) {
-                self.angle = nextYaw;
-                dirty = true;
-              }
-            },
-            onPlaceUpdate: updatePlace,
-            focusWorld,
-          });
-          return wayfinding;
-        },
-      ),
+      Promise.all([
+        import('./wayfinding.css'),
+        import('./wayfinding.js'),
+        loadFeatureLocale('wayfinding'),
+      ]).then(([, { createWayfindingController, mountWayfindingHud }]) => {
+        pendingWayfindingRetry = null;
+        const mounted = mountWayfindingHud(hudStack, hud);
+        if (getLocale() !== 'en') {
+          if (mounted.pill) applyStaticLocale(mounted.pill);
+          if (mounted.edgeArrow) applyStaticLocale(mounted.edgeArrow);
+        }
+        wayfinding = createWayfindingController({
+          getSelf: () => self,
+          getOthers: () => others,
+          blockedPeers,
+          getWorld: () => world,
+          getDistrictMap: () => districtMap,
+          ensureDistrictMap,
+          isPhotoMode: () => photoMode,
+          isRiding: () => Boolean(riding),
+          isSitting: () => sitting,
+          clearSitting: () => {
+            if (sitting) dirty = true;
+            sitting = false;
+            if (self) self.sitting = false;
+            world.setSitting(false);
+          },
+          areaFor,
+          showToast,
+          announcer,
+          requestTeleport,
+          onFollowUIUpdate: () => {
+            rosterUi?.updateAllVoices();
+            syncOpenVisitorCard();
+          },
+          onAngleChanged: (nextYaw) => {
+            if (self && self.angle !== nextYaw) {
+              self.angle = nextYaw;
+              dirty = true;
+            }
+          },
+          onPlaceUpdate: updatePlace,
+          focusWorld,
+        });
+        return wayfinding;
+      }),
     {
       fallback: null,
       triggers: () => {
@@ -11962,6 +11992,15 @@ export function createHudSession(bridge) {
   }
 
   function applyHudLocale() {
+    syncFeatureStaticLocale('meeting', get('meeting-slide-reader'));
+    syncFeatureStaticLocale('map', districtMapModal);
+    syncFeatureStaticLocale('help', controlsHelpModal.getInstance()?.modal);
+    syncFeatureStaticLocale('invite', inviteShareModal.getInstance()?.modal);
+    syncFeatureStaticLocale('photo', get('photo-bar'));
+    syncFeatureStaticLocale('quickJump', quickJumpModal.getInstance()?.modal);
+    syncFeatureStaticLocale('onboarding', onboardingChecklistEl);
+    syncFeatureStaticLocale('captions', voiceCaptionsTray, get('voice-captions-drawer'));
+    syncFeatureStaticLocale('wayfinding', get('wayfinding-pill'), get('waypoint-edge-arrow'));
     settingsPopoverController?.refreshLocaleDefaults();
     lookHint.textContent = t(lookHintKey);
     updateAudioButton();

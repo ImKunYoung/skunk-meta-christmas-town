@@ -82,8 +82,28 @@ test('production build emits a pruned district JSON asset and excludes district.
       'voice',
       'district-map',
       'i18n-en-hud',
+      'i18n-en-meeting',
+      'i18n-en-map',
+      'i18n-en-help',
+      'i18n-en-invite',
+      'i18n-en-photo',
+      'i18n-en-quick-jump',
+      'i18n-en-onboarding',
+      'i18n-en-captions',
+      'i18n-en-webcam',
+      'i18n-en-wayfinding',
       'i18n-ko-startup',
       'i18n-ko-hud',
+      'i18n-ko-meeting',
+      'i18n-ko-map',
+      'i18n-ko-help',
+      'i18n-ko-invite',
+      'i18n-ko-photo',
+      'i18n-ko-quick-jump',
+      'i18n-ko-onboarding',
+      'i18n-ko-captions',
+      'i18n-ko-webcam',
+      'i18n-ko-wayfinding',
       'locale-data-shared',
       'locale-data-en',
       'locale-data-ko',
@@ -380,8 +400,28 @@ test('production build emits a pruned district JSON asset and excludes district.
       'presence-',
       'voice-badge-',
       'i18n-en-hud-',
+      'i18n-en-meeting-',
+      'i18n-en-map-',
+      'i18n-en-help-',
+      'i18n-en-invite-',
+      'i18n-en-photo-',
+      'i18n-en-quick-jump-',
+      'i18n-en-onboarding-',
+      'i18n-en-captions-',
+      'i18n-en-webcam-',
+      'i18n-en-wayfinding-',
       'i18n-ko-startup-',
       'i18n-ko-hud-',
+      'i18n-ko-meeting-',
+      'i18n-ko-map-',
+      'i18n-ko-help-',
+      'i18n-ko-invite-',
+      'i18n-ko-photo-',
+      'i18n-ko-quick-jump-',
+      'i18n-ko-onboarding-',
+      'i18n-ko-captions-',
+      'i18n-ko-webcam-',
+      'i18n-ko-wayfinding-',
       'locale-data-shared-',
       'locale-data-en-',
       'locale-data-ko-',
@@ -444,10 +484,20 @@ test('production build emits a pruned district JSON asset and excludes district.
       );
     }
 
+    const enHudChunkName = assetFiles.find((name) => /^i18n-en-hud-.*\.js$/.test(name));
     const koStartupChunkName = assetFiles.find((name) => /^i18n-ko-startup-.*\.js$/.test(name));
     const koHudChunkName = assetFiles.find((name) => /^i18n-ko-hud-.*\.js$/.test(name));
+    const enHudJs = await readFile(path.join(assetsDir, enHudChunkName), 'utf8');
     const koStartupJs = await readFile(path.join(assetsDir, koStartupChunkName), 'utf8');
     const koHudJs = await readFile(path.join(assetsDir, koHudChunkName), 'utf8');
+    assert.ok(
+      Buffer.byteLength(enHudJs, 'utf8') < 60_000,
+      `i18n-en-hud (${Buffer.byteLength(enHudJs, 'utf8')} B) exceeds 60,000 B post-split budget`,
+    );
+    assert.ok(
+      Buffer.byteLength(koHudJs, 'utf8') < 72_000,
+      `i18n-ko-hud (${Buffer.byteLength(koHudJs, 'utf8')} B) exceeds 72,000 B post-split budget`,
+    );
     assert.ok(
       Buffer.byteLength(koStartupJs, 'utf8') < Buffer.byteLength(koHudJs, 'utf8') / 3,
       `i18n-ko-startup (${Buffer.byteLength(koStartupJs, 'utf8')} B) should be much smaller than i18n-ko-hud (${Buffer.byteLength(koHudJs, 'utf8')} B)`,
@@ -486,10 +536,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'npc-dialogue-ko chunk must contain Korean NPC dialogue lines',
     );
 
-    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, webcam capture/preview, and deferred features).
+    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, webcam capture/preview, and deferred features; includes 20 feature-scoped locale dynamic import stubs in i18n-core.js).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 139_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 139,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, webcam, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 141_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 141,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, webcam, or deferred modules may have merged back in`,
     );
     // Main render-blocking CSS must exclude lazy webcam bubble/preview styles and stay under 34,000 B.
     for (const deferredCssSelector of [

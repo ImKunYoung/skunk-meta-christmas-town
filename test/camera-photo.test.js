@@ -717,8 +717,8 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8'),
-    readFile(new URL('../src/i18n-en-hud.js', import.meta.url), 'utf8'),
-    readFile(new URL('../src/i18n-ko-hud.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/i18n-en-photo.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/i18n-ko-photo.js', import.meta.url), 'utf8'),
   ]);
 
   // 1. Markup: #photo-tools-drawer immediately follows #photo-tools-toggle before #photo-exit,

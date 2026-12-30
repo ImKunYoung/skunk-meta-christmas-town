@@ -3,8 +3,14 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spots } from '../shared/navigation.js';
 import { getPrivateVoiceZones, getSpotlightVoiceZones } from '../shared/voice.js';
+import { MESSAGES_EN_CAPTIONS } from '../src/i18n-en-captions.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
+import { MESSAGES_KO_CAPTIONS } from '../src/i18n-ko-captions.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
+
+const MESSAGES_EN_CAPTIONS_ALL = { ...MESSAGES_EN_HUD, ...MESSAGES_EN_CAPTIONS };
+const MESSAGES_KO_CAPTIONS_ALL = { ...MESSAGES_KO_HUD, ...MESSAGES_KO_CAPTIONS };
+
 import {
   CAPTION_LANGUAGE_AUTO,
   CAPTION_MAX_LENGTH,
@@ -932,7 +938,7 @@ test('inline capture recovery renders fatal/backoff/unsupported notices in EN an
   ]);
 
   const t = (key, vars = {}) => {
-    const dict = locale === 'ko' ? MESSAGES_KO_HUD : MESSAGES_EN_HUD;
+    const dict = locale === 'ko' ? MESSAGES_KO_CAPTIONS_ALL : MESSAGES_EN_CAPTIONS_ALL;
     let out = dict[key] ?? key;
     for (const [k, v] of Object.entries(vars)) {
       out = out.replaceAll(`{${k}}`, String(v));
@@ -973,28 +979,28 @@ test('inline capture recovery renders fatal/backoff/unsupported notices in EN an
   assert.equal(tray.hidden, false);
   assert.equal(statusBar.hidden, false);
   assert.equal(statusBar.dataset.state, 'fatal');
-  assert.equal(statusText.textContent, MESSAGES_EN_HUD['captions.errorNotAllowed']);
+  assert.equal(statusText.textContent, MESSAGES_EN_CAPTIONS_ALL['captions.errorNotAllowed']);
   assert.equal(retryBtn.hidden, false);
-  assert.equal(liveRegion.textContent, MESSAGES_EN_HUD['captions.errorNotAllowed']);
+  assert.equal(liveRegion.textContent, MESSAGES_EN_CAPTIONS_ALL['captions.errorNotAllowed']);
 
   // Korean locale refresh updates inline status message and retry button text
   locale = 'ko';
   session.hud.refreshLocale();
-  assert.equal(statusText.textContent, MESSAGES_KO_HUD['captions.errorNotAllowed']);
-  assert.equal(retryBtn.textContent, MESSAGES_KO_HUD['captions.retry']);
+  assert.equal(statusText.textContent, MESSAGES_KO_CAPTIONS_ALL['captions.errorNotAllowed']);
+  assert.equal(retryBtn.textContent, MESSAGES_KO_CAPTIONS_ALL['captions.retry']);
 
   // Clicking inline Retry recovers without page reload and announces recovery via #voice-captions-live
   retryBtn.click();
   assert.equal(session.capture.status, 'active');
   assert.equal(statusBar.hidden, true);
   assert.equal(tray.hidden, true);
-  assert.equal(liveRegion.textContent, MESSAGES_KO_HUD['captions.recovered']);
+  assert.equal(liveRegion.textContent, MESSAGES_KO_CAPTIONS_ALL['captions.recovered']);
 
   // service-not-allowed + CC toggle off/on recovery
   locale = 'en';
   instances[instances.length - 1].onerror({ error: 'service-not-allowed' });
   assert.equal(statusBar.hidden, false);
-  assert.equal(statusText.textContent, MESSAGES_EN_HUD['captions.errorServiceNotAllowed']);
+  assert.equal(statusText.textContent, MESSAGES_EN_CAPTIONS_ALL['captions.errorServiceNotAllowed']);
   enabled = false;
   session.hud.sync();
   session.capture.sync();
