@@ -3179,7 +3179,7 @@ test('public/assets/ciudad.glb carries valid glTF 2.0 metallicFactor values for 
     }
   }
 
-  assert.equal(vcolMaterials.length, 7, 'expected all 7 Coco | VCol_* materials in ciudad.glb');
+  assert.equal(vcolMaterials.length, 10, 'expected all 10 Coco | VCol_* materials in ciudad.glb');
   assert.deepEqual(
     [...seenMetals].sort(),
     [...expectedMetals].sort(),
@@ -3814,5 +3814,65 @@ test('public/assets/ciudad.glb carries calibrated tiered emissive strengths acro
     recalibrated.equals(buf),
     true,
     'expected calibrateCityGlbEmissives + optimizeCityGlbBuffer to be byte-identical on ciudad.glb',
+  );
+});
+
+test('public/assets/ciudad.glb splits matte PBR buckets into plaster, paving, and masonry while keeping marble and foliage untextured', () => {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const { gltf } = parseGlb(buf);
+
+  const meshInstCount = new Map();
+  for (const node of gltf.nodes ?? []) {
+    if (node.mesh !== undefined) {
+      meshInstCount.set(node.mesh, (meshInstCount.get(node.mesh) ?? 0) + 1);
+    }
+  }
+
+  const instTrisByPbrSet = new Map();
+  const byName = new Map();
+  for (const mat of gltf.materials ?? []) {
+    byName.set(mat.name, mat);
+  }
+
+  for (const [mi, mesh] of (gltf.meshes ?? []).entries()) {
+    const instances = meshInstCount.get(mi) ?? 1;
+    for (const prim of mesh.primitives ?? []) {
+      const idxAcc = gltf.accessors?.[prim.indices];
+      const tris = idxAcc ? idxAcc.count / 3 : 0;
+      const mat = gltf.materials?.[prim.material];
+      const pbrSet = mat?.extras?.pbrSet ?? null;
+      instTrisByPbrSet.set(pbrSet, (instTrisByPbrSet.get(pbrSet) ?? 0) + tris * instances);
+    }
+  }
+
+  for (const setName of ['plaster', 'paving', 'masonry', 'wood', 'metal', 'fabric']) {
+    const tris = instTrisByPbrSet.get(setName) ?? 0;
+    assert.ok(
+      tris > 0,
+      `expected non-zero instanced triangles bound to pbrSet=${setName} in ciudad.glb, got ${tris}`,
+    );
+  }
+
+  const plasterMat = byName.get('Coco | VCol_PBR_Front_plaster_r80_m0');
+  const pavingMat = byName.get('Coco | VCol_PBR_Front_paving_r80_m0');
+  const masonryMat = byName.get('Coco | VCol_PBR_Front_masonry_r80_m0');
+  assert.equal(plasterMat?.extras?.pbrSet, 'plaster');
+  assert.equal(pavingMat?.extras?.pbrSet, 'paving');
+  assert.equal(masonryMat?.extras?.pbrSet, 'masonry');
+
+  const marbleMat = byName.get('Coco | VCol_PBR_Front_r36_m0');
+  assert.ok(marbleMat, 'expected Coco | VCol_PBR_Front_r36_m0 marble bucket in ciudad.glb');
+  assert.equal(
+    marbleMat.extras?.pbrSet,
+    undefined,
+    'marble r36_m0 geometry must carry no paving or plaster pbrSet',
+  );
+
+  const untexturedMatte = byName.get('Coco | VCol_PBR_Front_r80_m0');
+  assert.ok(untexturedMatte, 'expected untextured Coco | VCol_PBR_Front_r80_m0 bucket (leaf/eye)');
+  assert.equal(
+    untexturedMatte.extras?.pbrSet,
+    undefined,
+    'foliage/eye r80_m0 geometry must carry no plaster or masonry pbrSet',
   );
 });

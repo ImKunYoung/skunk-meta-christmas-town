@@ -18,6 +18,7 @@ import {
 import { isSoftwareWebglRenderer } from '../src/diagnostics.js';
 import { getGraphicsPreset } from '../src/graphics.js';
 import { preloadCity } from '../src/world.js';
+import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
 
 const rootDir = new URL('../', import.meta.url);
 
@@ -597,7 +598,7 @@ test('generated PBR WebP maps have upright OpenGL normals, neutral linear albedo
     );
   }
 
-  // 5. Effective roughness & metalness across all 9 ciudad.glb PBR-bound materials stay calibrated
+  // 5. Effective roughness & metalness across all 10 ciudad.glb PBR-bound materials stay calibrated
   const ciudadMaterials = [
     { name: 'Coco | bronze', set: 'metal', r: 0.52, m: 0.85 },
     { name: 'Coco | verdigris', set: 'metal', r: 0.55, m: 0.75 },
@@ -606,8 +607,9 @@ test('generated PBR WebP maps have upright OpenGL normals, neutral linear albedo
     { name: 'Coco | wood-dark', set: 'wood', r: 0.58, m: 0 },
     { name: 'Coco | wood-floor', set: 'wood', r: 0.62, m: 0 },
     { name: 'Coco | carpet', set: 'fabric', r: 0.88, m: 0 },
-    { name: 'Coco | VCol_PBR_Front_r36_m0', set: 'paving', r: 0.36, m: 0 },
-    { name: 'Coco | VCol_PBR_Front_r80_m0', set: 'masonry', r: 0.8, m: 0 },
+    { name: 'Coco | VCol_PBR_Front_plaster_r80_m0', set: 'plaster', r: 0.8, m: 0 },
+    { name: 'Coco | VCol_PBR_Front_paving_r80_m0', set: 'paving', r: 0.8, m: 0 },
+    { name: 'Coco | VCol_PBR_Front_masonry_r80_m0', set: 'masonry', r: 0.8, m: 0 },
   ];
   for (const item of ciudadMaterials) {
     const spec = CITY_PBR_SETS[item.set];
@@ -657,7 +659,7 @@ test('applyToScene compensates ORM means idempotently, preserves distinct metal 
     metalness: 0.95,
   });
   const masonry = new THREE.MeshStandardMaterial({
-    name: 'Coco | VCol_PBR_Front_r80_m0',
+    name: 'Coco | VCol_PBR_Front_masonry_r80_m0',
     roughness: 0.8,
     metalness: 0,
   });
@@ -735,7 +737,7 @@ test('applyToScene compensates ORM means idempotently, preserves distinct metal 
     metalness: 0.95,
   });
   const swMasonry = new THREE.MeshStandardMaterial({
-    name: 'Coco | VCol_PBR_Front_r80_m0',
+    name: 'Coco | VCol_PBR_Front_masonry_r80_m0',
     roughness: 0.8,
     metalness: 0,
   });
@@ -747,4 +749,62 @@ test('applyToScene compensates ORM means idempotently, preserves distinct metal 
   assert.equal(swMasonry.roughness, 0.8);
   assert.equal(swMasonry.metalness, 0);
   swManager.dispose();
+});
+
+test('resolveMaterialPbrSet maps split matte buckets accurately and applyToScene binds all 6 PBR sets on public/assets/ciudad.glb', async () => {
+  for (const [name, expected] of [
+    ['Coco | VCol_PBR_Front_plaster_r80_m0', 'plaster'],
+    ['Coco | VCol_PBR_Front_paving_r80_m0', 'paving'],
+    ['Coco | VCol_PBR_Front_masonry_r80_m0', 'masonry'],
+    ['Coco | VCol_PBR_Front_r36_m0', null],
+    ['Coco | VCol_PBR_Front_r36_m100', null],
+    ['Coco | VCol_PBR_Front_r80_m0', null],
+    ['Coco | VCol_PBR_Front_r80_m100', null],
+  ]) {
+    const mat = new THREE.MeshStandardMaterial({ name });
+    assert.equal(
+      resolveMaterialPbrSet(mat),
+      expected,
+      `expected resolveMaterialPbrSet(${name}) === ${expected}`,
+    );
+  }
+
+  const loadedSets = new Set();
+  const manager = createCityPbrManager({
+    renderer: { capabilities: { getMaxAnisotropy: () => 8 } },
+    maxAnisotropy: 4,
+    loadTexture(url) {
+      const m = url.match(/\/assets\/textures\/([^/]+)\//);
+      if (m) loadedSets.add(m[1]);
+      return new THREE.Texture();
+    },
+  });
+
+  const { city } = reconstructCiudadScene();
+  const stats = await manager.applyToScene(city);
+  assert.equal(stats.setsLoaded, 6, 'expected all 6 CITY_PBR_SETS to be loaded on ciudad.glb');
+  assert.deepEqual(
+    [...loadedSets].sort(),
+    Object.keys(CITY_PBR_SETS).sort(),
+    'expected plaster, masonry, paving, wood, metal, and fabric sets to bind on ciudad.glb',
+  );
+
+  let foundMarble = false;
+  let foundUntexturedMatte = false;
+  city.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (mat.name === 'Coco | VCol_PBR_Front_r36_m0') {
+        foundMarble = true;
+        assert.equal(mat.userData?.pbrSet, undefined, 'marble r36_m0 must remain untextured');
+      } else if (mat.name === 'Coco | VCol_PBR_Front_r80_m0') {
+        foundUntexturedMatte = true;
+        assert.equal(mat.userData?.pbrSet, undefined, 'foliage/eye r80_m0 must remain untextured');
+      }
+    }
+  });
+  assert.ok(foundMarble, 'expected marble r36_m0 material in ciudad.glb scene');
+  assert.ok(foundUntexturedMatte, 'expected untextured matte r80_m0 material in ciudad.glb scene');
+  manager.dispose();
 });

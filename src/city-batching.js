@@ -1014,6 +1014,9 @@ export const FAR_LOD_CONFIG = Object.freeze({
 
 const SKYLINE_CORE_MATERIAL_PREFIXES = [
   'Coco | VCol_PBR_Front_r80',
+  'Coco | VCol_PBR_Front_plaster_r80',
+  'Coco | VCol_PBR_Front_paving_r80',
+  'Coco | VCol_PBR_Front_masonry_r80',
   'Coco | VCol_Emissive_Front_r30',
   'Coco | VCol_Emissive_Front_r25',
 ];
