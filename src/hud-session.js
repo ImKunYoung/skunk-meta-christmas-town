@@ -75,6 +75,7 @@ import {
   refreshChatLogLocale,
   renderChatHistoryFragment,
   resolveChatLandmarkWarp,
+  setChatEditError,
   shouldAutoScrollChat,
   syncChatLineReactions,
   tokenizeChatText,
@@ -1655,15 +1656,18 @@ export function createHudSession(bridge) {
 
   function clearChatStatus() {
     clearTimeout(chatStatusTimer);
+    chatStatusTimer = undefined;
     chatStatus.textContent = '';
   }
 
-  function showChatStatus(message = t('chat.rateLimited')) {
+  function showChatStatus(message = t('chat.rateLimited'), { persist = false } = {}) {
     chatStatus.textContent = message;
     clearTimeout(chatStatusTimer);
-    chatStatusTimer = setTimeout(() => {
-      chatStatus.textContent = '';
-    }, 2400);
+    chatStatusTimer = persist
+      ? undefined
+      : setTimeout(() => {
+          chatStatus.textContent = '';
+        }, 2400);
   }
 
   function formatChatTime(ts, locale = getLocale()) {
@@ -7648,9 +7652,9 @@ export function createHudSession(bridge) {
     const trimmed = text.trim();
     if (!trimmed) return false;
     if (socket?.readyState !== WebSocket.OPEN) {
-      showChatStatus(t('chat.editOffline'));
-      return false;
+      return { ok: false, errorKey: 'chat.editOffline' };
     }
+    if (!chatStatusTimer && chatStatus.textContent) clearChatStatus();
     socket.send(JSON.stringify({ type: 'chat_edit', messageId, text: trimmed }));
     return true;
   }
@@ -8179,6 +8183,7 @@ export function createHudSession(bridge) {
       onReact: typeof sendChatReaction === 'function' ? sendChatReaction : undefined,
       onEdit: typeof sendChatEdit === 'function' ? sendChatEdit : undefined,
       onDelete: typeof sendChatDelete === 'function' ? sendChatDelete : undefined,
+      announcer: typeof announcer !== 'undefined' ? announcer : null,
       renderAttachment:
         typeof renderChatAttachment === 'function' ? renderChatAttachment : undefined,
     };
@@ -10182,48 +10187,23 @@ export function createHudSession(bridge) {
               dedupeKey: 'chat-paused-error',
               forceRepeat: true,
             });
-            if (packet.messageId) {
-              const entry = chatChannels.getMessageById(packet.messageId);
-              const line = findRenderedChatLineById(packet.messageId);
-              if (entry && line) {
-                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
-              }
-            }
-          } else if (
-            packet.code === 'edit_window_expired' ||
-            packet.code === 'edit_expired' ||
-            packet.code === 'edit_forbidden'
-          ) {
-            const editErrorKey =
-              packet.code === 'edit_window_expired'
-                ? 'chat.editWindowExpired'
-                : packet.code === 'edit_expired'
-                  ? 'chat.editExpired'
-                  : 'chat.editForbidden';
-            showChatStatus(t(editErrorKey));
-            if (packet.messageId) {
-              const entry = chatChannels.getMessageById(packet.messageId);
-              const line = findRenderedChatLineById(packet.messageId);
-              if (entry && line) {
-                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
-              }
+            const entry = packet.messageId && chatChannels.getMessageById(packet.messageId);
+            const line = entry && findRenderedChatLineById(packet.messageId);
+            if (line) {
+              populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
             }
           } else if (packet.code === 'edit_rate_limited') {
-            showChatStatus(t('chat.editRateLimited'));
-            if (packet.messageId) {
-              const line = findRenderedChatLineById(packet.messageId);
-              const editInput = line?.querySelector?.('.chat-edit-input');
-              if (line && editInput) {
-                line.dataset.editing = 'true';
-                editInput.focus?.();
-              }
+            const k = 'chat.editRateLimited';
+            const line = packet.messageId && findRenderedChatLineById(packet.messageId);
+            const editInput = line?.querySelector?.('.chat-edit-input');
+            const editError = line?.querySelector?.('.chat-edit-error');
+            if (editInput && editError) {
+              line.dataset.editing = 'true';
+              setChatEditError(editInput, editError, t(k), k, announcer);
+              editInput.focus?.();
+            } else {
+              showChatStatus(t(k), { persist: true });
             }
-          } else if (packet.code === 'delete_rate_limited') {
-            showChatStatus(t('chat.deleteRateLimited'));
-          } else if (packet.code === 'delete_expired') {
-            showChatStatus(t('chat.deleteExpired'));
-          } else if (packet.code === 'delete_forbidden') {
-            showChatStatus(t('chat.deleteForbidden'));
           } else if (packet.code === 'reaction_rate_limited') {
             showChatStatus(t('chat.reactionRateLimited'));
           } else if (packet.code === 'reaction_expired') {
@@ -10236,19 +10216,37 @@ export function createHudSession(bridge) {
             }
             clearChatReplyTarget({ announce: false });
             showChatStatus(t('chat.replyInvalid'));
-          } else if (packet.code === 'pin_host_only') {
-            showChatStatus(t('chat.pinHostOnly'));
-          } else if (packet.code === 'pin_rate_limited') {
-            showChatStatus(t('chat.pinRateLimited'));
-          } else if (packet.code === 'pin_unavailable') {
-            showChatStatus(t('chat.pinUnavailable'));
           } else if (packet.code === 'pin_limit_reached') {
             showChatStatus(t('chat.pinLimitReached', { max: CHAT_PIN_LIMIT }));
           } else {
-            if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
-              offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+            const editErrorKey = {
+              edit_window_expired: 'chat.editWindowExpired',
+              edit_expired: 'chat.editExpired',
+              edit_forbidden: 'chat.editForbidden',
+            }[packet.code];
+            const simpleChatErrorKey = {
+              delete_rate_limited: 'chat.deleteRateLimited',
+              delete_expired: 'chat.deleteExpired',
+              delete_forbidden: 'chat.deleteForbidden',
+              pin_host_only: 'chat.pinHostOnly',
+              pin_rate_limited: 'chat.pinRateLimited',
+              pin_unavailable: 'chat.pinUnavailable',
+            }[packet.code];
+            if (editErrorKey) {
+              showChatStatus(t(editErrorKey), { persist: true });
+              const entry = packet.messageId && chatChannels.getMessageById(packet.messageId);
+              const line = entry && findRenderedChatLineById(packet.messageId);
+              if (line) {
+                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
+              }
+            } else if (simpleChatErrorKey) {
+              showChatStatus(t(simpleChatErrorKey));
+            } else {
+              if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
+                offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+              }
+              showChatStatus(t('chat.errorGeneric'));
             }
-            showChatStatus(t('chat.errorGeneric'));
           }
           break;
       }
@@ -10374,6 +10372,7 @@ export function createHudSession(bridge) {
     updateMentionAutocomplete();
   });
   chatInput.addEventListener('input', (event) => {
+    if (!chatStatusTimer && chatStatus.textContent) clearChatStatus();
     handleLocalChatInput();
     if (!chatInputComposing && !event.isComposing) {
       updateMentionAutocomplete();

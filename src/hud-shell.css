@@ -1401,6 +1401,16 @@
   outline: 2px solid #f5a623;
   outline-offset: 1px;
 }
+.chat-edit-input[aria-invalid="true"] {
+  border-color: #f07b6e;
+}
+.chat-edit-error {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #ffb9a8;
+}
 .chat-edit-save,
 .chat-edit-cancel,
 .chat-delete-confirm-btn,

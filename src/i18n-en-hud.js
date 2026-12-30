@@ -372,6 +372,7 @@ export const MESSAGES_EN_HUD = {
   'chat.editSave': 'Save',
   'chat.editCancel': 'Cancel',
   'chat.editedBadge': '(edited)',
+  'chat.editEmpty': 'Enter a message before saving.',
   'chat.editWindowExpired': 'Messages can only be edited within 15 minutes of sending.',
   'chat.editOffline': 'Reconnect to edit messages.',
   'chat.editRateLimited': 'Please wait a moment before editing messages again.',
