@@ -19,8 +19,11 @@ const CAPTION_LANGUAGE_BY_LOWER = new Map(
   ]),
 );
 const BCP47_TAG_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
-const RESTART_DELAY_MS = 250;
+const NORMAL_RESTART_DELAY_MS = 250;
+export const CAPTURE_RETRY_DELAYS_MS = Object.freeze([500, 1000, 2000, 4000]);
+export const CAPTURE_MAX_RETRIES = CAPTURE_RETRY_DELAYS_MS.length;
 const FATAL_ERRORS = new Set(['not-allowed', 'service-not-allowed', 'language-not-supported']);
+const SILENT_ERRORS = new Set(['no-speech']);
 
 export function getSpeechRecognitionConstructor(
   win = typeof window !== 'undefined' ? window : null,
@@ -79,6 +82,7 @@ export function createVoiceCaptionCapture({
   isTransmitting = () => false,
   sendCaption = () => {},
   onError = null,
+  onStatusChange = null,
   setTimer = (fn, delay) => setTimeout(fn, delay),
   clearTimer = (id) => clearTimeout(id),
 } = {}) {
@@ -91,6 +95,11 @@ export function createVoiceCaptionCapture({
   let closed = false;
   let fatalError = false;
   let fatalErrorCode = '';
+  let lastErrorCode = '';
+  let retryCount = 0;
+  let hadErrorSinceStart = false;
+  let status = typeof getSpeechRecognition?.() === 'function' ? 'idle' : 'unsupported';
+  let lastStatusKey = `${status}::0:0:0`;
 
   function desiredLanguage() {
     return resolveCaptionLocale(getLocale?.(), getLanguage?.());
@@ -98,6 +107,24 @@ export function createVoiceCaptionCapture({
 
   function isSupported() {
     return typeof getSpeechRecognition?.() === 'function';
+  }
+
+  function emitStatus(
+    nextStatus,
+    { errorCode = '', retryAttempt = 0, retryDelayMs = 0, exhausted = false, force = false } = {},
+  ) {
+    status = nextStatus;
+    const key = `${nextStatus}:${errorCode}:${retryAttempt}:${retryDelayMs}:${exhausted ? 1 : 0}`;
+    if (!force && key === lastStatusKey) return;
+    lastStatusKey = key;
+    onStatusChange?.({
+      status: nextStatus,
+      errorCode,
+      retryAttempt,
+      maxRetries: CAPTURE_MAX_RETRIES,
+      retryDelayMs,
+      exhausted: Boolean(exhausted),
+    });
   }
 
   function clearRestartTimer() {
@@ -135,6 +162,34 @@ export function createVoiceCaptionCapture({
     }
   }
 
+  function handleRecoverableFailure(code) {
+    const errorCode = code || 'unknown';
+    lastErrorCode = errorCode;
+    if (retryCount >= CAPTURE_MAX_RETRIES) {
+      fatalError = true;
+      fatalErrorCode = errorCode;
+      teardownRecognition({ abort: true });
+      emitStatus('fatal', {
+        errorCode,
+        retryAttempt: retryCount,
+        exhausted: true,
+      });
+      return;
+    }
+    retryCount += 1;
+    const delay = CAPTURE_RETRY_DELAYS_MS[retryCount - 1];
+    emitStatus('retrying', {
+      errorCode,
+      retryAttempt: retryCount,
+      retryDelayMs: delay,
+    });
+    clearRestartTimer();
+    restartTimer = setTimer(() => {
+      restartTimer = null;
+      if (shouldRun()) startRecognition();
+    }, delay);
+  }
+
   function emitTranscript(rawText, isFinal) {
     if (!shouldRun()) return;
     const text = sanitizeCaptionText(rawText);
@@ -147,9 +202,16 @@ export function createVoiceCaptionCapture({
   }
 
   function startRecognition() {
+    if (!isSupported()) {
+      emitStatus('unsupported');
+      return false;
+    }
     if (!shouldRun()) return false;
     const RecognitionCtor = getSpeechRecognition?.();
-    if (typeof RecognitionCtor !== 'function') return false;
+    if (typeof RecognitionCtor !== 'function') {
+      emitStatus('unsupported');
+      return false;
+    }
 
     const lang = desiredLanguage();
     if (recognition && active && activeLang === lang) {
@@ -157,12 +219,15 @@ export function createVoiceCaptionCapture({
     }
 
     teardownRecognition({ abort: true });
+    hadErrorSinceStart = false;
 
     let instance;
     try {
       instance = new RecognitionCtor();
     } catch (error) {
+      const code = typeof error?.name === 'string' && error.name ? error.name : 'start-failed';
       onError?.(error);
+      handleRecoverableFailure(code);
       return false;
     }
 
@@ -173,6 +238,12 @@ export function createVoiceCaptionCapture({
 
     instance.onresult = (event) => {
       if (recognition !== instance) return;
+      if (retryCount > 0 || status !== 'active') {
+        retryCount = 0;
+        lastErrorCode = '';
+        hadErrorSinceStart = false;
+        emitStatus('active');
+      }
       const results = event?.results;
       if (!results || typeof results.length !== 'number') return;
       const startIndex =
@@ -196,11 +267,23 @@ export function createVoiceCaptionCapture({
     instance.onerror = (event) => {
       if (recognition !== instance) return;
       const code = typeof event?.error === 'string' ? event.error : '';
+      if (SILENT_ERRORS.has(code)) {
+        onError?.(event);
+        return;
+      }
       if (FATAL_ERRORS.has(code)) {
         fatalError = true;
         fatalErrorCode = code;
+        lastErrorCode = code;
+        retryCount = 0;
+        hadErrorSinceStart = false;
         teardownRecognition({ abort: true });
+        emitStatus('fatal', { errorCode: code });
+        onError?.(event);
+        return;
       }
+      hadErrorSinceStart = true;
+      lastErrorCode = code || 'unknown';
       onError?.(event);
     };
 
@@ -209,12 +292,27 @@ export function createVoiceCaptionCapture({
       recognition = null;
       active = false;
       activeLang = '';
-      if (!shouldRun()) return;
+      if (!isSupported()) {
+        emitStatus('unsupported');
+        return;
+      }
+      if (!shouldRun()) {
+        if (!fatalError) emitStatus('idle');
+        return;
+      }
+      if (hadErrorSinceStart) {
+        const code = lastErrorCode || 'unknown';
+        hadErrorSinceStart = false;
+        handleRecoverableFailure(code);
+        return;
+      }
+      retryCount = 0;
+      lastErrorCode = '';
       clearRestartTimer();
       restartTimer = setTimer(() => {
         restartTimer = null;
         if (shouldRun()) startRecognition();
-      }, RESTART_DELAY_MS);
+      }, NORMAL_RESTART_DELAY_MS);
     };
 
     recognition = instance;
@@ -222,32 +320,63 @@ export function createVoiceCaptionCapture({
     activeLang = lang;
     try {
       instance.start();
+      if (retryCount === 0) {
+        emitStatus('active');
+      }
       return true;
     } catch (error) {
       recognition = null;
       active = false;
       activeLang = '';
+      const code = typeof error?.name === 'string' && error.name ? error.name : 'start-failed';
       onError?.(error);
+      handleRecoverableFailure(code);
       return false;
     }
   }
 
   function sync() {
+    if (!isSupported()) {
+      if (recognition || restartTimer !== null) {
+        teardownRecognition({ abort: false });
+      }
+      emitStatus('unsupported');
+      return;
+    }
     if (shouldRun()) {
       const desiredLang = desiredLanguage();
       if (!recognition || !active || activeLang !== desiredLang) {
-        startRecognition();
+        if (restartTimer === null) {
+          startRecognition();
+        }
       }
-    } else if (recognition || restartTimer !== null) {
-      teardownRecognition({ abort: false });
+    } else {
+      if (recognition || restartTimer !== null) {
+        teardownRecognition({ abort: false });
+      }
+      if (!fatalError) {
+        retryCount = 0;
+        lastErrorCode = '';
+        hadErrorSinceStart = false;
+        emitStatus('idle');
+      }
     }
   }
 
   function restart() {
     fatalError = false;
     fatalErrorCode = '';
+    lastErrorCode = '';
+    retryCount = 0;
+    hadErrorSinceStart = false;
+    if (!isSupported()) {
+      teardownRecognition({ abort: true });
+      emitStatus('unsupported', { force: true });
+      return false;
+    }
     if (!shouldRun()) {
       teardownRecognition({ abort: true });
+      emitStatus('idle');
       return false;
     }
     teardownRecognition({ abort: true });
@@ -258,11 +387,18 @@ export function createVoiceCaptionCapture({
     if (fatalError && fatalErrorCode === 'language-not-supported') {
       fatalError = false;
       fatalErrorCode = '';
+      lastErrorCode = '';
+      retryCount = 0;
+    }
+    if (!isSupported()) {
+      emitStatus('unsupported');
+      return false;
     }
     if (!shouldRun()) {
       if (recognition || restartTimer !== null) {
         teardownRecognition({ abort: false });
       }
+      if (!fatalError) emitStatus('idle');
       return false;
     }
     const nextLang = desiredLanguage();
@@ -280,6 +416,8 @@ export function createVoiceCaptionCapture({
     if (fatalError && fatalErrorCode === 'language-not-supported') {
       fatalError = false;
       fatalErrorCode = '';
+      lastErrorCode = '';
+      retryCount = 0;
     }
     if (!shouldRun()) return;
     const nextLang = desiredLanguage();
@@ -291,11 +429,23 @@ export function createVoiceCaptionCapture({
 
   function stop() {
     teardownRecognition({ abort: false });
+    if (isSupported() && !fatalError) {
+      retryCount = 0;
+      lastErrorCode = '';
+      hadErrorSinceStart = false;
+      emitStatus('idle');
+    }
   }
 
   function close() {
     closed = true;
+    fatalError = false;
+    fatalErrorCode = '';
+    lastErrorCode = '';
+    retryCount = 0;
+    hadErrorSinceStart = false;
     teardownRecognition({ abort: true });
+    emitStatus(isSupported() ? 'idle' : 'unsupported');
   }
 
   return {
@@ -312,8 +462,14 @@ export function createVoiceCaptionCapture({
     get lang() {
       return activeLang;
     },
+    get status() {
+      return status;
+    },
+    get retryCount() {
+      return retryCount;
+    },
     get errorCode() {
-      return fatalErrorCode;
+      return fatalErrorCode || lastErrorCode;
     },
   };
 }

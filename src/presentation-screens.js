@@ -9,6 +9,14 @@ import {
 } from '../shared/navigation.js';
 import { getLocale } from './i18n-core.js';
 import { createSlideImageLoader, sharedSlideImageLoader } from './slide-image-loader.js';
+import { applySurfaceTextureFiltering } from './texture-filtering.js';
+
+const SCREEN_LOGICAL_WIDTH = 768;
+const SCREEN_LOGICAL_HEIGHT = 384;
+const SCREEN_CANVAS_WIDTH = 1024;
+const SCREEN_CANVAS_HEIGHT = 512;
+const SCREEN_CANVAS_SCALE_X = SCREEN_CANVAS_WIDTH / SCREEN_LOGICAL_WIDTH;
+const SCREEN_CANVAS_SCALE_Y = SCREEN_CANVAS_HEIGHT / SCREEN_LOGICAL_HEIGHT;
 
 /**
  * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
@@ -169,6 +177,17 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
   let trackViewer = Boolean(opts.deferOffscreen);
   let activeSpotId = null;
   let disposed = false;
+  const getAnisotropyOption = typeof opts.getAnisotropy === 'function' ? opts.getAnisotropy : null;
+  let explicitAnisotropy = Number.isFinite(opts.anisotropy) ? opts.anisotropy : undefined;
+
+  function resolveAnisotropy() {
+    if (explicitAnisotropy !== undefined) return explicitAnisotropy;
+    if (getAnisotropyOption) {
+      const value = getAnisotropyOption();
+      if (Number.isFinite(value)) return value;
+    }
+    return 1;
+  }
 
   function shouldRender(screen) {
     if (!trackViewer || activeSpotId === screen.spotId) return true;
@@ -370,14 +389,17 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
   function syncMounts(nextMounts) {
     if (disposed) return;
     const list = nextMounts?.length ? nextMounts : DEFAULT_MEETING_SCREEN_MOUNTS;
+    const anisotropy = resolveAnisotropy();
     for (const mount of list) {
       if (!mount?.spotId || screens.has(mount.spotId)) continue;
       const canvas = document.createElement('canvas');
-      canvas.width = 768;
-      canvas.height = 384;
+      canvas.width = SCREEN_CANVAS_WIDTH;
+      canvas.height = SCREEN_CANVAS_HEIGHT;
       const ctx = canvas.getContext('2d');
+      ctx.scale?.(SCREEN_CANVAS_SCALE_X, SCREEN_CANVAS_SCALE_Y);
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
+      applySurfaceTextureFiltering(tex, anisotropy);
       const mat = new THREE.MeshBasicMaterial({ map: tex });
       const mesh = new THREE.Mesh(planeGeo, mat);
       mesh.position.set(mount.x, mount.y, -mount.north);
@@ -583,6 +605,17 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
     setActiveSpot(spotId) {
       activeSpotId = typeof spotId === 'string' && spotId ? spotId : null;
       flushVisible();
+    },
+    setAnisotropy(nextAnisotropy) {
+      explicitAnisotropy = Number.isFinite(nextAnisotropy) ? nextAnisotropy : undefined;
+      const anisotropy = resolveAnisotropy();
+      let updated = 0;
+      for (const screen of screens.values()) {
+        if (applySurfaceTextureFiltering(screen.tex, anisotropy)) {
+          updated += 1;
+        }
+      }
+      return updated;
     },
     refreshLocale() {
       for (const screen of screens.values()) {
