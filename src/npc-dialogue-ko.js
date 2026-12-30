@@ -12,7 +12,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '한 곡 더 들으러 돌아왔구나, 아미고! 계속 걸어봐—계단마다 새로운 선율이 숨어 있어!',
       district: 'Puente de Flores는 여행객이 첫 기타 소리에 발걸음을 멈출 때 가장 환하게 빛나지.',
       discovered: '벌써 여러 명소를 발견했네! 피에스타 광장의 마리아치 공연도 꼭 들어봐.',
-      alebrije: '고개를 들어봐! Alebrije가 Puente de Flores 위를 날며 네온 날개를 반짝이고 있어!',
+      alebrije: '고개를 들어봐! 알레브리헤가 Puente de Flores 위를 날며 네온 날개를 반짝이고 있어!',
     },
   },
   'npc-customs': {
@@ -25,7 +25,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '입국 검문소에 다시 들르셨군요! 이미 통과되셨으니 마음껏 산책하세요!',
       district: 'Puente de Flores 너머 이 관문에서 모든 다리와 발코니가 도시 안쪽으로 이어집니다.',
       discovered: '벌써 훌륭한 탐험가가 되셨네요! 여행 기록에 멋진 명소들이 채워지고 있어요.',
-      alebrije: '하늘 위를 나는 Alebrije도 오늘 밤 우리 등불 아치 위를 유유히 통과하네요!',
+      alebrije: '하늘 위를 나는 알레브리헤도 오늘 밤 우리 등불 아치 위를 유유히 통과하네요!',
     },
   },
   'npc-bridge-dancer': {
@@ -38,7 +38,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '앙코르 무대를 보러 돌아오셨군요! 저와 함께 마라카스 리듬에 발을 맞춰보세요!',
       district: 'Puente de Flores 끝자락에서는 등불 빛 덕분에 꽃잎 하나하나가 반짝여요.',
       discovered: '도시 곳곳을 춤추듯 누비셨군요! 방문하는 명소마다 축제가 더 신나집니다.',
-      alebrije: '머리 위를 보세요—Alebrije가 제 마라카스 박자에 맞춰 선회하고 있어요!',
+      alebrije: '머리 위를 보세요—알레브리헤가 제 마라카스 박자에 맞춰 선회하고 있어요!',
     },
   },
   'npc-mariachi-1': {
@@ -52,7 +52,7 @@ export const NPC_DIALOGUE_KO = {
       district: 'Plaza de los Recuerdos는 음향이 훌륭해서 아치마다 기타 선율이 울려 퍼져요.',
       discovered:
         '꽤 멀리까지 여행하셨네요! 피에스타 음악당 무대와 우리 광장 합주를 비교해 보셨나요?',
-      alebrije: '우리 마리아치 트리오가 후렴을 연주할 때마다 Alebrije도 낮게 날아 내려온답니다!',
+      alebrije: '우리 마리아치 트리오가 후렴을 연주할 때마다 알레브리헤도 낮게 날아 내려온답니다!',
     },
   },
   'npc-mariachi-2': {
@@ -66,7 +66,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         '도시 한가운데 자리한 Plaza de los Recuerdos의 황금빛 온기는 어디에도 비할 데 없어요.',
       discovered: '도시 구석구석을 많이 둘러보셨네요—어디를 가든 우리 광장의 노래를 간직해 주세요!',
-      alebrije: '방금 스쳐 간 Alebrije 보셨나요? 높은 음을 부를 때마다 날개가 반짝이곤 해요!',
+      alebrije: '방금 스쳐 간 알레브리헤 보셨나요? 높은 음을 부를 때마다 날개가 반짝이곤 해요!',
     },
   },
   'npc-mariachi-trumpet': {
@@ -79,7 +79,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '아직도 금관 소리가 그리우신가요? 당신만을 위한 힘찬 팡파르를 다시 불어드릴게요!',
       district: 'Plaza de los Recuerdos는 트럼펫을 들 때마다 거대한 원형 극장처럼 울려요.',
       discovered: '온 도시를 누비고 계시네요! 멋진 탐험을 축하하는 트럼펫 축포를 받으세요!',
-      alebrije: '우와—머리 위로 Alebrije가 선회했어요! 저 비행에 맞춰 팡파르를 불어볼게요!',
+      alebrije: '우와—머리 위로 알레브리헤가 선회했어요! 저 비행에 맞춰 팡파르를 불어볼게요!',
     },
   },
   'npc-plaza-cafe-barista': {
@@ -93,7 +93,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Plaza de los Recuerdos 테라스에 앉으면 음악과 등불을 맨 앞줄에서 감상할 수 있어요.',
       discovered: '명소를 그렇게 많이 둘러보셨으니 출출하실 거예요—여기서 잠시 발을 쉬어가세요!',
-      alebrije: '머리 위로 나는 Alebrije를 구경하다 커피 쏟지 않도록 조심하세요!',
+      alebrije: '머리 위로 나는 알레브리헤를 구경하다 커피 쏟지 않도록 조심하세요!',
     },
   },
   'npc-plaza-walker-1': {
@@ -108,7 +108,7 @@ export const NPC_DIALOGUE_KO = {
         'Plaza de los Recuerdos는 제가 가장 좋아하는 교차로예요—어느 계단으로 가도 활기가 넘치죠.',
       discovered:
         '제 산책 코스보다 훨씬 멀리까지 탐험하셨네요! 어느 명소가 가장 기억에 남으셨나요?',
-      alebrije: '바로 우리 위를 Alebrije가 지나가고 있어요—별빛 가루 꼬리가 보이시나요?',
+      alebrije: '바로 우리 위를 알레브리헤가 지나가고 있어요—별빛 가루 꼬리가 보이시나요?',
     },
   },
   'npc-plaza-walker-2': {
@@ -121,23 +121,24 @@ export const NPC_DIALOGUE_KO = {
       repeat: '마리골드 한 송이 더 챙기러 오셨나요? 오늘 밤 행운을 빌며 옷깃에 꽂아보세요!',
       district: '등불 거리는 상점 불빛과 꽃가게 덕분에 밤새도록 황금빛으로 물들어 있어요.',
       discovered: '도시의 숨은 명소들을 벌써 찾으셨군요—제 꽃잎들이 길을 잘 안내해 준 모양이에요!',
-      alebrije: '등불 지붕 위로 Alebrije가 날아가네요—제 가장 화사한 꽃다발보다도 선명한 색이에요!',
+      alebrije:
+        '등불 지붕 위로 알레브리헤가 날아가네요—제 가장 화사한 꽃다발보다도 선명한 색이에요!',
     },
   },
   'npc-alebrije-guide': {
     lines: [
       '하늘 위를 나는 네온 알레브리헤들을 보셨나요? 수정 동굴(Cenote)에도 꼭 가보세요!',
-      'Alebrije들은 저마다 광장과 절벽 전망대를 잇는 고유한 고도 경로를 따라 비행한답니다.',
+      '알레브리헤들은 저마다 광장과 절벽 전망대를 잇는 고유한 고도 경로를 따라 비행한답니다.',
       '매일 밤 날개 무늬를 스케치하는데, 똑같은 빛을 내는 정령은 단 하나도 없어요.',
     ],
     context: {
       repeat: '관찰 기록을 비교하러 돌아오셨나요? 지붕 위를 유심히 보면 갑자기 급강하하기도 해요!',
       district:
-        'Plaza de los Recuerdos는 Alebrije의 비행 경로를 관측하기 가장 좋은 명당 중 하나예요.',
+        'Plaza de los Recuerdos는 알레브리헤의 비행 경로를 관측하기 가장 좋은 명당 중 하나예요.',
       discovered:
         '발견하신 명소들이 제 조사 지도와 딱 맞네요! 빛나는 장소마다 정령들이 모여드나 봐요.',
       alebrije:
-        '지금 위를 보세요—Alebrije가 가까이 지나가고 있어요! 날갯짓마다 별빛 가루가 흩날려요!',
+        '지금 위를 보세요—알레브리헤가 가까이 지나가고 있어요! 날갯짓마다 별빛 가루가 흩날려요!',
     },
   },
   'npc-palacio-host': {
@@ -152,7 +153,7 @@ export const NPC_DIALOGUE_KO = {
         'Palacio de los Recuerdos 안에서는 모든 초상화가 음악과 함께 기억의 이야기를 들려줍니다.',
       discovered:
         '도시 곳곳의 명소를 다녀오셨군요—이 궁전은 당신이 모은 모든 추억을 기리는 곳이에요.',
-      alebrije: '궁전 아치 너머 밤하늘에서도 Alebrije가 유유히 선회하는 모습이 보이네요!',
+      alebrije: '궁전 아치 너머 밤하늘에서도 알레브리헤가 유유히 선회하는 모습이 보이네요!',
     },
   },
   'npc-belfry-stroll': {
@@ -167,7 +168,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '여기서 내려다보면 방금 발견하신 명소들이 어디쯤인지 단번에 찾으실 수 있을 거예요!',
       alebrije:
-        '종탑 옆 눈높이로 Alebrije가 스쳐 지나가고 있어요—바이올리니스트에게 최고의 풍경이죠!',
+        '종탑 옆 눈높이로 알레브리헤가 스쳐 지나가고 있어요—바이올리니스트에게 최고의 풍경이죠!',
     },
   },
   'npc-lq-merchant': {
@@ -180,7 +181,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '랜턴 공방에 또 들르셨군요! 어느 지붕 불빛이 가장 마음에 드셨는지 알려주세요!',
       district: '랜턴 지구는 추억의 궁전과 왕관 전망대 사이를 밝히는 빛의 심장부예요.',
       discovered: '벌써 많은 명소를 둘러보셨네요! 도시 곳곳에 걸린 제 등불들도 보셨을 거예요.',
-      alebrije: '랜턴 지구 위로 Alebrije가 날아오르면 제 최고의 등불보다도 눈부시게 빛난답니다!',
+      alebrije: '랜턴 지구 위로 알레브리헤가 날아오르면 제 최고의 등불보다도 눈부시게 빛난답니다!',
     },
   },
   'npc-gallery-cafe-w': {
@@ -193,7 +194,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '핫초코와 츄러스가 또 생각나셨나요? 분수 옆 자리는 언제든 비워 두었어요!',
       district: '서쪽 회랑은 밤새 포근하고 달콤해요—시나몬 향기만 따라오시면 된답니다.',
       discovered: '도시 명소를 그렇게 많이 발견하셨으니 달콤한 간식으로 보상받으셔야죠!',
-      alebrije: '서쪽 아치 너머를 보세요—Alebrije가 우리 분수 안뜰 바로 위를 날고 있어요!',
+      alebrije: '서쪽 아치 너머를 보세요—알레브리헤가 우리 분수 안뜰 바로 위를 날고 있어요!',
     },
   },
   'npc-gallery-cafe-e': {
@@ -208,7 +209,8 @@ export const NPC_DIALOGUE_KO = {
       district:
         '동쪽 회랑은 Estación Central로 향하기 전 가장 차분하게 별빛을 즐길 수 있는 테라스예요.',
       discovered: '도시 지도를 꽤 넓히신 모양이네요—우리 테라스에서 잠시 숨을 돌리고 가세요!',
-      alebrije: '분수 위 반짝이는 그림자 보이세요? Alebrije가 동쪽 회랑 위를 스쳐 지나가고 있어요!',
+      alebrije:
+        '분수 위 반짝이는 그림자 보이세요? 알레브리헤가 동쪽 회랑 위를 스쳐 지나가고 있어요!',
     },
   },
   'npc-crown-musician': {
@@ -222,7 +224,7 @@ export const NPC_DIALOGUE_KO = {
       district: '왕관 전망대는 하늘다리와 케이블카, 상층 광장이 한데 모이는 전망의 중심지예요.',
       discovered:
         '도시 곳곳을 많이 둘러보셨네요—이제 왕관 전망대에서 스카이라인을 한눈에 담아보세요!',
-      alebrije: '위를 보세요! Alebrije가 별빛 불꽃을 흩뿌리며 왕관 전망대 옆을 스쳐 날아가요!',
+      alebrije: '위를 보세요! 알레브리헤가 별빛 불꽃을 흩뿌리며 왕관 전망대 옆을 스쳐 날아가요!',
     },
   },
   'npc-crown-guide': {
@@ -236,7 +238,7 @@ export const NPC_DIALOGUE_KO = {
       district: '왕관 전망대는 하늘 교통의 중심지라서 주요 전망 명소들이 모두 이곳으로 이어집니다.',
       discovered:
         '멋진 탐험 기록이네요! 다음은 Teleférico를 타고 별빛 정상 명소까지 정복해 보세요.',
-      alebrije: '승강장 바깥을 보세요—Alebrije가 Teleférico 케이블 옆을 나란히 날고 있어요!',
+      alebrije: '승강장 바깥을 보세요—알레브리헤가 Teleférico 케이블 옆을 나란히 날고 있어요!',
     },
   },
   'npc-conductor': {
@@ -249,7 +251,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '다시 탑승하시는군요! 이제 빨간 트램 노선의 단골 손님이 되셨습니다.',
       district: 'Estación Central은 밤낮없이 활기가 넘쳐요—출발 전 황동 종소리에 귀 기울여 보세요!',
       discovered: '정말 부지런히 다니셨네요! 멀리 있는 역까지는 트램을 타고 편하게 이동해 보세요.',
-      alebrije: 'Estación Central 시계탑 위로 Alebrije까지 날아와 열차를 반겨 주네요!',
+      alebrije: 'Estación Central 시계탑 위로 알레브리헤까지 날아와 열차를 반겨 주네요!',
     },
   },
   'npc-station-commuter-1': {
@@ -262,7 +264,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '다음 트램을 기다리시는군요? 이 대합실은 그냥 스쳐 지나가기엔 너무 아깝죠.',
       district: 'Estación Central은 동쪽 지구에서 가장 웅장한 만남의 광장이에요.',
       discovered: '저보다 훨씬 많은 정거장을 둘러보셨네요! 다음에 가볼 만한 숨은 카페가 있나요?',
-      alebrije: '보랏빛 유리 돔 너머를 보세요—Alebrije가 중앙역 위를 빙글빙글 돌고 있어요!',
+      alebrije: '보랏빛 유리 돔 너머를 보세요—알레브리헤가 중앙역 위를 빙글빙글 돌고 있어요!',
     },
   },
   'npc-station-commuter-2': {
@@ -276,7 +278,7 @@ export const NPC_DIALOGUE_KO = {
       district: 'Estación Central에서는 북쪽 성소나 서쪽 시장 어디로든 수월하게 이동할 수 있어요.',
       discovered: '정거장마다 명소를 하나씩 수집하고 계신가 봐요! 정말 멋진 여행이네요.',
       alebrije:
-        '트램 선로 위로 Alebrije가 휙 지나갔어요—세상 어디에도 이런 출근길 풍경은 없을 거예요!',
+        '트램 선로 위로 알레브리헤가 휙 지나갔어요—세상 어디에도 이런 출근길 풍경은 없을 거예요!',
     },
   },
   'npc-station-violinist': {
@@ -289,7 +291,8 @@ export const NPC_DIALOGUE_KO = {
       repeat: '시계다리 아래 선율을 다시 들으러 오셨군요? 제가 가장 아끼는 야상곡을 켜 드릴게요.',
       district: 'Estación Central은 동쪽 지구 전체에서 가장 아름다운 자연 울림을 가진 공간이에요.',
       discovered: '진정한 방랑자가 돌아오셨네요! 다음 명소까지 이 선율이 함께하길 바랍니다.',
-      alebrije: '유리 아치 위를 보세요—Alebrije가 제 비브라토 박자에 맞춰 미끄러지듯 날고 있어요!',
+      alebrije:
+        '유리 아치 위를 보세요—알레브리헤가 제 비브라토 박자에 맞춰 미끄러지듯 날고 있어요!',
     },
   },
   'npc-station-accordion': {
@@ -304,7 +307,7 @@ export const NPC_DIALOGUE_KO = {
       district: '열차가 들어올 때마다 Estación Central은 거대한 축제장처럼 들썩인답니다.',
       discovered:
         '여기저기 참 많이도 탐험하셨네요—당신의 여정을 축하하는 행진곡을 연주해 드릴게요!',
-      alebrije: '하하, 위를 보세요! Alebrije도 제 아코디언 박자에 맞춰 역 돔 위를 선회하네요!',
+      alebrije: '하하, 위를 보세요! 알레브리헤도 제 아코디언 박자에 맞춰 역 돔 위를 선회하네요!',
     },
   },
   'npc-super-cashier': {
@@ -318,7 +321,7 @@ export const NPC_DIALOGUE_KO = {
       district: '우리 중앙 마트는 하층 광장 곳곳에 촛불과 꽃, 갓 구운 빵을 공급하는 보물창고예요.',
       discovered: '온 도시를 구경하느라 에너지를 많이 쓰셨겠어요—달콤한 과일과 빵으로 충전하세요!',
       alebrije:
-        '바깥 하늘에 날아가는 Alebrije 보셨나요? 정령들도 우리 빵 굽는 냄새를 좋아하나 봐요!',
+        '바깥 하늘에 날아가는 알레브리헤 보셨나요? 정령들도 우리 빵 굽는 냄새를 좋아하나 봐요!',
     },
   },
   'npc-super-shopper-1': {
@@ -332,7 +335,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Supermercado Cempasúchil은 중앙 광장 바로 아래 활기찬 하층 중심가에 자리해 있어요.',
       discovered: '지도 곳곳을 누비셨네요! 혹시 예쁜 촛불 가게를 보셨다면 저한테도 알려주세요.',
-      alebrije: '방금 마트 입구 바로 밖에서 Alebrije가 과일 상자 위로 낮게 지나갔어요!',
+      alebrije: '방금 마트 입구 바로 밖에서 알레브리헤가 과일 상자 위로 낮게 지나갔어요!',
     },
   },
   'npc-west-super-clerk': {
@@ -345,7 +348,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: 'Mercado Express에 다시 오셨군요? 서쪽 지구에서 반가운 얼굴을 또 뵙네요!',
       district: '우리 서쪽 마트는 Panadería Abuelita와 Estación Oeste 램프 사이를 딱 잇고 있어요.',
       discovered: '벌써 여러 명소를 정복하셨군요—절벽길 오르기 전에 간단한 간식 챙겨 가세요!',
-      alebrije: '차양 밖을 살짝 내다보세요—Alebrije가 서쪽 지구 지붕 위를 유유히 날고 있어요!',
+      alebrije: '차양 밖을 살짝 내다보세요—알레브리헤가 서쪽 지구 지붕 위를 유유히 날고 있어요!',
     },
   },
   'npc-meeting-host': {
@@ -358,7 +361,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: 'Casa del Consejo에 다시 오셨군요? 자리에 앉아 다음 슬라이드도 넘겨 보세요!',
       district: 'Casa del Consejo는 중앙 마트 바로 옆 하층 동쪽 광장의 든든한 중심지예요.',
       discovered: '저희가 설계도에 그렸던 명소들을 직접 발로 확인하고 오셨군요!',
-      alebrije: '회의 도중에도 가끔 Alebrije가 천창 너머로 날아가며 응원해 주곤 한답니다!',
+      alebrije: '회의 도중에도 가끔 알레브리헤가 천창 너머로 날아가며 응원해 주곤 한답니다!',
     },
   },
   'npc-meeting-member': {
@@ -372,7 +375,7 @@ export const NPC_DIALOGUE_KO = {
       district: '이곳 Casa del Consejo에서 도시 네 구역의 모든 거리 이벤트를 총괄하고 있답니다.',
       discovered:
         '저희가 마련한 명소들을 직접 발견해 주셨다니 축제 총감독으로서 최고의 칭찬이에요!',
-      alebrije: 'Alebrije 비행은 일정표에 넣지도 않았는데 등불 길을 따라 알아서 날아와 주네요!',
+      alebrije: '알레브리헤 비행은 일정표에 넣지도 않았는데 등불 길을 따라 알아서 날아와 주네요!',
     },
   },
   'npc-sky-meeting-host': {
@@ -385,7 +388,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: 'Sala Mirador에 다시 오셨군요! 하늘 위 브리핑을 한 번 더 시작해 볼까요?',
       district: 'Sala Mirador는 동쪽 전망역 바로 옆 높은 절벽 위에 자리 잡고 있어요.',
       discovered: '이 높이에서는 그동안 발견하신 명소들이 거의 다 한눈에 들어올 거예요!',
-      alebrije: '테라스 난간 너머를 보세요—Alebrije가 우리와 똑같은 높이로 날고 있어요!',
+      alebrije: '테라스 난간 너머를 보세요—알레브리헤가 우리와 똑같은 높이로 날고 있어요!',
     },
   },
   'npc-cafe-marigold': {
@@ -398,7 +401,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: 'Café Marigold에 금방 또 들르셨네요! 향긋한 Café de Olla 바로 내어드릴게요!',
       district: 'Café Marigold는 아래 거리가 내려다보이는 서쪽 산책로에서 가장 아늑한 쉼터예요.',
       discovered: '명소를 많이 둘러보셨으니 마리골드 테라스에서 따뜻한 커피로 잠시 쉬어가세요.',
-      alebrije: '퍼걸러 위를 올려다보세요—Alebrije가 Café Marigold 지붕 위를 스쳐 지나가요!',
+      alebrije: '퍼걸러 위를 올려다보세요—알레브리헤가 Café Marigold 지붕 위를 스쳐 지나가요!',
     },
   },
   'npc-cafe-marigold-gtr': {
@@ -411,7 +414,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '볼레로 한 곡 더 들으러 오셨군요? 편히 기대어 밤의 선율에 몸을 맡겨 보세요.',
       district: 'Café Marigold 테라스의 등불 빛은 제가 튕기는 음표마다 온기를 더해 줍니다.',
       discovered: '오늘 밤 참 멀리까지 걸으셨네요—다음 발견을 위한 작은 쉼표가 되어 드릴게요.',
-      alebrije: '방금 머리 위로 Alebrije가 지나갔어요—네온 날개가 제 볼레로 리듬과 딱 맞네요!',
+      alebrije: '방금 머리 위로 알레브리헤가 지나갔어요—네온 날개가 제 볼레로 리듬과 딱 맞네요!',
     },
   },
   'npc-cafe-estacion': {
@@ -424,7 +427,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '탑승 전에 에스프레소 한 잔 더 하러 오셨나요? 주전자가 딱 알맞게 끓고 있어요!',
       district: '중앙역 카페 테라스에서는 가장 분주한 선로와 동쪽 야경이 한눈에 펼쳐집니다.',
       discovered: '바쁜 여행가시군요! 다음 명소로 떠나기 전에 따뜻한 커피로 충전하고 가세요.',
-      alebrije: '퍼걸러 너머를 보세요—Alebrije가 스카이라인을 따라 트램과 경주를 벌이고 있어요!',
+      alebrije: '퍼걸러 너머를 보세요—알레브리헤가 스카이라인을 따라 트램과 경주를 벌이고 있어요!',
     },
   },
   'npc-cafe-abuelita': {
@@ -437,7 +440,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '벌써 할머니 보러 또 왔구나! 이리 앉으렴—가장 따뜻한 Pan de Muerto를 남겨 두었단다!',
       district: '할머니 광장은 화덕 냄새와 기타 소리, 정겨운 이웃이 가득한 서쪽 지구의 마음이란다.',
       discovered: '어머나, 그렇게 많은 명소를 찾았니! 그래도 언제든 따뜻한 코코아 마시러 돌아오렴.',
-      alebrije: '얘야, 하늘을 보렴! 환한 Alebrije가 우리 꽃 정자 바로 위를 맴돌고 있구나!',
+      alebrije: '얘야, 하늘을 보렴! 환한 알레브리헤가 우리 꽃 정자 바로 위를 맴돌고 있구나!',
     },
   },
   'npc-cafe-mirador': {
@@ -450,7 +453,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '절벽 야경을 다시 보러 오셨군요? 서쪽 협곡의 밤하늘은 언제 봐도 감탄이 나오죠.',
       district: 'Café del Mirador는 서쪽 시장과 예술가 마을을 잇는 절벽길의 멋진 전망대예요.',
       discovered: '꽤 긴 여정을 걸어오셨네요—잠시 멈춰 서서 얼마나 높이 올라오셨는지 돌아보세요!',
-      alebrije: '방금 Café del Mirador 아래 협곡에서 Alebrije가 힘차게 솟아올랐어요!',
+      alebrije: '방금 Café del Mirador 아래 협곡에서 알레브리헤가 힘차게 솟아올랐어요!',
     },
   },
   'npc-cafe-acantilado': {
@@ -464,7 +467,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Chocolatería del Acantilado는 예술가 마을로 향하는 북서쪽 능선 위에 자리해 있어요.',
       discovered: '정말 많은 명소를 발견하셨군요—저희 가장 진한 코코아로 달콤하게 쉬어가세요!',
-      alebrije: '절벽 끝 너머를 보세요—Alebrije가 협곡 바람을 타고 우아하게 미끄러지고 있어요!',
+      alebrije: '절벽 끝 너머를 보세요—알레브리헤가 협곡 바람을 타고 우아하게 미끄러지고 있어요!',
     },
   },
   'npc-cafe-estrella': {
@@ -477,7 +480,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '별빛 아래 Café Estrella에 다시 오셨군요? 분수 옆 편한 자리에 앉으세요!',
       district: '북쪽 예술가 마을은 아틀리에 등불과 음악, 따뜻한 커피 향기로 가득해요.',
       discovered: '벌써 수많은 명소를 발견하셨네요—별빛 정상 전망대도 이제 코앞이에요!',
-      alebrije: '분수 정자 위를 보세요—Alebrije가 밤하늘에 빛의 붓질을 남기며 날아가고 있어요!',
+      alebrije: '분수 정자 위를 보세요—알레브리헤가 밤하늘에 빛의 붓질을 남기며 날아가고 있어요!',
     },
   },
   'npc-cafe-velas': {
@@ -490,7 +493,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '고요한 촛불 테라스에 다시 찾아오셨군요? 따뜻한 허브차를 새로 우려 드릴게요.',
       district: 'Café de las Velas는 빛나는 Gran Panteón 산책로 바로 곁에 평온히 자리해 있어요.',
       discovered: '활기찬 광장들을 둘러보신 뒤에는 이 성소 카페에서 잔잔히 여운을 느껴보세요.',
-      alebrije: 'Alebrije조차 Café de las Velas의 촛불 위를 지날 때는 부드럽게 날갯짓을 하네요.',
+      alebrije: '알레브리헤조차 Café de las Velas의 촛불 위를 지날 때는 부드럽게 날갯짓을 하네요.',
     },
   },
   'npc-cafe-summit': {
@@ -505,7 +508,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '정말 멋진 여정이었어요—다리에서 시작해 별빛 정상까지 수많은 명소를 발견하셨군요!',
       alebrije:
-        '저 Alebrije가 얼마나 가까이 나는지 보세요—정상에서는 하늘을 함께 나누는 기분이에요!',
+        '저 알레브리헤가 얼마나 가까이 나는지 보세요—정상에서는 하늘을 함께 나누는 기분이에요!',
     },
   },
   'npc-panteon-keeper': {
@@ -520,7 +523,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '도시 곳곳을 멀리 걸어오셨군요—여기서 촛불을 밝히면 여정의 추억도 함께 빛날 거예요.',
       alebrije:
-        '고개를 들어보세요—Alebrije가 Gran Panteón의 황금빛 돔 위를 조용히 지켜보고 있어요.',
+        '고개를 들어보세요—알레브리헤가 Gran Panteón의 황금빛 돔 위를 조용히 지켜보고 있어요.',
     },
   },
   'npc-panteon-violin': {
@@ -533,7 +536,8 @@ export const NPC_DIALOGUE_KO = {
       repeat: '다시 들으러 와 주셔서 고마워요. 당신을 위해 잔잔한 선율을 한 곡 더 켜 드릴게요.',
       district: '이곳 Gran Panteón에서는 음악도 별빛 아래 고요한 추모의 노래가 된답니다.',
       discovered: '즐거운 광장들을 많이 보고 오셨군요—이제 이 평온한 성소에서 잠시 쉬어가세요.',
-      alebrije: '마우솔레움 위 빛나는 Alebrije가 보이시나요? 별빛 가루가 촛불 불티처럼 내려앉네요.',
+      alebrije:
+        '마우솔레움 위 빛나는 알레브리헤가 보이시나요? 별빛 가루가 촛불 불티처럼 내려앉네요.',
     },
   },
   'npc-panteon-visitor': {
@@ -546,7 +550,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '이 고요한 정원에서 또 뵙네요. 가까이서 보니 촛불 빛이 한결 더 따뜻하지 않나요?',
       district: 'Gran Panteón은 북적이는 광장에서 조금만 북쪽으로 걸으면 닿는 평화로운 공간이에요.',
       discovered: '도시 명소를 정말 많이 둘러보셨군요! 이 아늑한 성소까지 찾아오셔서 반가워요.',
-      alebrije: '등불 사이로 하늘을 올려다보세요—Alebrije가 소리 없이 머리 위를 지나가고 있어요!',
+      alebrije: '등불 사이로 하늘을 올려다보세요—알레브리헤가 소리 없이 머리 위를 지나가고 있어요!',
     },
   },
   'npc-fiesta-star': {
@@ -562,7 +566,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '진정한 VIP 여행객이시네요! 온 도시를 누빈 기념으로 우리 마리아치 피날레를 즐겨보세요!',
       alebrije:
-        '무대 조명 위를 보세요—Alebrije가 우리 스포트라이트 속으로 멋지게 급강하하고 있어요!',
+        '무대 조명 위를 보세요—알레브리헤가 우리 스포트라이트 속으로 멋지게 급강하하고 있어요!',
     },
   },
   'npc-fiesta-trumpet': {
@@ -577,7 +581,7 @@ export const NPC_DIALOGUE_KO = {
       district: 'Plaza de la Música의 트럼펫 팡파르는 저 멀리 Estación Norte까지 울려 퍼져요!',
       discovered:
         '도시 절반을 넘게 탐험하셨군요—금관 파트가 당신의 여정에 힘찬 축포를 쏴 드릴게요!',
-      alebrije: '무대 위 하늘을 보세요—Alebrije가 우리 트럼펫 메아리 사이를 가르며 날고 있어요!',
+      alebrije: '무대 위 하늘을 보세요—알레브리헤가 우리 트럼펫 메아리 사이를 가르며 날고 있어요!',
     },
   },
   'npc-fiesta-accordion': {
@@ -591,7 +595,7 @@ export const NPC_DIALOGUE_KO = {
       district: '이곳 Plaza de la Música에서는 축제가 단 1초도 쉬지 않고 이어진답니다.',
       discovered:
         '그렇게 많은 명소를 돌아다니시다니 체력이 대단하시네요—피날레 춤출 힘도 남겨 두세요!',
-      alebrije: '저 위 Alebrije까지 우리 피에스타 아코디언 박자에 맞춰 날개를 흔들고 있네요!',
+      alebrije: '저 위 알레브리헤까지 우리 피에스타 아코디언 박자에 맞춰 날개를 흔들고 있네요!',
     },
   },
   'npc-fiesta-dancer': {
@@ -604,7 +608,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '댄스 플로어 2라운드 시작이에요! 마라카스를 아까보다 더 신나게 흔들어 봐요!',
       district: 'Plaza de la Música는 여행객들이 무대 앞에 모여 함께 즐길 때 가장 빛나요.',
       discovered: '오늘 밤 곳곳을 누비셨네요—이 피에스타야말로 멋진 발견을 축하할 최고의 무대죠!',
-      alebrije: '위를 보세요! Alebrije가 불꽃놀이 바로 위 밤하늘에서 신나게 춤추고 있어요!',
+      alebrije: '위를 보세요! 알레브리헤가 불꽃놀이 바로 위 밤하늘에서 신나게 춤추고 있어요!',
     },
   },
   'npc-cenote-explorer': {
@@ -618,7 +622,7 @@ export const NPC_DIALOGUE_KO = {
       district: '세노테 수정 동굴은 왕관 전망대 남쪽 하늘다리 아래에 숨어 있는 비밀 공간이에요.',
       discovered:
         '열정적인 탐험가시네요! 세노테를 찾아낸 건 이 도시에서 가장 신비로운 발견 중 하나예요.',
-      alebrije: '동굴 입구 위쪽 하늘에서도 Alebrije가 수정 공명 소리를 좋아해 자주 맴돌곤 해요!',
+      alebrije: '동굴 입구 위쪽 하늘에서도 알레브리헤가 수정 공명 소리를 좋아해 자주 맴돌곤 해요!',
     },
   },
   'npc-gym-coach': {
@@ -632,7 +636,7 @@ export const NPC_DIALOGUE_KO = {
         '1세트 더 하러 오셨나요?! 바로 그 기세예요—한 번만 더 하면 정상까지 단숨에 오르겠어요!',
       district: 'Plaza Fit은 Estación Central과 마리골드 터널을 잇는 동쪽 테라스에 자리해 있어요.',
       discovered: '도시 명소를 그렇게 많이 걸어 다니셨다니 훌륭한 유산소 운동을 이미 하셨네요!',
-      alebrije: '머리 위 Alebrije 좀 보세요—저거야말로 제대로 단련된 상체 날개 근력이죠!',
+      alebrije: '머리 위 알레브리헤 좀 보세요—저거야말로 제대로 단련된 상체 날개 근력이죠!',
     },
   },
   'npc-summit-stargazer': {
@@ -646,7 +650,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Mirador de las Estrellas는 도시의 모든 빛나는 구역이 발아래 펼쳐지는 최고 전망대예요.',
       discovered: '도시 곳곳의 명소 지도를 완성하셨으니 이제 머리 위 별자리 지도도 그려 볼까요!',
-      alebrije: '천문대 바로 옆을 보세요—Alebrije가 은하수를 가로지르며 날고 있어요!',
+      alebrije: '천문대 바로 옆을 보세요—알레브리헤가 은하수를 가로지르며 날고 있어요!',
     },
   },
   'npc-north-station': {
@@ -659,7 +663,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: 'Estación Norte에 다시 오셨군요? 다음 빨간 트램이 정시에 커브를 돌아오고 있어요!',
       district: 'Estación Norte는 고요한 북쪽 성소와 신나는 피에스타 음악당을 이어 주는 역이에요.',
       discovered: '알찬 여행 일정을 소화하고 계시네요! 여기서 별빛 정상과 피에스타 모두 가까워요.',
-      alebrije: '역 지붕 위를 보세요—Alebrije가 피에스타 광장 쪽으로 힘차게 날아가고 있어요!',
+      alebrije: '역 지붕 위를 보세요—알레브리헤가 피에스타 광장 쪽으로 힘차게 날아가고 있어요!',
     },
   },
   'npc-west-station': {
@@ -673,7 +677,7 @@ export const NPC_DIALOGUE_KO = {
       district: 'Estación Oeste는 아늑한 서쪽 빵집·시장과 도시 순환 트램 노선을 이어 줍니다.',
       discovered:
         '도시 곳곳을 부지런히 발견하셨네요—서쪽 램프를 따라 절벽 전망도 꼭 감상해 보세요!',
-      alebrije: '승강장 등불 너머를 보세요—Alebrije가 서쪽 절벽 위를 멋지게 선회하고 있어요!',
+      alebrije: '승강장 등불 너머를 보세요—알레브리헤가 서쪽 절벽 위를 멋지게 선회하고 있어요!',
     },
   },
   'npc-east-station': {
@@ -687,7 +691,7 @@ export const NPC_DIALOGUE_KO = {
       district: '동쪽 전망역은 스카이 라운지와 Sala Mirador, 동쪽 절벽길을 잇는 하늘 관문이에요.',
       discovered:
         '도시 구석구석을 많이 발견하셨네요—이 동쪽 전망대에서는 그 풍경이 다 내려다보여요!',
-      alebrije: '동쪽 능선 너머를 보세요—Alebrije가 우리 역 바로 앞을 스쳐 날아가고 있어요!',
+      alebrije: '동쪽 능선 너머를 보세요—알레브리헤가 우리 역 바로 앞을 스쳐 날아가고 있어요!',
     },
   },
   'npc-alley-w1': {
@@ -700,7 +704,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '기타 골목에 다시 들르셨군요? 돌아오신 기념으로 새 즉흥 리프를 들려드릴게요!',
       district: '기타 골목은 등불 광장과 서쪽 장인 공방 사이를 구불구불 이어 주는 음악의 길이에요.',
       discovered: '탐험가의 귀를 가지셨네요! Mercado de Guitarras의 황금 기타도 직접 쳐 보셨나요?',
-      alebrije: '정겨운 지붕들 사이를 보세요—방금 기타 골목 위로 Alebrije가 번쩍 스쳐 갔어요!',
+      alebrije: '정겨운 지붕들 사이를 보세요—방금 기타 골목 위로 알레브리헤가 번쩍 스쳐 갔어요!',
     },
   },
   'npc-alley-e1': {
@@ -713,7 +717,8 @@ export const NPC_DIALOGUE_KO = {
       repeat: '산책길에 또 마주쳤네요! 아까 사이에 등불 지붕 두 곳을 스케치북에 더 담았답니다.',
       district: '이 동쪽 골목들은 따뜻한 황토빛 벽과 중앙역 유리 돔의 보랏빛 그림자가 어우러져요.',
       discovered: '그림 같은 명소들을 많이 다녀오셨군요—표정에 영감이 가득해 보여요!',
-      alebrije: '어서 위를 보세요! Alebrije의 네온 줄무늬야말로 밤하늘에서 가장 선명한 물감이에요!',
+      alebrije:
+        '어서 위를 보세요! 알레브리헤의 네온 줄무늬야말로 밤하늘에서 가장 선명한 물감이에요!',
     },
   },
   'npc-lower-stroll-1': {
@@ -728,7 +733,7 @@ export const NPC_DIALOGUE_KO = {
       district: '하층 서쪽 회랑은 빵집과 서쪽 시장으로 가장 빠르게 이어지는 등불 통로예요.',
       discovered:
         '이제 하층 지름길도 현지인처럼 훤히 아시네요—다음 아치 너머 명소도 기대해 보세요!',
-      alebrije: '트인 안뜰 위를 올려다보세요—Alebrije가 하층 회랑 위를 멋지게 활공하고 있어요!',
+      alebrije: '트인 안뜰 위를 올려다보세요—알레브리헤가 하층 회랑 위를 멋지게 활공하고 있어요!',
     },
   },
   'npc-lower-stroll-2': {
@@ -741,7 +746,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '동쪽 회랑으로 다시 오셨군요? 이 아래 길은 어디로 가든 음악이나 카페로 이어져요!',
       district: '우리 하층 동쪽 회랑은 중앙 마트와 교통 램프를 곧장 연결해 주는 요충지예요.',
       discovered: '벌써 여러 구역을 탐험하셨군요—이 회랑이 구역 사이를 오가기 가장 편하답니다!',
-      alebrije: '동쪽 아치 너머 하늘을 보세요—Alebrije가 스카이라인을 가르며 지나가고 있어요!',
+      alebrije: '동쪽 아치 너머 하늘을 보세요—알레브리헤가 스카이라인을 가르며 지나가고 있어요!',
     },
   },
   'npc-panteon-bridge': {
@@ -755,7 +760,7 @@ export const NPC_DIALOGUE_KO = {
         '촛불 언덕을 다시 오르시는군요? 성소로 향하는 길에 제 기타 선율이 등불이 되어 드릴게요.',
       district: '촛불 언덕은 왕관 전망대와 평온한 Gran Panteón 사이를 잇는 황금빛 문턱이에요.',
       discovered: '아래 광장에서 많은 명소를 보고 오셨군요—이제 언덕 너머 촛불 바다도 만나 보세요!',
-      alebrije: '언덕 마루 위를 보세요—Alebrije가 촛불 길 위를 조용히 미끄러지듯 날고 있어요!',
+      alebrije: '언덕 마루 위를 보세요—알레브리헤가 촛불 길 위를 조용히 미끄러지듯 날고 있어요!',
     },
   },
   'npc-artist-stroll': {
@@ -770,7 +775,7 @@ export const NPC_DIALOGUE_KO = {
         '북서쪽 예술가 마을은 절벽 전망과 별빛 카페, 거리 예술이 어우러진 낭만적인 곳이에요.',
       discovered: '진정한 예술 애호가시네요—도시 곳곳의 명소들을 벌써 이렇게 많이 발견하시다니!',
       alebrije:
-        '아틀리에 지붕 위를 보세요—Alebrije가 살아 움직이는 명화처럼 밤하늘을 수놓고 있어요!',
+        '아틀리에 지붕 위를 보세요—알레브리헤가 살아 움직이는 명화처럼 밤하늘을 수놓고 있어요!',
     },
   },
   'npc-balcony-musician': {
@@ -785,7 +790,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '도시 멀리까지 탐험하고 돌아와 보니 Puente de Flores가 한층 더 황홀해 보이지 않나요?',
       alebrije:
-        '하늘다리 바로 위를 보세요—Alebrije가 달빛 어린 다리 위를 유유히 가로지르고 있어요!',
+        '하늘다리 바로 위를 보세요—알레브리헤가 달빛 어린 다리 위를 유유히 가로지르고 있어요!',
     },
   },
   'npc-plaza-abuelita-musician': {
@@ -798,7 +803,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '분수대 앞으로 다시 오셨군요? 할머니 광장에서 따뜻한 볼레로 한 곡 더 듣고 가세요!',
       district: 'Plaza Abuelita는 서쪽 아래 도시에서 가장 포근한 야외 광장입니다.',
       discovered: '도시 곳곳을 정말 많이 탐험하셨네요—분수대 옆에서 잠시 쉬어가셔서 반가워요!',
-      alebrije: '빵집 돔 지붕 위를 보세요—Alebrije가 황혼빛 속에서 반짝이고 있어요!',
+      alebrije: '빵집 돔 지붕 위를 보세요—알레브리헤가 황혼빛 속에서 반짝이고 있어요!',
     },
   },
   'npc-plaza-mercado-vendor': {
@@ -811,7 +816,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '마리골드 꽃다발을 또 보러 오셨군요? 가장 고운 꽃으로 남겨두었어요!',
       district: 'Plaza Mercado Oeste는 아래 도시 상점 거리와 서쪽 절벽을 잇는 활기찬 광장입니다.',
       discovered: '탐험 기록이 멋지게 채워졌네요—중앙 광장 너머까지 두루 둘러보셨군요!',
-      alebrije: '오늘 밤에는 네온 Alebrije도 우리 마리골드 가판대 위를 낮게 선회하네요!',
+      alebrije: '오늘 밤에는 네온 알레브리헤도 우리 마리골드 가판대 위를 낮게 선회하네요!',
     },
   },
   'npc-plaza-super-musician': {
@@ -824,7 +829,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '한 곡 더 춤추러 오셨나요? 제 아코디언에는 신나는 축제 곡이 끝없이 있어요!',
       district: 'Plaza Supermercado는 동쪽 아래 도시 회랑 바로 옆에 펼쳐진 넓은 야외 광장입니다.',
       discovered: '정말 베테랑 여행객이시네요! 광장 뒤편 동쪽 언덕 계단도 올라가 보셨나요?',
-      alebrije: '방금 Alebrije가 제 왈츠 박자에 맞춰 슈퍼마켓 아치 위를 스쳐 지나갔어요!',
+      alebrije: '방금 알레브리헤가 제 왈츠 박자에 맞춰 슈퍼마켓 아치 위를 스쳐 지나갔어요!',
     },
   },
   'npc-plaza-consejo-guide': {
@@ -837,7 +842,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '트럼펫 팡파르를 다시 들으러 오셨군요? 대회의실 분수 정원은 언제나 열려 있어요!',
       district: 'Plaza del Consejo는 청록빛 분수와 꽃 정자가 어우러진 웅장한 회의장 광장입니다.',
       discovered: '이렇게 많은 명소를 기록하시다니—도시 위원회에서도 감탄할 탐험 실력이에요!',
-      alebrije: '머리 위를 보세요—Alebrije가 제 트럼펫 소리에 화답하며 지붕 위를 날고 있어요!',
+      alebrije: '머리 위를 보세요—알레브리헤가 제 트럼펫 소리에 화답하며 지붕 위를 날고 있어요!',
     },
   },
   'npc-hill-w-south-t2': {
@@ -850,7 +855,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '바이올린 선율을 다시 들으러 올라오셨군요? 오늘 밤 2층 테라스 바람이 참 좋아요!',
       district: '서쪽 언덕 2층 테라스는 남쪽 등불 회랑을 한눈에 내려다보는 아늑한 전망대예요.',
       discovered: '언덕 계단까지 직접 오르시는 진정한 탐험가시군요! 숨은 명소를 많이 찾으셨네요.',
-      alebrije: '골짜기 너머를 보세요—Alebrije가 우리 언덕 테라스 바로 옆을 스쳐 날고 있어요!',
+      alebrije: '골짜기 너머를 보세요—알레브리헤가 우리 언덕 테라스 바로 옆을 스쳐 날고 있어요!',
     },
   },
   'npc-hill-w-mid-t3': {
@@ -864,7 +869,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         '서쪽 외곽 언덕 3층 테라스는 서쪽 카페로 이어지는 구불구불한 골목들을 내려다봅니다.',
       discovered: '이토록 서쪽 외곽 높은 곳까지 찾아오시다니 진정한 탐험가 정신을 가지셨군요!',
-      alebrije: '방금 Alebrije가 등불 난간 옆을 지나갔는데 어떤 램프보다 눈부시게 빛났어요!',
+      alebrije: '방금 알레브리헤가 등불 난간 옆을 지나갔는데 어떤 램프보다 눈부시게 빛났어요!',
     },
   },
   'npc-hill-w-central-t4': {
@@ -878,7 +883,7 @@ export const NPC_DIALOGUE_KO = {
       district: '서쪽 중앙 언덕 4층 테라스는 랜턴 지구와 세노테 동굴 방향이 시원하게 트여 있어요.',
       discovered:
         '도시의 수많은 명소를 발견하셨군요—조용한 우리 언덕 마을까지 찾아와 주셔서 고마워요!',
-      alebrije: '난간 너머를 보세요—Alebrije가 우리 테라스와 같은 높이로 유유히 날고 있어요!',
+      alebrije: '난간 너머를 보세요—알레브리헤가 우리 테라스와 같은 높이로 유유히 날고 있어요!',
     },
   },
   'npc-hill-w-upper-t6': {
@@ -891,7 +896,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '앙코르를 들으러 6층까지 다시 올라오셨군요? 높은 스카이라인을 정말 사랑하시네요!',
       district: '서쪽 언덕 6층 테라스는 서쪽 언덕 최상단에서 도시 전경을 비추는 숨은 전망대예요.',
       discovered: '최상층 언덕 테라스까지 오르는 건 열정 넘치는 탐험가만의 특권이죠—멋져요!',
-      alebrije: '방금 Alebrije가 우리 정상 기타 무대 바로 앞을 화려하게 날아갔어요!',
+      alebrije: '방금 알레브리헤가 우리 정상 기타 무대 바로 앞을 화려하게 날아갔어요!',
     },
   },
   'npc-hill-e-south-t3': {
@@ -904,7 +909,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '언덕 위 리듬 세션에 다시 합류하셨군요? 이 높이에서는 마라카스 소리가 더 맑아요!',
       district: '동쪽 남부 언덕 3층 테라스는 동쪽 마트 광장과 중앙역 아치 다리를 내려다봅니다.',
       discovered: '도시 곳곳을 누비셨군요—이제 동쪽 언덕도 당신의 멋진 여행 기록에 남았네요!',
-      alebrije: '동쪽 고가교 쪽을 보세요—Alebrije가 제 마라카스 박자에 맞춰 춤추듯 날고 있어요!',
+      alebrije: '동쪽 고가교 쪽을 보세요—알레브리헤가 제 마라카스 박자에 맞춰 춤추듯 날고 있어요!',
     },
   },
   'npc-hill-e-central-t4': {
@@ -917,7 +922,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '왈츠 한 곡 더 들으러 4층에 돌아오셨군요? 밤하늘 스카이라인을 무대로 삼아봐요!',
       district: '동쪽 중앙 언덕 4층 테라스는 랜턴 지구와 동쪽 트램역 사이에 우뚝 솟아 있어요.',
       discovered: '탐험 일지에 명소들이 가득 빛나고 있네요—높은 동쪽 테라스까지 섭렵하셨군요!',
-      alebrije: '네온빛 Alebrije가 우리 아코디언 테라스 바로 위를 선회하며 빛나고 있어요!',
+      alebrije: '네온빛 알레브리헤가 우리 아코디언 테라스 바로 위를 선회하며 빛나고 있어요!',
     },
   },
   'npc-hill-e-north-t5': {
@@ -930,7 +935,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '고요한 5층 테라스에 다시 오셨군요? 오늘 밤 북쪽 지평선이 유난히 눈부시네요!',
       district: '동쪽 외곽 언덕 5층 테라스는 북쪽 절벽과 피에스타 무대를 바라보는 한적한 쉼터예요.',
       discovered: '숨겨진 길을 거의 다 찾으셨네요—이 외곽 테라스까지 오신 걸 보니 확실해요!',
-      alebrije: '북쪽 밤하늘을 보세요—Alebrije가 우리 등불 테라스 곁을 유유히 지나가고 있어요!',
+      alebrije: '북쪽 밤하늘을 보세요—알레브리헤가 우리 등불 테라스 곁을 유유히 지나가고 있어요!',
     },
   },
   'npc-hill-e-upper-t6': {
@@ -943,7 +948,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '동쪽 언덕 정상에 다시 오르셨군요? 지칠 줄 모르는 등반가께 팡파르를 한 번 더!',
       district: '동쪽 언덕 6층 테라스는 북쪽 대로 위를 굽어보는 최고의 파노라마 전망대입니다.',
       discovered: '광장부터 최고층 언덕 테라스까지 모두 정복하시다니 정말 전설적인 탐험가세요!',
-      alebrije: '정상 바로 옆을 보세요—Alebrije가 우리의 정상 팡파르에 날갯짓으로 화답해요!',
+      alebrije: '정상 바로 옆을 보세요—알레브리헤가 우리의 정상 팡파르에 날갯짓으로 화답해요!',
     },
   },
   'npc-acantilado-host': {
@@ -958,7 +963,7 @@ export const NPC_DIALOGUE_KO = {
         'Chocolatería del Acantilado는 서쪽 절벽 끝에서 달콤한 코코아와 밤바람을 만나는 곳이에요.',
       discovered:
         '도시 구석구석을 정말 많이 탐험하셨네요—이 외곽 절벽 테라스가 멋진 보상이 될 거예요!',
-      alebrije: '절벽 너머를 보세요—Alebrije가 우리 등불 퍼걸러 바로 옆을 스치며 날아가요!',
+      alebrije: '절벽 너머를 보세요—알레브리헤가 우리 등불 퍼걸러 바로 옆을 스치며 날아가요!',
     },
   },
   'npc-estacion-host': {
@@ -971,7 +976,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '에스프레소 한 잔 더 내어드릴까요? 트램 타기 전 향긋한 한 모금이 최고지요!',
       district: 'Café de la Estación 광장은 승강장과 동쪽 언덕을 잇는 활기찬 만남의 장소예요.',
       discovered: '수많은 명소를 기록하셨군요—여기서 진한 커피 한 잔으로 잠시 쉬어가세요!',
-      alebrije: '키오스크 지붕 위를 보세요—Alebrije가 시계탑 너머로 유유히 날아가고 있어요!',
+      alebrije: '키오스크 지붕 위를 보세요—알레브리헤가 시계탑 너머로 유유히 날아가고 있어요!',
     },
   },
   'npc-mirador-w-host': {
@@ -984,7 +989,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '서쪽 전망 테라스에 다시 들르셨군요! 두 번째로 보는 협곡 등불이 더욱 환하죠?',
       district: 'Mirador del Café Oeste는 서쪽 절벽 산책로를 지키는 탁 트인 노천 카페 광장이에요.',
       discovered: '도시 절반을 넘게 둘러보셨네요—이 서쪽 테라스 풍경도 잊지 못하실 거예요!',
-      alebrije: '서쪽 밤하늘을 올려다보세요—Alebrije가 전망대 위로 네온빛 궤적을 그리며 날아요!',
+      alebrije: '서쪽 밤하늘을 올려다보세요—알레브리헤가 전망대 위로 네온빛 궤적을 그리며 날아요!',
     },
   },
   'npc-lower-musician': {
@@ -998,7 +1003,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Lower City는 외곽 대로를 모두 잇는 교차로이자, 이 등불 정자가 여행객의 밝은 쉼터랍니다.',
       discovered: '가장 높은 정상부터 하부 도시까지 누비셨네요—당신의 여정을 위한 연주입니다!',
-      alebrije: '높은 아치 사이를 보세요—Alebrije가 우리 등불 정자 앞을 낮게 스쳐 지나갔어요!',
+      alebrije: '높은 아치 사이를 보세요—알레브리헤가 우리 등불 정자 앞을 낮게 스쳐 지나갔어요!',
     },
   },
   'npc-arco-w': {
@@ -1013,7 +1018,7 @@ export const NPC_DIALOGUE_KO = {
         'Arco de las Estrellas Oeste는 서쪽 절벽 위를 따라 정상까지 우아하게 휘어지는 회랑이에요.',
       discovered:
         '높은 곡선 회랑까지 정복한 진정한 탐험가시군요! 아무나 쉽게 오지 못하는 길이에요.',
-      alebrije: '난간 너머를 보세요—Alebrije가 서쪽 아치와 나란히 날개를 펴고 날아가고 있어요!',
+      alebrije: '난간 너머를 보세요—알레브리헤가 서쪽 아치와 나란히 날개를 펴고 날아가고 있어요!',
     },
   },
   'npc-arco-e': {
@@ -1027,7 +1032,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Arco de las Estrellas Este는 동쪽 능선을 감싸며 별빛 정상으로 이어지는 곡선 산책로예요.',
       discovered: '도시 전체를 둘러보셨네요—이 드높은 동쪽 아치 산책이 완벽한 마무리가 될 겁니다!',
-      alebrije: '머리 위 반짝임 보셨나요? Alebrije가 동쪽 아치의 상승 기류를 타고 춤추고 있어요!',
+      alebrije: '머리 위 반짝임 보셨나요? 알레브리헤가 동쪽 아치의 상승 기류를 타고 춤추고 있어요!',
     },
   },
   'npc-linternas': {
@@ -1040,7 +1045,7 @@ export const NPC_DIALOGUE_KO = {
       repeat: '등불의 길에 다시 오셨군요! 호박빛 등불은 걸을수록 더 포근하게 느껴지죠.',
       district: 'Camino de las Linternas는 동쪽 언덕에서 가장 환하게 빛나는 곡선 산책로랍니다.',
       discovered: '빛나는 거리를 많이 발견하셨네요—이 등불 곡선로도 꼭 기억에 남으실 거예요!',
-      alebrije: '등불 줄 위를 보세요—Alebrije가 흔들리는 불빛과 나란히 춤추며 날아가요!',
+      alebrije: '등불 줄 위를 보세요—알레브리헤가 흔들리는 불빛과 나란히 춤추며 날아가요!',
     },
   },
   'npc-reloj': {
@@ -1055,7 +1060,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Callejón del Reloj는 중앙역 광장에서 동쪽 전망대로 부드럽게 휘어 오르는 골목이에요.',
       discovered: '정말 빠른 발걸음으로 도시 명소들을 정복하셨군요—시계처럼 정확한 탐험이세요!',
-      alebrije: '시계 골목 위를 나는 Alebrije도 마치 시계추처럼 일정한 박자로 날갯짓을 하네요!',
+      alebrije: '시계 골목 위를 나는 알레브리헤도 마치 시계추처럼 일정한 박자로 날갯짓을 하네요!',
     },
   },
   'npc-alebrijes': {
@@ -1070,7 +1075,7 @@ export const NPC_DIALOGUE_KO = {
         'Sendero de los Alebrijes는 영혼들의 비행길 아래 서쪽 언덕을 굽이쳐 오르는 오솔길이에요.',
       discovered:
         '섬세한 관찰력을 지니셨네요! 이런 곡선 오솔길에 진짜 신비로운 풍경이 숨어 있답니다.',
-      alebrije: '저기 지나가요! Alebrije가 방금 Sendero de los Alebrijes 바로 위로 선회했어요!',
+      alebrije: '저기 지나가요! 알레브리헤가 방금 Sendero de los Alebrijes 바로 위로 선회했어요!',
     },
   },
   'npc-panteon': {
@@ -1085,7 +1090,8 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Camino del Panteón은 중앙 테라스에서 촛불 성소까지 부드럽게 굽어지는 북쪽 길입니다.',
       discovered: '화려한 광장의 음악을 다 듣고 이 잔잔한 산책로까지 찾아주셔서 감사해요.',
-      alebrije: '들어보세요—Alebrije가 바이올린 선율을 따라 Camino del Panteón 위를 고요히 날아요!',
+      alebrije:
+        '들어보세요—알레브리헤가 바이올린 선율을 따라 Camino del Panteón 위를 고요히 날아요!',
     },
   },
   'npc-flores': {
@@ -1100,7 +1106,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Cuesta de las Flores는 하부 도시에서 서쪽 전망 카페로 이어지는 향기로운 곡선 언덕이에요.',
       discovered: '도시의 높고 낮은 곳을 다 다녀오셨네요—이 꽃길만큼 향기로운 산책로는 드물답니다!',
-      alebrije: '꽃잎이 소용돌이치는 걸 보세요—Alebrije가 언덕 위로 황금빛 바람을 일으켰어요!',
+      alebrije: '꽃잎이 소용돌이치는 걸 보세요—알레브리헤가 언덕 위로 황금빛 바람을 일으켰어요!',
     },
   },
   'npc-ocaso': {
@@ -1114,7 +1120,8 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Puente del Ocaso는 서쪽 협곡을 가로질러 절벽 카페 광장으로 이어지는 곡선 다리랍니다.',
       discovered: '수많은 다리와 광장을 건너오셨네요—이 노을 다리야말로 숨은 보석 같은 길이에요!',
-      alebrije: '다리 아치 너머를 보세요—Alebrije가 황혼빛 하늘을 가르며 우아하게 활공하고 있어요!',
+      alebrije:
+        '다리 아치 너머를 보세요—알레브리헤가 황혼빛 하늘을 가르며 우아하게 활공하고 있어요!',
     },
   },
   'npc-casa-plaza': {
@@ -1128,7 +1135,7 @@ export const NPC_DIALOGUE_KO = {
         '아늑한 Plaza Casa에 다시 들러주셨네요! 제단 촛불이 당신을 반기며 환하게 타오르고 있어요.',
       district: '우리 Plaza Casa는 추억 광장 바로 곁에 자리한 따뜻한 실내 안식처랍니다.',
       discovered: '멋진 여행을 이어가고 계시네요—조용히 쉬고 싶을 때 언제든 실내로 들어오세요.',
-      alebrije: '문밖으로 Alebrije가 스쳐 지나갈 때마다 실내까지 네온빛이 은은하게 번지곤 해요!',
+      alebrije: '문밖으로 알레브리헤가 스쳐 지나갈 때마다 실내까지 네온빛이 은은하게 번지곤 해요!',
     },
   },
   'npc-casa-belfry': {
@@ -1142,7 +1149,7 @@ export const NPC_DIALOGUE_KO = {
       district: '종탑 안뜰 카사는 종탑 바로 아래에서 축제 장식을 만드는 아담한 장인의 방이에요.',
       discovered:
         '광장마다 걸린 색종이 장식을 보셨죠? 바로 이 작은 카사에서 태어난 작품들이랍니다!',
-      alebrije: '방금 밖을 날아간 Alebrije 모습을 다음 Papel Picado 도안으로 스케치해 두었어요!',
+      alebrije: '방금 밖을 날아간 알레브리헤 모습을 다음 Papel Picado 도안으로 스케치해 두었어요!',
     },
   },
   'npc-casa-balcony': {
@@ -1156,7 +1163,7 @@ export const NPC_DIALOGUE_KO = {
         '시 한 편 더 읽으러 오셨군요? 등불 스카이라인에서 영감을 얻은 새 구절을 적어 두었어요.',
       district: '등불 발코니 카사는 등불 거리 위 높은 층에 자리한 고요한 실내 서재예요.',
       discovered: '그렇게 많은 명소를 다녀오셨다면 당신만의 여행 시집 한 권을 엮으셔도 되겠어요!',
-      alebrije: '발코니 문밖을 지난 Alebrije 날갯빛이 서재 책장까지 환하게 비춰 주었답니다!',
+      alebrije: '발코니 문밖을 지난 알레브리헤 날갯빛이 서재 책장까지 환하게 비춰 주었답니다!',
     },
   },
   'npc-casa-arco-w': {
@@ -1170,7 +1177,8 @@ export const NPC_DIALOGUE_KO = {
       district:
         'Arco de las Estrellas Oeste Casa는 별빛 아래 서쪽 능선을 걷는 이들의 아늑한 쉼터예요.',
       discovered: '가장 열정적인 탐험가만 발견하는 높은 카사 성소에 오시다니 정말 대단하세요!',
-      alebrije: '문가로 나가 하늘을 보세요—Alebrije가 별빛 아치 바로 위를 맴돌며 반짝이고 있어요!',
+      alebrije:
+        '문가로 나가 하늘을 보세요—알레브리헤가 별빛 아치 바로 위를 맴돌며 반짝이고 있어요!',
     },
   },
   'npc-casa-w5-parlor': {
@@ -1185,7 +1193,7 @@ export const NPC_DIALOGUE_KO = {
         '서쪽 5층 사랑방은 서쪽 절벽을 내려다보는 높은 언덕 하늘다리 바로 곁에 자리해 있어요.',
       discovered: '도시 구석구석을 정말 많이 탐험하셨네요—5층 테라스까지 오르시다니 대단해요!',
       alebrije:
-        '문가에서 귀 기울여 보세요! Alebrije가 서쪽 언덕 하늘다리 바로 위를 스쳐 지나가고 있어요!',
+        '문가에서 귀 기울여 보세요! 알레브리헤가 서쪽 언덕 하늘다리 바로 위를 스쳐 지나가고 있어요!',
     },
   },
   'npc-casa-e5-study': {
@@ -1199,7 +1207,7 @@ export const NPC_DIALOGUE_KO = {
       district:
         '동쪽 5층 별빛 서재는 다리로 이어진 동쪽 테라스 꼭대기에서 고요한 촛불을 밝히고 있어요.',
       discovered: '탐험 기록이 노련한 지도 제작자 못지않네요—이 숨은 서재까지 찾아오셨군요!',
-      alebrije: '처마 위로 날갯짓 소리가 들리셨나요? 방금 Alebrije가 동쪽 언덕 위를 선회했어요!',
+      alebrije: '처마 위로 날갯짓 소리가 들리셨나요? 방금 알레브리헤가 동쪽 언덕 위를 선회했어요!',
     },
   },
   'npc-casa-e4-hearth': {
@@ -1215,7 +1223,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '도시 곳곳을 멀리까지 여행하셨네요—다음 오르막을 오르기 전에 여기서 잠시 쉬어가세요!',
       alebrije:
-        '지붕 위에서 반짝이는 날갯짓 소리가 들리나요? Alebrije가 동쪽 언덕 하늘을 날고 있어요!',
+        '지붕 위에서 반짝이는 날갯짓 소리가 들리나요? 알레브리헤가 동쪽 언덕 하늘을 날고 있어요!',
     },
   },
   'npc-station-upper-balcony': {
@@ -1230,7 +1238,7 @@ export const NPC_DIALOGUE_KO = {
       district: '중앙역 상층 발코니는 등불과 맑은 울림으로 가득한 대합실을 내려다보는 전망대예요.',
       discovered:
         '도시 명소를 정말 많이 둘러보셨네요—이 발코니에 서면 걸어온 길들이 한눈에 그려질 거예요!',
-      alebrije: '높은 유리 아치 너머를 보세요—Alebrije가 중앙역 지붕 바로 위를 선회하고 있어요!',
+      alebrije: '높은 유리 아치 너머를 보세요—알레브리헤가 중앙역 지붕 바로 위를 선회하고 있어요!',
     },
   },
   'npc-station-clock-bridge': {
@@ -1244,7 +1252,7 @@ export const NPC_DIALOGUE_KO = {
       district: '이 공중 구름다리는 황금 시계 바로 아래에서 중앙역 양쪽 회랑을 이어 줍니다.',
       discovered:
         '멋진 도시 일주를 하고 계시네요—이 다리의 종소리마다 새로운 발견을 축하하는 듯해요!',
-      alebrije: '머리 위로 스치는 날개 바람이 느껴지시나요? Alebrije가 시계탑 곁을 날아갔어요!',
+      alebrije: '머리 위로 스치는 날개 바람이 느껴지시나요? 알레브리헤가 시계탑 곁을 날아갔어요!',
     },
   },
   'npc-station-puerta-sur': {
@@ -1261,7 +1269,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '벌써 수많은 명소를 발견하셨네요—트램 순환선을 타면 남은 구역도 멋지게 돌아볼 수 있어요!',
       alebrije:
-        '남쪽 캐노피 너머 하늘을 보세요—Alebrije가 관문역 승강장 바로 앞을 스쳐 날고 있어요!',
+        '남쪽 캐노피 너머 하늘을 보세요—알레브리헤가 관문역 승강장 바로 앞을 스쳐 날고 있어요!',
     },
   },
   'npc-station-acantilado-nw': {
@@ -1276,7 +1284,7 @@ export const NPC_DIALOGUE_KO = {
         'Estación Acantilado Noroeste는 북서쪽 테라스 꼭대기에서 절벽 전경을 품은 고가역이에요.',
       discovered: '이 높은 절벽역까지 오르시다니 도시의 고가 교통망을 완전히 정복하셨네요!',
       alebrije:
-        '절벽 끝 밤하늘을 바라보세요—Alebrije가 우리 승강장 탑 옆을 유유히 선회하고 있어요!',
+        '절벽 끝 밤하늘을 바라보세요—알레브리헤가 우리 승강장 탑 옆을 유유히 선회하고 있어요!',
     },
   },
   'npc-casa-w6-hearth': {
@@ -1293,7 +1301,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '탐험 일지가 명소들로 가득하네요—6층 정상 화롯방까지 찾아오시다니 놓치는 테라스가 없으시군요!',
       alebrije:
-        '문가 너머로 스친 네온빛 보셨나요? 오늘 밤 Alebrije가 우리 6층 지붕과 나란히 날고 있어요!',
+        '문가 너머로 스친 네온빛 보셨나요? 오늘 밤 알레브리헤가 우리 6층 지붕과 나란히 날고 있어요!',
     },
   },
   'npc-casa-e6-hearth': {
@@ -1309,7 +1317,7 @@ export const NPC_DIALOGUE_KO = {
         '동쪽 6층 정상 별빛 화롯방은 별빛 아래 동쪽 언덕 꼭대기를 비추는 등대 같은 성소랍니다.',
       discovered: '가장 부지런한 탐험가만이 6층 동쪽 성소까지 오를 수 있어요—정말 훌륭합니다!',
       alebrije:
-        '처마 너머 소리에 귀 기울여 보세요—방금 Alebrije가 우리 정상 등불 성소 주위를 선회했어요!',
+        '처마 너머 소리에 귀 기울여 보세요—방금 알레브리헤가 우리 정상 등불 성소 주위를 선회했어요!',
     },
   },
   'npc-casa-linternas-hearth': {
@@ -1326,7 +1334,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '빛나는 거리를 정말 많이 걸으셨네요—우리 아늑한 등불 사랑방도 탐험 기록에 남아 기뻐요!',
       alebrije:
-        '문밖을 살짝 내다보세요—Alebrije가 우리 화롯방 앞 등불 줄 바로 위를 떠다니고 있어요!',
+        '문밖을 살짝 내다보세요—알레브리헤가 우리 화롯방 앞 등불 줄 바로 위를 떠다니고 있어요!',
     },
   },
   'npc-casa-acantilado-n-hearth': {
@@ -1343,7 +1351,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '코코 타운 구석구석을 누비셨네요—이 호젓한 절벽 화롯방까지 찾아내는 여행객은 드물답니다!',
       alebrije:
-        '실내에서도 네온빛 반짝임이 보이네요—방금 Alebrije가 북쪽 절벽 능선을 스쳐 지나갔어요!',
+        '실내에서도 네온빛 반짝임이 보이네요—방금 알레브리헤가 북쪽 절벽 능선을 스쳐 지나갔어요!',
     },
   },
   'npc-casa-arco-e-hearth': {
@@ -1360,7 +1368,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '정말 멋진 여정을 기록해 오셨네요—이 높은 별빛 성소가 여행의 빛나는 하이라이트가 될 거예요!',
       alebrije:
-        '열린 문 너머를 바라보세요—Alebrije가 동쪽 별빛 아치를 따라 빛나는 날개를 펼치고 있어요!',
+        '열린 문 너머를 바라보세요—알레브리헤가 동쪽 별빛 아치를 따라 빛나는 날개를 펼치고 있어요!',
     },
   },
   'npc-casa-reloj-hearth': {
@@ -1377,7 +1385,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '도시 곳곳을 시계처럼 정확히 누비셨네요—발견하신 명소들을 축하하는 부드러운 기타 선율을 들려드릴게요!',
       alebrije:
-        '시계 골목을 스치는 빛나는 날갯짓 소리가 들리나요? 제 기타 소리가 문밖으로 울리면 Alebrije가 꼭 머물다 가요!',
+        '시계 골목을 스치는 빛나는 날갯짓 소리가 들리나요? 제 기타 소리가 문밖으로 울리면 알레브리헤가 꼭 머물다 가요!',
     },
   },
   'npc-station-mirador-oeste': {
@@ -1394,7 +1402,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '이미 수많은 구역을 기록하셨네요—서쪽 전망역에서 출발하는 트램 여행으로 남은 풍경까지 감상해 보세요!',
       alebrije:
-        '서쪽 난간 너머를 보세요—Alebrije가 들어오는 트램과 나란히 날개를 펴고 활공하고 있어요!',
+        '서쪽 난간 너머를 보세요—알레브리헤가 들어오는 트램과 나란히 날개를 펴고 활공하고 있어요!',
     },
   },
   'npc-station-ciudad-baja': {
@@ -1411,7 +1419,7 @@ export const NPC_DIALOGUE_KO = {
       discovered:
         '아랫마을 거리부터 최고층 정상까지 모두 누비셨네요—코코 타운 교통망을 누구보다 잘 아시는 승객이세요!',
       alebrije:
-        '동쪽 고가교 위 반짝임을 보세요—Alebrije가 방금 아래 도시역 승강장 옆을 스쳐 날아갔어요!',
+        '동쪽 고가교 위 반짝임을 보세요—알레브리헤가 방금 아래 도시역 승강장 옆을 스쳐 날아갔어요!',
     },
   },
 };
