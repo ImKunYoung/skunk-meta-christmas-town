@@ -71,15 +71,22 @@ function resolveGothicLodPreset(graphicsSettings) {
     return GRAPHICS_PRESETS[graphicsSettings] ?? GRAPHICS_PRESETS.high;
   }
   if (graphicsSettings && typeof graphicsSettings === 'object') {
-    if (
-      Number.isFinite(graphicsSettings.overlayLodDistance) &&
-      Number.isFinite(graphicsSettings.overlayCullDistance)
-    ) {
+    const hasLod = Number.isFinite(graphicsSettings.overlayLodDistance);
+    const hasCull = Number.isFinite(graphicsSettings.overlayCullDistance);
+    const hasFarCull =
+      Number.isFinite(graphicsSettings.gothicFarCullDistance) ||
+      Number.isFinite(graphicsSettings.drawDistance);
+    if (hasLod && hasCull && hasFarCull) {
       return graphicsSettings;
     }
-    if (typeof graphicsSettings.preset === 'string') {
-      return GRAPHICS_PRESETS[graphicsSettings.preset] ?? GRAPHICS_PRESETS.high;
+    const base =
+      typeof graphicsSettings.preset === 'string'
+        ? (GRAPHICS_PRESETS[graphicsSettings.preset] ?? GRAPHICS_PRESETS.high)
+        : GRAPHICS_PRESETS.high;
+    if (hasLod || hasCull || hasFarCull) {
+      return { ...base, ...graphicsSettings };
     }
+    return base;
   }
   return GRAPHICS_PRESETS.high;
 }
@@ -352,7 +359,7 @@ function buildConicalTurret(def, { geometries, materials }) {
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
-  if (def.farLod === true) {
+  if (def.farLod !== false) {
     const far = createGothicCollector(boxGeo);
     far.push(shaftGeo, stoneMat, [x, foundationBase + totalShaftH * 0.5, z], {
       rotation: [0, yaw, 0],
@@ -450,11 +457,27 @@ function buildPointedArchway(def, { geometries, materials }) {
     });
   }
 
-  return {
+  const out = {
     id: def.id ?? 'pointed-archway',
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
+  if (def.farLod !== false) {
+    const far = createGothicCollector(boxGeo);
+    for (const side of [-1, 1]) {
+      const [px, pz] = toWorldXZ(side * pierOffset, 0);
+      far.pushBox([px, floor + springH * 0.5, pz], [pierWidth, springH, depth], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+      const [ax, az] = toWorldXZ(side * (halfSpan * 0.5), 0);
+      far.pushBox([ax, springY + archRise * 0.5, az], [armLen, 0.42, depth * 0.92], stoneMat, {
+        rotation: [0, yaw, -side * armAngle],
+        order: 'YXZ',
+      });
+    }
+    out.farInstances = far.instances;
+  }
+  return out;
 }
 
 function buildRibbedCorridor(def, { geometries, materials }) {
@@ -548,11 +571,32 @@ function buildRibbedCorridor(def, { geometries, materials }) {
     );
   }
 
-  return {
+  const out = {
     id: def.id ?? 'ribbed-corridor',
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
+  if (def.farLod !== false) {
+    const far = createGothicCollector(boxGeo);
+    for (const side of [-1, 1]) {
+      const [wx, wz] = toWorldXZ(side * wallOffset, 0);
+      far.pushBox([wx, floor + wallH * 0.5, wz], [wallThickness, wallH, length], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+      const [rx, rz] = toWorldXZ(side * (halfW * 0.54), 0);
+      far.pushBox(
+        [rx, springY + ribRise * 0.5 + 0.16, rz],
+        [ribLen + 0.35, 0.16, length],
+        slateMat,
+        {
+          rotation: [0, yaw, -side * ribAngle],
+          order: 'YXZ',
+        },
+      );
+    }
+    out.farInstances = far.instances;
+  }
+  return out;
 }
 
 function buildCrenellatedParapet(def, { geometries, materials }) {
@@ -612,11 +656,19 @@ function buildCrenellatedParapet(def, { geometries, materials }) {
     });
   }
 
-  return {
+  const out = {
     id: def.id ?? 'crenellated-parapet',
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
+  if (def.farLod !== false) {
+    const far = createGothicCollector(boxGeo);
+    far.pushBox([x, floor + height * 0.5, z], [length, height, thickness], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    out.farInstances = far.instances;
+  }
+  return out;
 }
 
 function buildStainedGlassWindow(def, { geometries, materials }) {
@@ -708,11 +760,20 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
     },
   );
 
-  return {
+  const out = {
     id: def.id ?? 'stained-glass-window',
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
+  if (def.farLod !== false) {
+    const far = createGothicCollector(boxGeo);
+    far.pushBox([x, floor + height * 0.5, z], [width, height, thickness * 0.4], glassMat, {
+      rotation: [0, yaw, 0],
+      color: primaryColor,
+    });
+    out.farInstances = far.instances;
+  }
+  return out;
 }
 
 function buildClockAstronomyTower(def, { geometries, materials }) {
@@ -878,14 +939,14 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
-  if (def.farLod === true) {
+  if (def.farLod !== false) {
     const far = createGothicCollector(boxGeo);
     far.pushBox([x, foundationBase + totalShaftH * 0.5, z], [width, totalShaftH, width], stoneMat, {
       rotation: [0, yaw, 0],
     });
     far.push(spireGeo, slateMat, [x, domeBaseY + 2.1 + spireHeight * 0.5, z], {
       rotation: [0, yaw + Math.PI / 4, 0],
-      scale: [halfW * 0.88, spireHeight, halfW * 0.88],
+      scale: [halfW * 0.85, spireHeight, halfW * 0.85],
     });
     // South & north luminous clock faces for crisp distant skyline readability.
     for (const dir of [0, Math.PI]) {
@@ -1269,7 +1330,7 @@ function buildArchedViaduct(def, { geometries, materials }) {
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
-  if (def.farLod === true) {
+  if (def.farLod !== false) {
     const far = createGothicCollector(boxGeo);
     far.pushBox([x, floor - 0.28, z], [totalDeckW, 0.9, length], stoneMat, {
       rotation: [0, yaw, 0],
@@ -1463,7 +1524,7 @@ function buildCastleCourtyard(def, { geometries, materials }) {
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
-  if (def.farLod === true) {
+  if (def.farLod !== false) {
     const far = createGothicCollector(boxGeo);
     far.pushBox([x, floor - 0.5, z], [width + wallT * 2, 1.4, depth + wallT * 2], stoneMat, {
       rotation: [0, yaw, 0],
@@ -1619,7 +1680,7 @@ function buildCandlelitHall(def, { geometries, materials }) {
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
-  if (def.farLod === true) {
+  if (def.farLod !== false) {
     const far = createGothicCollector(boxGeo);
     far.pushBox([x, floor + height * 0.5, z], [width + wallT * 2, height, length], stoneMat, {
       rotation: [0, yaw, 0],
@@ -2092,13 +2153,22 @@ export function buildGothicCastleModules(
     if (!Number.isFinite(camX) || !Number.isFinite(camZ)) return;
 
     const lodPreset = resolveGothicLodPreset(graphicsSettings);
-    const cullDist = Number.isFinite(lodPreset.overlayCullDistance)
+    const fallbackPreset =
+      typeof lodPreset?.preset === 'string' && GRAPHICS_PRESETS[lodPreset.preset]
+        ? GRAPHICS_PRESETS[lodPreset.preset]
+        : GRAPHICS_PRESETS.high;
+    const nearCullDist = Number.isFinite(lodPreset.overlayCullDistance)
       ? lodPreset.overlayCullDistance
-      : GRAPHICS_PRESETS.high.overlayCullDistance;
+      : fallbackPreset.overlayCullDistance;
+    const farCullDist = Number.isFinite(lodPreset.gothicFarCullDistance)
+      ? lodPreset.gothicFarCullDistance
+      : Number.isFinite(lodPreset.drawDistance)
+        ? lodPreset.drawDistance
+        : fallbackPreset.drawDistance;
     const rawLodDist = Number.isFinite(lodPreset.overlayLodDistance)
       ? lodPreset.overlayLodDistance
-      : GRAPHICS_PRESETS.high.overlayLodDistance;
-    const lodDist = Math.min(rawLodDist, cullDist);
+      : fallbackPreset.overlayLodDistance;
+    const lodDist = Math.min(rawLodDist, farCullDist);
 
     let nextNear = 0;
     let nextFar = 0;
@@ -2111,8 +2181,9 @@ export function buildGothicCastleModules(
       const dz = cell.cz - camZ;
       const distSq = dx * dx + dz * dz;
       const r = cell.radiusXZ;
-      const toCull = cullDist + halfHysteresis + r;
-      const fromCull = cullDist - halfHysteresis + r;
+      const cellCullDist = cell.hasFar ? farCullDist : nearCullDist;
+      const toCull = cellCullDist + halfHysteresis + r;
+      const fromCull = cellCullDist - halfHysteresis + r;
       const toCullSq = toCull > 0 ? toCull * toCull : 0;
       const fromCullSq = fromCull > 0 ? fromCull * fromCull : 0;
 
