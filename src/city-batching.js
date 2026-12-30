@@ -1195,7 +1195,7 @@ function splitMiradorNorthRailBarGeometry(geometry, portalHalfW) {
 
 /**
  * Opens the centered north portal (x in [-4.8, +4.8]) in the Mirador de las
- * Estrellas railing and hides outer northern CocoSpire instances inside the
+ * Estrellas railing and removes outer northern CocoSpire instances inside the
  * Gothic castle corridor before static batching, without modifying ciudad.glb.
  */
 export function clearGothicCastleCorridor(city) {
@@ -1204,6 +1204,7 @@ export function clearGothicCastleCorridor(city) {
   let splitRailTris = 0;
   if (!city) return { trimmedRails, clearedSpires, splitRailTris };
 
+  const blockingSpires = [];
   city.traverse((node) => {
     if (node === city || !node.visible) return;
     const { x, y, z } = node.position;
@@ -1226,15 +1227,14 @@ export function clearGothicCastleCorridor(city) {
       return;
     }
 
-    // 2. Hide blocking northern CocoSpire instances rooted on the abyss plane (y = -20) in the castle corridor.
+    // 2. Remove blocking northern CocoSpire instances rooted on the abyss plane (y = -20) in the castle corridor.
     if (
       Math.abs(y - -20) < 1.0 &&
       z <= CASTLE_CORRIDOR_NORTH_Z &&
       Math.abs(x) <= CASTLE_CORRIDOR_HALF_X &&
       (node.isGroup || node.isMesh)
     ) {
-      node.visible = false;
-      clearedSpires += 1;
+      blockingSpires.push(node);
       return;
     }
 
@@ -1243,6 +1243,13 @@ export function clearGothicCastleCorridor(city) {
       splitRailTris += splitMiradorNorthRailBarGeometry(node.geometry, MIRADOR_PORTAL_HALF_W);
     }
   });
+
+  for (const node of blockingSpires) {
+    const parent = node.parent;
+    if (!parent) continue;
+    parent.remove(node);
+    clearedSpires += 1;
+  }
 
   if (trimmedRails > 0 || clearedSpires > 0 || splitRailTris > 0) {
     city.updateMatrixWorld(true);

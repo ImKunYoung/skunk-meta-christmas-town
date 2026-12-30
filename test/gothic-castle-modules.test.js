@@ -566,7 +566,7 @@ test('live Gothic castle chunks switch to far LOD silhouettes from southern plaz
   }
 });
 
-test('clearGothicCastleCorridor trims central Mirador north rails and hides blocking northern CocoSpires', () => {
+test('clearGothicCastleCorridor trims central Mirador north rails and removes blocking northern CocoSpires', () => {
   const city = new THREE.Group();
   const westRail = new THREE.Group();
   westRail.position.set(-16.7813, 18.9, -489.96);
@@ -585,6 +585,12 @@ test('clearGothicCastleCorridor trims central Mirador north rails and hides bloc
   assert.equal(res.clearedSpires, 1);
   assert.ok(westRail.scale.x < 1.0, 'west center rail must be trimmed to stop at x=-4.8');
   assert.equal(eastRail.position.x, 4.8, 'east center rail must shift to start at x=+4.8');
-  assert.equal(blockingSpire.visible, false, 'central north spire must be hidden');
+  assert.equal(blockingSpire.parent, null, 'central north spire must be removed from the city');
+  assert.equal(
+    city.children.includes(blockingSpire),
+    false,
+    'central north spire must leave the scene graph',
+  );
+  assert.equal(flankingSpire.parent, city, 'outer flanking spire must remain attached');
   assert.equal(flankingSpire.visible, true, 'outer flanking spire must remain visible');
 });
