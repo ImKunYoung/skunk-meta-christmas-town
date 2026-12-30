@@ -2098,6 +2098,8 @@ export function createWorld(canvas, names, initialGraphics) {
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
 
+      twilightEnv.dispose();
+
       scene.remove(sky);
       sky.material.uniforms.noiseLut?.value?.dispose?.();
       sky.geometry.dispose();
@@ -2202,11 +2204,6 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     resetRenderInfo() {
       renderer.info.reset();
-    },
-    dispose() {
-      window.removeEventListener('resize', resize);
-      twilightEnv.dispose();
-      disposePostProcessing();
     },
     frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (disposed || contextLost) return;
