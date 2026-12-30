@@ -102,23 +102,26 @@ PALETTE = {
     'bone': (0xfff0cc,),
     'eye': (0x241836,),
     'leaf': (0x1f6850,),
-    # Signature Coco glowing lights (drives UnrealBloomPass wonderland glow)
-    'amber': (0xffc14d, 2.7, 0.3),
-    'cream': (0xffe8ad, 2.5, 0.3),
-    'peach': (0xff7854, 2.1, 0.3),
-    'orchid': (0xff5ae8, 2.35, 0.3),
-    'fuchsia': (0xff2cb8, 2.65, 0.3),
-    'aqua': (0x45fff4, 2.05, 0.3),
-    'violet': (0xa082ff, 1.95, 0.3),
-    'candle': (0xffd86b, 3.2, 0.25),
-    'neon-gold': (0xffba2e, 2.8, 0.25),
-    'neon-red': (0xff3c5f, 2.4, 0.25),
+    # Signature Coco glowing lights — calibrated 3-tier emissives:
+    #   Tier 1 (focal pinpoints > 1.6 bloom threshold): candle
+    #   Tier 2 (architectural trim & lanterns near threshold): neon-gold, amber, fuchsia, neon-red, orchid, aqua
+    #   Tier 3 (broad glowing surfaces < 1.6 threshold): cream, peach, violet, screen-glow
+    'amber': (0xffc14d, 1.7, 0.3),
+    'cream': (0xffe8ad, 1.35, 0.3),
+    'peach': (0xff7854, 1.3, 0.3),
+    'orchid': (0xff5ae8, 1.6, 0.3),
+    'fuchsia': (0xff2cb8, 1.7, 0.3),
+    'aqua': (0x45fff4, 1.55, 0.3),
+    'violet': (0xa082ff, 1.25, 0.3),
+    'candle': (0xffd86b, 2.6, 0.25),
+    'neon-gold': (0xffba2e, 1.75, 0.25),
+    'neon-red': (0xff3c5f, 1.65, 0.25),
     'glass-violet': (0x8462ff, 0.85, 0.22),
     'glass-aqua': (0x45dbe8, 0.72, 0.22),
     'stain-1': (0xff6ed9, 1.55, 0.25),
     'stain-2': (0x4cf4ff, 1.55, 0.25),
     'stain-3': (0xffcb47, 1.65, 0.25),
-    'screen-glow': (0xd2f5ff, 1.8, 0.2),
+    'screen-glow': (0xd2f5ff, 1.2, 0.2),
     'whiteboard': (0xf5f0ff, 0.35, 0.3),
     'petal0': (0xd4420a, 0.68),
     'petal1': (0xf7660a, 0.78),
@@ -307,6 +310,7 @@ class Layout:
         self.alebrijes = []
         self.meetingScreens = []
         self.overlays = []
+        self.gothicModules = []
 
     def block(self, x, y, z, width, depth, height):
         self.boxes.append((x - width / 2, x + width / 2, y - depth / 2, y + depth / 2, z, z + height))

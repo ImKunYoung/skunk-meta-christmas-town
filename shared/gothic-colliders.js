@@ -656,6 +656,283 @@ function deriveGothicBalcony(def, out) {
   }
 }
 
+function deriveArchedViaduct(def, out) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = Math.max(GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH, positiveOr(def.width, 6.8));
+  const length = positiveOr(def.length, 56.0);
+  const railThickness = positiveOr(def.railThickness, 0.48);
+  const parapetH = positiveOr(def.parapetHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
+  const region = regionNameFor(def, 'gothic-viaduct');
+
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const halfW = width * 0.5;
+  const halfL = length * 0.5;
+
+  // Flush walkable stone viaduct deck spanning the abyss.
+  pushLocalWalkSurface(
+    out.walks,
+    out.quads,
+    region,
+    x,
+    north,
+    cosY,
+    sinY,
+    -halfW,
+    halfW,
+    -halfL,
+    halfL,
+    floor,
+  );
+
+  // Flanking stone viaduct parapets along left and right edges.
+  const railOffset = halfW + railThickness * 0.5;
+  for (const side of [-1, 1]) {
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      side * railOffset,
+      0,
+      railThickness * 0.5,
+      halfL,
+      floor,
+      floor + parapetH,
+    );
+  }
+}
+
+function pushSplitPerimeterWall(
+  out,
+  x,
+  north,
+  cosY,
+  sinY,
+  axis,
+  fixedCoord,
+  spanHalf,
+  opening,
+  wallT,
+  bottom,
+  top,
+) {
+  const halfOpen = opening > 0 ? Math.min(spanHalf - 0.4, opening * 0.5) : 0;
+  const segments =
+    halfOpen > 0
+      ? [
+          [-spanHalf, -halfOpen],
+          [halfOpen, spanHalf],
+        ]
+      : [[-spanHalf, spanHalf]];
+
+  for (const [a, b] of segments) {
+    const segHalf = (b - a) * 0.5;
+    if (segHalf <= 0.05) continue;
+    const mid = (a + b) * 0.5;
+    if (axis === 'x') {
+      pushLocalBox(
+        out.boxes,
+        out.obbs,
+        x,
+        north,
+        cosY,
+        sinY,
+        mid,
+        fixedCoord,
+        segHalf,
+        wallT * 0.5,
+        bottom,
+        top,
+      );
+    } else {
+      pushLocalBox(
+        out.boxes,
+        out.obbs,
+        x,
+        north,
+        cosY,
+        sinY,
+        fixedCoord,
+        mid,
+        wallT * 0.5,
+        segHalf,
+        bottom,
+        top,
+      );
+    }
+  }
+}
+
+function deriveCastleCourtyard(def, out) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = Math.max(8.0, positiveOr(def.width, 36.0));
+  const depth = Math.max(8.0, positiveOr(def.depth, 40.0));
+  const wallT = positiveOr(def.wallThickness, 0.56);
+  const parapetH = positiveOr(def.parapetHeight, 1.35);
+  const southOpening = Math.max(0, finiteOr(def.southOpening, 6.8));
+  const northOpening = Math.max(0, finiteOr(def.northOpening, 9.6));
+  const westOpening = Math.max(0, finiteOr(def.westOpening, 0));
+  const eastOpening = Math.max(0, finiteOr(def.eastOpening, 0));
+  const region = regionNameFor(def, 'gothic-courtyard');
+
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const halfW = width * 0.5;
+  const halfD = depth * 0.5;
+
+  pushLocalWalkSurface(
+    out.walks,
+    out.quads,
+    region,
+    x,
+    north,
+    cosY,
+    sinY,
+    -halfW,
+    halfW,
+    -halfD,
+    halfD,
+    floor,
+  );
+
+  const wallTop = floor + parapetH;
+  pushSplitPerimeterWall(
+    out,
+    x,
+    north,
+    cosY,
+    sinY,
+    'x',
+    -halfD - wallT * 0.5,
+    halfW + wallT,
+    southOpening,
+    wallT,
+    floor,
+    wallTop,
+  );
+  pushSplitPerimeterWall(
+    out,
+    x,
+    north,
+    cosY,
+    sinY,
+    'x',
+    halfD + wallT * 0.5,
+    halfW + wallT,
+    northOpening,
+    wallT,
+    floor,
+    wallTop,
+  );
+  pushSplitPerimeterWall(
+    out,
+    x,
+    north,
+    cosY,
+    sinY,
+    'n',
+    -halfW - wallT * 0.5,
+    halfD,
+    westOpening,
+    wallT,
+    floor,
+    wallTop,
+  );
+  pushSplitPerimeterWall(
+    out,
+    x,
+    north,
+    cosY,
+    sinY,
+    'n',
+    halfW + wallT * 0.5,
+    halfD,
+    eastOpening,
+    wallT,
+    floor,
+    wallTop,
+  );
+}
+
+function deriveCandlelitHall(def, out) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = Math.max(GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH, positiveOr(def.width, 10.0));
+  const length = positiveOr(def.length, 24.0);
+  const height = Math.max(GOTHIC_CLEARANCE.MIN_CORRIDOR_HEIGHT, positiveOr(def.height, 8.0));
+  const wallT = positiveOr(def.wallThickness, 0.56);
+  const closeNorth = def.closeNorth !== false;
+  const region = regionNameFor(def, 'gothic-candlelit-hall');
+
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const halfW = width * 0.5;
+  const halfL = length * 0.5;
+
+  pushLocalWalkSurface(
+    out.walks,
+    out.quads,
+    region,
+    x,
+    north,
+    cosY,
+    sinY,
+    -halfW,
+    halfW,
+    -halfL,
+    halfL,
+    floor,
+  );
+
+  // Flanking stone nave walls.
+  const wallOffset = halfW + wallT * 0.5;
+  for (const side of [-1, 1]) {
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      side * wallOffset,
+      0,
+      wallT * 0.5,
+      halfL,
+      floor,
+      floor + height,
+    );
+  }
+
+  // Solid north apse wall closing the far end of the candlelit hall.
+  if (closeNorth) {
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      0,
+      halfL + wallT * 0.5,
+      halfW + wallT,
+      wallT * 0.5,
+      floor,
+      floor + height,
+    );
+  }
+}
+
 const GOTHIC_COLLIDER_BUILDERS = new Map([
   ['conical-turret', deriveConicalTurret],
   ['pointed-archway', derivePointedArchway],
@@ -665,6 +942,9 @@ const GOTHIC_COLLIDER_BUILDERS = new Map([
   ['clock-astronomy-tower', deriveClockAstronomyTower],
   ['gothic-staircase', deriveGothicStaircase],
   ['gothic-balcony', deriveGothicBalcony],
+  ['arched-viaduct', deriveArchedViaduct],
+  ['castle-courtyard', deriveCastleCourtyard],
+  ['candlelit-hall', deriveCandlelitHall],
 ]);
 
 export const GOTHIC_MODULE_KINDS = Object.freeze(Array.from(GOTHIC_COLLIDER_BUILDERS.keys()));
@@ -703,7 +983,7 @@ export function validateGothicModule(def) {
         `gothic module "${id}" height (${def.height}) must be >= ${GOTHIC_CLEARANCE.MIN_ARCH_HEIGHT}m`,
       );
     }
-  } else if (def.kind === 'ribbed-corridor') {
+  } else if (def.kind === 'ribbed-corridor' || def.kind === 'candlelit-hall') {
     if (def.width !== undefined && def.width < GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH) {
       errors.push(
         `gothic module "${id}" width (${def.width}) must be >= ${GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH}m`,
@@ -712,6 +992,12 @@ export function validateGothicModule(def) {
     if (def.height !== undefined && def.height < GOTHIC_CLEARANCE.MIN_CORRIDOR_HEIGHT) {
       errors.push(
         `gothic module "${id}" height (${def.height}) must be >= ${GOTHIC_CLEARANCE.MIN_CORRIDOR_HEIGHT}m`,
+      );
+    }
+  } else if (def.kind === 'arched-viaduct') {
+    if (def.width !== undefined && def.width < GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH) {
+      errors.push(
+        `gothic module "${id}" width (${def.width}) must be >= ${GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH}m`,
       );
     }
   } else if (def.kind === 'gothic-staircase') {

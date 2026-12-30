@@ -5,6 +5,8 @@ import draco3d from 'draco3dgltf';
 import * as THREE from 'three';
 import {
   buildGlb,
+  CALIBRATED_EMISSIVE_PALETTE,
+  calibrateCityGlbEmissives,
   classifyGltfMaterial,
   inspectGlb,
   isFlatShadedPrimitive,
@@ -3247,6 +3249,17 @@ test('dedicated Gothic castle district module stays within isolated triangle, dr
     { id: 'ci-window-1', kind: 'stained-glass-window', x: -12, north: 12, floor: 0 },
     { id: 'ci-window-2', kind: 'stained-glass-window', x: 12, north: 12, floor: 0 },
     { id: 'ci-clock-tower', kind: 'clock-astronomy-tower', x: 0, north: 36, floor: 0 },
+    { id: 'ci-viaduct', kind: 'arched-viaduct', x: 0, north: -34, floor: 0, length: 42 },
+    {
+      id: 'ci-courtyard',
+      kind: 'castle-courtyard',
+      x: 0,
+      north: 58,
+      floor: 0,
+      width: 22,
+      depth: 18,
+    },
+    { id: 'ci-candlelit-hall', kind: 'candlelit-hall', x: 0, north: 80, floor: 0, length: 18 },
   ];
 
   // Ensure every registered Gothic primitive kind is represented in the CI budget check.
@@ -3565,4 +3578,44 @@ test('optimizeInstancingAsync injects shared triplanar shader on merged and sing
     CITY_TRIPLANAR_QUALITY.high.detailStrength,
   );
   assert.equal(luts.noiseLut.anisotropy, CITY_TRIPLANAR_QUALITY.high.anisotropy);
+});
+
+test('public/assets/ciudad.glb carries calibrated tiered emissive strengths across VCol buckets and standalone materials', async () => {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const { gltf } = parseGlb(buf);
+  const byName = new Map((gltf.materials ?? []).map((m) => [m.name, m]));
+
+  // Calibrated VCol bucket ceilings (r25_m0 max = candle 2.6, r30_m0 max = amber/fuchsia 1.7)
+  const r25 = byName.get('Coco | VCol_Emissive_Front_r25_m0');
+  const r30 = byName.get('Coco | VCol_Emissive_Front_r30_m0');
+  assert.ok(r25, 'expected VCol_Emissive_Front_r25_m0 bucket in ciudad.glb');
+  assert.ok(r30, 'expected VCol_Emissive_Front_r30_m0 bucket in ciudad.glb');
+  assert.equal(r25.extensions?.KHR_materials_emissive_strength?.emissiveStrength, 2.6);
+  assert.equal(r30.extensions?.KHR_materials_emissive_strength?.emissiveStrength, 1.7);
+
+  // Calibrated standalone emissive materials match CALIBRATED_EMISSIVE_PALETTE
+  for (const name of [
+    'Coco | candle',
+    'Coco | neon-gold',
+    'Coco | fuchsia',
+    'Coco | aqua',
+    'Coco | cream',
+    'Coco | screen-glow',
+  ]) {
+    const mat = byName.get(name);
+    assert.ok(mat, `expected ${name} in ciudad.glb`);
+    assert.equal(
+      mat.extensions?.KHR_materials_emissive_strength?.emissiveStrength,
+      CALIBRATED_EMISSIVE_PALETTE[name].strength,
+      `expected calibrated emissiveStrength on ${name}`,
+    );
+  }
+
+  // calibrateCityGlbEmissives + optimizeCityGlbBuffer is idempotent on calibrated ciudad.glb
+  const recalibrated = await optimizeCityGlbBuffer(await calibrateCityGlbEmissives(buf));
+  assert.equal(
+    recalibrated.equals(buf),
+    true,
+    'expected calibrateCityGlbEmissives + optimizeCityGlbBuffer to be byte-identical on ciudad.glb',
+  );
 });

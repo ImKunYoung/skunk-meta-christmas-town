@@ -32,7 +32,10 @@ import {
 } from '../src/webcam.js';
 import { createWebcamBubblesHudController } from '../src/webcam-bubbles-hud.js';
 import { createProximityWebcamController } from '../src/webcam-rtc.js';
-import { createWebcamRuntime } from '../src/webcam-runtime.js';
+import {
+  createSettingsWebcamPreviewSubscriber,
+  createWebcamRuntime,
+} from '../src/webcam-runtime.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 function createFakeTrack(kind = 'video') {
@@ -1276,4 +1279,178 @@ test('arrival camera preview controller starts, populates devices, stops cleanly
   assert.equal(ctrl.getState(), 'off');
   assert.equal(lateTrack.stopped, true);
   assert.equal(previewVideo.srcObject, null);
+});
+
+test('Settings preview subscriber mounted after createWebcamRuntime binds video/errors cleanly and prevents unmounted camera activation', async () => {
+  let openCalls = 0;
+  let nextOpenResult = null;
+  const track = createFakeTrack('video');
+  const previewStream = createFakeStream([track]);
+  const mockDoc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+
+  // Runtime starts BEFORE Settings popover mounts (e.g., via syncWebcamProximity)
+  const runtime = createWebcamRuntime({
+    strip: createMockElement('section'),
+    getSelf: () => ({ id: 'self', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    getVoice: () => null,
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    sendCameraState: () => true,
+    sendRtcSignal: () => true,
+    announcer: { announcePolite() {} },
+    t: (k) => k,
+    doc: mockDoc,
+    openStream: async () => {
+      openCalls += 1;
+      return nextOpenResult;
+    },
+  });
+
+  // Calling toggleSettingsPreview before Settings mounts must not open hardware camera
+  nextOpenResult = { ok: true, reason: 'ok', stream: previewStream };
+  await runtime.toggleSettingsPreview();
+  assert.equal(openCalls, 0, 'must not open camera stream when no Settings subscriber is mounted');
+
+  // Now Settings opens lazily and mounts its own preview subscriber
+  const toggleBtn = createMockElement('button');
+  const toggleLabel = createMockElement('span');
+  const previewWrap = createMockElement('div');
+  previewWrap.hidden = true;
+  const previewVideo = createMockElement('video');
+  const statusEl = createMockElement('p');
+  const recoveryEl = createMockElement('p');
+  const lowBwInput = createMockElement('input');
+  const blurGroup = createMockElement('div');
+  const subscriber = createSettingsWebcamPreviewSubscriber({
+    webcamPreviewToggle: toggleBtn,
+    webcamPreviewLabel: toggleLabel,
+    webcamSettingsPreview: previewWrap,
+    webcamSettingsPreviewVideo: previewVideo,
+    webcamSettingsStatus: statusEl,
+    webcamSettingsRecovery: recoveryEl,
+    webcamLowBandwidthInput: lowBwInput,
+    webcamBlurGroup: blurGroup,
+    syncToggleButton,
+    t: (k) => k,
+  });
+  const unsubscribe = runtime.subscribeSettingsPreview(subscriber);
+
+  // Starting preview now renders live video into the lazily mounted Settings DOM
+  await runtime.toggleSettingsPreview();
+  assert.equal(openCalls, 1);
+  assert.equal(previewWrap.hidden, false);
+  assert.equal(previewVideo.srcObject, previewStream);
+  assert.equal(toggleLabel.textContent, 'arrival.stopCameraPreview');
+  assert.equal(statusEl.textContent, 'webcam.previewActive');
+
+  // Stopping preview stops the camera track and hides the preview frame
+  await runtime.toggleSettingsPreview();
+  assert.equal(track.stopped, true);
+  assert.equal(previewWrap.hidden, true);
+  assert.equal(previewVideo.srcObject, null);
+
+  // Hardware error renders recovery message in Settings DOM
+  nextOpenResult = { ok: false, reason: 'denied', stream: null };
+  await runtime.toggleSettingsPreview();
+  assert.equal(recoveryEl.hidden, false);
+  assert.equal(recoveryEl.textContent, 'webcam.errorDenied');
+
+  unsubscribe();
+});
+
+test('HUD blur gate card shows preparing progress, fallback choices on failure, and handles Keep camera off vs Stream without blur', async () => {
+  const mockDoc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+  let savedBlur = 'light';
+  const cameraStates = [];
+  const rawTracks = [];
+  const blurGate = {
+    root: createMockElement('div'),
+    titleEl: createMockElement('p'),
+    bodyEl: createMockElement('p'),
+    videoEl: createMockElement('video'),
+    badgeEl: createMockElement('span'),
+    progressEl: createMockElement('div'),
+    keepOffBtn: createMockElement('button'),
+    streamRawBtn: createMockElement('button'),
+    closeBtn: createMockElement('button'),
+  };
+  blurGate.root.hidden = true;
+
+  const runtime = createWebcamRuntime({
+    strip: createMockElement('section'),
+    blurGate,
+    getSelf: () => ({ id: 'self', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    getVoice: () => null,
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    getSavedWebcamBlur: () => savedBlur,
+    setSavedWebcamBlur: (next) => {
+      savedBlur = next;
+    },
+    sendCameraState: (enabled) => {
+      cameraStates.push(enabled);
+      return true;
+    },
+    sendRtcSignal: () => true,
+    announcer: { announcePolite() {} },
+    t: (k) => k,
+    doc: mockDoc,
+    mediaDevices: {
+      async getUserMedia() {
+        const track = createFakeTrack('video');
+        rawTracks.push(track);
+        return createFakeStream([track]);
+      },
+    },
+    win: { isSecureContext: true },
+    loadBlurProcessor: async () => () => ({
+      async start() {
+        throw new Error('blur_init_timeout');
+      },
+      stop() {},
+    }),
+  });
+
+  // 1. Toggle camera with blur saved -> blur fails -> blur gate card displays fallback choices, zero peer publish
+  await runtime.toggleCamera();
+  assert.equal(blurGate.root.hidden, false);
+  assert.equal(blurGate.root.dataset.mode, 'paused');
+  assert.equal(blurGate.titleEl.textContent, 'webcam.blurGateUnavailableTitle');
+  assert.equal(blurGate.badgeEl.textContent, 'webcam.blurGateNotShared');
+  assert.equal(blurGate.streamRawBtn.hidden, false);
+  assert.equal(blurGate.progressEl.hidden, true);
+  assert.ok(blurGate.videoEl.srcObject, 'local preview video should be attached');
+  assert.deepEqual(cameraStates, [], 'must not publish camera state on blur failure');
+  assert.equal(savedBlur, 'light', 'saved blur must not be cleared until user confirms raw stream');
+
+  // 2. Clicking "Keep camera off" stops hardware camera immediately and hides card
+  blurGate.keepOffBtn.dispatch('click');
+  assert.equal(rawTracks[0].stopped, true);
+  assert.equal(blurGate.root.hidden, true);
+  assert.equal(blurGate.videoEl.srcObject, null);
+  assert.equal(savedBlur, 'light');
+
+  // 3. Re-try and choose "Stream without blur" -> clears saved blur, hides card, publishes raw track
+  await runtime.toggleCamera();
+  assert.equal(blurGate.root.hidden, false);
+  blurGate.streamRawBtn.dispatch('click');
+  assert.equal(savedBlur, 'off');
+  assert.equal(blurGate.root.hidden, true);
+  assert.equal(runtime.rtc.enabled, true);
+  assert.deepEqual(cameraStates, [true]);
+
+  runtime.reset();
+  assert.equal(rawTracks[1].stopped, true);
 });
