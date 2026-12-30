@@ -476,6 +476,7 @@ const NPC_AUDIO_MAX_DIST_SQ = NPC_AUDIO_MAX_DIST * NPC_AUDIO_MAX_DIST;
 export const NPC_ENSEMBLE_AUDIO_MAX_DIST = 20.0;
 export const NPC_ENSEMBLE_AUDIO_REF_DIST = 2.0;
 const NPC_ENSEMBLE_AUDIO_MAX_DIST_SQ = NPC_ENSEMBLE_AUDIO_MAX_DIST * NPC_ENSEMBLE_AUDIO_MAX_DIST;
+export const NPC_ENSEMBLE_MAX_FLOOR_DELTA = 1.5;
 export const NPC_ENSEMBLE_BEAT_INTERVAL_SEC = 0.45;
 const NPC_SOLO_MAX_SLOTS = 3;
 const NPC_ENSEMBLE_MAX_SLOTS = 4;
@@ -1883,7 +1884,29 @@ export function createCocoAudio() {
     }
   }
 
-  function updateNpcs(listener, agents, now) {
+  const agentRegionScratch = { regionName: '' };
+
+  function isEnsembleAgentEligible(a, lfloor, listenerEnclosed, listenerRegionName) {
+    if (!(Math.abs(a.floor - lfloor) < NPC_ENSEMBLE_MAX_FLOOR_DELTA)) return false;
+    let agentEnclosed;
+    let agentRegionName;
+    if (typeof a.enclosed === 'boolean') {
+      agentEnclosed = a.enclosed;
+      agentRegionName = typeof a.regionName === 'string' ? a.regionName : '';
+    } else {
+      agentRegionName =
+        typeof a.regionName === 'string'
+          ? a.regionName
+          : (regionAt(a.x, a.north, a.floor)?.[0] ?? '');
+      agentRegionScratch.regionName = agentRegionName;
+      agentEnclosed = isEnclosedLocation(agentRegionScratch);
+    }
+    if (agentEnclosed !== listenerEnclosed) return false;
+    if (listenerEnclosed && agentRegionName !== listenerRegionName) return false;
+    return true;
+  }
+
+  function updateNpcs(listener, agents, now, listenerEnclosed = false, listenerRegionName = '') {
     if (!agents?.length) {
       applyEnsembleDuck(1, now);
       return;
@@ -1899,6 +1922,7 @@ export function createCocoAudio() {
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (a.talkTimer > 0 || !a.ensembleId) continue;
+      if (!isEnsembleAgentEligible(a, lfloor, listenerEnclosed, listenerRegionName)) continue;
       const dx = a.x - lx;
       const dn = a.north - lnorth;
       const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
@@ -1929,6 +1953,7 @@ export function createCocoAudio() {
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i];
         if (a.talkTimer > 0 || a.ensembleId !== activeEnsembleId) continue;
+        if (!isEnsembleAgentEligible(a, lfloor, listenerEnclosed, listenerRegionName)) continue;
         const dx = a.x - lx;
         const dn = a.north - lnorth;
         const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
@@ -1981,6 +2006,12 @@ export function createCocoAudio() {
         if (a.talkTimer > 0) continue;
         if (activeEnsembleId && a.ensembleId === activeEnsembleId) continue;
         const isEnsemble = Boolean(a.ensembleId);
+        if (
+          isEnsemble &&
+          !isEnsembleAgentEligible(a, lfloor, listenerEnclosed, listenerRegionName)
+        ) {
+          continue;
+        }
         const dx = a.x - lx;
         const dn = a.north - lnorth;
         const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
@@ -2280,7 +2311,7 @@ export function createCocoAudio() {
       npcScanElapsed += stepDt;
       if (poseChanged || npcScanElapsed >= NPC_SCAN_CADENCE_SEC) {
         npcScanElapsed = 0;
-        updateNpcs(lastListenerPose, agents, now);
+        updateNpcs(lastListenerPose, agents, now, listenerEnclosed, lastRegionName ?? '');
       }
       if (alebrijes && typeof alebrijes.queryNearestAudioTarget === 'function') {
         alebrijeScanElapsed += stepDt;

@@ -5504,3 +5504,132 @@ test('remote visitor buffer: stationary NPC head tracking tracks nearest qualify
     'src/world.js must pass characters.getActors() to npcSystem?.update',
   );
 });
+
+test('ensemble clustering enforces enclosure/room boundaries and caches musical agent region without per-frame stationary lookups', () => {
+  withMockDom(({ namesContainer }) => {
+    // 1. Real district data retains all 5 ensembles with identical member counts and cached space metadata
+    const districtScene = new THREE.Scene();
+    const districtSys = createNpcSystem(districtScene, namesContainer, { isIndexed: () => false });
+    const ensembleCounts = new Map();
+    for (const agent of districtSys.getAgents()) {
+      if (agent.isMusical) {
+        assert.equal(typeof agent.regionName, 'string');
+        assert.equal(typeof agent.enclosed, 'boolean');
+      }
+      if (agent.ensembleId) {
+        ensembleCounts.set(agent.ensembleId, (ensembleCounts.get(agent.ensembleId) ?? 0) + 1);
+      }
+    }
+    assert.equal(ensembleCounts.size, 5, 'expected all 5 district ensembles to remain intact');
+    assert.equal(ensembleCounts.get('ensemble-npc-mariachi-1'), 4);
+    assert.equal(ensembleCounts.get('ensemble-npc-palacio-host'), 2);
+    assert.equal(ensembleCounts.get('ensemble-npc-panteon-violin'), 2);
+    assert.equal(ensembleCounts.get('ensemble-npc-fiesta-star'), 4);
+    assert.equal(ensembleCounts.get('ensemble-npc-panteon-bridge'), 2);
+    districtSys.dispose();
+
+    // 2. Synthetic performers separated by enclosure boundary or distinct indoor rooms do not cluster
+    const makeMusician = (id, path, speed = 0) => ({
+      id,
+      name: id,
+      role: 'Musician',
+      color: '#ff9d42',
+      hat: 'sombrero',
+      prop: 'guitar',
+      sound: 'guitar',
+      floor: path[0][2],
+      speed,
+      path,
+      lines: ['Hola'],
+    });
+
+    const syntheticNpcs = [
+      // Outdoor vs indoor within 3m on same floor -> must NOT cluster
+      makeMusician('syn-outdoor', [[0, 0, 0]]),
+      makeMusician('syn-shop', [[3, 0, 0]]),
+      // Two distinct indoor rooms within 3m on same floor -> must NOT cluster
+      makeMusician('syn-cafe', [[20, 0, 0]]),
+      makeMusician('syn-palacio-other', [[23, 0, 0]]),
+      // Two performers in the SAME enclosed room within 3m -> MUST cluster
+      makeMusician('syn-room-a', [[40, 0, 0]]),
+      makeMusician('syn-room-b', [[43, 0, 0]]),
+      // Moving musician crossing from outdoor (x=60) into indoor shop (x=64)
+      makeMusician(
+        'syn-mover',
+        [
+          [60, 0, 0],
+          [64, 0, 0],
+        ],
+        2.0,
+      ),
+    ];
+
+    let regionLookups = 0;
+    const mockRegionAt = (x) => {
+      regionLookups += 1;
+      if (x < 1.5) return ['Plaza of Memories'];
+      if (x < 10) return ['Lantern Street Shop'];
+      if (x < 21.5) return ['Café Marigold'];
+      if (x < 30) return ['Palacio de los Recuerdos'];
+      if (x < 50) return ['Mausoleo de las Velas'];
+      return x < 62 ? ['Plaza of Memories'] : ['Lantern Street Shop'];
+    };
+
+    const synScene = new THREE.Scene();
+    const synSys = createNpcSystem(synScene, namesContainer, {
+      isIndexed: () => false,
+      npcs: syntheticNpcs,
+      regionAt: mockRegionAt,
+    });
+
+    const outdoor = synSys.getAgentById('syn-outdoor');
+    const shop = synSys.getAgentById('syn-shop');
+    const cafe = synSys.getAgentById('syn-cafe');
+    const palacioOther = synSys.getAgentById('syn-palacio-other');
+    const roomA = synSys.getAgentById('syn-room-a');
+    const roomB = synSys.getAgentById('syn-room-b');
+    const mover = synSys.getAgentById('syn-mover');
+
+    assert.equal(outdoor.ensembleId, null, 'outdoor performer must not cluster with indoor shop');
+    assert.equal(shop.ensembleId, null, 'indoor shop performer must not cluster with outdoor');
+    assert.equal(cafe.ensembleId, null, 'distinct indoor rooms must not cluster together');
+    assert.equal(palacioOther.ensembleId, null, 'distinct indoor rooms must not cluster together');
+    assert.ok(roomA.ensembleId, 'same-room indoor performers must cluster');
+    assert.equal(roomA.ensembleId, roomB.ensembleId);
+
+    assert.equal(outdoor.regionName, 'Plaza of Memories');
+    assert.equal(outdoor.enclosed, false);
+    assert.equal(shop.regionName, 'Lantern Street Shop');
+    assert.equal(shop.enclosed, true);
+    assert.equal(mover.regionName, 'Plaza of Memories');
+    assert.equal(mover.enclosed, false);
+
+    // 3. Stationary performers incur 0 regionAt calls per frame; moving performer refreshes only when moving
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(30, 5, 20);
+    camera.lookAt(30, 1, 0);
+    camera.updateMatrixWorld();
+
+    // Freeze mover with talkTimer so all musicians are stationary during update()
+    mover.talkTimer = 5.0;
+    const lookupsBeforeStationary = regionLookups;
+    for (let f = 1; f <= 10; f++) {
+      synSys.update(f * 0.1, 0.1, camera, 1440, 900);
+    }
+    assert.equal(
+      regionLookups,
+      lookupsBeforeStationary,
+      'stationary musicians must incur 0 per-frame regionAt lookups',
+    );
+
+    // Unpause mover so it walks from x=60 (outdoor) past x=62 into Lantern Street Shop (enclosed)
+    mover.talkTimer = 0;
+    for (let f = 1; f <= 15; f++) {
+      synSys.update(1.0 + f * 0.1, 0.1, camera, 1440, 900);
+    }
+    assert.ok(mover.x > 62, `expected mover to advance past x=62, got ${mover.x}`);
+    assert.equal(mover.regionName, 'Lantern Street Shop');
+    assert.equal(mover.enclosed, true);
+    synSys.dispose();
+  });
+});
