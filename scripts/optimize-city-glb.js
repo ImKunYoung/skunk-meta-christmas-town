@@ -3283,15 +3283,225 @@ export function patchCityGlbMetallicFactors(inputBuffer) {
   return buildGlb(gltf, bin);
 }
 
+export const CALIBRATED_EMISSIVE_PALETTE = Object.freeze({
+  // Tier 1: focal pinpoints (> 1.6 bloom threshold)
+  'Coco | candle': Object.freeze({ hex: 0xffd86b, strength: 2.6, roughness: 0.25 }),
+  // Tier 2: architectural trim & lanterns near threshold
+  'Coco | neon-gold': Object.freeze({ hex: 0xffba2e, strength: 1.75, roughness: 0.25 }),
+  'Coco | amber': Object.freeze({ hex: 0xffc14d, strength: 1.7, roughness: 0.3 }),
+  'Coco | fuchsia': Object.freeze({ hex: 0xff2cb8, strength: 1.7, roughness: 0.3 }),
+  'Coco | neon-red': Object.freeze({ hex: 0xff3c5f, strength: 1.65, roughness: 0.25 }),
+  'Coco | orchid': Object.freeze({ hex: 0xff5ae8, strength: 1.6, roughness: 0.3 }),
+  'Coco | aqua': Object.freeze({ hex: 0x45fff4, strength: 1.55, roughness: 0.3 }),
+  // Tier 3: broad glowing surfaces (< 1.6 threshold)
+  'Coco | cream': Object.freeze({ hex: 0xffe8ad, strength: 1.35, roughness: 0.3 }),
+  'Coco | peach': Object.freeze({ hex: 0xff7854, strength: 1.3, roughness: 0.3 }),
+  'Coco | violet': Object.freeze({ hex: 0xa082ff, strength: 1.25, roughness: 0.3 }),
+  'Coco | screen-glow': Object.freeze({ hex: 0xd2f5ff, strength: 1.2, roughness: 0.2 }),
+  // Supporting emissives sharing VCol roughness buckets (kept for exact RGB identification)
+  'Coco | stain-1': Object.freeze({ hex: 0xff6ed9, strength: 1.55, roughness: 0.25 }),
+  'Coco | stain-2': Object.freeze({ hex: 0x4cf4ff, strength: 1.55, roughness: 0.25 }),
+  'Coco | stain-3': Object.freeze({ hex: 0xffcb47, strength: 1.65, roughness: 0.25 }),
+  'Coco | whiteboard': Object.freeze({ hex: 0xf5f0ff, strength: 0.35, roughness: 0.3 }),
+});
+
+function buildCalibratedPaletteLookup() {
+  const byRoughness = new Map();
+  const color = new THREE.Color();
+  for (const [name, spec] of Object.entries(CALIBRATED_EMISSIVE_PALETTE)) {
+    const rKey = Math.round(spec.roughness * 100);
+    let list = byRoughness.get(rKey);
+    if (!list) {
+      list = [];
+      byRoughness.set(rKey, list);
+    }
+    color.setHex(spec.hex);
+    list.push({ name, r: color.r, g: color.g, b: color.b, strength: spec.strength });
+  }
+  return byRoughness;
+}
+
+export async function calibrateCityGlbEmissives(inputBuffer) {
+  const { gltf, bin } = parseGlb(inputBuffer);
+  const materials = gltf.materials ?? [];
+  const paletteByRoughness = buildCalibratedPaletteLookup();
+
+  // 1. Update standalone named emissive materials.
+  for (const matDef of materials) {
+    const spec = CALIBRATED_EMISSIVE_PALETTE[matDef.name];
+    if (!spec) continue;
+    if (!matDef.extensions) matDef.extensions = {};
+    matDef.extensions.KHR_materials_emissive_strength = {
+      ...(matDef.extensions.KHR_materials_emissive_strength ?? {}),
+      emissiveStrength: spec.strength,
+    };
+  }
+
+  // 2. Identify VCol_Emissive_* buckets whose roughness matches calibrated palette entries.
+  const bucketMatIndices = new Map(); // matIdx -> { entries, oldStrength }
+  for (let i = 0; i < materials.length; i++) {
+    const matDef = materials[i];
+    if (matDef.extras?.emissiveVColor !== true) continue;
+    const roughness = matDef.pbrMetallicRoughness?.roughnessFactor ?? 1;
+    const rKey = Math.round(roughness * 100);
+    const entries = paletteByRoughness.get(rKey);
+    if (!entries?.length) continue;
+    const oldStrength = matDef.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1;
+    bucketMatIndices.set(i, { entries, oldStrength });
+  }
+
+  if (bucketMatIndices.size === 0) {
+    return buildGlb(gltf, bin);
+  }
+
+  const [decModule, encModule] = await Promise.all([
+    draco3d.createDecoderModule({}),
+    draco3d.createEncoderModule({}),
+  ]);
+
+  const outBinChunks = [bin];
+  let binCursor = align4(bin.length);
+  if (binCursor > bin.length) {
+    outBinChunks.push(Buffer.alloc(binCursor - bin.length, 0x00));
+  }
+
+  // Decode all primitives per bucket, match each vertex RGB to its palette tier, and compute new bucket max.
+  const bucketPrims = new Map(); // matIdx -> [{ prim, decoded, strengths }]
+  const bucketMaxStrength = new Map(); // matIdx -> number
+
+  for (const mesh of gltf.meshes ?? []) {
+    for (const prim of mesh.primitives ?? []) {
+      const bucket = bucketMatIndices.get(prim.material);
+      if (!bucket) continue;
+      const dracoExt = prim.extensions?.[DRACO_EXT];
+      if (!dracoExt || dracoExt.attributes?.COLOR_0 === undefined) continue;
+      const bv = gltf.bufferViews[dracoExt.bufferView];
+      const dracoBytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+      const decoded = decodeDracoPrimitive(decModule, dracoBytes, dracoExt);
+      if (!decoded.colors) continue;
+
+      const vertexCount = decoded.numPoints;
+      const strengths = new Float32Array(vertexCount);
+      let maxStrength = bucketMaxStrength.get(prim.material) ?? 0;
+
+      for (let v = 0; v < vertexCount; v++) {
+        const r = decoded.colors[v * 4] / 65535;
+        const g = decoded.colors[v * 4 + 1] / 65535;
+        const b = decoded.colors[v * 4 + 2] / 65535;
+        const oldAlpha = decoded.colors[v * 4 + 3] / 65535;
+
+        let bestEntry = null;
+        let bestDistSq = 0.05 * 0.05;
+        for (const entry of bucket.entries) {
+          const dr = r - entry.r;
+          const dg = g - entry.g;
+          const db = b - entry.b;
+          const distSq = dr * dr + dg * dg + db * db;
+          if (distSq < bestDistSq) {
+            bestDistSq = distSq;
+            bestEntry = entry;
+          }
+        }
+        const s = bestEntry ? bestEntry.strength : oldAlpha * bucket.oldStrength;
+        strengths[v] = s;
+        if (s > maxStrength) maxStrength = s;
+      }
+
+      bucketMaxStrength.set(prim.material, maxStrength);
+      let list = bucketPrims.get(prim.material);
+      if (!list) {
+        list = [];
+        bucketPrims.set(prim.material, list);
+      }
+      list.push({ prim, decoded, strengths });
+    }
+  }
+
+  // Rewrite vertex alpha ratios and re-encode updated Draco primitives.
+  for (const [matIdx, items] of bucketPrims) {
+    const maxStrength = bucketMaxStrength.get(matIdx) ?? 0;
+    if (!(maxStrength > 0)) continue;
+    const matDef = materials[matIdx];
+    if (!matDef.extensions) matDef.extensions = {};
+    matDef.extensions.KHR_materials_emissive_strength = {
+      ...(matDef.extensions.KHR_materials_emissive_strength ?? {}),
+      emissiveStrength: maxStrength,
+    };
+
+    for (const { prim, decoded, strengths } of items) {
+      const nextColors = new Uint16Array(decoded.colors);
+      let alphaChanged = false;
+      for (let v = 0; v < decoded.numPoints; v++) {
+        const nextAlpha = toUint16Unit(strengths[v] / maxStrength);
+        if (nextAlpha !== nextColors[v * 4 + 3]) {
+          nextColors[v * 4 + 3] = nextAlpha;
+          alphaChanged = true;
+        }
+      }
+      if (!alphaChanged) continue;
+      const encoded = encodeDracoPrimitive(
+        encModule,
+        decModule,
+        decoded.positions,
+        decoded.normals ?? null,
+        decoded.indices,
+        nextColors,
+        decoded.uvs ?? null,
+        decoded.uv1s ?? null,
+      );
+      if (!encoded) continue;
+
+      const paddedLen = align4(encoded.bytes.length);
+      const chunk = Buffer.alloc(paddedLen, 0x00);
+      encoded.bytes.copy(chunk);
+      const bvIndex = gltf.bufferViews.length;
+      gltf.bufferViews.push({
+        buffer: 0,
+        byteOffset: binCursor,
+        byteLength: encoded.bytes.length,
+      });
+      outBinChunks.push(chunk);
+      binCursor += paddedLen;
+
+      prim.extensions[DRACO_EXT] = {
+        bufferView: bvIndex,
+        attributes: encoded.dracoAttrs,
+      };
+      if (prim.attributes?.POSITION !== undefined && gltf.accessors?.[prim.attributes.POSITION]) {
+        gltf.accessors[prim.attributes.POSITION].count = encoded.vertexCount;
+        gltf.accessors[prim.attributes.POSITION].min = encoded.min;
+        gltf.accessors[prim.attributes.POSITION].max = encoded.max;
+      }
+      for (const attrName of ['NORMAL', 'COLOR_0', 'TEXCOORD_0', 'TEXCOORD_1']) {
+        const accIdx = prim.attributes?.[attrName];
+        if (accIdx !== undefined && gltf.accessors?.[accIdx]) {
+          gltf.accessors[accIdx].count = encoded.vertexCount;
+        }
+      }
+      if (prim.indices !== undefined && gltf.accessors?.[prim.indices]) {
+        gltf.accessors[prim.indices].count = encoded.indexCount;
+      }
+    }
+  }
+
+  const nextBin = Buffer.concat(outBinChunks);
+  gltf.buffers = [{ byteLength: nextBin.length }];
+  return buildGlb(gltf, nextBin);
+}
+
 async function optimizeCityGlbFile({
   inputPath = DEFAULT_GLB_PATH,
   outputPath = inputPath,
   dryRun = false,
   patchMetallic = false,
+  calibrateEmissives = false,
 } = {}) {
   const inputBuffer = await readFile(inputPath);
   const before = inspectGlb(inputBuffer);
-  const preparedBuffer = patchMetallic ? patchCityGlbMetallicFactors(inputBuffer) : inputBuffer;
+  let preparedBuffer = patchMetallic ? patchCityGlbMetallicFactors(inputBuffer) : inputBuffer;
+  if (calibrateEmissives) {
+    preparedBuffer = await calibrateCityGlbEmissives(preparedBuffer);
+  }
   const outputBuffer = await optimizeCityGlbBuffer(preparedBuffer);
   const after = inspectGlb(outputBuffer);
 
@@ -3307,6 +3517,7 @@ function parseCliArgs(argv) {
   let outputPath = null;
   let dryRun = false;
   let patchMetallic = false;
+  let calibrateEmissives = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--input' && argv[i + 1]) {
@@ -3317,9 +3528,17 @@ function parseCliArgs(argv) {
       dryRun = true;
     } else if (arg === '--patch-metallic') {
       patchMetallic = true;
+    } else if (arg === '--calibrate-emissives') {
+      calibrateEmissives = true;
     }
   }
-  return { inputPath, outputPath: outputPath ?? inputPath, dryRun, patchMetallic };
+  return {
+    inputPath,
+    outputPath: outputPath ?? inputPath,
+    dryRun,
+    patchMetallic,
+    calibrateEmissives,
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
