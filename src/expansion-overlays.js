@@ -25,7 +25,7 @@ function createResourcePool(createValue) {
     get(key, arg) {
       let value = pool.get(key);
       if (!value) {
-        value = createValue(arg);
+        value = createValue(arg, key);
         pool.set(key, value);
       }
       return value;
@@ -71,11 +71,26 @@ const SHARED_MATERIAL_PRESETS = {
   },
   'lantern-glow': {
     color: 0xffffff,
-    emissive: 0xffd27a,
+    emissive: 0xffffff,
     emissiveIntensity: 1.4,
     roughness: 0.25,
   },
 };
+
+const BATCHED_EMISSIVE_MATERIALS = new Set(['lantern-glow', 'trim']);
+
+function applyBatchedEmissiveColorShader(material) {
+  if (material.userData?.overlayBatchedEmissiveApplied) return material;
+  material.customProgramCacheKey = () => 'overlay-batched-emissive-vcolor';
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n#if defined( USE_BATCHING_COLOR ) || defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR )\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
+    );
+  };
+  material.userData = { ...material.userData, overlayBatchedEmissiveApplied: true };
+  return material;
+}
 
 const SHARED_GEOMETRY_FACTORIES = {
   pillar: () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8),
@@ -760,7 +775,13 @@ export function buildExpansionOverlays(
   registry = createExpansionOverlayRegistry(),
 ) {
   const geometries = createResourcePool((factory) => factory());
-  const materials = createResourcePool((options) => new THREE.MeshStandardMaterial(options));
+  const materials = createResourcePool((options, key) => {
+    const material = new THREE.MeshStandardMaterial(options);
+    if (BATCHED_EMISSIVE_MATERIALS.has(key)) {
+      applyBatchedEmissiveColorShader(material);
+    }
+    return material;
+  });
   const group = new THREE.Group();
   group.name = 'ExpansionOverlays';
   group.matrixAutoUpdate = false;
