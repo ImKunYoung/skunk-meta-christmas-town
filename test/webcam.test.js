@@ -22,6 +22,8 @@ import {
 } from '../shared/webcam.js';
 import { createArrivalCameraPreviewController } from '../src/arrival-camera-preview.js';
 import { syncToggleButton } from '../src/audio-check-ui.js';
+import { MESSAGES_EN_WEBCAM } from '../src/i18n-en-webcam.js';
+import { MESSAGES_KO_WEBCAM } from '../src/i18n-ko-webcam.js';
 import { computePeerVoiceRange } from '../src/voice-range.js';
 import {
   buildWebcamConstraints,
@@ -1453,4 +1455,391 @@ test('HUD blur gate card shows preparing progress, fallback choices on failure, 
 
   runtime.reset();
   assert.equal(rawTracks[1].stopped, true);
+});
+
+function createFocusableDoc() {
+  const doc = {
+    activeElement: null,
+    body: null,
+    contains(target) {
+      return Boolean(doc.body && target && doc.body.contains(target));
+    },
+    createElement(tag) {
+      return createFocusableElement(tag, doc);
+    },
+    createElementNS(_ns, tag) {
+      return createFocusableElement(tag, doc);
+    },
+  };
+  doc.body = createFocusableElement('body', doc);
+  doc.activeElement = doc.body;
+  return doc;
+}
+
+function createFocusableElement(tagName, doc) {
+  const el = createMockElement(tagName);
+  el.ownerDocument = doc;
+  Object.defineProperty(el, 'childNodes', {
+    get: () => el.children,
+  });
+  Object.defineProperty(el, 'isConnected', {
+    get: () => el === doc.body || doc.body.contains(el),
+  });
+  el.contains = (target) => {
+    let node = target;
+    while (node) {
+      if (node === el) return true;
+      node = node.parentElement;
+    }
+    return false;
+  };
+  el.focus = () => {
+    doc.activeElement = el;
+  };
+  el.removeChild = (child) => {
+    const idx = el.children.indexOf(child);
+    if (idx !== -1) {
+      el.children.splice(idx, 1);
+      child.parentElement = null;
+      if (doc.activeElement && child.contains(doc.activeElement)) {
+        doc.activeElement = doc.body;
+      }
+    }
+    return child;
+  };
+  el.remove = () => {
+    if (el.parentElement) {
+      el.parentElement.removeChild(el);
+    }
+  };
+  el.insertBefore = (node, refNode) => {
+    const hadFocus = Boolean(doc.activeElement && node.contains(doc.activeElement));
+    if (node.parentElement) {
+      const oldIdx = node.parentElement.children.indexOf(node);
+      if (oldIdx !== -1) node.parentElement.children.splice(oldIdx, 1);
+    }
+    node.parentElement = el;
+    const refIdx = refNode ? el.children.indexOf(refNode) : -1;
+    if (refIdx === -1) {
+      el.children.push(node);
+    } else {
+      el.children.splice(refIdx, 0, node);
+    }
+    if (hadFocus) {
+      // Simulate real browser behavior where DOM re-insertion drops activeElement to body
+      doc.activeElement = doc.body;
+    }
+    return node;
+  };
+  return el;
+}
+
+test('webcam bubbles HUD preserves focus across strip reorder, peer exit, pin hide, and clearAll()', () => {
+  const doc = createFocusableDoc();
+  const strip = doc.createElement('section');
+  const cameraButton = doc.createElement('button');
+  doc.body.append(strip, cameraButton);
+
+  let focusWorldCalls = 0;
+  let localEnabled = true;
+  const localStream = createFakeStream();
+  const remoteStreams = new Map();
+  const peers = new Map();
+  for (let i = 1; i <= 3; i += 1) {
+    const id = `peer-${i}`;
+    peers.set(id, {
+      id,
+      name: `Visitor ${i}`,
+      x: i * 1.5,
+      north: 0,
+      floor: 0,
+      camera: true,
+      mic: true,
+      speaking: false,
+    });
+    remoteStreams.set(id, createFakeStream());
+  }
+
+  const hud = createWebcamBubblesHudController({
+    strip,
+    doc,
+    getSelf: () => ({ id: 'self', name: 'Alma', x: 0, north: 0, floor: 0, camera: localEnabled }),
+    others: peers,
+    getWebcam: () => ({
+      enabled: localEnabled,
+      localStream: localEnabled ? localStream : null,
+      mirrored: true,
+      getRemoteStreams: () => remoteStreams,
+    }),
+    fallbackTargets: [cameraButton],
+    onRestoreFocus: () => {
+      focusWorldCalls += 1;
+    },
+  });
+
+  hud.sync();
+  const peer2Tile = strip.children.find((c) => c.dataset.peerId === 'peer-2');
+  const peer2Locate = peer2Tile.children.find((c) => c.classList.contains('webcam-bubble-hit'));
+  peer2Locate.focus();
+  assert.equal(doc.activeElement, peer2Locate);
+
+  // 1. Strip reorder: peer-3 starts speaking and moves ahead of peer-1 & peer-2; focus stays on peer-2
+  peers.get('peer-3').speaking = true;
+  hud.sync();
+  assert.equal(
+    doc.activeElement,
+    peer2Locate,
+    'focus must stay on focused remote tile across strip reorder',
+  );
+
+  // 2. Pin button hidden when gallery collapses -> moves focus to same tile locateBtn
+  hud.setGalleryExpanded(true);
+  const peer2Pin = peer2Tile.children.find((c) => c.classList.contains('webcam-bubble-pin'));
+  assert.equal(peer2Pin.hidden, false);
+  peer2Pin.focus();
+  assert.equal(doc.activeElement, peer2Pin);
+  hud.setGalleryExpanded(false);
+  assert.equal(peer2Pin.hidden, true);
+  assert.equal(
+    doc.activeElement,
+    peer2Locate,
+    'hiding focused pinBtn on collapse must move focus to that tile locateBtn',
+  );
+
+  // 3. Peer exit: removing focused peer-2 moves focus to adjacent remaining tile
+  peers.delete('peer-2');
+  hud.sync();
+  const peer1Tile = strip.children.find((c) => c.dataset.peerId === 'peer-1');
+  const peer1Locate = peer1Tile.children.find((c) => c.classList.contains('webcam-bubble-hit'));
+  assert.equal(
+    doc.activeElement,
+    peer1Locate,
+    'removing focused remote tile must move focus to an adjacent tile',
+  );
+
+  // 4. clearAll() rescues focus to cameraButton when visible/enabled
+  peers.clear();
+  localEnabled = false;
+  hud.sync();
+  assert.equal(strip.hidden, true);
+  assert.equal(
+    doc.activeElement,
+    cameraButton,
+    'clearAll() must restore focus to cameraButton when available',
+  );
+  assert.equal(focusWorldCalls, 0);
+
+  // 5. clearAll() falls back to onRestoreFocus when cameraButton is disabled
+  localEnabled = true;
+  hud.sync();
+  const selfTile = strip.children.find((c) => c.dataset.peerId === 'self');
+  const actionsEl = selfTile.children.find((c) => c.classList.contains('webcam-bubble-actions'));
+  const flipBtn = actionsEl.children.find((c) => c.classList.contains('webcam-bubble-flip'));
+  flipBtn.focus();
+  cameraButton.disabled = true;
+  localEnabled = false;
+  hud.sync();
+  assert.equal(
+    focusWorldCalls,
+    1,
+    'clearAll() must fall back to onRestoreFocus when cameraButton is disabled',
+  );
+});
+
+test('webcamRuntime.hideRecovery() restores focus to cameraButton or falls back to onRestoreFocus', () => {
+  const doc = createFocusableDoc();
+  const strip = doc.createElement('section');
+  const cameraButton = doc.createElement('button');
+  const cameraRecovery = doc.createElement('div');
+  const cameraRecoveryTitle = doc.createElement('p');
+  const cameraRecoverySteps = doc.createElement('p');
+  const cameraRetryButton = doc.createElement('button');
+  const cameraDismissButton = doc.createElement('button');
+  cameraRecovery.append(
+    cameraRecoveryTitle,
+    cameraRecoverySteps,
+    cameraRetryButton,
+    cameraDismissButton,
+  );
+  cameraRecovery.hidden = true;
+  doc.body.append(strip, cameraButton, cameraRecovery);
+
+  let focusWorldCalls = 0;
+  const runtime = createWebcamRuntime({
+    strip,
+    cameraButton,
+    cameraRecovery,
+    cameraRecoveryTitle,
+    cameraRecoverySteps,
+    cameraRetryButton,
+    onRestoreFocus: () => {
+      focusWorldCalls += 1;
+    },
+    getSelf: () => ({ id: 'self', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    getVoice: () => null,
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    sendCameraState: () => true,
+    sendRtcSignal: () => true,
+    announcer: { announcePolite() {} },
+    t: (k) => k,
+    doc,
+  });
+
+  // Focus on dismiss button inside visible recovery banner -> hideRecovery() restores focus to cameraButton
+  cameraRecovery.hidden = false;
+  cameraDismissButton.focus();
+  runtime.hideRecovery();
+  assert.equal(cameraRecovery.hidden, true);
+  assert.equal(doc.activeElement, cameraButton);
+  assert.equal(focusWorldCalls, 0);
+
+  // When cameraButton is hidden, hideRecovery() falls back to onRestoreFocus
+  cameraButton.hidden = true;
+  cameraRecovery.hidden = false;
+  cameraRetryButton.focus();
+  runtime.hideRecovery();
+  assert.equal(cameraRecovery.hidden, true);
+  assert.equal(focusWorldCalls, 1);
+});
+
+test('Settings preview wires live-region attributes, aria-describedby, and announcer without announcing on refreshLocale/reset', async () => {
+  const popoverSource = readFileSync(
+    new URL('../src/hud-settings-popover.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    popoverSource,
+    /<p id="webcam-settings-status"[^>]*role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/,
+    '#webcam-settings-status must expose polite atomic status live region',
+  );
+  assert.match(
+    popoverSource,
+    /<p id="webcam-settings-recovery"[^>]*role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/,
+    '#webcam-settings-recovery must expose assertive atomic alert live region',
+  );
+
+  const announcements = [];
+  const track = createFakeTrack('video');
+  const previewStream = createFakeStream([track]);
+  let nextOpenResult = { ok: true, reason: 'ok', stream: previewStream };
+  const mockDoc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+
+  const runtime = createWebcamRuntime({
+    strip: createMockElement('section'),
+    getSelf: () => ({ id: 'self', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    getVoice: () => null,
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    sendCameraState: () => true,
+    sendRtcSignal: () => true,
+    announcer: {
+      announcePolite(message, opts) {
+        announcements.push({ message, opts });
+      },
+    },
+    t: (k) => k,
+    doc: mockDoc,
+    openStream: async () => nextOpenResult,
+  });
+
+  const toggleBtn = createMockElement('button');
+  const toggleLabel = createMockElement('span');
+  const previewWrap = createMockElement('div');
+  const previewVideo = createMockElement('video');
+  const statusEl = createMockElement('p');
+  statusEl.id = 'webcam-settings-status';
+  const recoveryEl = createMockElement('p');
+  recoveryEl.id = 'webcam-settings-recovery';
+
+  const unsubscribe = runtime.subscribeSettingsPreview(
+    createSettingsWebcamPreviewSubscriber({
+      webcamPreviewToggle: toggleBtn,
+      webcamPreviewLabel: toggleLabel,
+      webcamSettingsPreview: previewWrap,
+      webcamSettingsPreviewVideo: previewVideo,
+      webcamSettingsStatus: statusEl,
+      webcamSettingsRecovery: recoveryEl,
+      syncToggleButton,
+      t: (k) => k,
+    }),
+  );
+
+  // Idle state has no aria-describedby and no announcements
+  assert.equal(toggleBtn.getAttribute('aria-describedby'), null);
+  assert.equal(announcements.length, 0);
+
+  // Starting preview announces pending -> active and wires aria-describedby to status element
+  await runtime.toggleSettingsPreview();
+  assert.equal(toggleBtn.getAttribute('aria-describedby'), 'webcam-settings-status');
+  assert.deepEqual(
+    announcements.map((a) => a.message),
+    ['webcam.previewPending', 'webcam.previewActive'],
+  );
+  assert.equal(announcements[0].opts.dedupeKey, 'settings-camera-preview');
+  assert.equal(announcements[1].opts.dedupeKey, 'settings-camera-preview');
+
+  // refreshLocale() must not re-announce preview status
+  announcements.length = 0;
+  runtime.refreshLocale();
+  assert.equal(announcements.length, 0, 'refreshLocale() must not emit preview announcements');
+
+  // Stopping preview clears aria-describedby and does not emit extra status announcements
+  await runtime.toggleSettingsPreview();
+  assert.equal(toggleBtn.getAttribute('aria-describedby'), null);
+  assert.equal(announcements.length, 0);
+
+  // Error transition announces recovery message and wires aria-describedby to recovery element
+  nextOpenResult = { ok: false, reason: 'denied', stream: null };
+  await runtime.toggleSettingsPreview();
+  assert.equal(toggleBtn.getAttribute('aria-describedby'), 'webcam-settings-recovery');
+  assert.deepEqual(
+    announcements.map((a) => a.message),
+    ['webcam.previewPending', 'webcam.errorDenied'],
+  );
+  assert.equal(announcements[1].opts.dedupeKey, 'settings-camera-preview-error');
+
+  // reset() must not emit preview announcements
+  announcements.length = 0;
+  runtime.reset();
+  assert.equal(announcements.length, 0, 'reset() must not emit preview announcements');
+  assert.equal(toggleBtn.getAttribute('aria-describedby'), null);
+
+  unsubscribe();
+});
+
+test('webcam overflow labels satisfy Label in Name in EN/KO and webcam-bubbles.css defines unclipped focus rings', () => {
+  assert.equal(
+    MESSAGES_EN_WEBCAM['webcam.overflowAria'],
+    '+{count} more cameras in meeting gallery',
+  );
+  assert.equal(MESSAGES_KO_WEBCAM['webcam.overflowAria'], '+{count}개 카메라 더 보기, 미팅 갤러리');
+  assert.ok(MESSAGES_EN_WEBCAM['webcam.overflowAria'].startsWith('+{count}'));
+  assert.ok(MESSAGES_KO_WEBCAM['webcam.overflowAria'].startsWith('+{count}'));
+
+  const cssSource = readFileSync(new URL('../src/webcam-bubbles.css', import.meta.url), 'utf8');
+  assert.match(
+    cssSource,
+    /\.webcam-bubble-hit:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-3px;[^}]*border-radius:\s*inherit;/,
+    '.webcam-bubble-hit:focus-visible must use an inset focus outline with inherited border-radius',
+  );
+  assert.match(
+    cssSource,
+    /\.webcam-bubble:has\(\.webcam-bubble-hit:focus-visible\)/,
+    '.webcam-bubble must emphasize border when .webcam-bubble-hit is focus-visible',
+  );
+  assert.match(
+    cssSource,
+    /\.webcam-bubble-action:focus-visible\s*\{[^}]*outline-offset:\s*1px;/,
+    '.webcam-bubble-action:focus-visible must stay inside the overflow:hidden bubble bounds',
+  );
 });

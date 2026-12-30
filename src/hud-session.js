@@ -1187,11 +1187,13 @@ export function createHudSession(bridge) {
         if (webcamRuntime) return webcamRuntime;
         webcamRuntime = mod.createWebcamRuntime({
           strip: webcamBubbleStrip,
+          cameraButton,
           cameraRecovery,
           cameraRecoveryTitle,
           cameraRecoverySteps,
           cameraRetryButton,
           blurGate: webcamBlurGate,
+          onRestoreFocus: focusWorld,
           getSelf: () => self,
           others,
           getVoice: () => getVoice(),

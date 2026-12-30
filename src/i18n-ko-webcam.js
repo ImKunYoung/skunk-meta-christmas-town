@@ -34,7 +34,7 @@ export const MESSAGES_KO_WEBCAM = {
   'webcam.locatePeerAria': '{name} 위치 찾기',
   'webcam.pinSpeaker': '발언자 고정',
   'webcam.unpinSpeaker': '발언자 고정 해제',
-  'webcam.overflowAria': '미팅 갤러리에서 카메라 {count}개 더 보기',
+  'webcam.overflowAria': '+{count}개 카메라 더 보기, 미팅 갤러리',
   'webcam.expandGallery': '미팅 갤러리 펼치기',
   'webcam.collapseGallery': '미팅 갤러리 접기',
   'webcam.cameraOnAnnounce': '카메라를 켰습니다.',
