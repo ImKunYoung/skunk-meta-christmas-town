@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import { readFileSync, statSync } from 'node:fs';
+import test from 'node:test';
+import * as THREE from 'three';
+
+import { disposeBatchedCity, optimizeInstancingAsync } from '../src/city-batching.js';
+import {
+  applyPbrMacroVariationShader,
+  CITY_PBR_SETS,
+  clampTextureAnisotropy,
+  configurePbrTexture,
+  createCityPbrManager,
+  resolveMaterialPbrSet,
+} from '../src/city-pbr.js';
+import { getGraphicsPreset } from '../src/graphics.js';
+import { preloadCity } from '../src/world.js';
+
+const rootDir = new URL('../', import.meta.url);
+
+test('public/assets/textures contains valid WebP PBR texture sets within compact transfer budget', () => {
+  let totalBytes = 0;
+  const setNames = Object.keys(CITY_PBR_SETS);
+  assert.ok(setNames.length >= 6, `expected at least 6 PBR texture sets, got ${setNames.length}`);
+
+  for (const setName of setNames) {
+    for (const channel of ['albedo', 'normal', 'orm']) {
+      const relPath = `assets/textures/${setName}/${channel}.webp`;
+      const fileUrl = new URL(`public/${relPath}`, rootDir);
+      const stat = statSync(fileUrl);
+      assert.ok(stat.size > 100, `expected non-empty WebP texture for ${setName}/${channel}`);
+      totalBytes += stat.size;
+
+      const header = readFileSync(fileUrl).subarray(0, 12);
+      assert.equal(
+        header.subarray(0, 4).toString('ascii'),
+        'RIFF',
+        `${relPath} must start with RIFF container header`,
+      );
+      assert.equal(
+        header.subarray(8, 12).toString('ascii'),
+        'WEBP',
+        `${relPath} must be a valid WebP image`,
+      );
+    }
+  }
+
+  assert.ok(
+    totalBytes < 250_000,
+    `expected combined shared PBR WebP texture sets < 250 KB, got ${totalBytes} B`,
+  );
+});
+
+test('configurePbrTexture sets sRGB vs NoColorSpace, trilinear mipmaps, repeat wrapping, and preset-clamped anisotropy', () => {
+  const cap4Renderer = { capabilities: { getMaxAnisotropy: () => 4 } };
+  const cap16Renderer = { capabilities: { getMaxAnisotropy: () => 16 } };
+  const cap2Renderer = { capabilities: { getMaxAnisotropy: () => 2 } };
+
+  const albedo = configurePbrTexture(new THREE.Texture(), {
+    colorSpace: THREE.SRGBColorSpace,
+    anisotropy: clampTextureAnisotropy(8, cap4Renderer),
+  });
+  assert.equal(albedo.colorSpace, THREE.SRGBColorSpace);
+  assert.equal(albedo.wrapS, THREE.RepeatWrapping);
+  assert.equal(albedo.wrapT, THREE.RepeatWrapping);
+  assert.equal(albedo.generateMipmaps, true);
+  assert.equal(albedo.minFilter, THREE.LinearMipmapLinearFilter);
+  assert.equal(albedo.magFilter, THREE.LinearFilter);
+  assert.equal(albedo.anisotropy, 4);
+
+  const normal = configurePbrTexture(new THREE.Texture(), {
+    colorSpace: THREE.NoColorSpace,
+    anisotropy: clampTextureAnisotropy(8, cap16Renderer),
+  });
+  assert.equal(normal.colorSpace, THREE.NoColorSpace);
+  assert.equal(normal.anisotropy, 8);
+
+  assert.equal(clampTextureAnisotropy(getGraphicsPreset('low').maxAnisotropy, cap16Renderer), 1);
+  assert.equal(clampTextureAnisotropy(getGraphicsPreset('medium').maxAnisotropy, cap16Renderer), 4);
+  assert.equal(clampTextureAnisotropy(getGraphicsPreset('high').maxAnisotropy, cap16Renderer), 8);
+  assert.equal(clampTextureAnisotropy(getGraphicsPreset('high').maxAnisotropy, cap2Renderer), 2);
+});
+
+test('createCityPbrManager applies shared PBR texture sets, updates anisotropy across presets, and disposes textures', async () => {
+  const loadedUrls = [];
+  const createdTextures = [];
+  const manager = createCityPbrManager({
+    renderer: { capabilities: { getMaxAnisotropy: () => 8 } },
+    maxAnisotropy: 4,
+    loadTexture(url) {
+      loadedUrls.push(url);
+      const tex = new THREE.Texture();
+      createdTextures.push(tex);
+      return tex;
+    },
+  });
+
+  const scene = new THREE.Group();
+  const geo = new THREE.BoxGeometry(2, 2, 2);
+  const stoneMat = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_PBR_Front_r80_m100',
+    roughness: 0.8,
+    metalness: 0,
+  });
+  stoneMat.userData = { pbrSet: 'masonry' };
+  const metalMat = new THREE.MeshStandardMaterial({
+    name: 'Coco | bronze',
+    roughness: 0.52,
+    metalness: 0.8,
+  });
+  const emissiveMat = new THREE.MeshStandardMaterial({
+    name: 'Coco | neon-gold',
+    emissive: new THREE.Color(0xffaa00),
+    emissiveIntensity: 2,
+  });
+
+  assert.equal(resolveMaterialPbrSet(stoneMat), 'masonry');
+  assert.equal(resolveMaterialPbrSet(metalMat), 'metal');
+  assert.equal(resolveMaterialPbrSet(emissiveMat), null);
+
+  scene.add(
+    new THREE.Mesh(geo, stoneMat),
+    new THREE.Mesh(geo, metalMat),
+    new THREE.Mesh(geo, emissiveMat),
+  );
+
+  const stats = await manager.applyToScene(scene);
+  assert.equal(stats.materialsBound, 2);
+  assert.equal(stats.setsLoaded, 2);
+  assert.equal(loadedUrls.length, 6);
+
+  assert.equal(stoneMat.map.colorSpace, THREE.SRGBColorSpace);
+  assert.equal(stoneMat.normalMap.colorSpace, THREE.NoColorSpace);
+  assert.equal(stoneMat.roughnessMap.colorSpace, THREE.NoColorSpace);
+  assert.equal(stoneMat.aoMap, stoneMat.roughnessMap);
+  assert.equal(stoneMat.aoMap.channel, 0);
+  assert.equal(stoneMat.metalnessMap, null);
+  assert.equal(stoneMat.map.anisotropy, 4);
+  assert.equal(stoneMat.userData.pbrMacroShaderApplied, true);
+
+  assert.equal(metalMat.metalnessMap, metalMat.roughnessMap);
+  assert.equal(emissiveMat.map, null);
+
+  manager.setMaxAnisotropy(1);
+  assert.equal(stoneMat.map.anisotropy, 1);
+  assert.equal(metalMat.normalMap.anisotropy, 1);
+
+  manager.setMaxAnisotropy(8);
+  assert.equal(stoneMat.map.anisotropy, 8);
+
+  let disposedCount = 0;
+  for (const tex of createdTextures) {
+    const origDispose = tex.dispose.bind(tex);
+    tex.dispose = () => {
+      disposedCount += 1;
+      origDispose();
+    };
+  }
+  manager.dispose();
+  assert.equal(disposedCount, 6, 'expected all 6 loaded PBR textures to be disposed');
+});
+
+test('applyPbrMacroVariationShader injects subtle UV macro modulation into fragment shader', () => {
+  const mat = new THREE.MeshStandardMaterial({ name: 'macro-test' });
+  applyPbrMacroVariationShader(mat);
+  assert.equal(mat.userData.pbrMacroShaderApplied, true);
+  assert.match(mat.customProgramCacheKey(), /city-pbr-macro/);
+
+  const shader = { fragmentShader: '#include <map_fragment>\nvoid main() {}' };
+  mat.onBeforeCompile(shader, null);
+  assert.match(shader.fragmentShader, /cocoMacroMod/);
+});
+
+test('preloadCity().dispose() disposes both DRACOLoader and KTX2Loader workers and disposeBatchedCity cleans up GPU buffers', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = () => new Promise(() => {});
+  let preloaded;
+  try {
+    preloaded = preloadCity();
+    let dracoDisposed = 0;
+    let ktx2Disposed = 0;
+    const origDracoDispose = preloaded.draco.dispose.bind(preloaded.draco);
+    const origKtx2Dispose = preloaded.ktx2.dispose.bind(preloaded.ktx2);
+    preloaded.draco.dispose = () => {
+      dracoDisposed += 1;
+      return origDracoDispose();
+    };
+    preloaded.ktx2.dispose = () => {
+      ktx2Disposed += 1;
+      return origKtx2Dispose();
+    };
+    preloaded.dispose();
+    assert.ok(dracoDisposed >= 1, 'expected DRACOLoader.dispose() to be invoked');
+    assert.ok(ktx2Disposed >= 1, 'expected KTX2Loader.dispose() to be invoked');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  const root = new THREE.Group();
+  const box = new THREE.BoxGeometry(1, 1, 1);
+  const mA = new THREE.MeshStandardMaterial({ color: 0xff0000, roughness: 0.8, metalness: 0 });
+  const mB = new THREE.MeshStandardMaterial({ color: 0x00ff00, roughness: 0.8, metalness: 0 });
+  root.add(new THREE.Mesh(box, mA), new THREE.Mesh(box, mB));
+  await optimizeInstancingAsync(root, { frameBudgetMs: 12, yieldFrame: () => Promise.resolve() });
+
+  let batchDisposed = 0;
+  let matDisposed = 0;
+  root.traverse((obj) => {
+    if (obj.isBatchedMesh) {
+      const origB = obj.dispose.bind(obj);
+      obj.dispose = () => {
+        batchDisposed += 1;
+        origB();
+      };
+      const origM = obj.material.dispose.bind(obj.material);
+      obj.material.dispose = () => {
+        matDisposed += 1;
+        origM();
+      };
+    }
+  });
+  disposeBatchedCity(root);
+  assert.equal(batchDisposed, 1, 'expected BatchedMesh.dispose() to be called');
+  assert.equal(matDisposed, 1, 'expected merged batch material.dispose() to be called');
+});

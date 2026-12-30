@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DRACO_GLTF_CONFIG, DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -527,34 +528,46 @@ export function createLazyCharacterController(scene, names, options = {}) {
   };
 }
 
-export function preloadCity() {
+export function preloadCity({ renderer = null, basisPath = '/assets/basis/' } = {}) {
   const draco = new DRACOLoader()
     .setDecoderPath(DRACO_GLTF_CONFIG)
     .setWorkerLimit(getDracoWorkerLimit())
     .preload();
+  const ktx2 = new KTX2Loader().setTranscoderPath(basisPath).setWorkerLimit(getDracoWorkerLimit());
+  if (renderer) {
+    ktx2.detectSupport(renderer);
+  }
   let progressListener = null;
   let lastProgress = { stage: 'download', loaded: 0, total: GLB_BYTES, ratio: 0 };
   const emit = (update) => {
     lastProgress = update;
     progressListener?.(update);
   };
-  const promise = new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL, (event) => {
-    const total = event.lengthComputable && event.total > 0 ? event.total : GLB_BYTES;
-    const loaded = Math.min(total, event.loaded ?? 0);
-    const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
-    emit({ stage: 'download', loaded, total, ratio });
-  });
+  const promise = new GLTFLoader()
+    .setDRACOLoader(draco)
+    .setKTX2Loader(ktx2)
+    .loadAsync(GLB_URL, (event) => {
+      const total = event.lengthComputable && event.total > 0 ? event.total : GLB_BYTES;
+      const loaded = Math.min(total, event.loaded ?? 0);
+      const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
+      emit({ stage: 'download', loaded, total, ratio });
+    });
   promise.catch(() => {});
+  const disposeLoaders = () => {
+    draco.dispose();
+    ktx2.dispose();
+  };
   return {
     draco,
+    ktx2,
     promise,
     setProgressListener(cb) {
       progressListener = cb;
       if (cb && lastProgress) cb(lastProgress);
     },
     dispose() {
-      draco.dispose();
-      promise.finally(() => draco.dispose()).catch(() => {});
+      disposeLoaders();
+      promise.finally(disposeLoaders).catch(() => {});
     },
   };
 }
@@ -1032,6 +1045,9 @@ export function createWorld(canvas, names, initialGraphics) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   let cityStats = { batches: 0, nodes: 0 };
+  let cityRoot = null;
+  let cityPbr = null;
+  let disposeCityBatches = null;
   canvas.__renderInfo = () => ({
     calls: renderer.info.render.calls,
     triangles: renderer.info.render.triangles,
@@ -1501,6 +1517,7 @@ export function createWorld(canvas, names, initialGraphics) {
       graphics = resolveGraphicsSettings({ preset: nextPreset, bloom: nextBloom });
       applyPixelRatio();
       applyParticleDensity();
+      cityPbr?.setMaxAnisotropy(graphics.maxAnisotropy);
       if (camera.far !== graphics.drawDistance) {
         camera.far = graphics.drawDistance;
         camera.updateProjectionMatrix();
@@ -1751,17 +1768,28 @@ export function createWorld(canvas, names, initialGraphics) {
       npcSystem?.refreshLocale();
       characters.refreshLocale();
     },
-    async load(pendingCity = preloadCity(), onProgress) {
-      const { draco, promise, setProgressListener } = pendingCity;
+    async load(pendingCity = preloadCity({ renderer }), onProgress) {
+      const { draco, ktx2, promise, setProgressListener } = pendingCity;
+      ktx2?.detectSupport?.(renderer);
       const cityBatchingPromise = import('./city-batching.js');
+      const cityPbrPromise = import('./city-pbr.js');
       const report = (update) => onProgress?.(update);
       try {
         setProgressListener?.(report);
-        const [{ scene: city }, { optimizeInstancingAsync }] = await Promise.all([
-          promise,
-          cityBatchingPromise,
-        ]);
+        const [
+          { scene: city },
+          { optimizeInstancingAsync, disposeBatchedCity },
+          { createCityPbrManager },
+        ] = await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
         setProgressListener?.(null);
+        report({ stage: 'optimize', ratio: 0.9 });
+        cityPbr?.dispose();
+        cityPbr = createCityPbrManager({
+          renderer,
+          maxAnisotropy: graphics.maxAnisotropy,
+          ktx2Loader: ktx2 ?? null,
+        });
+        await cityPbr.applyToScene(city);
         report({ stage: 'optimize', ratio: 0.92 });
         await nextPaint();
         await optimizeInstancingAsync(city, {
@@ -1777,6 +1805,8 @@ export function createWorld(canvas, names, initialGraphics) {
           if (obj.isMesh && obj.visible) batches++;
         });
         cityStats = { batches, nodes };
+        cityRoot = city;
+        disposeCityBatches = disposeBatchedCity;
         scene.add(city);
         report({ stage: 'compile', ratio: 0.97 });
         await nextPaint();
@@ -1785,7 +1815,23 @@ export function createWorld(canvas, names, initialGraphics) {
       } finally {
         setProgressListener?.(null);
         draco.dispose();
+        ktx2?.dispose?.();
       }
+    },
+    dispose() {
+      cityPbr?.dispose();
+      cityPbr = null;
+      if (cityRoot) {
+        scene.remove(cityRoot);
+        disposeCityBatches?.(cityRoot);
+        cityRoot = null;
+      }
+      disposeCityBatches = null;
+      disposePostProcessing();
+      characters.clear();
+      alebrijes?.dispose?.();
+      expansionOverlays?.dispose?.();
+      renderer.dispose?.();
     },
     setMood(mood) {
       targetMood = mood;
