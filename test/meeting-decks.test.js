@@ -22,15 +22,10 @@ import {
 import { t as translateHud } from '../src/i18n.js';
 import { createSlideImageLoader } from '../src/slide-image-loader.js';
 import { VALID_JPEG_BYTES, VALID_PNG_BYTES, VALID_WEBP_BYTES } from './helpers/image-fixtures.js';
-import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
 const CONSEJO = spots.find((s) => s.id === 'meeting-consejo');
 const MIRADOR = spots.find((s) => s.id === 'meeting-mirador');
-
-async function teleportToSpot(client, spotId) {
-  client.send({ type: 'teleport', targetType: 'spot', spotId });
-  await client.nextPacket((m) => m.type === 'teleport' && m.spotId === spotId);
-}
 
 test('parseMarkdownSlideDeck splits slides by --- and validates slide counts', () => {
   const md = [
@@ -122,8 +117,8 @@ test('Markdown deck upload syncs across peers, cycles exact slide count, and hyd
   const { origin } = await startRoomServer(t);
   const presenter = await joinRoomClient(t, origin, 'Ana');
   const attendee = await joinRoomClient(t, origin, 'Beto');
-  await teleportToSpot(presenter, CONSEJO.id);
-  await teleportToSpot(attendee, CONSEJO.id);
+  await teleportToSpot(presenter, CONSEJO.id, { matchSpotId: true });
+  await teleportToSpot(attendee, CONSEJO.id, { matchSpotId: true });
 
   const markdown = Array.from(
     { length: 6 },
@@ -161,7 +156,7 @@ test('Markdown deck upload syncs across peers, cycles exact slide count, and hyd
   assert.equal(lateJoiner.welcome.meetingSlides[CONSEJO.id], 0);
   assert.equal(lateJoiner.welcome.meetingDecks[CONSEJO.id], null);
   assert.equal(lateJoiner.welcome.meetingDecks[MIRADOR.id], null);
-  await teleportToSpot(lateJoiner, CONSEJO.id);
+  await teleportToSpot(lateJoiner, CONSEJO.id, { matchSpotId: true });
   const lateSync = await lateJoiner.nextPacket('meeting_deck');
   assert.equal(lateSync.action, 'sync');
   assert.equal(lateSync.spotId, CONSEJO.id);
@@ -178,7 +173,7 @@ test('Markdown deck upload syncs across peers, cycles exact slide count, and hyd
 test('image deck upload serves same-origin assets under strict CSP, rejects SVG/oversized without closing WS, and frees memory on replace/reset/close', async (t) => {
   const { server, origin } = await startRoomServer(t);
   const presenter = await joinRoomClient(t, origin, 'Diego');
-  await teleportToSpot(presenter, CONSEJO.id);
+  await teleportToSpot(presenter, CONSEJO.id, { matchSpotId: true });
 
   // Reject SVG even if declared as image/png — WS stays open.
   const svgBase64 = Buffer.from(
@@ -286,7 +281,7 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
 
   // Collaborator in the same spot resets via WebSocket -> frees memory and invalidates old asset URL.
   const collaborator = await joinRoomClient(t, origin, 'Elena');
-  await teleportToSpot(collaborator, CONSEJO.id);
+  await teleportToSpot(collaborator, CONSEJO.id, { matchSpotId: true });
   collaborator.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
   const resetPacket = await presenter.nextPacket(
     (m) => m.type === 'meeting_deck' && m.action === 'reset',
@@ -310,7 +305,7 @@ test('meeting deck asset downloads require active room session token, same-origi
   const host = await joinRoomClient(t, origin, 'Host', { roomId: 'private-board' });
   const guest = await joinRoomClient(t, origin, 'Guest', { roomId: 'private-board' });
   const outsider = await joinRoomClient(t, origin, 'Outsider', { roomId: 'other-room' });
-  await teleportToSpot(host, CONSEJO.id);
+  await teleportToSpot(host, CONSEJO.id, { matchSpotId: true });
 
   const uploadRes = await fetch(
     `${origin}/api/rooms/private-board/meeting-spots/${CONSEJO.id}/deck`,
@@ -411,9 +406,9 @@ test('presenter lock blocks non-presenters from uploading or resetting while all
   const host = await joinRoomClient(t, origin, 'Host', { roomId: 'team-sync' });
   const presenter = await joinRoomClient(t, origin, 'Presenter', { roomId: 'team-sync' });
   const attendee = await joinRoomClient(t, origin, 'Attendee', { roomId: 'team-sync' });
-  await teleportToSpot(host, MIRADOR.id);
-  await teleportToSpot(presenter, MIRADOR.id);
-  await teleportToSpot(attendee, MIRADOR.id);
+  await teleportToSpot(host, MIRADOR.id, { matchSpotId: true });
+  await teleportToSpot(presenter, MIRADOR.id, { matchSpotId: true });
+  await teleportToSpot(attendee, MIRADOR.id, { matchSpotId: true });
 
   // Presenter claims lock.
   presenter.send({ type: 'meeting_slide', action: 'claim', spotId: MIRADOR.id });
@@ -983,7 +978,7 @@ test('POST meeting deck gates auth, room lookup, spot, lock, and rate limit befo
 test('Markdown deck cap enforces MEETING_DECK_MAX_MARKDOWN_BYTES on server and client', async (t) => {
   const { origin } = await startRoomServer(t);
   const presenter = await joinRoomClient(t, origin, 'Marisol');
-  await teleportToSpot(presenter, CONSEJO.id);
+  await teleportToSpot(presenter, CONSEJO.id, { matchSpotId: true });
 
   assert.equal(MEETING_DECK_MAX_MARKDOWN_BYTES, 64 * 1024);
 
@@ -1122,8 +1117,8 @@ test('24-client deck upload and slide flips fan out only to nearby peers and sil
   }
 
   const [presenter, attendee, ...distant] = peers;
-  await teleportToSpot(presenter, CONSEJO.id);
-  await teleportToSpot(attendee, CONSEJO.id);
+  await teleportToSpot(presenter, CONSEJO.id, { matchSpotId: true });
+  await teleportToSpot(attendee, CONSEJO.id, { matchSpotId: true });
 
   // Upload a 2-slide image deck at meeting-consejo.
   const uploadRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
@@ -1182,7 +1177,7 @@ test('24-client deck upload and slide flips fan out only to nearby peers and sil
 
   // Distant peer teleports into meeting-consejo -> receives silent sync with active deck + slide 1.
   const traveler = distant[0];
-  await teleportToSpot(traveler, CONSEJO.id);
+  await teleportToSpot(traveler, CONSEJO.id, { matchSpotId: true });
   const syncIn = await traveler.nextPacket((m) => m.type === 'meeting_deck' && m.action === 'sync');
   assert.equal(syncIn.spotId, CONSEJO.id);
   assert.equal(syncIn.slideIndex, 1);
@@ -1190,7 +1185,7 @@ test('24-client deck upload and slide flips fan out only to nearby peers and sil
   assert.equal(syncIn.deck.slides.length, 2);
 
   // Traveler leaves for meeting-mirador; presenter resets deck while traveler is away.
-  await teleportToSpot(traveler, MIRADOR.id);
+  await teleportToSpot(traveler, MIRADOR.id, { matchSpotId: true });
   traveler.received.length = 0;
   presenter.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
   await presenter.nextPacket((m) => m.type === 'meeting_deck' && m.action === 'reset');
@@ -1200,7 +1195,7 @@ test('24-client deck upload and slide flips fan out only to nearby peers and sil
   assert.equal(traveler.received.length, 0, 'Away peer must not receive reset while out of range');
 
   // Returning to meeting-consejo sends a silent sync with deck: null to restore default slides.
-  await teleportToSpot(traveler, CONSEJO.id);
+  await teleportToSpot(traveler, CONSEJO.id, { matchSpotId: true });
   const syncReset = await traveler.nextPacket(
     (m) => m.type === 'meeting_deck' && m.action === 'sync',
   );
@@ -1830,8 +1825,8 @@ test('server handleMeetingDeck sends targeted error packets when locked or rate-
   const { origin } = await startRoomServer(t);
   const presenter = await joinRoomClient(t, origin, 'Ana');
   const attendee = await joinRoomClient(t, origin, 'Beto');
-  await teleportToSpot(presenter, CONSEJO.id);
-  await teleportToSpot(attendee, CONSEJO.id);
+  await teleportToSpot(presenter, CONSEJO.id, { matchSpotId: true });
+  await teleportToSpot(attendee, CONSEJO.id, { matchSpotId: true });
 
   // Presenter claims lock -> attendee reset receives targeted presenter_locked error packet
   presenter.send({ type: 'meeting_slide', action: 'claim', spotId: CONSEJO.id });
@@ -2268,8 +2263,8 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
   const { origin } = await startRoomServer(t);
   const presenter = await joinRoomClient(t, origin, 'Ana');
   const attendee = await joinRoomClient(t, origin, 'Beto');
-  await teleportToSpot(presenter, CONSEJO.id);
-  await teleportToSpot(attendee, CONSEJO.id);
+  await teleportToSpot(presenter, CONSEJO.id, { matchSpotId: true });
+  await teleportToSpot(attendee, CONSEJO.id, { matchSpotId: true });
 
   // Upload a 2-slide image deck with empty alt text.
   const uploadRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
@@ -2328,7 +2323,7 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
   const lateJoiner = await joinRoomClient(t, origin, 'Clara');
   assert.equal(lateJoiner.welcome.meetingSlides[CONSEJO.id], 0);
   assert.equal(lateJoiner.welcome.meetingDecks[CONSEJO.id], null);
-  await teleportToSpot(lateJoiner, CONSEJO.id);
+  await teleportToSpot(lateJoiner, CONSEJO.id, { matchSpotId: true });
   const lateSync = await lateJoiner.nextPacket('meeting_deck');
   assert.equal(lateSync.action, 'sync');
   assert.equal(lateSync.spotId, CONSEJO.id);
@@ -2401,9 +2396,9 @@ test('meeting deck upload validates omitted MIME, disallowed MIME, invalid base6
   const p1 = await joinRoomClient(t, origin, 'P1');
   const p2 = await joinRoomClient(t, origin, 'P2');
   const p3 = await joinRoomClient(t, origin, 'P3');
-  await teleportToSpot(p1, CONSEJO.id);
-  await teleportToSpot(p2, CONSEJO.id);
-  await teleportToSpot(p3, CONSEJO.id);
+  await teleportToSpot(p1, CONSEJO.id, { matchSpotId: true });
+  await teleportToSpot(p2, CONSEJO.id, { matchSpotId: true });
+  await teleportToSpot(p3, CONSEJO.id, { matchSpotId: true });
 
   const postDeck = (peer, rawBody) =>
     fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {

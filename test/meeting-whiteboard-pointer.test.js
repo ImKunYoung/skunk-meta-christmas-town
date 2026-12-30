@@ -28,250 +28,8 @@ import {
 } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 import { createKeyboard2DSurfaceController } from '../src/meeting-keyboard-surface.js';
-import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
-
-async function teleportToSpot(client, spotId) {
-  client.send({ type: 'teleport', targetType: 'spot', spotId });
-  return client.nextPacket('teleport');
-}
-
-function createFakeCtx() {
-  const calls = [];
-  return {
-    calls,
-    lineCap: '',
-    lineJoin: '',
-    lineWidth: 1,
-    globalCompositeOperation: 'source-over',
-    strokeStyle: '',
-    fillStyle: '',
-    save() {
-      calls.push(['save']);
-    },
-    restore() {
-      calls.push(['restore']);
-    },
-    clearRect(x, y, w, h) {
-      calls.push(['clearRect', x, y, w, h]);
-    },
-    fillRect(x, y, w, h) {
-      calls.push(['fillRect', x, y, w, h]);
-    },
-    beginPath() {
-      calls.push(['beginPath']);
-    },
-    moveTo(x, y) {
-      calls.push(['moveTo', x, y]);
-    },
-    lineTo(x, y) {
-      calls.push(['lineTo', x, y]);
-    },
-    arc(x, y, r) {
-      calls.push(['arc', x, y, r]);
-    },
-    stroke() {
-      calls.push(['stroke', this.globalCompositeOperation, this.strokeStyle, this.lineWidth]);
-    },
-    fill() {
-      calls.push(['fill', this.globalCompositeOperation, this.fillStyle]);
-    },
-    drawImage() {
-      calls.push(['drawImage']);
-    },
-  };
-}
-
-function createFakeEl(id = '', tag = 'div') {
-  const attrs = new Map();
-  const listeners = new Map();
-  const children = [];
-  const ctx = tag === 'canvas' ? createFakeCtx() : null;
-  const el = {
-    id,
-    tagName: tag.toUpperCase(),
-    hidden: false,
-    disabled: false,
-    textContent: '',
-    value: '',
-    className: '',
-    dataset: {},
-    style: {},
-    width: 0,
-    height: 0,
-    children,
-    ownerDocument: null,
-    _ctx: ctx,
-    _rect: { left: 0, top: 0, width: 480, height: 270 },
-    setAttribute(name, value) {
-      attrs.set(name, String(value));
-    },
-    getAttribute(name) {
-      return attrs.get(name) ?? null;
-    },
-    removeAttribute(name) {
-      attrs.delete(name);
-    },
-    appendChild(child) {
-      children.push(child);
-      return child;
-    },
-    replaceChildren(...nodes) {
-      children.splice(0, children.length, ...nodes);
-    },
-    addEventListener(type, fn) {
-      const list = listeners.get(type) ?? [];
-      list.push(fn);
-      listeners.set(type, list);
-    },
-    dispatchEvent(event) {
-      const list = listeners.get(event.type) ?? [];
-      for (const fn of list) fn(event);
-    },
-    click() {
-      if (el.disabled) return;
-      this.dispatchEvent({ type: 'click', preventDefault() {} });
-    },
-    getBoundingClientRect() {
-      return this._rect;
-    },
-    getContext(kind) {
-      return kind === '2d' ? ctx : null;
-    },
-    toDataURL(mime) {
-      return `data:${mime || 'image/png'};base64,FAKEPNG`;
-    },
-    querySelector() {
-      return null;
-    },
-    querySelectorAll() {
-      return [];
-    },
-    focus() {
-      this.dispatchEvent({ type: 'focus' });
-    },
-  };
-  return el;
-}
-
-function createFakeMeetingDom() {
-  const byId = new Map();
-  const createdAnchors = [];
-  const doc = {
-    createdAnchors,
-    createElement(tag) {
-      const el = createFakeEl('', tag);
-      el.ownerDocument = doc;
-      if (tag === 'a') {
-        el.clicked = false;
-        el.click = () => {
-          el.clicked = true;
-        };
-        createdAnchors.push(el);
-      }
-      return el;
-    },
-    getElementById(id) {
-      return byId.get(id) ?? null;
-    },
-  };
-  const register = (id, tag = 'div') => {
-    const el = createFakeEl(id, tag);
-    el.ownerDocument = doc;
-    byId.set(id, el);
-    return el;
-  };
-
-  const ids = [
-    'meeting-slide-reader',
-    'meeting-slide-toggle',
-    'meeting-slide-body',
-    'meeting-slide-counter',
-    'meeting-slide-summary-title',
-    'meeting-slide-title',
-    'meeting-slide-subtitle',
-    'meeting-slide-bullets',
-    'meeting-slide-footer',
-    'meeting-slide-prev',
-    'meeting-slide-next',
-    'meeting-slide-presenter-badge',
-    'meeting-slide-lock-toggle',
-    'meeting-slide-pointer-toggle',
-    'meeting-slide-pointer-overlay',
-    'meeting-slide-pointer-cursor',
-    'meeting-slide-pointer-label',
-    'meeting-timer-toggle',
-    'meeting-timer-body',
-    'meeting-timer-display',
-    'meeting-timer-status',
-    'meeting-timer-start',
-    'meeting-timer-pause',
-    'meeting-timer-reset',
-    'meeting-timer-custom-min',
-    'meeting-timer-custom-sec',
-    'meeting-poll-toggle',
-    'meeting-poll-body',
-    'meeting-poll-summary',
-    'meeting-poll-active',
-    'meeting-poll-question',
-    'meeting-poll-status-badge',
-    'meeting-poll-meta',
-    'meeting-poll-options',
-    'meeting-poll-close',
-    'meeting-poll-clear',
-    'meeting-poll-new',
-    'meeting-poll-form',
-    'meeting-poll-question-input',
-    'meeting-poll-add-option',
-    'meeting-poll-cancel',
-    'meeting-poll-error',
-    'meeting-notes-toggle',
-    'meeting-notes-body',
-    'meeting-notes-summary',
-    'meeting-notes-meta',
-    'meeting-notes-save-state',
-    'meeting-notes-lock-notice',
-    'meeting-notes-title-input',
-    'meeting-notes-body-input',
-    'meeting-notes-save',
-    'meeting-notes-copy',
-    'meeting-notes-clear',
-    'meeting-board-toggle',
-    'meeting-board-body',
-    'meeting-board-summary',
-    'meeting-board-lock-notice',
-    'meeting-board-tool-pen',
-    'meeting-board-tool-eraser',
-    'meeting-board-undo',
-    'meeting-board-clear',
-    'meeting-board-clear-confirm',
-    'meeting-board-clear-confirm-btn',
-    'meeting-board-clear-cancel',
-    'meeting-board-export',
-    'meeting-board-status',
-  ];
-  for (const id of ids) register(id);
-  byId.get('meeting-board-clear-confirm').hidden = true;
-  register('meeting-board-canvas', 'canvas');
-
-  const swatches = MEETING_WHITEBOARD_COLORS.map((color) => {
-    const btn = createFakeEl('', 'button');
-    btn.ownerDocument = doc;
-    btn.dataset.boardColor = color;
-    return btn;
-  });
-  byId.get('meeting-board-body').querySelectorAll = (selector) =>
-    selector === '[data-board-color]' ? swatches : [];
-
-  byId.get('meeting-slide-reader').hidden = true;
-  byId.get('meeting-slide-body').hidden = true;
-  byId.get('meeting-timer-body').hidden = true;
-  byId.get('meeting-poll-body').hidden = true;
-  byId.get('meeting-notes-body').hidden = true;
-  byId.get('meeting-board-body').hidden = true;
-  byId.get('meeting-slide-pointer-overlay').hidden = true;
-
-  return { doc, byId, swatches, getElementById: (id) => byId.get(id) ?? null };
-}
+import { createFakeMeetingDom } from './helpers/meeting-dom-harness.js';
+import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
 test('shared/meeting.js validates whiteboard strokes, color palette, point caps, and pointer coordinates', () => {
   assert.equal(MEETING_WHITEBOARD_MAX_STROKES, 600);
@@ -647,7 +405,9 @@ test('client runtime handles whiteboard drawing, downsampling, undo, clear, expo
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
-  const { doc, byId, swatches, getElementById } = createFakeMeetingDom();
+  const { doc, byId, swatches, getElementById } = createFakeMeetingDom({
+    preset: 'whiteboard-pointer',
+  });
 
   let nowMs = 1_000;
   let nextTimerId = 1;
@@ -855,7 +615,9 @@ test('whiteboard caches committed strokes offscreen, coalesces pointermove redra
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
-  const { doc, byId, swatches, getElementById } = createFakeMeetingDom();
+  const { doc, byId, swatches, getElementById } = createFakeMeetingDom({
+    preset: 'whiteboard-pointer',
+  });
 
   const createdCanvases = [];
   const origCreateElement = doc.createElement.bind(doc);
@@ -1107,7 +869,7 @@ test('whiteboard cancels pending rAF and clears preview stroke on pointercancel,
   const [zoneA, zoneB] = meetingZones;
   let activeZone = zoneA;
 
-  const { byId, getElementById } = createFakeMeetingDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-pointer' });
   const canvas = byId.get('meeting-board-canvas');
 
   let nextRafId = 1;
@@ -1237,7 +999,7 @@ test('whiteboard bounds preview points to <= 256 during a 600-move drag and subm
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
-  const { byId, getElementById } = createFakeMeetingDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-pointer' });
   const canvas = byId.get('meeting-board-canvas');
 
   let nextRafId = 1;
@@ -1701,7 +1463,7 @@ test('client runtime caches slide rect, coalesces pointermove into rAF translate
   const mirador = spots.find((s) => s.id === 'meeting-mirador');
   assert.ok(consejo);
   assert.ok(mirador);
-  const { byId, getElementById } = createFakeMeetingDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-pointer' });
 
   const slideBody = byId.get('meeting-slide-body');
   const pointerToggle = byId.get('meeting-slide-pointer-toggle');
@@ -2056,7 +1818,7 @@ test('createKeyboard2DSurfaceController tracks [0,1] coords with coarse/fine ste
 });
 
 test('keyboard 2D surface controller operates slide laser pointer, respects throttle and presenter lock, and exits cleanly on Escape without trapping Tab', () => {
-  const { byId, getElementById } = createFakeMeetingDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-pointer' });
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
 
@@ -2177,7 +1939,9 @@ test('keyboard 2D surface controller draws, erases, cancels, renders focus retic
   const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
   assert.match(css, /#meeting-board-canvas:focus-visible/);
 
-  const { doc, byId, swatches, getElementById } = createFakeMeetingDom();
+  const { doc, byId, swatches, getElementById } = createFakeMeetingDom({
+    preset: 'whiteboard-pointer',
+  });
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
 
@@ -2368,7 +2132,7 @@ test('slide pointer captures touch drags, cleans up on pointerup and pointercanc
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
-  const { byId, getElementById } = createFakeMeetingDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-pointer' });
 
   const slideBody = byId.get('meeting-slide-body');
   const pointerToggle = byId.get('meeting-slide-pointer-toggle');
@@ -2524,7 +2288,7 @@ test('slide pointer anchors vertical coordinates to scrollTop and scrollHeight a
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
-  const { byId, getElementById } = createFakeMeetingDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-pointer' });
 
   const slideBody = byId.get('meeting-slide-body');
   const pointerToggle = byId.get('meeting-slide-pointer-toggle');

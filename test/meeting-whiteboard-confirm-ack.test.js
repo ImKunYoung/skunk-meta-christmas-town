@@ -6,183 +6,8 @@ import { spots } from '../shared/navigation.js';
 import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import { createPrivateMeetingRuntime } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
-import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
-
-async function teleportToSpot(client, spotId) {
-  client.send({ type: 'teleport', targetType: 'spot', spotId });
-  return client.nextPacket('teleport');
-}
-
-function createFakeCtx() {
-  const calls = [];
-  return {
-    calls,
-    lineCap: '',
-    lineJoin: '',
-    lineWidth: 1,
-    globalCompositeOperation: 'source-over',
-    strokeStyle: '',
-    fillStyle: '',
-    save() {
-      calls.push(['save']);
-    },
-    restore() {
-      calls.push(['restore']);
-    },
-    clearRect(x, y, w, h) {
-      calls.push(['clearRect', x, y, w, h]);
-    },
-    fillRect(x, y, w, h) {
-      calls.push(['fillRect', x, y, w, h]);
-    },
-    beginPath() {
-      calls.push(['beginPath']);
-    },
-    moveTo(x, y) {
-      calls.push(['moveTo', x, y]);
-    },
-    lineTo(x, y) {
-      calls.push(['lineTo', x, y]);
-    },
-    arc(x, y, r) {
-      calls.push(['arc', x, y, r]);
-    },
-    stroke() {
-      calls.push(['stroke', this.strokeStyle, this.lineWidth]);
-    },
-    fill() {
-      calls.push(['fill', this.fillStyle]);
-    },
-    drawImage() {
-      calls.push(['drawImage']);
-    },
-  };
-}
-
-function createFakeEl(id = '', tag = 'div', doc = null) {
-  const attrs = new Map();
-  const listeners = new Map();
-  const children = [];
-  const ctx = tag === 'canvas' ? createFakeCtx() : null;
-  const el = {
-    id,
-    tagName: tag.toUpperCase(),
-    hidden: false,
-    disabled: false,
-    textContent: '',
-    value: '',
-    className: '',
-    dataset: {},
-    style: {},
-    width: 0,
-    height: 0,
-    children,
-    parentNode: null,
-    ownerDocument: doc,
-    _ctx: ctx,
-    _rect: { left: 0, top: 0, width: 480, height: 270 },
-    setAttribute(name, value) {
-      attrs.set(name, String(value));
-    },
-    getAttribute(name) {
-      return attrs.get(name) ?? null;
-    },
-    removeAttribute(name) {
-      attrs.delete(name);
-    },
-    appendChild(child) {
-      child.parentNode = el;
-      children.push(child);
-      return child;
-    },
-    replaceChildren(...nodes) {
-      children.splice(0, children.length, ...nodes);
-    },
-    contains(other) {
-      let cur = other;
-      while (cur) {
-        if (cur === el) return true;
-        cur = cur.parentNode;
-      }
-      return false;
-    },
-    addEventListener(type, fn) {
-      const list = listeners.get(type) ?? [];
-      list.push(fn);
-      listeners.set(type, list);
-    },
-    dispatchEvent(event) {
-      const list = listeners.get(event.type) ?? [];
-      for (const fn of list) fn(event);
-    },
-    click() {
-      if (el.disabled) return;
-      this.dispatchEvent({ type: 'click', preventDefault() {} });
-    },
-    getBoundingClientRect() {
-      return this._rect;
-    },
-    getContext(kind) {
-      return kind === '2d' ? ctx : null;
-    },
-    querySelector() {
-      return null;
-    },
-    querySelectorAll() {
-      return [];
-    },
-    focus() {
-      if (el.ownerDocument) el.ownerDocument.activeElement = el;
-      this.dispatchEvent({ type: 'focus' });
-    },
-  };
-  return el;
-}
-
-function createFakeBoardDom() {
-  const byId = new Map();
-  const doc = {
-    activeElement: null,
-    createElement(tag) {
-      return createFakeEl('', tag, doc);
-    },
-    getElementById(id) {
-      return byId.get(id) ?? null;
-    },
-  };
-  const register = (id, tag = 'div') => {
-    const el = createFakeEl(id, tag, doc);
-    byId.set(id, el);
-    return el;
-  };
-  for (const id of [
-    'meeting-slide-reader',
-    'meeting-slide-toggle',
-    'meeting-slide-body',
-    'meeting-board-toggle',
-    'meeting-board-body',
-    'meeting-board-summary',
-    'meeting-board-lock-notice',
-    'meeting-board-tool-pen',
-    'meeting-board-tool-eraser',
-    'meeting-board-undo',
-    'meeting-board-redo',
-    'meeting-board-clear',
-    'meeting-board-clear-confirm',
-    'meeting-board-clear-confirm-btn',
-    'meeting-board-clear-cancel',
-    'meeting-board-export',
-    'meeting-board-status',
-  ]) {
-    register(id);
-  }
-  register('meeting-board-canvas', 'canvas');
-  const confirmWrap = byId.get('meeting-board-clear-confirm');
-  confirmWrap.hidden = true;
-  confirmWrap.appendChild(byId.get('meeting-board-clear-confirm-btn'));
-  confirmWrap.appendChild(byId.get('meeting-board-clear-cancel'));
-  return { doc, byId, getElementById: (id) => byId.get(id) ?? null };
-}
+import { createFakeMeetingDom } from './helpers/meeting-dom-harness.js';
+import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
 function drawStrokeOnCanvas(canvas, x1 = 48, y1 = 27, x2 = 160, y2 = 110, pointerId = 1) {
   canvas.dispatchEvent({
@@ -226,7 +51,7 @@ test('inline clear confirmation protects shared strokes, manages focus, and auto
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
-  const { doc, byId, getElementById } = createFakeBoardDom();
+  const { doc, byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-confirm-ack' });
   const sent = [];
 
   const runtime = createPrivateMeetingRuntime({
@@ -369,7 +194,7 @@ test('pending strokes stay visible on canvas until server ack or targeted reject
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
-  const { byId, getElementById } = createFakeBoardDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-confirm-ack' });
   const sent = [];
   let allowSend = true;
 

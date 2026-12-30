@@ -326,3 +326,12 @@ export async function joinRoomClient(t, origin, name, options = {}) {
     id: welcome.self?.id ?? welcome.id,
   };
 }
+
+export async function teleportToSpot(client, spotId, options = {}) {
+  const { matchSpotId = false, timeoutMs } = options ?? {};
+  client.send({ type: 'teleport', targetType: 'spot', spotId });
+  const matcher = matchSpotId
+    ? (packet) => packet.type === 'teleport' && packet.spotId === spotId
+    : 'teleport';
+  return client.nextPacket(matcher, timeoutMs);
+}

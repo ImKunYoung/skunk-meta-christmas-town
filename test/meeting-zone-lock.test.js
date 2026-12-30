@@ -11,7 +11,7 @@ import {
 import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import { createPrivateMeetingRuntime } from '../src/hud-meeting-runtime.js';
 import { setLocale } from '../src/i18n.js';
-import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+import { connectRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
 const CONSEJO = spots.find((s) => s.id === 'meeting-consejo');
 const OUTSIDE_SPOT_ID = 'cafe-plaza-terrace';
@@ -28,11 +28,6 @@ const SERVER_OPTIONS = {
   zoneKnockRateIntervalMs: 1_000,
   maxPendingKnocksPerZone: 4,
 };
-
-async function teleportToSpot(client, spotId) {
-  client.send({ type: 'teleport', targetType: 'spot', spotId });
-  return client.nextPacket('teleport');
-}
 
 async function joinPeer(t, origin, name, spotId = null, roomId = 'zone-lock-test') {
   const client = connectRoomClient(t, origin, { roomId });
