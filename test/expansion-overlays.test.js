@@ -267,7 +267,7 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
   // Custom pooled builder reusing trim adds 0 draw calls and only rebuilds the dirty trim bucket
   const meshesBeforeBanner = [...built.group.children];
   const unaffectedMeshes = meshesBeforeBanner.filter(
-    (m) => m.material.color.getHex() !== 0xffffff || m.material.emissiveIntensity === 1.4,
+    (m) => m.material.color.getHex() !== 0xffffff || m.material.emissiveIntensity === 1.25,
   );
   assert.equal(
     unaffectedMeshes.length,
@@ -968,7 +968,7 @@ test('shared lantern-glow and trim materials inject BatchedMesh emissive color h
     'expected 4 shared overlay materials (stone, iron, trim, lantern-glow)',
   );
 
-  const lanternMat = materials.find((m) => m.emissiveIntensity === 1.4);
+  const lanternMat = materials.find((m) => m.emissiveIntensity === 1.25);
   const trimMat = materials.find((m) => m.emissive.getHex() === 0x3a2040);
   const stoneMat = materials.find((m) => m.color.getHex() === 0x3b2854);
   const ironMat = materials.find((m) => m.color.getHex() === 0x262936);
@@ -979,7 +979,7 @@ test('shared lantern-glow and trim materials inject BatchedMesh emissive color h
     0xffffff,
     'expected lantern-glow to use white emissive base so instance color tints emission',
   );
-  assert.equal(lanternMat.emissiveIntensity, 1.4);
+  assert.equal(lanternMat.emissiveIntensity, 1.25);
 
   for (const mat of [lanternMat, trimMat]) {
     const cacheKey = mat.customProgramCacheKey();
@@ -1066,7 +1066,7 @@ test('terrace-bridge overlays have zero 3D overlaps, unobstructed perpendicular 
 
   for (const mesh of built.group.children) {
     if (!mesh.isBatchedMesh) continue;
-    const isLantern = mesh.material.emissiveIntensity === 1.4;
+    const isLantern = mesh.material.emissiveIntensity === 1.25;
     for (let i = 0; i < mesh.instanceCount; i++) {
       mesh.getMatrixAt(i, mat);
       mat.decompose(pos, quat, scale);
@@ -1170,8 +1170,13 @@ test('deriveOverlayColliders matches buildExpansionOverlays visual stone jamb co
     built.dispose();
 
     const derived = deriveOverlayColliders([def]);
-    assert.equal(derived.circles.length, 3, `expected 3 collider circles for ${def.id}`);
-    const colliderJambs = derived.circles.slice(1).map(([cx, cn]) => [cx, cn]);
+    assert.equal(
+      derived.boxes.length + derived.obbs.length,
+      1,
+      `expected 1 rotated plinth box/OBB for ${def.id}`,
+    );
+    assert.equal(derived.circles.length, 2, `expected 2 jamb collider circles for ${def.id}`);
+    const colliderJambs = derived.circles.map(([cx, cn]) => [cx, cn]);
 
     for (let k = 0; k < 2; k++) {
       const [vx, vn] = visualJambs[k];

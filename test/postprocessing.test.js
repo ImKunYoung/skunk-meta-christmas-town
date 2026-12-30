@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { createGroundRing } from '../src/ground-ring.js';
 import { createPresentationScreens } from '../src/presentation-screens.js';
 import { createVoiceRangeHalo } from '../src/voice-range-halo.js';
@@ -308,7 +309,7 @@ test('createWorld manages postProcessing lazily and disposes targets when bloom 
     'resize() must only size postProcessing when graphics.bloom is true',
   );
 
-  // setGraphicsQuality() must dispose postProcessing when bloom is turned off
+  // setGraphicsQuality() must dispose postProcessing when bloom is turned off and sync active bloom settings
   const setQualityMatch = createWorldBody.match(
     /setGraphicsQuality\(next = \{\}\)\s*\{[\s\S]*?\n {4}\},/,
   );
@@ -317,6 +318,25 @@ test('createWorld manages postProcessing lazily and disposes targets when bloom 
     setQualityMatch[0],
     /if\s*\(\s*!graphics\.bloom\s*\)\s*\{[\s\S]*?disposePostProcessing\(\)/,
     'setGraphicsQuality() must dispose postProcessing when bloom is disabled',
+  );
+  assert.match(
+    setQualityMatch[0],
+    /postProcessing\.setBloomSettings\(graphics\)/,
+    'setGraphicsQuality() must sync per-preset bloom parameters on an active bloomPass',
+  );
+
+  // personalLight must use calibrated close-range intensity (< 3.2) and steeper decay (> 1.6)
+  const personalLightMatch = createWorldBody.match(
+    /const\s+personalLight\s*=\s*new\s+THREE\.PointLight\(\s*['"]#ffb652['"]\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)\s*\)/,
+  );
+  assert.ok(personalLightMatch, 'expected personalLight PointLight in createWorld');
+  assert.ok(
+    Number(personalLightMatch[1]) < 3.2,
+    `expected calibrated personalLight intensity < 3.2, got ${personalLightMatch[1]}`,
+  );
+  assert.ok(
+    Number(personalLightMatch[3]) > 1.6,
+    `expected calibrated personalLight decay > 1.6, got ${personalLightMatch[3]}`,
   );
 
   // renderScene() and captureFrame() must lazily ensure postProcessing when bloom is true
@@ -357,6 +377,39 @@ test('firmament sky dome enables ACESFilmic tone mapping for bloom-on and bloom-
     /renderer\.toneMapping\s*=\s*THREE\.ACESFilmicToneMapping\s*;/,
     'createWorld must keep THREE.ACESFilmicToneMapping for direct and OutputPass parity',
   );
+});
+
+test('createPostProcessing applies per-preset bloom parameters and updates active bloomPass via setBloomSettings', () => {
+  const renderer = createMockRenderer(1.0);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 1400);
+
+  const { bloomPass, setBloomSettings, dispose } = createPostProcessing(
+    renderer,
+    scene,
+    camera,
+    GRAPHICS_PRESETS.medium,
+  );
+
+  assert.equal(bloomPass.strength, GRAPHICS_PRESETS.medium.bloomStrength);
+  assert.equal(bloomPass.radius, GRAPHICS_PRESETS.medium.bloomRadius);
+  assert.equal(bloomPass.threshold, GRAPHICS_PRESETS.medium.bloomThreshold);
+  assert.ok(
+    GRAPHICS_PRESETS.medium.bloomThreshold > GRAPHICS_PRESETS.high.bloomThreshold,
+    'medium preset should use a stricter bloom threshold than high',
+  );
+
+  setBloomSettings(GRAPHICS_PRESETS.high);
+  assert.equal(bloomPass.strength, GRAPHICS_PRESETS.high.bloomStrength);
+  assert.equal(bloomPass.radius, GRAPHICS_PRESETS.high.bloomRadius);
+  assert.equal(bloomPass.threshold, GRAPHICS_PRESETS.high.bloomThreshold);
+
+  setBloomSettings(GRAPHICS_PRESETS.low);
+  assert.equal(bloomPass.strength, GRAPHICS_PRESETS.low.bloomStrength);
+  assert.equal(bloomPass.radius, GRAPHICS_PRESETS.low.bloomRadius);
+  assert.equal(bloomPass.threshold, GRAPHICS_PRESETS.low.bloomThreshold);
+
+  dispose();
 });
 
 test('createPostProcessing injects inline IGN dithering into OutputPass after sRGBTransferOETF with zero extra passes or targets', () => {

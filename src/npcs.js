@@ -80,7 +80,7 @@ function createNpcAssets() {
   const petalMat = emMat(0xff9d24, 0xff7b14, 0.95, 0.4);
   const fuchsiaMat = emMat(0xff40c8, 0xff2eb8, 0.9, 0.35);
   const aquaMat = emMat(0x45fff4, 0x22e8e0, 0.9, 0.35);
-  const lanternGlow = emMat(0xffe094, 0xffba42, 2.2, 0.25);
+  const lanternGlow = emMat(0xffe094, 0xffba42, 1.55, 0.25);
   const woodMat = stdMat({
     color: 0x8c4b2b,
     roughness: 0.65,
