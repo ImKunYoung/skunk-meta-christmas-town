@@ -353,6 +353,8 @@ export function shouldIgnoreWorldWheelTarget(
     meetingTimerBody = null,
     meetingPollBody = null,
     meetingBoardBody = null,
+    voiceTranscriptDrawer = null,
+    voiceTranscriptList = null,
     hudStack = null,
     isHudStackScrollable = undefined,
   } = {},
@@ -367,7 +369,14 @@ export function shouldIgnoreWorldWheelTarget(
     (meetingSlideBody && !meetingSlideBody.hidden && meetingSlideBody.contains?.(target)) ||
     (meetingTimerBody && !meetingTimerBody.hidden && meetingTimerBody.contains?.(target)) ||
     (meetingPollBody && !meetingPollBody.hidden && meetingPollBody.contains?.(target)) ||
-    (meetingBoardBody && !meetingBoardBody.hidden && meetingBoardBody.contains?.(target))
+    (meetingBoardBody && !meetingBoardBody.hidden && meetingBoardBody.contains?.(target)) ||
+    (voiceTranscriptDrawer &&
+      !voiceTranscriptDrawer.hidden &&
+      voiceTranscriptDrawer.contains?.(target)) ||
+    (voiceTranscriptList &&
+      !voiceTranscriptList.hidden &&
+      !voiceTranscriptDrawer?.hidden &&
+      voiceTranscriptList.contains?.(target))
   ) {
     return true;
   }
@@ -1272,6 +1281,8 @@ export function createHudSession(bridge) {
   let captionLanguage = readStorage(AUDIO_STORAGE_KEYS.captionLanguage) || 'auto';
   let captionLanguageUnsupportedTag = '';
   let liveCaptions = null;
+  let voiceTranscriptDrawer = null;
+  let voiceTranscriptList = null;
   const ensureLiveCaptions = createDeferredLoader(
     () =>
       Promise.all([
@@ -1309,6 +1320,15 @@ export function createHudSession(bridge) {
             },
             onReleaseFocus: releaseHudFocus,
             onRestoreFocus: focusWorld,
+            onOpenDrawer: ({ opener }) => {
+              overlayManager.open('voice-transcript-drawer', { opener });
+            },
+            onCloseDrawer: () => {
+              overlayManager.close('voice-transcript-drawer', { reason: 'keyboard' });
+            },
+            onToggleDrawer: ({ opener }) => {
+              overlayManager.toggle('voice-transcript-drawer', { opener, reason: 'keyboard' });
+            },
             onMountDrawer: (...els) => {
               if (getLocale() !== 'en') {
                 for (const el of els) {
@@ -1322,6 +1342,35 @@ export function createHudSession(bridge) {
             localizeSpot,
             doc: document,
           });
+          voiceTranscriptDrawer =
+            liveCaptions.elements?.drawer ?? get('voice-transcript-drawer') ?? null;
+          voiceTranscriptList =
+            liveCaptions.elements?.drawerList ?? get('voice-transcript-list') ?? null;
+          const pillBtn = liveCaptions.elements?.pillBtn ?? get('voice-transcript-pill') ?? null;
+          const trayToggleBtn =
+            liveCaptions.elements?.trayToggleBtn ?? get('voice-captions-transcript-toggle') ?? null;
+          if (voiceTranscriptDrawer) {
+            overlayManager.register('voice-transcript-drawer', {
+              element: voiceTranscriptDrawer,
+              trigger: trayToggleBtn ?? pillBtn,
+              triggers: [trayToggleBtn, pillBtn].filter(Boolean),
+              expandedTriggers: [trayToggleBtn, pillBtn].filter(Boolean),
+              fallbackTrigger: pillBtn ?? captionsButton,
+              isOpen: () =>
+                Boolean(
+                  voiceTranscriptDrawer &&
+                    !voiceTranscriptDrawer.hidden &&
+                    liveCaptions?.hud.isDrawerOpen(),
+                ),
+              open: () => {
+                liveCaptions?.hud.setDrawerOpen(true);
+              },
+              close: () => {
+                liveCaptions?.hud.setDrawerOpen(false);
+              },
+            });
+          }
+          updateLiveCaptionsUI();
         }
         return liveCaptions;
       }),
@@ -3273,6 +3322,11 @@ export function createHudSession(bridge) {
       ariaLabel: t('hud.captionsToggleAria'),
       title,
     });
+    const errorMsg = captionLanguageUnsupportedTag
+      ? t('hud.captionLanguageUnsupported', { lang: captionLanguageUnsupportedTag })
+      : '';
+    liveCaptions?.syncLanguageSelect(captionLanguage);
+    liveCaptions?.hud.setLanguageError(errorMsg);
     settingsPopoverController?.updateLiveCaptionsUI();
   }
 
@@ -3310,6 +3364,10 @@ export function createHudSession(bridge) {
         lc.hud.sync();
       });
     } else if (liveCaptions) {
+      overlayManager.close('voice-transcript-drawer', {
+        reason: 'programmatic',
+        restoreFocus: false,
+      });
       liveCaptions.hud.sync();
       liveCaptions.capture.sync();
     }
@@ -3352,6 +3410,12 @@ export function createHudSession(bridge) {
     hudRoomController?.render({ announce: false });
     activeSpeakerHud.sync();
     syncWebcamProximity();
+    if (enabled) {
+      overlayManager.close('voice-transcript-drawer', {
+        reason: 'programmatic',
+        restoreFocus: false,
+      });
+    }
     liveCaptions?.hud.sync();
     liveCaptions?.capture.sync();
     syncMusicDucking();
@@ -11094,6 +11158,13 @@ export function createHudSession(bridge) {
           chatComposerPopovers?.getChatMentionPopover?.()?.contains?.(event.target) ||
           (!meetingRuntime?.getBoardBodyEl?.()?.hidden &&
             meetingRuntime?.getBoardBodyEl?.()?.contains?.(event.target)) ||
+          (voiceTranscriptDrawer &&
+            !voiceTranscriptDrawer.hidden &&
+            voiceTranscriptDrawer.contains?.(event.target)) ||
+          (voiceTranscriptList &&
+            !voiceTranscriptList.hidden &&
+            !voiceTranscriptDrawer?.hidden &&
+            voiceTranscriptList.contains?.(event.target)) ||
           shouldIgnoreWorldWheelTarget(event.target, {
             meetingSlideBody: meetingRuntime?.getSlideBodyEl?.() ?? null,
             meetingTimerBody: meetingRuntime?.getTimerBodyEl?.() ?? null,
@@ -12075,7 +12146,12 @@ export function createHudSession(bridge) {
     syncFeatureStaticLocale('photo', get('photo-bar'));
     syncFeatureStaticLocale('quickJump', quickJumpModal.getInstance()?.modal);
     syncFeatureStaticLocale('onboarding', onboardingChecklistEl);
-    syncFeatureStaticLocale('captions', voiceCaptionsTray, get('voice-captions-drawer'));
+    syncFeatureStaticLocale(
+      'captions',
+      voiceCaptionsTray,
+      get('voice-transcript-drawer'),
+      get('voice-transcript-pill'),
+    );
     syncFeatureStaticLocale('wayfinding', get('wayfinding-pill'), get('waypoint-edge-arrow'));
     settingsPopoverController?.refreshLocaleDefaults();
     lookHint.textContent = t(lookHintKey);
