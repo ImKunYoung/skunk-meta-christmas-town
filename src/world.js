@@ -26,7 +26,7 @@ import {
   stepCameraZoom,
 } from './camera-settings.js';
 import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
-import { readWebglRendererInfo } from './diagnostics.js';
+import { isSoftwareWebglRenderer, readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 import { beginNameplateFrame, flushNameplateFrame } from './nameplate.js';
@@ -1127,7 +1127,9 @@ export function createWorld(canvas, names, initialGraphics) {
   }
   applyPixelRatio();
   const maxAnisotropy = getRendererMaxAnisotropy(renderer);
-  let effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, maxAnisotropy);
+  const softwareRenderer = isSoftwareWebglRenderer(readWebglRendererInfo(renderer.getContext?.()));
+  const effectiveMaxAnisotropy = softwareRenderer ? 1 : maxAnisotropy;
+  let effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, effectiveMaxAnisotropy);
   const surfaceTextureTargets = new Set();
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -1310,10 +1312,10 @@ export function createWorld(canvas, names, initialGraphics) {
   applyParticleDensity();
 
   function applyTextureFiltering() {
-    effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, maxAnisotropy);
+    effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, effectiveMaxAnisotropy);
     screens.setAnisotropy(effectiveAnisotropy);
     for (const target of surfaceTextureTargets) {
-      applyObjectTextureFiltering(target, effectiveAnisotropy, maxAnisotropy);
+      applyObjectTextureFiltering(target, effectiveAnisotropy, effectiveMaxAnisotropy);
     }
   }
 
@@ -1944,6 +1946,7 @@ export function createWorld(canvas, names, initialGraphics) {
           renderer,
           maxAnisotropy: effectiveAnisotropy,
           ktx2Loader: ktx2 ?? null,
+          softwareRenderer,
         });
         await cityPbr.applyToScene(city);
         report({ stage: 'optimize', ratio: 0.92 });
@@ -1963,7 +1966,7 @@ export function createWorld(canvas, names, initialGraphics) {
         }
         freezeStaticMatrices(city);
         surfaceTextureTargets.add(city);
-        applyObjectTextureFiltering(city, effectiveAnisotropy, maxAnisotropy);
+        applyObjectTextureFiltering(city, effectiveAnisotropy, effectiveMaxAnisotropy);
         let batches = 0;
         let nodes = 0;
         city.traverse((obj) => {

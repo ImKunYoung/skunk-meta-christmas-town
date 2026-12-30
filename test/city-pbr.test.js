@@ -12,6 +12,7 @@ import {
   createCityPbrManager,
   resolveMaterialPbrSet,
 } from '../src/city-pbr.js';
+import { isSoftwareWebglRenderer } from '../src/diagnostics.js';
 import { getGraphicsPreset } from '../src/graphics.js';
 import { preloadCity } from '../src/world.js';
 
@@ -221,4 +222,70 @@ test('preloadCity().dispose() disposes both DRACOLoader and KTX2Loader workers a
   disposeBatchedCity(root);
   assert.equal(batchDisposed, 1, 'expected BatchedMesh.dispose() to be called');
   assert.equal(matDisposed, 1, 'expected merged batch material.dispose() to be called');
+});
+
+test('isSoftwareWebglRenderer detects software rasterizers without matching hardware GPUs', () => {
+  assert.equal(
+    isSoftwareWebglRenderer({
+      renderer:
+        'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)',
+    }),
+    true,
+  );
+  assert.equal(isSoftwareWebglRenderer('llvmpipe (LLVM 15.0.7, 256 bits)'), true);
+  assert.equal(isSoftwareWebglRenderer({ renderer: 'Microsoft Basic Render Driver' }), true);
+  assert.equal(isSoftwareWebglRenderer({ renderer: 'Apple M3 Pro' }), false);
+  assert.equal(isSoftwareWebglRenderer({ renderer: 'ANGLE (NVIDIA, GeForce RTX 4080)' }), false);
+  assert.equal(isSoftwareWebglRenderer({ renderer: 'unknown' }), false);
+  assert.equal(isSoftwareWebglRenderer(null), false);
+});
+
+test('createCityPbrManager softwareRenderer mode loads albedo-only with 1x anisotropy and tolerates load failures', async () => {
+  const loadedUrls = [];
+  const manager = createCityPbrManager({
+    renderer: { capabilities: { getMaxAnisotropy: () => 16 } },
+    maxAnisotropy: 8,
+    softwareRenderer: true,
+    loadTexture(url) {
+      loadedUrls.push(url);
+      return new THREE.Texture();
+    },
+  });
+
+  const scene = new THREE.Group();
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const stoneMat = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_PBR_Front_r80_m100',
+    roughness: 0.8,
+    metalness: 0,
+  });
+  stoneMat.userData = { pbrSet: 'masonry' };
+  scene.add(new THREE.Mesh(geo, stoneMat));
+
+  const stats = await manager.applyToScene(scene);
+  assert.equal(stats.setsLoaded, 1);
+  assert.equal(stats.materialsBound, 1);
+  assert.deepEqual(loadedUrls, ['/assets/textures/masonry/albedo.webp']);
+  assert.equal(stoneMat.map.colorSpace, THREE.SRGBColorSpace);
+  assert.equal(stoneMat.map.anisotropy, 1);
+  assert.equal(stoneMat.normalMap, null);
+  assert.equal(stoneMat.roughnessMap, null);
+  assert.equal(stoneMat.aoMap, null);
+  assert.equal(stoneMat.metalnessMap, null);
+  assert.equal(stoneMat.userData.pbrMacroShaderApplied, undefined);
+
+  assert.equal(manager.setMaxAnisotropy(8), 1);
+  assert.equal(stoneMat.map.anisotropy, 1);
+  manager.dispose();
+
+  const failingManager = createCityPbrManager({
+    loadTexture: () => Promise.reject(new Error('network error')),
+  });
+  const failScene = new THREE.Group();
+  const failMat = new THREE.MeshStandardMaterial({ name: 'Coco | bronze' });
+  failScene.add(new THREE.Mesh(geo, failMat));
+  const failStats = await failingManager.applyToScene(failScene);
+  assert.deepEqual(failStats, { setsLoaded: 0, materialsBound: 0 });
+  assert.equal(failMat.map, null);
+  failingManager.dispose();
 });

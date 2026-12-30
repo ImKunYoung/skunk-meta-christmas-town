@@ -125,11 +125,14 @@ export function createCityPbrManager({
   baseUrl = '/assets/textures',
   ktx2Loader = null,
   loadTexture = null,
+  softwareRenderer = false,
 } = {}) {
   const textureLoader = new THREE.TextureLoader();
   const loadedSets = new Map();
   const allTextures = new Set();
-  let currentAnisotropy = clampTextureAnisotropy(maxAnisotropy, renderer);
+  const resolveAnisotropy = (requested) =>
+    softwareRenderer ? 1 : clampTextureAnisotropy(requested, renderer);
+  let currentAnisotropy = resolveAnisotropy(maxAnisotropy);
   let disposed = false;
 
   const fetchTexture = (url) => {
@@ -148,40 +151,51 @@ export function createCityPbrManager({
     const spec = CITY_PBR_SETS[setId];
     if (!spec) return null;
 
-    const promise = Promise.all([
-      fetchTexture(`${baseUrl}/${setId}/albedo.webp`),
-      fetchTexture(`${baseUrl}/${setId}/normal.webp`),
-      fetchTexture(`${baseUrl}/${setId}/orm.webp`),
-    ]).then(([albedo, normal, orm]) => {
-      if (disposed) {
-        albedo?.dispose?.();
-        normal?.dispose?.();
-        orm?.dispose?.();
-        return null;
-      }
-      configurePbrTexture(albedo, {
-        colorSpace: THREE.SRGBColorSpace,
-        anisotropy: currentAnisotropy,
-        channel: 0,
-      });
-      configurePbrTexture(normal, {
-        colorSpace: THREE.NoColorSpace,
-        anisotropy: currentAnisotropy,
-        channel: 0,
-      });
-      configurePbrTexture(orm, {
-        colorSpace: THREE.NoColorSpace,
-        anisotropy: currentAnisotropy,
-        channel: 0,
-      });
-      albedo.name = `CocoPBR_${setId}_albedo`;
-      normal.name = `CocoPBR_${setId}_normal`;
-      orm.name = `CocoPBR_${setId}_orm`;
-      allTextures.add(albedo);
-      allTextures.add(normal);
-      allTextures.add(orm);
-      return { spec, albedo, normal, orm };
-    });
+    const urls = softwareRenderer
+      ? [`${baseUrl}/${setId}/albedo.webp`]
+      : [
+          `${baseUrl}/${setId}/albedo.webp`,
+          `${baseUrl}/${setId}/normal.webp`,
+          `${baseUrl}/${setId}/orm.webp`,
+        ];
+
+    const promise = Promise.all(urls.map(fetchTexture))
+      .then(([albedo, normal = null, orm = null]) => {
+        if (disposed) {
+          albedo?.dispose?.();
+          normal?.dispose?.();
+          orm?.dispose?.();
+          return null;
+        }
+        configurePbrTexture(albedo, {
+          colorSpace: THREE.SRGBColorSpace,
+          anisotropy: currentAnisotropy,
+          channel: 0,
+        });
+        albedo.name = `CocoPBR_${setId}_albedo`;
+        allTextures.add(albedo);
+
+        if (normal) {
+          configurePbrTexture(normal, {
+            colorSpace: THREE.NoColorSpace,
+            anisotropy: currentAnisotropy,
+            channel: 0,
+          });
+          normal.name = `CocoPBR_${setId}_normal`;
+          allTextures.add(normal);
+        }
+        if (orm) {
+          configurePbrTexture(orm, {
+            colorSpace: THREE.NoColorSpace,
+            anisotropy: currentAnisotropy,
+            channel: 0,
+          });
+          orm.name = `CocoPBR_${setId}_orm`;
+          allTextures.add(orm);
+        }
+        return { spec, albedo, normal, orm };
+      })
+      .catch(() => null);
 
     loadedSets.set(setId, promise);
     return promise;
@@ -226,16 +240,18 @@ export function createCityPbrManager({
         if (!bundle) continue;
         const { spec, albedo, normal, orm } = bundle;
         mat.map = albedo;
-        mat.normalMap = normal;
-        mat.normalScale = new THREE.Vector2(spec.normalScale, spec.normalScale);
-        mat.roughnessMap = orm;
-        if (spec.useMetalnessMap) {
-          mat.metalnessMap = orm;
+        if (!softwareRenderer) {
+          mat.normalMap = normal;
+          mat.normalScale = new THREE.Vector2(spec.normalScale, spec.normalScale);
+          mat.roughnessMap = orm;
+          if (spec.useMetalnessMap) {
+            mat.metalnessMap = orm;
+          }
+          mat.aoMap = orm;
+          mat.aoMapIntensity = spec.aoIntensity;
+          applyPbrMacroVariationShader(mat);
         }
-        mat.aoMap = orm;
-        mat.aoMapIntensity = spec.aoIntensity;
         mat.userData = { ...mat.userData, pbrSet: setId };
-        applyPbrMacroVariationShader(mat);
         mat.needsUpdate = true;
         materialsBound += 1;
       }
@@ -243,7 +259,7 @@ export function createCityPbrManager({
       return { setsLoaded: resolvedBySet.size, materialsBound };
     },
     setMaxAnisotropy(nextRequested) {
-      currentAnisotropy = clampTextureAnisotropy(nextRequested, renderer);
+      currentAnisotropy = resolveAnisotropy(nextRequested);
       for (const tex of allTextures) {
         if (tex.anisotropy !== currentAnisotropy) {
           tex.anisotropy = currentAnisotropy;
