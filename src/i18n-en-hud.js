@@ -878,6 +878,11 @@ export const MESSAGES_EN_HUD = {
   'meeting.screenStatusFailed': 'Unavailable',
   'meeting.screenVideoAria': 'Live shared screen video',
   'meeting.screenViewControlsAria': 'Screen view controls',
+  'meeting.screenAnnotationModeAria': 'Live annotation mode',
+  'meeting.screenAnnotateOff': 'Off',
+  'meeting.screenAnnotatePointer': 'Pointer',
+  'meeting.screenAnnotateDraw': 'Draw',
+  'meeting.screenAnnotateFadeHint': 'Fades in 4s',
   'meeting.screenIdleTitle': 'Share your screen, window, or browser tab',
   'meeting.screenIdleDetail':
     'Live peer-to-peer video stays direct between participants in this meeting spot.',

@@ -163,8 +163,10 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </span>
       <span id="meeting-screen-telemetry" class="meeting-screen-telemetry"></span>
     </div>
-    <div id="meeting-screen-stage" class="meeting-screen-stage" data-state="idle">
+    <div id="meeting-screen-stage" class="meeting-screen-stage" data-state="idle" data-annotation-mode="off">
       <video id="meeting-screen-video" class="meeting-screen-video" autoplay playsinline muted aria-label="Live shared screen video" data-i18n-aria-label="meeting.screenVideoAria"></video>
+      <canvas id="meeting-screen-annotation-canvas" class="meeting-screen-annotation-canvas" aria-hidden="true"></canvas>
+      <div id="meeting-screen-pointers-layer" class="meeting-screen-pointers-layer" aria-hidden="true"></div>
       <div id="meeting-screen-overlay" class="meeting-screen-overlay" data-state="idle">
         <p id="meeting-screen-overlay-title" class="meeting-screen-overlay-title" data-i18n="meeting.screenIdleTitle">Share your screen, window, or browser tab</p>
         <p id="meeting-screen-overlay-detail" class="meeting-screen-overlay-detail" data-i18n="meeting.screenIdleDetail">Live peer-to-peer video stays direct between participants in this meeting spot.</p>
@@ -181,6 +183,14 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
           <span data-i18n="meeting.screenShareAudioToggle">Share audio</span>
         </label>
         <button id="meeting-screen-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenShareStop" hidden>Stop sharing</button>
+      </div>
+      <div id="meeting-screen-annotation-controls" class="meeting-screen-annotation-controls">
+        <div class="meeting-screen-annotation-group" role="group" aria-label="Live annotation mode" data-i18n-aria-label="meeting.screenAnnotationModeAria">
+          <button id="meeting-screen-annotate-off" type="button" class="meeting-screen-annotate-btn target-min reflow-btn" data-annotate-mode="off" aria-pressed="true" data-i18n="meeting.screenAnnotateOff" disabled>Off</button>
+          <button id="meeting-screen-annotate-pointer" type="button" class="meeting-screen-annotate-btn target-min reflow-btn" data-annotate-mode="pointer" aria-pressed="false" data-i18n="meeting.screenAnnotatePointer" disabled>Pointer</button>
+          <button id="meeting-screen-annotate-draw" type="button" class="meeting-screen-annotate-btn target-min reflow-btn" data-annotate-mode="draw" aria-pressed="false" data-i18n="meeting.screenAnnotateDraw" disabled>Draw</button>
+        </div>
+        <span id="meeting-screen-annotate-hint" class="meeting-screen-annotate-hint" data-i18n="meeting.screenAnnotateFadeHint">Fades in 4s</span>
       </div>
       <div id="meeting-screen-audio-controls" class="meeting-screen-audio-controls" role="group" aria-label="Shared screen audio controls" data-i18n-aria-label="meeting.screenAudioControlsAria" hidden>
         <button id="meeting-screen-audio-mute-btn" type="button" class="meeting-tool-btn meeting-screen-audio-mute-btn target-min reflow-btn" aria-pressed="false" aria-label="Mute shared screen audio" data-i18n-aria-label="meeting.screenAudioMuteAria" disabled>
