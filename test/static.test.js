@@ -69,6 +69,10 @@ async function createFixtureServer(t) {
       Buffer.alloc(1024, 0x42),
     ]),
     'assets/ciudad.glb': Buffer.concat([Buffer.from('glTF'), Buffer.alloc(2048, 0x2a)]),
+    'assets/twilight-env.hdr': Buffer.concat([
+      Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 16 +X 32\n'),
+      Buffer.alloc(2048, 0x3b),
+    ]),
     'assets/tiny-AbCd1234.js': Buffer.from('1;'),
   };
 
@@ -99,6 +103,7 @@ test('compressDist creates .br and .gz sidecars only when smaller than raw files
     'assets/district-client-34900999.json',
     'assets/draco_decoder-Z1_iN-Ht.wasm',
     'assets/ciudad.glb',
+    'assets/twilight-env.hdr',
   ]) {
     assert.equal(await exists(join(distDir, `${rel}.br`)), true, `${rel}.br should exist`);
     assert.equal(await exists(join(distDir, `${rel}.gz`)), true, `${rel}.gz should exist`);
