@@ -104,10 +104,11 @@ test('all 13 casa-hearth overlays align jamb colliders within 0.01m and emit ell
       (m) => m.isBatchedMesh && m.material.color.getHex() === 0x3b2854,
     );
     assert.ok(stoneMesh, `expected stone BatchedMesh for ${def.id}`);
+    // 0: plinth, 1-2: jambs, 3-4: chimney flue piers, 5: ember grate (grounded supports)
     assert.equal(
       stoneMesh.instanceCount,
-      4,
-      `expected plinth + 2 jambs + chimney breast for ${def.id}`,
+      6,
+      `expected plinth + 2 jambs + 2 flue piers + ember grate for ${def.id}`,
     );
 
     // Instance 0 is the hearth plinth; instances 1 and 2 are the stone jambs

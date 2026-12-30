@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
+import { createGothicHallCandles } from './gothic-hall-candles.js';
 import { GRAPHICS_PRESETS } from './graphics.js';
+
+export { createGothicHallCandles, deriveGothicHallZones } from './gothic-hall-candles.js';
 
 export const GOTHIC_MODULE_KINDS = Object.freeze([
   'conical-turret',
@@ -2301,6 +2304,46 @@ export function buildGothicCastleModules(
       nearChunks = 0;
       farChunks = 0;
       culledChunks = 0;
+    },
+  };
+}
+
+export function buildGothicCastleRuntime(
+  scene,
+  moduleDefs = [],
+  { pointScale = 1, particleDensity = 1, cellSize = 48, ...castleOptions } = {},
+) {
+  const castle = buildGothicCastleModules(scene, moduleDefs, undefined, {
+    cellSize,
+    ...castleOptions,
+  });
+  const candles = createGothicHallCandles(moduleDefs);
+  candles.setScale(pointScale);
+  candles.setDensity(particleDensity);
+  scene.add(candles.group);
+  return {
+    ...castle,
+    mount(defs) {
+      const count = castle.mount(defs);
+      candles.syncZones(defs);
+      return count;
+    },
+    setCandleScale(scale) {
+      candles.setScale(scale);
+    },
+    setCandleDensity(density) {
+      candles.setDensity(density);
+    },
+    updateCandles(elapsed, opts) {
+      candles.update(elapsed, typeof opts === 'boolean' ? { reducedMotion: opts } : opts);
+    },
+    getCandleStats() {
+      return candles.getStats();
+    },
+    dispose() {
+      scene.remove(candles.group);
+      candles.dispose();
+      castle.dispose();
     },
   };
 }
