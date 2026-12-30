@@ -233,7 +233,16 @@ test('AGENTS.md and README.md stay in parity with coco.yml verify commands and b
     (match) => match[1],
   );
 
-  assert.equal(matrixLegs.length, 6, 'Expected 6 browser-tests matrix legs in coco.yml');
+  assert.equal(matrixLegs.length, 7, 'Expected 7 browser-tests matrix legs in coco.yml');
+  assert.ok(
+    matrixLegs.includes('browser-visual-audit'),
+    'Expected browser-visual-audit matrix leg in coco.yml',
+  );
+  assert.match(
+    browserTestsJob,
+    /- name: Upload visual audit artifacts\n\s+if: always\(\) && matrix\.name == 'browser-visual-audit'/,
+    'Expected browser-visual-audit artifact upload on every run or failure',
+  );
   for (const leg of matrixLegs) {
     assert.match(
       agentsDoc,

@@ -39,13 +39,15 @@ Browser, voice, and reconnect suites live under `test/browser/` so they stay sep
 npm run test:browser
 npm run test:voice
 npm run test:reconnect
+npm run test:visual-audit
 ```
 
 - `npm run test:browser` builds `dist/` and runs `node test/browser/browser.js` (first-person navigation, multiplayer chat, mobile touch controls, responsive HUD, locale contrast, and server restart).
 - `npm run test:voice` builds `dist/` and runs `node --test test/browser/voice.browser.test.js` (proximity voice audio, distance attenuation, and audio mixer controls).
 - `npm run test:reconnect` builds `dist/` and runs `node --test test/browser/reconnect.browser.test.js` (desktop and mobile auto-reconnect, offline retry, Leave/Return teardown, and transit ETA restoration).
+- `npm run test:visual-audit` builds `dist/` and runs `node test/browser/visual-audit.js` (manifest-driven multi-angle screenshots across landmarks, stairs, bridges, terraces, interiors, and NPCs, plus optional before/after pixel diffing).
 
-In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg), the `browser-tests` job runs 6 matrix legs in parallel against that artifact (`browser-tour`, `browser-touch`, `browser-responsive`, `browser-contrast`, `voice`, and `reconnect`, uploading failure screenshots when a suite fails), and `package` reuses `coco-dist-<sha>` to build the release archive only after both `verify` and `browser-tests` pass. The non-matrix `ci-gate` job (`if: always()`, `needs: [verify, browser-tests]`) aggregates both jobs into the single required branch-protection status check for `main`, succeeding only when both `verify` and `browser-tests` pass. Running the required verification commands above together with `npm run test:browser`, `npm run test:voice`, and `npm run test:reconnect` locally covers everything gated by `ci-gate`.
+In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg), the `browser-tests` job runs 7 matrix legs in parallel against that artifact (`browser-tour`, `browser-touch`, `browser-responsive`, `browser-contrast`, `voice`, `reconnect`, and `browser-visual-audit`, uploading visual audit capture artifacts on every run or failure and failure screenshots for other suites), and `package` reuses `coco-dist-<sha>` to build the release archive only after both `verify` and `browser-tests` pass. The non-matrix `ci-gate` job (`if: always()`, `needs: [verify, browser-tests]`) aggregates both jobs into the single required branch-protection status check for `main`, succeeding only when both `verify` and `browser-tests` pass. Running the required verification commands above together with `npm run test:browser`, `npm run test:voice`, `npm run test:reconnect`, and `npm run test:visual-audit` locally covers everything gated by `ci-gate`.
 
 ### Browser Selection & Screenshots
 
