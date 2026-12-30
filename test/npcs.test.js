@@ -862,6 +862,102 @@ test('authored shared/district.json NPC waypoints pass canStand() and directed p
   );
 });
 
+test('authored moving NPC patrol segments clear benches (>= 0.70m) and peer moving paths (>= 0.60m)', () => {
+  const MIN_BENCH_CLEARANCE = 0.7;
+  const BENCH_FLOOR_DELTA = 1.2;
+  const MIN_PEER_CLEARANCE = 0.6;
+  const PEER_FLOOR_DELTA = 0.8;
+
+  const distPtSeg = (px, py, x1, y1, x2, y2) => {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 1e-12 ? ((px - x1) * dx + (py - y1) * dy) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  };
+
+  const orient = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+
+  const onSeg = (ax, ay, bx, by, px, py) =>
+    px >= Math.min(ax, bx) - 1e-9 &&
+    px <= Math.max(ax, bx) + 1e-9 &&
+    py >= Math.min(ay, by) - 1e-9 &&
+    py <= Math.max(ay, by) + 1e-9;
+
+  const segsIntersect = (a1x, a1y, a2x, a2y, b1x, b1y, b2x, b2y) => {
+    const o1 = orient(a1x, a1y, a2x, a2y, b1x, b1y);
+    const o2 = orient(a1x, a1y, a2x, a2y, b2x, b2y);
+    const o3 = orient(b1x, b1y, b2x, b2y, a1x, a1y);
+    const o4 = orient(b1x, b1y, b2x, b2y, a2x, a2y);
+    if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) {
+      return true;
+    }
+    if (Math.abs(o1) < 1e-9 && onSeg(a1x, a1y, a2x, a2y, b1x, b1y)) return true;
+    if (Math.abs(o2) < 1e-9 && onSeg(a1x, a1y, a2x, a2y, b2x, b2y)) return true;
+    if (Math.abs(o3) < 1e-9 && onSeg(b1x, b1y, b2x, b2y, a1x, a1y)) return true;
+    if (Math.abs(o4) < 1e-9 && onSeg(b1x, b1y, b2x, b2y, a2x, a2y)) return true;
+    return false;
+  };
+
+  const distSegSeg = (a1x, a1y, a2x, a2y, b1x, b1y, b2x, b2y) => {
+    if (segsIntersect(a1x, a1y, a2x, a2y, b1x, b1y, b2x, b2y)) return 0;
+    return Math.min(
+      distPtSeg(a1x, a1y, b1x, b1y, b2x, b2y),
+      distPtSeg(a2x, a2y, b1x, b1y, b2x, b2y),
+      distPtSeg(b1x, b1y, a1x, a1y, a2x, a2y),
+      distPtSeg(b2x, b2y, a1x, a1y, a2x, a2y),
+    );
+  };
+
+  const floorRangeDelta = (a0, a1, b0, b1) => {
+    const amin = Math.min(a0, a1);
+    const amax = Math.max(a0, a1);
+    const bmin = Math.min(b0, b1);
+    const bmax = Math.max(b0, b1);
+    return Math.max(0, Math.max(amin, bmin) - Math.min(amax, bmax));
+  };
+
+  const movingNpcs = district.npcs.filter((npc) => npc.path.length >= 2 && (npc.speed ?? 0) > 0.05);
+  assert.ok(movingNpcs.length > 0, 'expected moving NPCs in shared/district.json');
+
+  for (const npc of movingNpcs) {
+    for (let s = 0; s < npc.path.length; s++) {
+      const p0 = npc.path[s];
+      const p1 = npc.path[(s + 1) % npc.path.length];
+      for (const bench of district.benches) {
+        if (floorRangeDelta(p0[2], p1[2], bench.floor, bench.floor) > BENCH_FLOOR_DELTA) continue;
+        const dist = distPtSeg(bench.x, bench.north, p0[0], p0[1], p1[0], p1[1]);
+        assert.ok(
+          dist >= MIN_BENCH_CLEARANCE,
+          `moving NPC ${npc.id} seg ${s} (${p0.join(', ')}) -> (${p1.join(', ')}) passes within ${dist.toFixed(3)}m of bench ${bench.id} (${bench.x}, ${bench.north}, ${bench.floor}); expected >= ${MIN_BENCH_CLEARANCE.toFixed(2)}m`,
+        );
+      }
+    }
+  }
+
+  for (let i = 0; i < movingNpcs.length; i++) {
+    const a = movingNpcs[i];
+    for (let j = i + 1; j < movingNpcs.length; j++) {
+      const b = movingNpcs[j];
+      for (let sa = 0; sa < a.path.length; sa++) {
+        const a0 = a.path[sa];
+        const a1 = a.path[(sa + 1) % a.path.length];
+        for (let sb = 0; sb < b.path.length; sb++) {
+          const b0 = b.path[sb];
+          const b1 = b.path[(sb + 1) % b.path.length];
+          if (floorRangeDelta(a0[2], a1[2], b0[2], b1[2]) > PEER_FLOOR_DELTA) continue;
+          const dist = distSegSeg(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1], b1[0], b1[1]);
+          assert.ok(
+            dist >= MIN_PEER_CLEARANCE,
+            `moving NPC ${a.id} seg ${sa} and ${b.id} seg ${sb} come within ${dist.toFixed(3)}m on overlapping floors; expected >= ${MIN_PEER_CLEARANCE.toFixed(2)}m`,
+          );
+        }
+      }
+    }
+  }
+});
+
 test('indexed live NPCs resolve all 92 starts and 154 moving segments directly with zero A* detours, while synthetic blocked paths use budgeted A* and spark snapping', () => {
   withMockDom(({ namesContainer }) => {
     // Ensure the district spatial index is built so isIndexed() returns true.

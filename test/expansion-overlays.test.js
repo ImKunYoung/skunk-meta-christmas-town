@@ -253,7 +253,7 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
   // Custom pooled builder reusing trim adds 0 draw calls and only rebuilds the dirty trim bucket
   const meshesBeforeBanner = [...built.group.children];
   const unaffectedMeshes = meshesBeforeBanner.filter(
-    (m) => m.material.color.getHex() !== 0xffffff || m.material.emissive.getHex() === 0xffd27a,
+    (m) => m.material.color.getHex() !== 0xffffff || m.material.emissiveIntensity === 1.4,
   );
   assert.equal(
     unaffectedMeshes.length,
@@ -905,4 +905,80 @@ test('all seven overlay builders produce exact transform matrices, instance coun
     assert.equal(lanternBucket.items[1].color, 0x45fff4);
     built.dispose();
   }
+});
+
+test('shared lantern-glow and trim materials inject BatchedMesh emissive color hook while stone and iron stay unpatched', () => {
+  const scene = new THREE.Scene();
+  const built = buildExpansionOverlays(scene, [
+    {
+      id: 'shader-pavilion',
+      kind: 'lantern-pavilion',
+      x: 0,
+      north: 10,
+      floor: 0,
+      lanternCount: 4,
+      accent: '#45fff4',
+      secondary: '#ff5e8a',
+    },
+    {
+      id: 'shader-stair',
+      kind: 'station-stair',
+      bounds: [10, 14, 10, 16],
+      z0: 0,
+      z1: 3,
+      axis: 'y',
+      accent: '#ff968a',
+    },
+  ]);
+
+  const materials = [...new Set(built.group.children.map((m) => m.material))];
+  assert.equal(
+    materials.length,
+    4,
+    'expected 4 shared overlay materials (stone, iron, trim, lantern-glow)',
+  );
+
+  const lanternMat = materials.find((m) => m.emissiveIntensity === 1.4);
+  const trimMat = materials.find((m) => m.emissive.getHex() === 0x3a2040);
+  const stoneMat = materials.find((m) => m.color.getHex() === 0x3b2854);
+  const ironMat = materials.find((m) => m.color.getHex() === 0x262936);
+
+  assert.ok(lanternMat && trimMat && stoneMat && ironMat, 'expected all 4 shared materials');
+  assert.equal(
+    lanternMat.emissive.getHex(),
+    0xffffff,
+    'expected lantern-glow to use white emissive base so instance color tints emission',
+  );
+  assert.equal(lanternMat.emissiveIntensity, 1.4);
+
+  for (const mat of [lanternMat, trimMat]) {
+    const cacheKey = mat.customProgramCacheKey();
+    assert.equal(typeof cacheKey, 'string');
+    assert.ok(cacheKey.length > 0, 'expected non-empty customProgramCacheKey');
+
+    const mockShader = {
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    mat.onBeforeCompile(mockShader, null);
+    assert.match(
+      mockShader.fragmentShader,
+      /#include <emissivemap_fragment>\s*#if defined\( USE_BATCHING_COLOR \).*defined\( USE_COLOR \).*defined\( USE_COLOR_ALPHA \).*defined\( USE_INSTANCING_COLOR \)\s*totalEmissiveRadiance \*= vColor\.rgb;\s*#endif/,
+      'expected emissive radiance to be multiplied by vColor.rgb under BatchedMesh/color defines',
+    );
+  }
+
+  for (const mat of [stoneMat, ironMat]) {
+    assert.equal(
+      mat.onBeforeCompile,
+      THREE.Material.prototype.onBeforeCompile,
+      'expected stone and iron onBeforeCompile to remain unpatched',
+    );
+    assert.equal(
+      mat.customProgramCacheKey,
+      THREE.Material.prototype.customProgramCacheKey,
+      'expected stone and iron customProgramCacheKey to remain unpatched',
+    );
+  }
+
+  built.dispose();
 });
