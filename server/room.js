@@ -218,6 +218,8 @@ const HOST_MODERATION_BURST = 6;
 const KICK_COOLDOWN_MS = 5 * 60_000;
 const MAX_KICKED_IPS = 128;
 const MAX_COHOSTS = 5;
+const DEFAULT_MAX_SPOTLIGHT_SPEAKERS = 3;
+const HOST_SPOTLIGHT_MARKER = Object.freeze({ id: 'host-spotlight', hostSpotlight: true });
 const MAX_BANNED_ENTRIES = 128;
 const MAX_PENDING_KNOCKS_PER_ROOM = 16;
 const KNOCK_TTL_MS = 60_000;
@@ -471,6 +473,12 @@ function isPeerVoiceAvailableTo(targetPeer, senderId) {
   return !targetPeer.player.quietMode && !targetPeer.blockedIds.has(senderId);
 }
 
+function resolveEffectiveSenderSpotlight(peer) {
+  if (!peer || peer.privateVoiceZone) return null;
+  if (peer.spotlightVoiceZone) return peer.spotlightVoiceZone;
+  return peer.hostSpotlight ? HOST_SPOTLIGHT_MARKER : null;
+}
+
 function forEachNearbyPeer(
   players,
   socket,
@@ -480,7 +488,7 @@ function forEachNearbyPeer(
   directionalVolume = directionalVoiceVolume,
 ) {
   NEARBY_LISTENER_VOLUME_OPTS.senderZone = peer.privateVoiceZone ?? null;
-  NEARBY_LISTENER_VOLUME_OPTS.senderSpotlight = peer.spotlightVoiceZone ?? null;
+  NEARBY_LISTENER_VOLUME_OPTS.senderSpotlight = resolveEffectiveSenderSpotlight(peer);
   for (const [target, listener] of players) {
     if (
       target === socket ||
@@ -507,7 +515,7 @@ export function relayVoiceFrame(
 ) {
   let touchedCount = 0;
   NEARBY_LISTENER_VOLUME_OPTS.senderZone = peer.privateVoiceZone ?? null;
-  NEARBY_LISTENER_VOLUME_OPTS.senderSpotlight = peer.spotlightVoiceZone ?? null;
+  NEARBY_LISTENER_VOLUME_OPTS.senderSpotlight = resolveEffectiveSenderSpotlight(peer);
   try {
     for (const [target, listener] of players) {
       if (
@@ -626,6 +634,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
     options.meetingWhiteboardBurst ?? MEETING_WHITEBOARD_BURST,
   );
   const maxConcurrentScrypt = Math.max(1, options.maxConcurrentScrypt ?? MAX_CONCURRENT_SCRYPT);
+  const maxSpotlightSpeakers = Math.max(
+    1,
+    Number.isFinite(options.maxSpotlightSpeakers)
+      ? Math.floor(options.maxSpotlightSpeakers)
+      : DEFAULT_MAX_SPOTLIGHT_SPEAKERS,
+  );
   const hashPasscodeFn = options.hashPasscode ?? hashPasscode;
   const verifyPasscodeHashFn = options.verifyPasscodeHash ?? verifyPasscodeHash;
   const forwardedIpHeader = (
@@ -2948,6 +2962,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     let disposed = false;
     let hostId = null;
     const coHostIds = new Set();
+    const spotlightSpeakerIds = new Set();
     const bannedEntries = new Map();
     const bannedIdByIp = new Map();
     const kickedByIp = new Map();
@@ -3514,6 +3529,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         isCoHost,
         hostId: isCustomRoom ? hostId : null,
         coHostIds: isCustomRoom ? [...coHostIds] : [],
+        spotlightSpeakerIds: isCustomRoom ? [...spotlightSpeakerIds] : [],
         bannedList: isModerator ? getSanitizedBannedList() : [],
         topic,
         micsLocked,
@@ -3884,6 +3900,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       players.delete(socket);
       const wasHost = isCustomRoom && hostId === peer.player.id;
       const wasCoHost = isCustomRoom && coHostIds.delete(peer.player.id);
+      const wasSpotlight = isCustomRoom && spotlightSpeakerIds.delete(peer.player.id);
+      peer.hostSpotlight = false;
       if (wasHost) {
         let nextPeer = null;
         for (const candidatePeer of players.values()) {
@@ -3914,11 +3932,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
       deleteOrphanedNearbyChatAssetsForPeer(peer.player.id);
       broadcast({ type: 'leave', id: peer.player.id });
       if (players.size === 0) {
+        spotlightSpeakerIds.clear();
         expireAllPendingKnocks('room_closed');
       } else if (wasHost) {
         broadcastRoomSettings();
         forwardPendingKnocksToHost();
-      } else if (wasCoHost) {
+      } else if (wasCoHost || wasSpotlight) {
         broadcastRoomSettings();
       }
       scheduleIdleReclaim();
@@ -4102,6 +4121,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         riding: null,
         privateVoiceZone: null,
         spotlightVoiceZone: null,
+        hostSpotlight: false,
         syncedNoteRevisions: Object.fromEntries(
           MEETING_SPOTS.map((spot) => [
             spot.id,
@@ -4646,7 +4666,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       ) {
         return;
       }
-      if (micsLocked && !isRoomHost(peer)) return;
+      if (micsLocked && !isRoomModerator(peer)) return;
       if (!consumeToken(peer.rateLimits.voiceCaption)) return;
       const captionText = sanitizeVoiceCaptionText(message.text);
       if (!captionText) return;
@@ -4659,9 +4679,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (Number.isInteger(message.seq) && message.seq >= 0) {
         payload.seq = message.seq;
       }
-      const spotlightZone = peer.spotlightVoiceZone ?? null;
+      const spotlightZone = peer.privateVoiceZone ? null : (peer.spotlightVoiceZone ?? null);
       if (spotlightZone?.id) {
         payload.spotlightZoneId = spotlightZone.id;
+      } else if (!peer.privateVoiceZone && peer.hostSpotlight) {
+        payload.spotlightMode = isRoomModerator(peer) ? 'megaphone' : 'spotlight';
       }
       const encoded = JSON.stringify(payload);
       forEachNearbyPeer(
@@ -6258,14 +6280,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
         heightDifference: heightDiff,
         senderZone: senderPeer.privateVoiceZone ?? null,
         listenerZone: targetPeer.privateVoiceZone ?? null,
-        senderSpotlight: senderPeer.spotlightVoiceZone ?? null,
+        senderSpotlight: resolveEffectiveSenderSpotlight(senderPeer),
       });
       if (forwardVol > 0) return true;
       const reverseVol = computeDirectionalVoiceVolume(targetPeer.player, senderPeer.player, {
         heightDifference: -heightDiff,
         senderZone: targetPeer.privateVoiceZone ?? null,
         listenerZone: senderPeer.privateVoiceZone ?? null,
-        senderSpotlight: targetPeer.spotlightVoiceZone ?? null,
+        senderSpotlight: resolveEffectiveSenderSpotlight(targetPeer),
       });
       return reverseVol > 0;
     }
@@ -7888,6 +7910,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         dismissPendingKnocksOnSocket(socket, 'host_changed');
         hostId = targetId;
         coHostIds.delete(targetId);
+        if (spotlightSpeakerIds.delete(peer.player.id)) {
+          peer.hostSpotlight = false;
+        }
         if (micsLocked && (peer.player.mic || peer.player.speaking)) {
           applyHostMute(socket, peer, targetName, { all: true, locked: true });
         }
@@ -7922,6 +7947,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         } else {
           if (!coHostIds.has(targetId)) return;
           coHostIds.delete(targetId);
+          if (spotlightSpeakerIds.delete(targetId)) {
+            target.peer.hostSpotlight = false;
+          }
           if (micsLocked && (target.peer.player.mic || target.peer.player.speaking)) {
             applyHostMute(target.socket, target.peer, peer.player.name, {
               all: true,
@@ -7939,6 +7967,80 @@ export function attachRoom(http, publicOrigin, options = {}) {
           }),
         );
         sendModerationResult(socket, 'set_cohost', {
+          targetId,
+          targetName,
+          enabled: enable,
+        });
+      }
+      if (message.type === 'set_megaphone' && typeof message.enabled === 'boolean') {
+        if (!isRoomModerator(peer)) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        const selfId = peer.player.id;
+        const selfName = peer.player.name;
+        const enable = message.enabled;
+        if (enable) {
+          if (spotlightSpeakerIds.has(selfId)) return;
+          if (spotlightSpeakerIds.size >= maxSpotlightSpeakers) {
+            sendModerationResult(socket, 'set_spotlight_limit', {
+              targetId: selfId,
+              targetName: selfName,
+              maxSpotlightSpeakers,
+            });
+            return;
+          }
+          spotlightSpeakerIds.add(selfId);
+          peer.hostSpotlight = true;
+        } else {
+          if (!spotlightSpeakerIds.has(selfId)) return;
+          spotlightSpeakerIds.delete(selfId);
+          peer.hostSpotlight = false;
+        }
+        broadcastRoomSettings();
+        sendModerationResult(socket, 'set_megaphone', {
+          targetId: selfId,
+          targetName: selfName,
+          enabled: enable,
+        });
+      }
+      if (message.type === 'set_spotlight' && typeof message.enabled === 'boolean') {
+        const target = resolveModerationTarget(peer, message, {
+          allowSelf: true,
+          enforceHierarchy: true,
+        });
+        if (!target) return;
+        const targetId = target.peer.player.id;
+        const targetName = target.peer.player.name;
+        const isSelfTarget = targetId === peer.player.id;
+        const enable = message.enabled;
+        if (enable) {
+          if (spotlightSpeakerIds.has(targetId)) return;
+          if (spotlightSpeakerIds.size >= maxSpotlightSpeakers) {
+            sendModerationResult(socket, 'set_spotlight_limit', {
+              targetId,
+              targetName,
+              maxSpotlightSpeakers,
+            });
+            return;
+          }
+          spotlightSpeakerIds.add(targetId);
+          target.peer.hostSpotlight = true;
+        } else {
+          if (!spotlightSpeakerIds.has(targetId)) return;
+          spotlightSpeakerIds.delete(targetId);
+          target.peer.hostSpotlight = false;
+        }
+        broadcastRoomSettings();
+        if (!isSelfTarget) {
+          send(
+            target.socket,
+            JSON.stringify({
+              type: 'host_moderation',
+              action: enable ? 'spotlight_granted' : 'spotlight_revoked',
+              byName: peer.player.name,
+            }),
+          );
+        }
+        sendModerationResult(socket, isSelfTarget ? 'set_megaphone' : 'set_spotlight', {
           targetId,
           targetName,
           enabled: enable,
@@ -8089,6 +8191,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       passcodeGeneration += 1;
       hostId = null;
       coHostIds.clear();
+      spotlightSpeakerIds.clear();
       bannedEntries.clear();
       bannedIdByIp.clear();
       for (const spot of MEETING_SPOTS) {

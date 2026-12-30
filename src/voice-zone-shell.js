@@ -18,6 +18,7 @@ export function createVoiceZoneShellController({
   localizeSpot: localize = localizeSpot,
   getZones = () => DEFAULT_PRIVATE_VOICE_ZONES,
   getSpotlightZones = () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
+  getSelfBroadcastMode = () => null,
   onZoneChange = null,
   onSpotlightZoneChange = null,
   onRender = null,
@@ -33,7 +34,11 @@ export function createVoiceZoneShellController({
   function render(zone, spotlightZone = null) {
     hasRendered = true;
     const zoneName = zone ? localize(zone).name : '';
-    const spotlightName = !zone && spotlightZone ? localize(spotlightZone).name : '';
+    const broadcastMode = !zone ? (getSelfBroadcastMode?.() ?? null) : null;
+    const hasBroadcast = broadcastMode === 'megaphone' || broadcastMode === 'spotlight';
+    const spotlightName =
+      !zone && !hasBroadcast && spotlightZone ? localize(spotlightZone).name : '';
+    const showSpotlightBadge = !zone && (hasBroadcast || Boolean(spotlightZone));
     if (badgeEl) {
       badgeEl.hidden = !zone;
       if (zone) {
@@ -46,28 +51,44 @@ export function createVoiceZoneShellController({
       labelEl.textContent = zone ? translate('voice.privateZoneBadge', { name: zoneName }) : '';
     }
     if (spotlightBadgeEl) {
-      spotlightBadgeEl.hidden = !(!zone && spotlightZone);
-      if (!zone && spotlightZone) {
+      spotlightBadgeEl.hidden = !showSpotlightBadge;
+      if (hasBroadcast) {
+        spotlightBadgeEl.dataset.mode = broadcastMode;
+        delete spotlightBadgeEl.dataset.zoneId;
+      } else if (!zone && spotlightZone) {
         spotlightBadgeEl.dataset.zoneId = spotlightZone.id;
+        delete spotlightBadgeEl.dataset.mode;
       } else {
         delete spotlightBadgeEl.dataset.zoneId;
+        delete spotlightBadgeEl.dataset.mode;
       }
     }
     if (spotlightLabelEl) {
-      spotlightLabelEl.textContent =
-        !zone && spotlightZone
+      spotlightLabelEl.textContent = hasBroadcast
+        ? translate(
+            broadcastMode === 'megaphone'
+              ? 'voice.megaphoneActiveBadge'
+              : 'voice.spotlightActiveBadge',
+          )
+        : !zone && spotlightZone
           ? translate('voice.spotlightZoneBadge', { name: spotlightName })
           : '';
     }
     if (currentVoiceRangeHintEl) {
       currentVoiceRangeHintEl.textContent = zone
         ? translate('voice.rangeHintPrivate', { name: zoneName })
-        : spotlightZone
-          ? translate('voice.rangeHintSpotlight', { name: spotlightName })
-          : translate('voice.rangeHint', {
-              full: FULL_VOLUME_METRES,
-              silent: SILENT_METRES,
-            });
+        : hasBroadcast
+          ? translate(
+              broadcastMode === 'megaphone'
+                ? 'voice.rangeHintMegaphone'
+                : 'voice.rangeHintGuestSpotlight',
+            )
+          : spotlightZone
+            ? translate('voice.rangeHintSpotlight', { name: spotlightName })
+            : translate('voice.rangeHint', {
+                full: FULL_VOLUME_METRES,
+                silent: SILENT_METRES,
+              });
     }
     onRender?.(zone, spotlightZone);
   }
