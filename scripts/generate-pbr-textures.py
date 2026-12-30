@@ -68,6 +68,16 @@ def _u8(x: float) -> int:
     return int(round(_clamp01(x) * 255.0))
 
 
+def _linear_to_srgb(c: float) -> float:
+    c = _clamp01(c)
+    return 12.92 * c if c <= 0.0031308 else 1.055 * (c ** (1.0 / 2.4)) - 0.055
+
+
+def _srgb_to_linear(c: float) -> float:
+    c = _clamp01(c)
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
 def _height_to_normal(heights: list[list[float]], strength: float) -> Image.Image:
     img = Image.new('RGB', (SIZE, SIZE))
     px = img.load()
@@ -86,8 +96,10 @@ def _height_to_normal(heights: list[list[float]], strength: float) -> Image.Imag
                 (heights[yp][xm] + 2.0 * heights[yp][x] + heights[yp][xp])
                 - (heights[ym][xm] + 2.0 * heights[ym][x] + heights[ym][xp])
             ) * strength
+            # PIL image y increases downward while Three.js flipY=true maps +V upward,
+            # so upright OpenGL tangent-space normals require ny = +dy.
             nx = -dx
-            ny = -dy
+            ny = dy
             nz = 1.0
             inv_len = 1.0 / math.sqrt(nx * nx + ny * ny + nz * nz)
             px[x, y] = (
@@ -104,15 +116,38 @@ def _build_set(name: str, sample_fn, normal_strength: float) -> None:
     a_px = albedo.load()
     o_px = orm.load()
     heights = [[0.0] * SIZE for _ in range(SIZE)]
+    samples = [[None] * SIZE for _ in range(SIZE)]
+    max_rough = 0.0
+    max_metal = 0.0
 
     for y in range(SIZE):
         v = y / SIZE
         for x in range(SIZE):
             u = x / SIZE
-            r, g, b, h, ao, rough, metal = sample_fn(u, v)
-            heights[y][x] = h
-            a_px[x, y] = (_u8(r), _u8(g), _u8(b))
-            o_px[x, y] = (_u8(ao), _u8(rough), _u8(metal))
+            sample = sample_fn(u, v)
+            samples[y][x] = sample
+            heights[y][x] = sample[3]
+            if sample[5] > max_rough:
+                max_rough = sample[5]
+            if sample[6] > max_metal:
+                max_metal = sample[6]
+
+    rough_scale = 1.0 / max_rough if max_rough > 0.0 else 1.0
+    metal_scale = 1.0 / max_metal if max_metal > 0.0 else 1.0
+
+    for y in range(SIZE):
+        for x in range(SIZE):
+            r, g, b, _h, ao, rough, metal = samples[y][x]
+            a_px[x, y] = (
+                _u8(_linear_to_srgb(r)),
+                _u8(_linear_to_srgb(g)),
+                _u8(_linear_to_srgb(b)),
+            )
+            o_px[x, y] = (
+                _u8(ao),
+                _u8(rough * rough_scale),
+                _u8(metal * metal_scale),
+            )
 
     normal = _height_to_normal(heights, normal_strength)
     out_dir = OUT_ROOT / name
@@ -127,10 +162,10 @@ def _plaster(u: float, v: float):
     trowel = _fbm(u + 0.17 * math.sin(v * math.tau * 2.0), v, 8, 3, 211)
     grain = _fbm(u, v, 32, 2, 307)
     h = 0.55 * trowel + 0.30 * macro + 0.15 * grain
-    lum = 0.89 + 0.11 * (macro * 0.6 + trowel * 0.4) - 0.03 * (1.0 - grain)
-    warm = 0.015 * (macro - 0.5)
+    lum = 0.955 + 0.045 * (macro * 0.6 + trowel * 0.4) - 0.015 * (1.0 - grain)
+    warm = 0.008 * (macro - 0.5)
     ao = 0.86 + 0.14 * h
-    rough = 0.78 + 0.18 * (1.0 - trowel * 0.5)
+    rough = 0.90 + 0.10 * (1.0 - trowel * 0.5)
     return lum + warm, lum, lum - warm * 0.7, h, ao, rough, 0.0
 
 
@@ -158,10 +193,10 @@ def _masonry(u: float, v: float):
     micro = _fbm(u, v, 32, 2, 601)
 
     h = brick_mask * (0.55 + 0.25 * stone_tex + 0.12 * micro + 0.08 * block_tint) + (1.0 - brick_mask) * (0.12 * micro)
-    lum = brick_mask * (0.84 + 0.12 * block_tint + 0.06 * stone_tex) + (1.0 - brick_mask) * (0.64 + 0.08 * micro)
+    lum = brick_mask * (0.958 + 0.028 * block_tint + 0.014 * stone_tex) + (1.0 - brick_mask) * (0.865 + 0.035 * micro)
     ao = 0.52 + 0.48 * brick_mask * (0.88 + 0.12 * stone_tex)
-    rough = 0.94 - 0.18 * brick_mask * (0.6 + 0.4 * stone_tex)
-    return lum, lum * 0.99, lum * 0.97, h, ao, rough, 0.0
+    rough = 1.00 - 0.16 * brick_mask * (0.6 + 0.4 * stone_tex)
+    return lum, lum * 0.996, lum * 0.990, h, ao, rough, 0.0
 
 
 def _paving(u: float, v: float):
@@ -187,10 +222,10 @@ def _paving(u: float, v: float):
 
     pillow = math.sqrt(max(0.0, 1.0 - min(1.0, dist * 0.95) ** 2))
     h = stone_mask * (0.48 + 0.28 * pillow + 0.16 * surface + 0.08 * grit) + (1.0 - stone_mask) * (0.1 * grit)
-    lum = stone_mask * (0.82 + 0.14 * cell_var + 0.06 * surface) + (1.0 - stone_mask) * (0.58 + 0.06 * grit)
+    lum = stone_mask * (0.962 + 0.026 * cell_var + 0.012 * surface) + (1.0 - stone_mask) * (0.875 + 0.03 * grit)
     ao = 0.46 + 0.54 * stone_mask * (0.85 + 0.15 * pillow)
-    rough = 0.94 - 0.26 * stone_mask * (0.55 + 0.45 * pillow)
-    return lum * 1.01, lum, lum * 0.98, h, ao, rough, 0.0
+    rough = 1.00 - 0.20 * stone_mask * (0.55 + 0.45 * pillow)
+    return lum * 1.004, lum, lum * 0.992, h, ao, rough, 0.0
 
 
 def _wood(u: float, v: float):
@@ -208,10 +243,10 @@ def _wood(u: float, v: float):
     fine = _fbm(u, v * 8.0, 16, 2, 1301)
 
     h = seam * (0.52 + 0.24 * rings + 0.16 * fibers + 0.08 * fine) + (1.0 - seam) * 0.08
-    lum = seam * (0.82 + 0.10 * plank_var + 0.08 * rings + 0.04 * fibers) + (1.0 - seam) * 0.56
+    lum = seam * (0.945 + 0.030 * plank_var + 0.020 * rings + 0.010 * fibers) + (1.0 - seam) * 0.82
     ao = 0.50 + 0.50 * seam * (0.88 + 0.12 * rings)
-    rough = 0.78 - 0.18 * seam * (0.4 + 0.6 * rings)
-    return lum * 1.02, lum * 0.99, lum * 0.95, h, ao, rough, 0.0
+    rough = 1.00 - 0.18 * seam * (0.4 + 0.6 * rings)
+    return lum * 1.008, lum * 0.997, lum * 0.982, h, ao, rough, 0.0
 
 
 def _metal(u: float, v: float):
@@ -219,11 +254,11 @@ def _metal(u: float, v: float):
     brush = _fbm(u * 2.0, v * 0.5, 16, 3, 1511)
     patina = _fbm(u, v, 4, 3, 1601)
     h = 0.50 * hammer + 0.35 * brush + 0.15 * patina
-    lum = 0.86 + 0.12 * hammer + 0.04 * brush - 0.05 * (1.0 - patina)
+    lum = 0.945 + 0.040 * hammer + 0.015 * brush - 0.018 * (1.0 - patina)
     ao = 0.78 + 0.22 * h
-    rough = 0.32 + 0.34 * (1.0 - patina * 0.7) + 0.10 * (1.0 - brush)
-    metal = 0.76 + 0.20 * patina
-    return lum, lum, lum * 1.01, h, ao, rough, metal
+    rough = 0.76 + 0.18 * (1.0 - patina * 0.7) + 0.06 * (1.0 - brush)
+    metal = 0.82 + 0.18 * patina
+    return lum, lum, lum * 1.004, h, ao, rough, metal
 
 
 def _fabric(u: float, v: float):
@@ -233,9 +268,9 @@ def _fabric(u: float, v: float):
     weave = warp * 0.7 + weft * 0.3 if checker == 0 else weft * 0.7 + warp * 0.3
     soft = _fbm(u, v, 8, 3, 1709)
     h = 0.65 * weave + 0.35 * soft
-    lum = 0.84 + 0.10 * weave + 0.06 * soft
+    lum = 0.940 + 0.040 * weave + 0.020 * soft
     ao = 0.72 + 0.28 * weave
-    rough = 0.86 + 0.12 * (1.0 - soft * 0.5)
+    rough = 0.90 + 0.10 * (1.0 - soft * 0.5)
     return lum, lum, lum, h, ao, rough, 0.0
 
 
@@ -251,9 +286,28 @@ def main() -> None:
     total_bytes = 0
     for name, fn, strength in sets:
         _build_set(name, fn, strength)
-        set_bytes = sum(p.stat().st_size for p in (OUT_ROOT / name).glob('*.webp'))
+        out_dir = OUT_ROOT / name
+        set_bytes = sum(p.stat().st_size for p in out_dir.glob('*.webp'))
         total_bytes += set_bytes
-        print(f'{name:8s}: {set_bytes:,} bytes')
+        alb_img = Image.open(out_dir / 'albedo.webp').convert('RGB')
+        orm_img = Image.open(out_dir / 'orm.webp').convert('RGB')
+        alb_px = list(alb_img.get_flattened_data())
+        orm_px = list(orm_img.get_flattened_data())
+        lin_y = sum(
+            0.2126 * _srgb_to_linear(r / 255.0)
+            + 0.7152 * _srgb_to_linear(g / 255.0)
+            + 0.0722 * _srgb_to_linear(b / 255.0)
+            for r, g, b in alb_px
+        ) / len(alb_px)
+        rough_mean = sum(g / 255.0 for _r, g, _b in orm_px) / len(orm_px)
+        rough_max = max(g / 255.0 for _r, g, _b in orm_px)
+        metal_mean = sum(b / 255.0 for _r, _g, b in orm_px) / len(orm_px)
+        metal_max = max(b / 255.0 for _r, _g, b in orm_px)
+        print(
+            f'{name:8s}: {set_bytes:6,d} B | albY={lin_y:.4f} | '
+            f'rough={rough_mean:.4f} (max={rough_max:.3f}) | '
+            f'metal={metal_mean:.4f} (max={metal_max:.3f})'
+        )
     print(f'TOTAL   : {total_bytes:,} bytes across {len(sets)} sets ({len(sets) * 3} WebP files)')
 
 

@@ -6,36 +6,48 @@ export const CITY_PBR_SETS = Object.freeze({
     normalScale: 0.55,
     aoIntensity: 0.45,
     useMetalnessMap: false,
+    roughnessMapMean: 0.9836,
+    metalnessMapMean: 1,
   }),
   masonry: Object.freeze({
     id: 'masonry',
     normalScale: 0.78,
     aoIntensity: 0.55,
     useMetalnessMap: false,
+    roughnessMapMean: 0.9001,
+    metalnessMapMean: 1,
   }),
   paving: Object.freeze({
     id: 'paving',
     normalScale: 0.85,
     aoIntensity: 0.6,
     useMetalnessMap: false,
+    roughnessMapMean: 0.8779,
+    metalnessMapMean: 1,
   }),
   wood: Object.freeze({
     id: 'wood',
     normalScale: 0.65,
     aoIntensity: 0.5,
     useMetalnessMap: false,
+    roughnessMapMean: 0.8838,
+    metalnessMapMean: 1,
   }),
   metal: Object.freeze({
     id: 'metal',
     normalScale: 0.5,
     aoIntensity: 0.4,
     useMetalnessMap: true,
+    roughnessMapMean: 0.9474,
+    metalnessMapMean: 0.9394,
   }),
   fabric: Object.freeze({
     id: 'fabric',
     normalScale: 0.45,
     aoIntensity: 0.45,
     useMetalnessMap: false,
+    roughnessMapMean: 0.9769,
+    metalnessMapMean: 1,
   }),
 });
 
@@ -378,19 +390,39 @@ export function createCityPbrManager({
         const { spec, albedo, normal, orm } = bundle;
         mat.map = albedo;
         if (!softwareRenderer) {
+          const baseRoughness =
+            typeof mat.userData?.pbrBaseRoughness === 'number'
+              ? mat.userData.pbrBaseRoughness
+              : mat.roughness;
+          const baseMetalness =
+            typeof mat.userData?.pbrBaseMetalness === 'number'
+              ? mat.userData.pbrBaseMetalness
+              : mat.metalness;
           mat.normalMap = normal;
           mat.normalScale = new THREE.Vector2(spec.normalScale, spec.normalScale);
           mat.roughnessMap = orm;
+          if (Number.isFinite(baseRoughness) && spec.roughnessMapMean > 0) {
+            mat.roughness = Math.min(1, baseRoughness / spec.roughnessMapMean);
+          }
           if (spec.useMetalnessMap) {
             mat.metalnessMap = orm;
+            if (Number.isFinite(baseMetalness) && spec.metalnessMapMean > 0) {
+              mat.metalness = Math.min(1, baseMetalness / spec.metalnessMapMean);
+            }
           }
           mat.aoMap = orm;
           mat.aoMapIntensity = spec.aoIntensity;
           applyPbrMacroVariationShader(mat);
+          mat.userData = {
+            ...mat.userData,
+            pbrSet: setId,
+            pbrBaseRoughness: baseRoughness,
+            pbrBaseMetalness: baseMetalness,
+          };
         } else {
           applyPbrWorldSpaceShader(mat, { macroVariation: false });
+          mat.userData = { ...mat.userData, pbrSet: setId };
         }
-        mat.userData = { ...mat.userData, pbrSet: setId };
         mat.needsUpdate = true;
         materialsBound += 1;
       }

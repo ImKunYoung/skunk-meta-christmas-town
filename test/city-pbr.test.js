@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
 import { disposeBatchedCity, optimizeInstancingAsync } from '../src/city-batching.js';
@@ -345,4 +347,308 @@ test('createCityPbrManager softwareRenderer mode loads albedo-only with 1x aniso
   assert.deepEqual(failStats, { setsLoaded: 0, materialsBound: 0 });
   assert.equal(failMat.map, null);
   failingManager.dispose();
+});
+
+function srgbByteToLinear(byte) {
+  const c = byte / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function decodeWebpBatch(filePaths) {
+  const pythonBin = process.env.PYTHON || 'python3';
+  try {
+    const script = [
+      'import base64, json, sys',
+      'from PIL import Image',
+      'out = {}',
+      'for p in sys.argv[1:]:',
+      '    im = Image.open(p).convert("RGB")',
+      '    out[p] = [im.width, im.height, base64.b64encode(im.tobytes()).decode("ascii")]',
+      'print(json.dumps(out))',
+    ].join('\n');
+    const stdout = execFileSync(pythonBin, ['-c', script, ...filePaths], {
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    const parsed = JSON.parse(stdout);
+    const result = new Map();
+    for (const [filePath, [width, height, b64]] of Object.entries(parsed)) {
+      result.set(filePath, { width, height, rgb: Buffer.from(b64, 'base64') });
+    }
+    return result;
+  } catch {
+    const result = new Map();
+    for (const filePath of filePaths) {
+      const rgb = execFileSync(
+        'ffmpeg',
+        ['-v', 'error', '-i', filePath, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+        { maxBuffer: 4 * 1024 * 1024 },
+      );
+      const side = Math.round(Math.sqrt(rgb.length / 3));
+      assert.equal(side * side * 3, rgb.length, `expected square RGB buffer for ${filePath}`);
+      result.set(filePath, { width: side, height: side, rgb });
+    }
+    return result;
+  }
+}
+
+test('generated PBR WebP maps have upright OpenGL normals, neutral linear albedos, and high-key ORM multipliers', () => {
+  const setNames = Object.keys(CITY_PBR_SETS);
+  const paths = [];
+  const pathFor = (setName, channel) =>
+    fileURLToPath(new URL(`public/assets/textures/${setName}/${channel}.webp`, rootDir));
+
+  for (const setName of setNames) {
+    for (const channel of ['albedo', 'normal', 'orm']) {
+      paths.push(pathFor(setName, channel));
+    }
+  }
+  const decoded = decodeWebpBatch(paths);
+  const ormStatsBySet = {};
+
+  for (const setName of setNames) {
+    const spec = CITY_PBR_SETS[setName];
+    const albedo = decoded.get(pathFor(setName, 'albedo'));
+    const normal = decoded.get(pathFor(setName, 'normal'));
+    const orm = decoded.get(pathFor(setName, 'orm'));
+    const pixelCount = albedo.width * albedo.height;
+
+    // 1. Albedo linear luminance mean must be in [0.95, 1.00]
+    let linLumSum = 0;
+    for (let i = 0; i < albedo.rgb.length; i += 3) {
+      const r = srgbByteToLinear(albedo.rgb[i]);
+      const g = srgbByteToLinear(albedo.rgb[i + 1]);
+      const b = srgbByteToLinear(albedo.rgb[i + 2]);
+      linLumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    const linLumMean = linLumSum / pixelCount;
+    assert.ok(
+      linLumMean >= 0.95 && linLumMean <= 1.0,
+      `expected ${setName} linear albedo luminance mean in [0.95, 1.00], got ${linLumMean.toFixed(4)}`,
+    );
+
+    // 2. Normal map tangent-space Z must point outward on average
+    let nzSum = 0;
+    for (let i = 0; i < normal.rgb.length; i += 3) {
+      nzSum += (normal.rgb[i + 2] / 255) * 2 - 1;
+    }
+    assert.ok(
+      nzSum / pixelCount > 0.4,
+      `expected ${setName} normal map mean nz > 0.4, got ${(nzSum / pixelCount).toFixed(3)}`,
+    );
+
+    // 3. ORM roughness (and metalness for metal) must be high-key multipliers peaking near 1.0
+    let roughSum = 0;
+    let roughMin = 1;
+    let roughMax = 0;
+    let metalSum = 0;
+    let metalMin = 1;
+    let metalMax = 0;
+    for (let i = 0; i < orm.rgb.length; i += 3) {
+      const g = orm.rgb[i + 1] / 255;
+      const b = orm.rgb[i + 2] / 255;
+      roughSum += g;
+      if (g < roughMin) roughMin = g;
+      if (g > roughMax) roughMax = g;
+      metalSum += b;
+      if (b < metalMin) metalMin = b;
+      if (b > metalMax) metalMax = b;
+    }
+    const roughMean = roughSum / pixelCount;
+    const metalMean = metalSum / pixelCount;
+    ormStatsBySet[setName] = { roughMin, roughMean, roughMax, metalMin, metalMean, metalMax };
+
+    assert.ok(
+      roughMax >= 0.98,
+      `expected ${setName} ORM roughness to peak near 1.0, got ${roughMax.toFixed(3)}`,
+    );
+    assert.ok(
+      Math.abs(roughMean - spec.roughnessMapMean) < 0.005,
+      `expected ${setName} roughnessMapMean (${spec.roughnessMapMean}) to match decoded mean (${roughMean.toFixed(4)})`,
+    );
+    if (spec.useMetalnessMap) {
+      assert.ok(
+        metalMax >= 0.98,
+        `expected ${setName} ORM metalness to peak near 1.0, got ${metalMax.toFixed(3)}`,
+      );
+      assert.ok(
+        Math.abs(metalMean - spec.metalnessMapMean) < 0.005,
+        `expected ${setName} metalnessMapMean (${spec.metalnessMapMean}) to match decoded mean (${metalMean.toFixed(4)})`,
+      );
+    } else {
+      assert.equal(spec.metalnessMapMean, 1, `expected ${setName} metalnessMapMean to be 1`);
+    }
+  }
+
+  // 4. Upright OpenGL normal polarity: top bevels encode ny > 0, bottom bevels encode ny < 0
+  const bevelChecks = [
+    { setName: 'masonry', x: 32, topY: 2, botY: 30 },
+    { setName: 'paving', x: 21, topY: 3, botY: 39 },
+    { setName: 'wood', x: 128, topY: 1, botY: 41 },
+  ];
+  for (const { setName, x, topY, botY } of bevelChecks) {
+    const normal = decoded.get(pathFor(setName, 'normal'));
+    const nyAt = (px, py) => (normal.rgb[(py * normal.width + px) * 3 + 1] / 255) * 2 - 1;
+    const topNy = nyAt(x, topY);
+    const botNy = nyAt(x, botY);
+    assert.ok(
+      topNy > 0.5,
+      `expected ${setName} top bevel (${x},${topY}) ny > 0.5 for upright OpenGL normals, got ${topNy.toFixed(3)}`,
+    );
+    assert.ok(
+      botNy < -0.5,
+      `expected ${setName} bottom bevel (${x},${botY}) ny < -0.5, got ${botNy.toFixed(3)}`,
+    );
+  }
+
+  // 5. Effective roughness & metalness across all 9 ciudad.glb PBR-bound materials stay calibrated
+  const ciudadMaterials = [
+    { name: 'Coco | bronze', set: 'metal', r: 0.52, m: 0.85 },
+    { name: 'Coco | verdigris', set: 'metal', r: 0.55, m: 0.75 },
+    { name: 'Coco | iron', set: 'metal', r: 0.48, m: 0.85 },
+    { name: 'Coco | gold', set: 'metal', r: 0.42, m: 0.95 },
+    { name: 'Coco | wood-dark', set: 'wood', r: 0.58, m: 0 },
+    { name: 'Coco | wood-floor', set: 'wood', r: 0.62, m: 0 },
+    { name: 'Coco | carpet', set: 'fabric', r: 0.88, m: 0 },
+    { name: 'Coco | VCol_PBR_Front_r36_m0', set: 'paving', r: 0.36, m: 0 },
+    { name: 'Coco | VCol_PBR_Front_r80_m0', set: 'masonry', r: 0.8, m: 0 },
+  ];
+  for (const item of ciudadMaterials) {
+    const spec = CITY_PBR_SETS[item.set];
+    const stats = ormStatsBySet[item.set];
+    const compR = Math.min(1, item.r / spec.roughnessMapMean);
+    const effRoughMean = compR * stats.roughMean;
+    assert.ok(
+      Math.abs(effRoughMean - item.r) < 0.01,
+      `expected ${item.name} effective roughness mean (~${item.r}), got ${effRoughMean.toFixed(4)}`,
+    );
+    if (spec.useMetalnessMap) {
+      const compM = Math.min(1, item.m / spec.metalnessMapMean);
+      const effMetalMean = compM * stats.metalMean;
+      assert.ok(
+        Math.abs(effMetalMean - item.m) < 0.02,
+        `expected ${item.name} effective metalness mean (~${item.m}), got ${effMetalMean.toFixed(4)}`,
+      );
+    }
+  }
+});
+
+test('applyToScene compensates ORM means idempotently, preserves distinct metal values, and leaves softwareRenderer untouched', async () => {
+  const manager = createCityPbrManager({
+    renderer: { capabilities: { getMaxAnisotropy: () => 8 } },
+    loadTexture: () => new THREE.Texture(),
+  });
+
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const iron = new THREE.MeshStandardMaterial({
+    name: 'Coco | iron',
+    roughness: 0.48,
+    metalness: 0.85,
+  });
+  const bronze = new THREE.MeshStandardMaterial({
+    name: 'Coco | bronze',
+    roughness: 0.52,
+    metalness: 0.85,
+  });
+  const verdigris = new THREE.MeshStandardMaterial({
+    name: 'Coco | verdigris',
+    roughness: 0.55,
+    metalness: 0.75,
+  });
+  const gold = new THREE.MeshStandardMaterial({
+    name: 'Coco | gold',
+    roughness: 0.42,
+    metalness: 0.95,
+  });
+  const masonry = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_PBR_Front_r80_m0',
+    roughness: 0.8,
+    metalness: 0,
+  });
+
+  const scene = new THREE.Group();
+  for (const mat of [iron, bronze, verdigris, gold, masonry]) {
+    scene.add(new THREE.Mesh(geo, mat));
+  }
+
+  await manager.applyToScene(scene);
+
+  const { roughnessMapMean: metalRMean, metalnessMapMean: metalMMean } = CITY_PBR_SETS.metal;
+  assert.ok(Math.abs(gold.roughness * metalRMean - 0.42) < 1e-6);
+  assert.ok(Math.abs(iron.roughness * metalRMean - 0.48) < 1e-6);
+  assert.ok(Math.abs(bronze.roughness * metalRMean - 0.52) < 1e-6);
+  assert.ok(Math.abs(verdigris.roughness * metalRMean - 0.55) < 1e-6);
+  assert.ok(
+    gold.roughness < iron.roughness &&
+      iron.roughness < bronze.roughness &&
+      bronze.roughness < verdigris.roughness,
+    'metal materials must retain distinct roughness ordering',
+  );
+
+  assert.equal(
+    gold.metalness,
+    1,
+    'high-metalness gold (0.95) must clamp compensated scalar to 1.0',
+  );
+  assert.ok(Math.abs(iron.metalness * metalMMean - 0.85) < 1e-6);
+  assert.ok(Math.abs(bronze.metalness * metalMMean - 0.85) < 1e-6);
+  assert.ok(Math.abs(verdigris.metalness * metalMMean - 0.75) < 1e-6);
+  assert.ok(
+    verdigris.metalness < iron.metalness && iron.metalness < gold.metalness,
+    'metal materials must retain distinct metalness tiers',
+  );
+  assert.ok(
+    Math.abs(masonry.roughness * CITY_PBR_SETS.masonry.roughnessMapMean - 0.8) < 1e-6,
+    'masonry roughness must be compensated by masonry roughnessMapMean',
+  );
+  assert.equal(masonry.metalness, 0);
+
+  // Repeated applyToScene calls must be strictly idempotent
+  const snapshot = [iron, bronze, verdigris, gold, masonry].map((m) => ({
+    name: m.name,
+    roughness: m.roughness,
+    metalness: m.metalness,
+    baseRoughness: m.userData.pbrBaseRoughness,
+    baseMetalness: m.userData.pbrBaseMetalness,
+  }));
+  await manager.applyToScene(scene);
+  for (const [idx, mat] of [iron, bronze, verdigris, gold, masonry].entries()) {
+    assert.equal(
+      mat.roughness,
+      snapshot[idx].roughness,
+      `${mat.name} roughness must be idempotent`,
+    );
+    assert.equal(
+      mat.metalness,
+      snapshot[idx].metalness,
+      `${mat.name} metalness must be idempotent`,
+    );
+    assert.equal(mat.userData.pbrBaseRoughness, snapshot[idx].baseRoughness);
+    assert.equal(mat.userData.pbrBaseMetalness, snapshot[idx].baseMetalness);
+  }
+  manager.dispose();
+
+  // softwareRenderer mode does not bind ORM maps and must not rescale scalars
+  const swManager = createCityPbrManager({
+    softwareRenderer: true,
+    loadTexture: () => new THREE.Texture(),
+  });
+  const swGold = new THREE.MeshStandardMaterial({
+    name: 'Coco | gold',
+    roughness: 0.42,
+    metalness: 0.95,
+  });
+  const swMasonry = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_PBR_Front_r80_m0',
+    roughness: 0.8,
+    metalness: 0,
+  });
+  const swScene = new THREE.Group();
+  swScene.add(new THREE.Mesh(geo, swGold), new THREE.Mesh(geo, swMasonry));
+  await swManager.applyToScene(swScene);
+  assert.equal(swGold.roughness, 0.42);
+  assert.equal(swGold.metalness, 0.95);
+  assert.equal(swMasonry.roughness, 0.8);
+  assert.equal(swMasonry.metalness, 0);
+  swManager.dispose();
 });
