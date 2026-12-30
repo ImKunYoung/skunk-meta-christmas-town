@@ -44,6 +44,30 @@ function resolveOverlayLodPreset(graphicsSettings) {
 const DEFAULT_ACCENT = 0xffc845;
 const DEFAULT_SECONDARY = 0x45fff4;
 const MAX_LANTERN_COUNT = 24;
+const STRUCTURAL_CLEARANCE = 0.02;
+
+function anchorOnTop(parentTop, childHeight, embed = 0) {
+  return parentTop + childHeight * 0.5 - embed;
+}
+
+function anchorBelow(parentBottom, childHeight, embed = 0) {
+  return parentBottom - childHeight * 0.5 + embed;
+}
+
+function anchorRecessedBelow(parentTop, childHeight, recess = STRUCTURAL_CLEARANCE) {
+  return parentTop - recess - childHeight * 0.5;
+}
+
+function anchorOutsideEdge(halfWidth, childThickness, clearance = STRUCTURAL_CLEARANCE) {
+  return halfWidth + clearance - childThickness * 0.5;
+}
+
+function spanBetween(bottomY, topY, embedBottom = 0, embedTop = 0) {
+  const y0 = bottomY - embedBottom;
+  const y1 = topY + embedTop;
+  const height = Math.max(0.02, y1 - y0);
+  return { centerY: y0 + height * 0.5, height };
+}
 
 function parseHexColor(value, fallback) {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 0xffffff) {
@@ -258,17 +282,26 @@ function buildLanternPavilion(def, { geometries, materials }) {
   const collector = createInstanceCollector();
   const span = radius * Math.SQRT2;
   const corners = [];
+  const beamCenterY = floor + 3.55;
+  const beamBottomY = beamCenterY - 0.08;
+  const lanternCenterY = floor + 3.15;
+  const lanternTopY = lanternCenterY + 0.24 * 1.25;
+  const cordSpan = spanBetween(lanternTopY, beamBottomY, 0.11, 0.11);
 
   for (let i = 0; i < pillarCount; i++) {
     const [px, pn] = getLanternPavilionCornerXN(x, north, radius, i);
     const pz = -pn;
     corners.push([px, pz]);
 
-    collector.push(pillarGeo, stoneMat, [px, floor + LANTERN_PAVILION_SPEC.pillarHeight * 0.5, pz]);
+    collector.push(pillarGeo, stoneMat, [
+      px,
+      anchorOnTop(floor, LANTERN_PAVILION_SPEC.pillarHeight),
+      pz,
+    ]);
     collector.push(
       plinthGeo,
       stoneMat,
-      [px, floor + LANTERN_PAVILION_SPEC.plinthHeight * 0.5, pz],
+      [px, anchorOnTop(floor, LANTERN_PAVILION_SPEC.plinthHeight), pz],
       {
         rotation: [0, 0, 0],
         scale: [1, 1, 1],
@@ -276,16 +309,16 @@ function buildLanternPavilion(def, { geometries, materials }) {
     );
 
     if (pierFloor !== null && pierFloor < floor) {
-      const underHeight = floor - pierFloor;
-      collector.push(pillarGeo, stoneMat, [px, pierFloor + underHeight * 0.5, pz], {
-        scale: [1.3, underHeight / OVERLAY_GEOMETRY_SPECS.pillar.height, 1.3],
+      const underPier = spanBetween(pierFloor, floor);
+      collector.push(pillarGeo, stoneMat, [px, underPier.centerY, pz], {
+        scale: [1.3, underPier.height / OVERLAY_GEOMETRY_SPECS.pillar.height, 1.3],
       });
     }
 
     const [nx, nn] = getLanternPavilionCornerXN(x, north, radius, i + 1);
     const nz = -nn;
     const beamLen = i % 2 === 1 ? Math.max(0.2, span - 0.18) : span;
-    collector.push(beamGeo, trimMat, [(px + nx) * 0.5, floor + 3.55, (pz + nz) * 0.5], {
+    collector.push(beamGeo, trimMat, [(px + nx) * 0.5, beamCenterY, (pz + nz) * 0.5], {
       rotation: [0, -Math.atan2(nz - pz, nx - px), 0],
       scale: [beamLen, 1, 1],
       color: i % 2 === 0 ? accent : secondary,
@@ -302,12 +335,12 @@ function buildLanternPavilion(def, { geometries, materials }) {
       const t = (j + 1) / (sideCount + 1);
       const lx = c0x + (c1x - c0x) * t;
       const lz = c0z + (c1z - c0z) * t;
-      collector.push(lanternGeo, lanternMat, [lx, floor + 3.15, lz], {
+      collector.push(lanternGeo, lanternMat, [lx, lanternCenterY, lz], {
         scale: [1, 1.25, 1],
         color: lanternIndex % 2 === 0 ? accent : secondary,
       });
-      collector.push(postGeo, stoneMat, [lx, floor + 3.46, lz], {
-        scale: [0.04, 0.24, 0.04],
+      collector.push(postGeo, stoneMat, [lx, cordSpan.centerY, lz], {
+        scale: [0.04, cordSpan.height, 0.04],
       });
       lanternIndex += 1;
     }
@@ -336,28 +369,29 @@ function buildPlazaKiosk(def, { geometries, materials }) {
 
   const collector = createInstanceCollector();
 
-  collector.push(baseGeo, stoneMat, [x, floor + PLAZA_KIOSK_SPEC.baseCenterY, z], {
+  const baseHeight = PLAZA_KIOSK_SPEC.baseHeight;
+  const baseTop = floor + baseHeight;
+  const roofHeight = OVERLAY_GEOMETRY_SPECS.kioskRoof.height;
+  const roofBottom = floor + PLAZA_KIOSK_SPEC.roofCenterY - roofHeight * 0.5;
+  collector.push(baseGeo, stoneMat, [x, anchorOnTop(floor, baseHeight), z], {
     rotation: [0, yaw, 0],
     scale: [1, 1, 1],
   });
 
-  const colBottom = floor + PLAZA_KIOSK_SPEC.columnBottomOffset;
-  const colTop = floor + PLAZA_KIOSK_SPEC.columnTopOffset;
-  const colHeight = colTop - colBottom;
-  const colCenterY = colBottom + colHeight * 0.5;
+  const colSpan = spanBetween(baseTop, roofBottom, 0.05, 0.08);
   for (const [lx, lz] of PLAZA_KIOSK_SPEC.cornerColumnOffsets) {
     const [cx, cz] = localToWorldXZ(x, north, yaw, lx, lz);
-    collector.push(pillarGeo, stoneMat, [cx, colCenterY, cz], {
+    collector.push(pillarGeo, stoneMat, [cx, colSpan.centerY, cz], {
       rotation: [0, yaw, 0],
       scale: [
         PLAZA_KIOSK_SPEC.columnRadiusScale,
-        colHeight / OVERLAY_GEOMETRY_SPECS.pillar.height,
+        colSpan.height / OVERLAY_GEOMETRY_SPECS.pillar.height,
         PLAZA_KIOSK_SPEC.columnRadiusScale,
       ],
     });
   }
 
-  collector.push(roofGeo, trimMat, [x, floor + PLAZA_KIOSK_SPEC.roofCenterY, z], {
+  collector.push(roofGeo, trimMat, [x, anchorOnTop(roofBottom, roofHeight), z], {
     rotation: [0, yaw + Math.PI / 4, 0],
     scale: [1, 1, 1],
     color: accent,
@@ -501,6 +535,7 @@ function buildStationStair(def, { geometries, materials }) {
       const ln0 = Number.isFinite(land.n0) ? land.n0 : n0;
       const ln1 = Number.isFinite(land.n1) ? land.n1 : n1;
       const lz = Number.isFinite(land.floor) ? land.floor : z1;
+      const slabThick = 0.24;
       const minLx = Math.min(lx0, lx1);
       const maxLx = Math.max(lx0, lx1);
       const minLn = Math.min(ln0, ln1);
@@ -509,12 +544,12 @@ function buildStationStair(def, { geometries, materials }) {
       const ld = maxLn - minLn;
 
       collector.pushBox(
-        [(minLx + maxLx) * 0.5, lz - 0.12, -(minLn + maxLn) * 0.5],
-        [lw, 0.24, ld],
+        [(minLx + maxLx) * 0.5, anchorBelow(lz, slabThick), -(minLn + maxLn) * 0.5],
+        [lw, slabThick, ld],
         ironMat,
       );
 
-      // Supporting vertical piers descending from landing underside (lz - 0.24)
+      // Supporting vertical piers descending from landing underside (lz - slabThick)
       const pierBottom = Number.isFinite(land.groundFloor)
         ? land.groundFloor
         : Number.isFinite(def.groundFloor)
@@ -522,14 +557,15 @@ function buildStationStair(def, { geometries, materials }) {
           : lz > z0 + 0.3
             ? z0
             : lz - 0.8;
-      const pierTop = lz - 0.2;
+      const pierTop = lz - slabThick + 0.04;
       const pierH = Math.max(0.4, pierTop - pierBottom);
+      const pierSpan = spanBetween(pierTop - pierH, pierTop);
       const insetX = Math.min(0.14, lw * 0.2);
       const insetN = Math.min(0.14, ld * 0.2);
       for (const px of [minLx + insetX, maxLx - insetX]) {
         for (const pn of [minLn + insetN, maxLn - insetN]) {
-          collector.push(postGeo, ironMat, [px, pierTop - pierH * 0.5, -pn], {
-            scale: [0.18, pierH, 0.18],
+          collector.push(postGeo, ironMat, [px, pierSpan.centerY, -pn], {
+            scale: [0.18, pierSpan.height, 0.18],
           });
         }
       }
@@ -803,8 +839,9 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
     }
   }
 
-  // Main iron deck slab and gilded edge trim
-  collector.pushBox([cx, floor - 0.14, cz], [dx, 0.28, dn], ironMat);
+  // Main iron deck slab and gilded edge trim (offset >= 0.02m outward from deck sides)
+  const deckThick = 0.28;
+  collector.pushBox([cx, anchorBelow(floor, deckThick), cz], [dx, deckThick, dn], ironMat);
 
   // Underside longitudinal girders, transverse cross-bracing, and end abutments / piers
   const girderHalfW = Math.max(0.2, width * 0.5 - 0.28);
@@ -902,20 +939,21 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
   }
 
   const halfW = width * 0.5 - 0.06;
-  const trimHalfW = width * 0.5 - 0.045;
+  const trimThick = 0.12;
+  const trimHalfW = anchorOutsideEdge(width * 0.5, trimThick, STRUCTURAL_CLEARANCE);
   const spanMin = alongX ? minX : minN;
   const spanMax = alongX ? maxX : maxN;
   for (const side of [-1, 1]) {
     const segments = subtractIntervals(spanMin, spanMax, openingsBySide.get(side));
     for (const [s0, s1] of segments) {
       const segLen = s1 - s0;
-      const trimSegLen = Math.max(0.02, segLen - 0.02);
+      const trimSegLen = Math.max(0.02, segLen - STRUCTURAL_CLEARANCE * 2);
       const segMid = (s0 + s1) * 0.5;
       if (alongX) {
         const rz = cz + side * halfW;
         const trimRz = cz + side * trimHalfW;
         collector.push(barXGeo, trimMat, [segMid, floor - 0.02, trimRz], {
-          scale: [trimSegLen, 0.08, 0.12],
+          scale: [trimSegLen, 0.08, trimThick],
           color: accent,
         });
         collector.push(barXGeo, trimMat, [segMid, floor + 0.96, rz], {
@@ -930,7 +968,7 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
         const trimRx = cx + side * trimHalfW;
         const segCz = -segMid;
         collector.push(barZGeo, trimMat, [trimRx, floor - 0.02, segCz], {
-          scale: [0.12, 0.08, trimSegLen],
+          scale: [trimThick, 0.08, trimSegLen],
           color: accent,
         });
         collector.push(barZGeo, trimMat, [rx, floor + 0.96, segCz], {
@@ -944,14 +982,25 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
     }
   }
 
-  // Railing posts & hanging lanterns along the bridge span
+  // Railing posts (end posts inset 0.05m onto deck) & hanging lanterns along the bridge span
   const POST_OPENING_MARGIN = 0.05;
+  const POST_END_INSET = 0.05;
   const postCount = Math.max(3, Math.min(10, Math.round(span / 4.5) + 1));
   const lanternStride = postCount > 6 ? 2 : 1;
+  const railSpanStart = alongX ? x0 : n0;
+  const railSpanEnd = alongX ? x1 : n1;
+  const spanDir = Math.sign(railSpanEnd - railSpanStart) || 1;
+  const railEndInset = span > POST_END_INSET * 2 ? POST_END_INSET : 0;
   for (let i = 0; i < postCount; i++) {
     const t = i / (postCount - 1);
-    const coord = alongX ? x0 + t * (x1 - x0) : n0 + t * (n1 - n0);
-    if (suppressLowEndPosts && Math.abs(coord - spanMin) <= ABUT_EPS) continue;
+    const rawCoord = railSpanStart + t * (railSpanEnd - railSpanStart);
+    if (suppressLowEndPosts && Math.abs(rawCoord - spanMin) <= ABUT_EPS) continue;
+    const coord =
+      i === 0
+        ? railSpanStart + spanDir * railEndInset
+        : i === postCount - 1
+          ? railSpanEnd - spanDir * railEndInset
+          : rawCoord;
     const hasLantern = i === 0 || i === postCount - 1 || i % lanternStride === 0;
     const lanternColor = i % 2 === 0 ? accent : secondary;
     for (const side of [-1, 1]) {
@@ -966,7 +1015,9 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
       if (inOpening) continue;
       const px = alongX ? coord : cx + side * halfW;
       const pz = alongX ? cz + side * halfW : -coord;
-      collector.push(postGeo, ironMat, [px, floor + 0.52, pz], { scale: [0.09, 1.04, 0.09] });
+      collector.push(postGeo, ironMat, [px, anchorOnTop(floor, 1.04), pz], {
+        scale: [0.09, 1.04, 0.09],
+      });
       if (hasLantern) {
         collector.push(lanternGeo, lanternMat, [px, floor + 1.24, pz], {
           scale: [0.7, 0.9, 0.7],
@@ -1030,13 +1081,21 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   const deckCx = (x0 + x1) * 0.5;
   const deckCz = -((n0 + n1) * 0.5);
 
-  // Platform deck slab + luminous gold safety curb
-  collector.pushBox([deckCx, floor - 0.22, deckCz], [deckW, 0.44, deckD], stoneMat);
-  collector.pushBox([deckCx, floor - 0.04, deckCz], [deckW + 0.18, 0.1, deckD + 0.18], trimMat, {
-    color: accent,
-  });
+  // Platform deck slab + luminous gold safety curb recessed 0.02m below stone top
+  const deckThick = 0.44;
+  collector.pushBox(
+    [deckCx, anchorBelow(floor, deckThick), deckCz],
+    [deckW, deckThick, deckD],
+    stoneMat,
+  );
+  collector.pushBox(
+    [deckCx, anchorRecessedBelow(floor, 0.1, STRUCTURAL_CLEARANCE), deckCz],
+    [deckW + 0.18, 0.1, deckD + 0.18],
+    trimMat,
+    { color: accent },
+  );
 
-  // Canopy columns, fascia roof, and hanging station lanterns
+  // Canopy columns, fascia roof, and hanging station lanterns (corner lanterns offset inward clear of columns)
   const canopyH = TROLLEY_INFILL_STATION_SPEC.canopyHeight;
   const insetX = Math.min(
     TROLLEY_INFILL_STATION_SPEC.maxInset,
@@ -1050,6 +1109,11 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   const px1 = x1 - insetX;
   const pz0 = -(n0 + insetN);
   const pz1 = -(n1 - insetN);
+  const fasciaCenterY = floor + canopyH - 0.02;
+  const fasciaBottomY = fasciaCenterY - 0.06;
+  const canopyLanternY = anchorBelow(fasciaBottomY, 0.24 * 2 * 1.2, 0.008);
+  const lanternInwardX = Math.min(0.38, Math.max(0, (px1 - px0) * 0.25));
+  const lanternInwardZ = Math.min(0.38, Math.max(0, Math.abs(pz1 - pz0) * 0.25));
   for (const px of [px0, px1]) {
     for (const pz of [pz0, pz1]) {
       pushPillar(
@@ -1067,22 +1131,21 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
         pz,
         TROLLEY_INFILL_STATION_SPEC.pierRadiusScale,
       );
-      pushLantern(px, floor + canopyH - 0.42, pz, accent);
+      const lx = px + Math.sign(deckCx - px) * lanternInwardX;
+      const lz = pz + Math.sign(deckCz - pz) * lanternInwardZ;
+      pushLantern(lx, canopyLanternY, lz, accent);
     }
   }
   collector.pushBox(
-    [deckCx, floor + canopyH + 0.12, deckCz],
+    [deckCx, anchorOnTop(floor + canopyH, 0.24), deckCz],
     [deckW + 0.4, 0.24, deckD + 0.4],
     stoneMat,
   );
-  collector.pushBox(
-    [deckCx, floor + canopyH - 0.02, deckCz],
-    [deckW + 0.52, 0.12, deckD + 0.52],
-    trimMat,
-    { color: secondary },
-  );
-  pushLantern(deckCx, floor + canopyH - 0.36, pz0, secondary);
-  pushLantern(deckCx, floor + canopyH - 0.36, pz1, secondary);
+  collector.pushBox([deckCx, fasciaCenterY, deckCz], [deckW + 0.52, 0.12, deckD + 0.52], trimMat, {
+    color: secondary,
+  });
+  pushLantern(deckCx, canopyLanternY, pz0, secondary);
+  pushLantern(deckCx, canopyLanternY, pz1, secondary);
 
   // Switchback stair tower landings, stepped flights, stanchioned handrails, and perimeter guardrails
   const landings = Array.isArray(def.landings) ? def.landings : [];
@@ -1108,10 +1171,13 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     const lcx = (lMinX + lMaxX) * 0.5;
     const lcz = -((lMinN + lMaxN) * 0.5);
     const ly = l[4];
-    collector.pushBox([lcx, ly - 0.16, lcz], [lw, 0.32, ld], stoneMat);
-    collector.pushBox([lcx, ly - 0.06, lcz], [lw + 0.1, 0.08, ld + 0.1], trimMat, {
-      color: secondary,
-    });
+    collector.pushBox([lcx, anchorBelow(ly, 0.32), lcz], [lw, 0.32, ld], stoneMat);
+    collector.pushBox(
+      [lcx, anchorRecessedBelow(ly, 0.08, STRUCTURAL_CLEARANCE), lcz],
+      [lw + 0.1, 0.08, ld + 0.1],
+      trimMat,
+      { color: secondary },
+    );
     allSlabs.push({ minX: lMinX, maxX: lMaxX, minN: lMinN, maxN: lMaxN, y: ly, isDeck: false });
   }
 
@@ -1224,7 +1290,6 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     const treadThick = Math.max(0.16, stepRise + 0.06);
     const treadWidth = Math.max(0.2, width - 0.06);
     const stanchionCount = run >= 14 ? 3 : 2;
-
     if (axis === 'x') {
       const slopeLen = Math.hypot(fw, dh);
       const pitch = Math.atan2(dh, fw);
@@ -1254,7 +1319,10 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
           const px = f[0] + t * (f[1] - f[0]);
           const ySurf = hStart + t * dh;
           // Spans [ySurf - 0.18, ySurf + 0.76], embedding into stringer below and handrail above
-          collector.push(postGeo, stoneMat, [px, ySurf + 0.29, -rn], { scale: [0.08, 0.94, 0.08] });
+          const stanchionSpan = spanBetween(ySurf - 0.16, ySurf + 0.76, 0.02, 0);
+          collector.push(postGeo, stoneMat, [px, stanchionSpan.centerY, -rn], {
+            scale: [0.08, stanchionSpan.height, 0.08],
+          });
         }
       }
     } else {
@@ -1285,7 +1353,10 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
           const t = i / (stanchionCount - 1);
           const pn = f[2] + t * (f[3] - f[2]);
           const ySurf = hStart + t * dh;
-          collector.push(postGeo, stoneMat, [rx, ySurf + 0.29, -pn], { scale: [0.08, 0.94, 0.08] });
+          const stanchionSpan = spanBetween(ySurf - 0.16, ySurf + 0.76, 0.02, 0);
+          collector.push(postGeo, stoneMat, [rx, stanchionSpan.centerY, -pn], {
+            scale: [0.08, stanchionSpan.height, 0.08],
+          });
         }
       }
     }
@@ -1348,16 +1419,20 @@ function buildCafeTerrace(def, { geometries, materials }) {
   ];
 
   const collector = createInstanceCollector();
+  const pillarHeight = OVERLAY_GEOMETRY_SPECS.pillar.height * CAFE_TERRACE_SPEC.pillarScale[1];
+  const pillarCenterY = anchorOnTop(floor, pillarHeight);
+  const plinthHeight = OVERLAY_GEOMETRY_SPECS.plinth.height * CAFE_TERRACE_SPEC.plinthScale[1];
+  const plinthCenterY = anchorOnTop(floor, plinthHeight);
 
   for (let i = 0; i < corners.length; i++) {
     const [cx, cz] = toWorld(corners[i][0], corners[i][1]);
 
-    collector.push(pillarGeo, stoneMat, [cx, floor + CAFE_TERRACE_SPEC.pillarCenterY, cz], {
+    collector.push(pillarGeo, stoneMat, [cx, pillarCenterY, cz], {
       rotation: [0, yaw, 0],
       scale: CAFE_TERRACE_SPEC.pillarScale,
     });
 
-    collector.push(plinthGeo, stoneMat, [cx, floor + CAFE_TERRACE_SPEC.plinthCenterY, cz], {
+    collector.push(plinthGeo, stoneMat, [cx, plinthCenterY, cz], {
       rotation: [0, yaw, 0],
       scale: CAFE_TERRACE_SPEC.plinthScale,
     });
@@ -1391,15 +1466,19 @@ function buildCafeTerrace(def, { geometries, materials }) {
   }
 
   // Two bistro cafe tables inside the pergola
+  const pedestalScaleY = 1.8;
+  const pedestalHeight = 0.4 * pedestalScaleY;
+  const pedestalTop = floor + pedestalHeight;
+  const tableCenterY = anchorOnTop(pedestalTop, 0.08, 0.005);
   for (let i = 0; i < 2; i++) {
     const offset = (i === 0 ? -1 : 1) * width * CAFE_TERRACE_SPEC.tableOffsetRatio;
     const [tx, tz] = toWorld(offset, 0);
-    collector.push(plinthGeo, stoneMat, [tx, floor + 0.36, tz], {
+    collector.push(plinthGeo, stoneMat, [tx, anchorOnTop(floor, pedestalHeight), tz], {
       rotation: [0, yaw, 0],
-      scale: [0.32, 1.8, 0.32],
+      scale: [0.32, pedestalScaleY, 0.32],
     });
 
-    collector.push(tableGeo, trimMat, [tx, floor + CAFE_TERRACE_SPEC.tableCenterY, tz], {
+    collector.push(tableGeo, trimMat, [tx, tableCenterY, tz], {
       rotation: [0, yaw, 0],
       scale: [1, 1, 1],
       color: i === 0 ? accent : secondary,
@@ -1439,7 +1518,8 @@ function buildCasaHearth(def, { geometries, materials }) {
   const collector = createInstanceCollector(boxGeo);
 
   // Central stone hearth plinth base
-  collector.push(plinthGeo, stoneMat, [x, floor + CASA_HEARTH_SPEC.plinthCenterY, z], {
+  const plinthTop = floor + CASA_HEARTH_SPEC.plinthHeight;
+  collector.push(plinthGeo, stoneMat, [x, anchorOnTop(floor, CASA_HEARTH_SPEC.plinthHeight), z], {
     rotation: [0, rotY, 0],
     scale: CASA_HEARTH_SPEC.plinthScale,
   });
@@ -1447,27 +1527,33 @@ function buildCasaHearth(def, { geometries, materials }) {
   // Two slender stone framing jambs flanking the hearth opening
   for (const sx of CASA_HEARTH_SPEC.jambOffsetsX) {
     const [px, pz] = toWorld(sx, 0);
-    collector.push(pillarGeo, stoneMat, [px, floor + CASA_HEARTH_SPEC.jambCenterY, pz], {
+    collector.push(pillarGeo, stoneMat, [px, anchorOnTop(floor, CASA_HEARTH_SPEC.jambHeight), pz], {
       rotation: [0, rotY, 0],
       scale: CASA_HEARTH_SPEC.jambScale,
     });
   }
 
   // Two stone chimney flue piers connecting mantel (floor + 1.532) to upper crown beam (floor + 1.978)
+  const beamHeight = 0.16 * 0.9;
+  const mantelCenterY = floor + 1.46;
+  const mantelTop = mantelCenterY + beamHeight * 0.5;
+  const crownCenterY = floor + 2.05;
+  const crownBottom = crownCenterY - beamHeight * 0.5;
+  const flueSpan = spanBetween(mantelTop, crownBottom, 0.027, 0.027);
   for (const sx of [-0.3, 0.3]) {
     const [px, pz] = toWorld(sx, 0.05);
-    collector.push(postGeo, stoneMat, [px, floor + 1.755, pz], {
-      rotation: [0, -yaw, 0],
-      scale: [0.22, 0.5, 0.18],
+    collector.push(postGeo, stoneMat, [px, flueSpan.centerY, pz], {
+      rotation: [0, rotY, 0],
+      scale: [0.22, flueSpan.height, 0.18],
     });
   }
 
   // Painted mantel shelf & decorative upper crown beam
   for (const [my, mw, color] of [
-    [1.46, 1.6, accent],
-    [2.05, 1.25, secondary],
+    [mantelCenterY, 1.6, accent],
+    [crownCenterY, 1.25, secondary],
   ]) {
-    collector.push(beamGeo, trimMat, [x, floor + my, z], {
+    collector.push(beamGeo, trimMat, [x, my, z], {
       rotation: [0, rotY, 0],
       scale: [mw, 0.9, 1.85],
       color,
@@ -1476,12 +1562,15 @@ function buildCasaHearth(def, { geometries, materials }) {
 
   // Grounded stone ember grate seating the ember brazier onto the plinth (bridges 0.480 -> 0.492)
   const [ex, ez] = toWorld(0, -0.06);
-  collector.pushBox([ex, floor + 0.49, ez], [0.56, 0.08, 0.34], stoneMat, {
-    rotation: [0, -yaw, 0],
+  const grateHeight = 0.08;
+  const grateCenterY = anchorOnTop(plinthTop, grateHeight, 0.03);
+  collector.pushBox([ex, grateCenterY, ez], [0.56, grateHeight, 0.34], stoneMat, {
+    rotation: [0, rotY, 0],
   });
 
-  // Warm hearth ember brazier at center & twin mantel candle lanterns
-  collector.push(lanternGeo, lanternMat, [ex, floor + 0.72, ez], {
+  // Warm hearth ember brazier seated on grate & twin mantel candle lanterns
+  const grateTop = grateCenterY + grateHeight * 0.5;
+  collector.push(lanternGeo, lanternMat, [ex, anchorOnTop(grateTop, 0.24 * 2 * 0.95, 0.038), ez], {
     scale: [1.15, 0.95, 1.15],
     color: accent,
   });

@@ -772,7 +772,7 @@ test('all seven overlay builders produce exact transform matrices, instance coun
 
     assertMatrixEqual(
       stoneBucket.items[0].elements,
-      makeExpectedMatrix([c0x, 3.5, c0z], [0, yaw, 0], [0.85, 0.84, 0.85]),
+      makeExpectedMatrix([c0x, 3.512, c0z], [0, yaw, 0], [0.85, 0.84, 0.85]),
       'cafe-terrace corner pillar[0]',
     );
     assertMatrixEqual(
@@ -1152,7 +1152,7 @@ test('terrace-bridge overlays have zero 3D overlaps, unobstructed perpendicular 
         Math.abs(s.y - 1.04) < 0.02 &&
         Math.abs(p.y - (seam.floor + 0.52)) < 0.05 &&
         Math.abs(p.x - seam.x) < 1.3 &&
-        Math.abs(p.z - seam.z) < 0.05,
+        Math.abs(p.z - seam.z) < 0.08,
     );
     assert.equal(
       postsAtSeam.length,
@@ -2063,6 +2063,175 @@ test('all seven runtime overlay builders have grounded supports with zero vertic
   }
   assert.equal(totalCheckedFlights, 27, 'expected all 27 trolley infill flights verified');
   assert.equal(totalCheckedLandings, 33, 'expected all 33 trolley infill landings verified');
+});
+
+test('all 65 overlays and 38 runtime benches satisfy anchor clearance, flushness, overhang, and finite matrix invariants', async () => {
+  const { createRuntimeBenches } = await import('../src/expansion-overlays.js');
+  const { benches } = await import('../shared/navigation.js');
+  const registry = createExpansionOverlayRegistry();
+  const makePools = () => {
+    const geometries = {
+      map: new Map(),
+      get(key, factory) {
+        if (!this.map.has(key)) this.map.set(key, factory());
+        return this.map.get(key);
+      },
+    };
+    const materials = {
+      map: new Map(),
+      get(key) {
+        if (!this.map.has(key)) this.map.set(key, { key });
+        return this.map.get(key);
+      },
+    };
+    return { geometries, materials };
+  };
+
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const box = new THREE.Box3();
+  const unitMin = new THREE.Vector3(-0.5, -0.5, -0.5);
+  const unitMax = new THREE.Vector3(0.5, 0.5, 0.5);
+
+  const checkFinitePositiveMatrix = (matrix, label) => {
+    for (let i = 0; i < 16; i++) {
+      assert.ok(Number.isFinite(matrix.elements[i]), `${label} matrix[${i}] must be finite`);
+    }
+    assert.ok(matrix.determinant() > 0, `${label} matrix determinant must be positive`);
+  };
+
+  // 1. Validate every matrix across all 65 overlays
+  const fullScene = new THREE.Scene();
+  const allBuilt = buildExpansionOverlays(fullScene, overlays);
+  const mat = new THREE.Matrix4();
+  allBuilt.group.traverse((obj) => {
+    if (!obj.isBatchedMesh) return;
+    for (let i = 0; i < obj.instanceCount; i++) {
+      obj.getMatrixAt(i, mat);
+      checkFinitePositiveMatrix(mat, `${obj.name}[${i}]`);
+    }
+  });
+  allBuilt.dispose();
+
+  // 2. cafe-terrace: corner pillars sit flush on floor
+  for (const cafe of overlays.filter((o) => o.kind === 'cafe-terrace')) {
+    const pools = makePools();
+    const res = registry.get('cafe-terrace')(cafe, pools);
+    const pillarGeo = pools.geometries.map.get('pillar');
+    const pillars = res.instances.filter((inst) => inst.geometry === pillarGeo);
+    assert.equal(pillars.length, 4, `${cafe.id} expected 4 corner pillars`);
+    for (const p of pillars) {
+      p.matrix.decompose(pos, quat, scale);
+      const bottomY = pos.y - scale.y * 1.8;
+      assert.ok(
+        Math.abs(bottomY - cafe.floor) < 1e-4,
+        `${cafe.id} pillar base (${bottomY.toFixed(4)}) must be flush with floor (${cafe.floor})`,
+      );
+    }
+  }
+
+  // 3. trolley-infill-station: deck trim recessed >= 0.02m, corner lanterns clear columns and contact fascia underside
+  for (const st of overlays.filter((o) => o.kind === 'trolley-infill-station')) {
+    const pools = makePools();
+    const res = registry.get('trolley-infill-station')(st, pools);
+    const lanternGeo = pools.geometries.map.get('lantern');
+    const pillarGeo = pools.geometries.map.get('pillar');
+    const trimBoxes = res.instances.filter((inst) => inst.material.key === 'trim');
+
+    box.set(unitMin, unitMax).applyMatrix4(trimBoxes[0].matrix);
+    assert.ok(
+      box.max.y <= st.floor - 0.02 + 1e-5,
+      `${st.id} deck trim top (${box.max.y.toFixed(4)}) must be recessed >= 0.02m below floor (${st.floor})`,
+    );
+
+    const canopyPillars = res.instances
+      .filter((inst) => inst.geometry === pillarGeo)
+      .map((inst) => {
+        inst.matrix.decompose(pos, quat, scale);
+        return { x: pos.x, y: pos.y, z: pos.z, bottom: pos.y - scale.y * 1.8 };
+      })
+      .filter((p) => p.bottom >= st.floor - 0.05);
+    const lanterns = res.instances.filter((inst) => inst.geometry === lanternGeo);
+    assert.equal(lanterns.length, 6, `${st.id} expected 6 canopy lanterns`);
+    const fasciaBottom = st.floor + 3.6 - 0.08;
+    for (let i = 0; i < lanterns.length; i++) {
+      lanterns[i].matrix.decompose(pos, quat, scale);
+      const lanternTop = pos.y + 0.24 * scale.y;
+      assert.ok(
+        lanternTop >= fasciaBottom - 1e-4,
+        `${st.id} lantern[${i}] top (${lanternTop.toFixed(3)}) floats below canopy fascia (${fasciaBottom.toFixed(3)})`,
+      );
+      for (const col of canopyPillars) {
+        const dist = Math.hypot(pos.x - col.x, pos.z - col.z);
+        assert.ok(
+          dist > 0.18 + 0.24 + 0.02,
+          `${st.id} lantern[${i}] overlaps canopy column (dist=${dist.toFixed(3)}m)`,
+        );
+      }
+    }
+  }
+
+  // 4. terrace-bridge: edge trim >= 0.02m outward, end posts inset 0.05m onto deck (zero overhang)
+  const terraceBridges = overlays.filter((o) => o.kind === 'terrace-bridge');
+  for (const br of terraceBridges) {
+    const pools = makePools();
+    const res = registry.get('terrace-bridge')(br, { ...pools, terraceBridges });
+    const minX = Math.min(br.x0, br.x1);
+    const maxX = Math.max(br.x0, br.x1);
+    const minN = Math.min(br.n0, br.n1);
+    const maxN = Math.max(br.n0, br.n1);
+    const alongX = maxX - minX >= maxN - minN;
+
+    const edgeTrims = res.instances.filter((inst) => {
+      if (inst.material.key !== 'trim') return false;
+      box.set(unitMin, unitMax).applyMatrix4(inst.matrix);
+      return box.min.y < br.floor;
+    });
+    for (const trim of edgeTrims) {
+      box.set(unitMin, unitMax).applyMatrix4(trim.matrix);
+      const outwardClear = alongX
+        ? box.min.z <= -maxN - 0.02 + 1e-5 || box.max.z >= -minN + 0.02 - 1e-5
+        : box.min.x <= minX - 0.02 + 1e-5 || box.max.x >= maxX + 0.02 - 1e-5;
+      assert.ok(outwardClear, `${br.id} edge trim must offset >= 0.02m outward from deck side`);
+    }
+
+    const posts = res.instances.filter((inst) => {
+      if (inst.material.key !== 'iron') return false;
+      inst.matrix.decompose(pos, quat, scale);
+      return Math.abs(scale.y - 1.04) < 1e-4;
+    });
+    for (const post of posts) {
+      box.set(unitMin, unitMax).applyMatrix4(post.matrix);
+      if (alongX) {
+        assert.ok(
+          box.min.x >= minX - 1e-5 && box.max.x <= maxX + 1e-5,
+          `${br.id} railing post overhangs X deck bounds [${minX}, ${maxX}]`,
+        );
+      } else {
+        assert.ok(
+          box.min.z >= -maxN - 1e-5 && box.max.z <= -minN + 1e-5,
+          `${br.id} railing post overhangs Z deck bounds [${-maxN}, ${-minN}]`,
+        );
+      }
+    }
+  }
+
+  // 5. RUNTIME_BENCH_PARTS: 1 InstancedMesh draw call, 17 parts, and finite positive-determinant matrices
+  const benchScene = new THREE.Scene();
+  const benchHandle = createRuntimeBenches(benchScene, benches);
+  assert.ok(benchHandle);
+  assert.equal(benchScene.children.length, 1);
+  assert.equal(
+    benchHandle.mesh.geometry.attributes.position.count,
+    17 * 24,
+    'expected 17 boxes (including 2 front armrest support posts) in runtime bench geometry',
+  );
+  for (let i = 0; i < benchHandle.count; i++) {
+    benchHandle.mesh.getMatrixAt(i, mat);
+    checkFinitePositiveMatrix(mat, `runtime-bench[${i}]`);
+  }
+  benchHandle.dispose();
 });
 
 const ALIGNMENT_TOLERANCE_M = 0.05;

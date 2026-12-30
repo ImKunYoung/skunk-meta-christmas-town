@@ -34,7 +34,6 @@ import {
 import { isEnclosedLocation, quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   formatStatusRemaining,
-  isStatusExpired,
   normalizeCustomStatusEmoji,
   normalizeCustomStatusText,
   normalizePresenceStatus,
@@ -148,7 +147,9 @@ import { observeNameplateViewport } from './nameplate-viewport.js';
 import {
   applySinglePeerPresenceUpdate,
   createAfkTracker,
+  createPresenceCountdownController,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  resolveOfflineReconnectPresence,
   resolvePresenceAutoMute,
   syncPresenceSummary,
 } from './presence.js';
@@ -598,6 +599,7 @@ export function createHudSession(bridge) {
   const presenceHandSr = get('presence-hand-sr');
   const presenceStatusSr = get('presence-status-sr');
   let selectedStatusDuration = 'none';
+  let presenceDirtyOffline = false;
   const hudStack = get('hud-stack');
   const hudStackScrollObserver = observeScrollableFocusability(hudStack);
   const cleanupHudStackScrollObserver = () => {
@@ -6766,6 +6768,8 @@ export function createHudSession(bridge) {
   function applyPresenceState(id, status, afk, statusText, statusEmoji, statusExpiresAt) {
     const peer = others.get(id);
     const wasBusy = peer?.status === 'busy';
+    const prevSelfExpiresAt =
+      self && id === self.id ? normalizeStatusExpiresAt(self.statusExpiresAt) : null;
     applySinglePeerPresenceUpdate({
       id,
       status,
@@ -6787,9 +6791,18 @@ export function createHudSession(bridge) {
         rosterUi?.updatePeerVoice(id, peer);
         if (isBusy) wayfinding?.handlePeerBusy?.(id, true);
       }
+      if (typeof scheduleStatusExpiryTimer === 'function') {
+        scheduleStatusExpiryTimer();
+      }
     }
     if (self && id === self.id) {
-      if (!self.statusExpiresAt) {
+      if (
+        !self.statusExpiresAt &&
+        (prevSelfExpiresAt !== null ||
+          self.status !== 'active' ||
+          self.statusText ||
+          self.statusEmoji)
+      ) {
         selectedStatusDuration = 'none';
       }
       scheduleStatusExpiryTimer();
@@ -6798,21 +6811,27 @@ export function createHudSession(bridge) {
     syncOpenVisitorCard(id);
   }
 
-  let statusExpiryTimer = null;
-  let statusCountdownTimer = null;
   function clearCustomStatusDebounce() {
     roomPopoverController?.clearCustomStatusDebounce();
   }
 
+  const presenceCountdownController = createPresenceCountdownController({
+    getSelf: () => self,
+    getOthers: () => others,
+    onSelfExpired: () => handleLocalStatusExpired(),
+    onSelfTick: () => {
+      if (!self) return;
+      updateStatusPickerUI();
+      rosterUi?.updatePeerPresence(self.id, self);
+    },
+    onPeerTick: (id, peer) => {
+      rosterUi?.updatePeerPresence(id, peer);
+      syncOpenVisitorCard(id);
+    },
+  });
+
   function clearStatusExpiryTimers() {
-    if (statusExpiryTimer !== null) {
-      clearTimeout(statusExpiryTimer);
-      statusExpiryTimer = null;
-    }
-    if (statusCountdownTimer !== null) {
-      clearTimeout(statusCountdownTimer);
-      statusCountdownTimer = null;
-    }
+    presenceCountdownController.clear();
   }
 
   function handleLocalStatusExpired() {
@@ -6831,28 +6850,7 @@ export function createHudSession(bridge) {
   }
 
   function scheduleStatusExpiryTimer() {
-    clearStatusExpiryTimers();
-    if (!self || self.statusExpiresAt === null || self.statusExpiresAt === undefined) return;
-    const now = Date.now();
-    if (isStatusExpired(self.statusExpiresAt, { now })) {
-      handleLocalStatusExpired();
-      return;
-    }
-    const remainingMs = Math.max(0, self.statusExpiresAt - now);
-    statusExpiryTimer = setTimeout(() => {
-      statusExpiryTimer = null;
-      handleLocalStatusExpired();
-    }, remainingMs);
-    const nextTickMs = Math.min(remainingMs, remainingMs % 60_000 || 60_000);
-    if (nextTickMs < remainingMs) {
-      statusCountdownTimer = setTimeout(() => {
-        statusCountdownTimer = null;
-        if (!self) return;
-        updateStatusPickerUI();
-        rosterUi?.updatePeerPresence(self.id, self);
-        scheduleStatusExpiryTimer();
-      }, nextTickMs);
-    }
+    presenceCountdownController.schedule();
   }
 
   function ensureActiveBeforeUnmute() {
@@ -6941,6 +6939,7 @@ export function createHudSession(bridge) {
     rosterUi?.updatePeerPresence(self.id, self);
     if (districtMap?.isOpen()) districtMap.syncVisitors();
     if (changed && socket?.readyState === WebSocket.OPEN) {
+      presenceDirtyOffline = false;
       socket.send(
         JSON.stringify({
           type: 'status',
@@ -6951,6 +6950,8 @@ export function createHudSession(bridge) {
           statusExpiresAt: nextStatusExpiresAt,
         }),
       );
+    } else if (changed) {
+      presenceDirtyOffline = true;
     }
     autoMuteMicForPresence({
       prevStatus,
@@ -9413,6 +9414,15 @@ export function createHudSession(bridge) {
       ? normalizeStatusExpiresAt(self?.statusExpiresAt)
       : null;
     const preservedProfile = isRoomSwitch ? normalizeVisitorProfile(self?.profile) : null;
+    const preservedOfflinePresence = resolveOfflineReconnectPresence({
+      isReconnect,
+      isRoomSwitch,
+      presenceDirtyOffline,
+      self,
+    });
+    if (preservedOfflinePresence?.expired) {
+      selectedStatusDuration = 'none';
+    }
     const isFreshArrival = !isReconnect && !isRoomSwitch;
     const savedSessionPrefs = isFreshArrival ? loadSessionPreferences(getLocalStorage()) : null;
     const targetTouchMode =
@@ -9476,6 +9486,13 @@ export function createHudSession(bridge) {
       quietMode = preservedQuietMode;
       self.quietMode = preservedQuietMode;
       if (preservedMicActive) self.mic = true;
+    }
+    if (preservedOfflinePresence) {
+      self.status = preservedOfflinePresence.status;
+      self.afk = preservedOfflinePresence.afk;
+      self.statusText = preservedOfflinePresence.statusText;
+      self.statusEmoji = preservedOfflinePresence.statusEmoji;
+      self.statusExpiresAt = preservedOfflinePresence.statusExpiresAt;
     }
     if (isFreshArrival && savedSessionPrefs) {
       quietMode = savedSessionPrefs.quietMode;
@@ -9553,6 +9570,21 @@ export function createHudSession(bridge) {
         );
       }
     }
+    if (preservedOfflinePresence && socket?.readyState === WebSocket.OPEN) {
+      presenceDirtyOffline = false;
+      socket.send(
+        JSON.stringify({
+          type: 'status',
+          status: self.status,
+          afk: self.afk,
+          statusText: self.statusText,
+          statusEmoji: self.statusEmoji,
+          statusExpiresAt: self.statusExpiresAt,
+        }),
+      );
+    } else if (isFreshArrival || isRoomSwitch) {
+      presenceDirtyOffline = false;
+    }
     getVoice()?.setQuietMode?.(quietMode);
     getVoice()?.setBlockedPeers?.(blockedPeers);
     world.setLocalPlayer(self);
@@ -9595,7 +9627,6 @@ export function createHudSession(bridge) {
     updateQuietModeUI();
     updateStatusPickerUI();
     updateProfileEditorUI();
-    scheduleStatusExpiryTimer();
     updateRaiseHandUI();
     afkTracker.start();
     updateCameraUI();
@@ -9630,6 +9661,7 @@ export function createHudSession(bridge) {
         });
       }
     }
+    scheduleStatusExpiryTimer();
     invalidateMentionNamesCache();
     if (
       isReconnect &&
@@ -9893,6 +9925,8 @@ export function createHudSession(bridge) {
     sessionName = '';
     self = undefined;
     invalidateMentionNamesCache();
+    selectedStatusDuration = 'none';
+    presenceDirtyOffline = false;
     resetSessionState();
     eventCooldowns.clear();
     presenceAlertQueue.reset();
@@ -10215,6 +10249,9 @@ export function createHudSession(bridge) {
             });
           }
           updatePresence();
+          if (joinedPlayer.statusExpiresAt !== null) {
+            scheduleStatusExpiryTimer();
+          }
           if (hudRoomSwitcher?.open) {
             hudRoomController?.render({ announce: false });
           }
@@ -10368,6 +10405,10 @@ export function createHudSession(bridge) {
           const departed = others.get(packet.id);
           others.delete(packet.id);
           invalidateMentionNamesCache();
+          presenceCountdownController.forgetPeer(packet.id);
+          if (departed?.statusExpiresAt !== null && departed?.statusExpiresAt !== undefined) {
+            scheduleStatusExpiryTimer();
+          }
           if (visitorCardController?.getActiveId() === packet.id) {
             closeVisitorCard({ restoreFocus: false, announce: true });
           }

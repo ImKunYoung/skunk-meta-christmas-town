@@ -108,7 +108,7 @@ export const CAFE_TERRACE_SPEC = Object.freeze({
   defaultWidth: 4.8,
   defaultDepth: 3.6,
   pillarScale: Object.freeze([0.85, 0.84, 0.85]),
-  pillarCenterY: 1.5,
+  pillarCenterY: Number((OVERLAY_GEOMETRY_SPECS.pillar.height * 0.84 * 0.5).toFixed(6)),
   pillarRadius: Number((OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom * 0.85).toFixed(6)),
   pillarColliderHeight: 3.02,
   plinthScale: Object.freeze([0.62, 0.9, 0.62]),

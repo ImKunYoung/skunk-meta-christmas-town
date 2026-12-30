@@ -278,16 +278,17 @@ def winding_alley(
                         return True
         return False
 
-    # Add generous navigation-only flared connection aprons into start/end decks for effortless footing!
+    # Add navigation-only connection aprons into start/end decks flush with alley width for seamless footing
     for end_idx, sign_dir in ((0, -1.0), (n - 1, 1.0)):
         x, y, z = mod_pts[end_idx]
         tx, ty = tangents[end_idx]
         nx, ny = -ty, tx
-        hw = widths[end_idx] * 0.5 + 0.35
+        hw = widths[end_idx] * 0.5
+        apron_len = 1.0
         p0 = (x + nx * hw, y + ny * hw)
         p1 = (x - nx * hw, y - ny * hw)
-        p2 = (x + tx * sign_dir * 1.4 - nx * hw, y + ty * sign_dir * 1.4 - ny * hw)
-        p3 = (x + tx * sign_dir * 1.4 + nx * hw, y + ty * sign_dir * 1.4 + ny * hw)
+        p2 = (x + tx * sign_dir * apron_len - nx * hw, y + ty * sign_dir * apron_len - ny * hw)
+        p3 = (x + tx * sign_dir * apron_len + nx * hw, y + ty * sign_dir * apron_len + ny * hw)
         mesh.layout.add_quad(name, p0, p1, p2, p3, z, z)
 
     # Build continuous walkable quads + slope-conforming cobblestone road + houses + grounded bunting & lamps!
@@ -1855,6 +1856,8 @@ def build_transit_network(mesh):
                 for side in (-2.7, 2.7):
                     mesh.box(px + side, py, z_base + h * 0.5, 0.48, 0.48, h, 'iron')
                     mesh.box(px + side, py, z_base + 0.35, 0.72, 0.72, 0.70, 'bronze')
+                    mesh.layout.block(px + side, py, z_base, 0.48, 0.48, h)
+                    mesh.layout.block(px + side, py, z_base, 0.72, 0.72, 0.70)
                 mesh.box(px, py, z_top, 6.2, 0.65, 0.55, 'bronze')
                 mesh.box(px, py, z_top - 0.35, 5.8, 0.20, 0.16, line['color'])
                 for side in (-2.7, 2.7):
@@ -2563,7 +2566,7 @@ def populate_npcs_and_path_events(layout):
         ('npc-crown-musician', 'Don Alejandro', '왕관 전망대 기타리스트', '#c0392b', 'sombrero', 'guitar',
          [(4.5, 158.0, 8.1)], 8.1, 0.0, 'guitar'),
         ('npc-crown-guide', 'Estrella', '케이블카 안내원', '#fd79a8', 'cap', 'lantern',
-         [(-24.0, 158.0, 8.1), (2.0, 158.0, 8.1)], 8.1, 1.2, 'conductor'),
+         [(-24.0, 156.5, 8.1), (2.0, 156.5, 8.1)], 8.1, 1.2, 'conductor'),
 
         # Grand Central Trolley Station (Estación Central)
         ('npc-conductor', 'Jefe Ramón', '중앙역 기관사', '#c0392b', 'cap', 'lantern',
@@ -2615,7 +2618,7 @@ def populate_npcs_and_path_events(layout):
 
         # Candlelit Panteón, Fiesta Stage (FULL MARIACHI BAND!), Cenote, Summit & Winding Alleys!
         ('npc-panteon-keeper', 'Abuelo Ernesto', '촛불 성소 지킴이', '#f39c12', 'sombrero', 'lantern',
-         [(-3.2, 306.0, 11.7), (-3.2, 327.5, 11.7), (3.2, 327.5, 11.7), (3.2, 306.0, 11.7)], 11.7, 1.15, 'lantern'),
+         [(-3.2, 306.0, 11.7), (-3.2, 326.8, 11.7), (3.2, 326.8, 11.7), (3.2, 306.0, 11.7)], 11.7, 1.15, 'lantern'),
         ('npc-panteon-violin', 'Señorita Alma', '성소 바이올리니스트', '#a29bfe', 'crown', 'violin',
          [(3.8, 327.5, 11.7)], 11.7, 0.0, 'violin'),
         ('npc-panteon-visitor', 'Beatriz', '성소 참배객', '#a29bfe', 'crown', 'marigold',
@@ -3835,7 +3838,7 @@ EXPANSION_RUNTIME_BENCHES = [
         'id': 'station-balcony-w-t2-bench',
         'name': 'Estación Central West Mezzanine Bench',
         'x': 103.2,
-        'north': 104.5,
+        'north': 103.0,
         'floor': 7.1,
         'yaw': 1.5708,
         'label': 'Sit & Rest',
@@ -3844,7 +3847,7 @@ EXPANSION_RUNTIME_BENCHES = [
         'id': 'station-balcony-e-t2-bench',
         'name': 'Estación Central East Mezzanine Bench',
         'x': 140.8,
-        'north': 106.0,
+        'north': 108.0,
         'floor': 7.1,
         'yaw': -1.5708,
         'label': 'Sit & Rest',
@@ -3853,7 +3856,7 @@ EXPANSION_RUNTIME_BENCHES = [
         'id': 'station-balcony-w-t3-bench',
         'name': 'Estación Central West Upper Gallery Bench',
         'x': 103.0,
-        'north': 122.0,
+        'north': 119.25,
         'floor': 11.1,
         'yaw': 1.5708,
         'label': 'Sit & Enjoy Lantern Glow',
@@ -3862,7 +3865,7 @@ EXPANSION_RUNTIME_BENCHES = [
         'id': 'station-balcony-e-t3-bench',
         'name': 'Estación Central East Upper Gallery Bench',
         'x': 141.0,
-        'north': 122.0,
+        'north': 119.25,
         'floor': 11.1,
         'yaw': -1.5708,
         'label': 'Sit & Enjoy Lantern Glow',
