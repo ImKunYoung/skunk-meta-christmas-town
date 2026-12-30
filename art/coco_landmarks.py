@@ -449,7 +449,7 @@ def district(mesh, collection, inst_col, materials, archetypes):
                                   name_prefix='BelfryCasa', room_label='Belfry Court Casa')
             cypress(mesh, s * (7.32 + i * 5.05), 105.55, 2.7, 4.4 + i % 2 * 1.5)
         for i in range(6):
-            flowers(mesh, s * (6.45 + 1.02 * i), 92.81, 0.95, 0.31, 22)
+            flowers(mesh, s * (6.45 + 1.02 * i), 91.45, 0.95, 0.31, 22)
 
     # Connect West & East Lantern Balconies with a magical glowing Sky-Bridge right over Lantern Street!
     deck(mesh, 'Lantern Balcony', -10.0, 10.0, 54.8, 58.2, 9.0, pave=True)
@@ -881,8 +881,8 @@ def grand_central_station(
             # Multi-level ornate side galleries / balconies inside the station (Images 5, 7!)
             if i < 8:
                 for gz in (z + 4.4, z + 8.4):
-                    mesh.box(cx + side * (hw - 1.8), ry + 2.75, gz, 2.4, 5.4, 0.24, 'iron')
-                    mesh.box(cx + side * (hw - 3.0), ry + 2.75, gz + 0.52, 0.12, 5.4, 0.9, 'bronze')
+                    mesh.box(cx + side * (hw - 1.8), ry + 2.75, gz - 0.12, 2.4, 5.4, 0.24, 'iron')
+                    mesh.box(cx + side * (hw - 3.0), ry + 2.75, gz + 0.47, 0.12, 5.4, 0.94, 'bronze')
                     mesh.box(cx + side * (hw - 2.9), ry + 2.75, gz + 1.02, 0.14, 5.4, 0.10, 'amber')
         # Vaulted iron arch ribs overhead
         arch(mesh, frame(cx, ry, 0), 0, z + vault_h, hw - 0.6, 10.5, 0.45, 0.52, 'iron', segs=14)
