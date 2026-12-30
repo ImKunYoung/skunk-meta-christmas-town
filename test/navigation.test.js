@@ -2905,7 +2905,7 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
       x0: -36.15,
       x1: -33.95,
       n0: 158.5,
-      n1: 200.6,
+      n1: 199.05,
       floor: 23.4,
     },
     {
@@ -2913,7 +2913,7 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
       region: 'West Hills · Terrace 6',
       x0: -36.15,
       x1: -33.95,
-      n0: 197.5,
+      n0: 199.05,
       n1: 239.6,
       floor: 23.4,
     },
@@ -2922,8 +2922,8 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
       region: 'East Hills · Terrace 6',
       x0: 41.85,
       x1: 44.05,
-      n0: 158.5,
-      n1: 200.6,
+      n0: 160.05,
+      n1: 199.05,
       floor: 23.4,
     },
     {
@@ -2931,7 +2931,7 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
       region: 'East Hills · Terrace 6',
       x0: 41.85,
       x1: 44.05,
-      n0: 197.5,
+      n0: 199.05,
       n1: 239.6,
       floor: 23.4,
     },
@@ -3412,7 +3412,7 @@ test('derived runtime colliders block all 124 solid overlay prop footprints and 
         solidProps.push({
           label: `${overlay.id} hearth jamb`,
           x: overlay.x + sx * cosY,
-          north: overlay.north + sx * sinY,
+          north: overlay.north - sx * sinY,
           floor: overlay.floor,
         });
       }
@@ -3661,5 +3661,42 @@ test('authored NPC validator fails immediately when a blocked waypoint or blocke
         msg.includes('npc-injected-shelf') && msg.includes('seg[0]') && msg.includes('moveFloor'),
     ),
     `expected blocked segment failure for npc-injected-shelf seg[0], got: ${blockedSegment.failures.join('; ')}`,
+  );
+});
+
+test('terrace-bridge overlays have zero 3D deck volume overlaps in shared/district.json', () => {
+  const bridges = district.overlays.filter((o) => o.kind === 'terrace-bridge');
+  assert.equal(bridges.length, 33, `expected 33 terrace-bridge overlays, got ${bridges.length}`);
+
+  const overlaps = [];
+  for (let i = 0; i < bridges.length; i++) {
+    const a = bridges[i];
+    const ax0 = Math.min(a.x0, a.x1);
+    const ax1 = Math.max(a.x0, a.x1);
+    const an0 = Math.min(a.n0, a.n1);
+    const an1 = Math.max(a.n0, a.n1);
+    const ay0 = a.floor - 0.28;
+    const ay1 = a.floor + 1.24;
+    for (let j = i + 1; j < bridges.length; j++) {
+      const b = bridges[j];
+      const bx0 = Math.min(b.x0, b.x1);
+      const bx1 = Math.max(b.x0, b.x1);
+      const bn0 = Math.min(b.n0, b.n1);
+      const bn1 = Math.max(b.n0, b.n1);
+      const by0 = b.floor - 0.28;
+      const by1 = b.floor + 1.24;
+      const ox = Math.max(0, Math.min(ax1, bx1) - Math.max(ax0, bx0));
+      const on = Math.max(0, Math.min(an1, bn1) - Math.max(an0, bn0));
+      const oy = Math.max(0, Math.min(ay1, by1) - Math.max(ay0, by0));
+      const vol = ox * on * oy;
+      if (vol > 1e-6) {
+        overlaps.push(`${a.id} <-> ${b.id} (${vol.toFixed(3)} m^3)`);
+      }
+    }
+  }
+  assert.deepEqual(
+    overlaps,
+    [],
+    `expected zero terrace-bridge 3D volume overlaps, found: ${overlaps.join(', ')}`,
   );
 });
