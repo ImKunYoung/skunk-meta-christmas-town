@@ -814,6 +814,55 @@ test('src/world.js lazily mounts gothic-castle-modules via createSingleFlightLoa
   );
 });
 
+test('src/world.js and src/main.js wire syncGothicCastle after loadDistrictNav()', () => {
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+
+  assert.ok(
+    worldSrc.includes('syncGothicCastle(defs = gothicModuleDefs)'),
+    'src/world.js must expose syncGothicCastle(defs = gothicModuleDefs)',
+  );
+
+  const hudSessionMatch = mainSrc.match(
+    /const ensureHudSession = createSingleFlightLoader\([\s\S]*?createHudSession\(/,
+  );
+  assert.ok(hudSessionMatch, 'expected ensureHudSession in src/main.js');
+  assert.ok(
+    hudSessionMatch[0].includes('world?.syncGothicCastle?.()'),
+    'ensureHudSession() must call world?.syncGothicCastle?.() before createHudSession()',
+  );
+
+  const inviteMatch = mainSrc.match(/function preloadInviteNav\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(inviteMatch, 'expected preloadInviteNav() in src/main.js');
+  assert.ok(
+    inviteMatch[0].includes('world?.syncGothicCastle?.()'),
+    'preloadInviteNav() must call world?.syncGothicCastle?.() after loadDistrictNav()',
+  );
+});
+
+test('mount(defs) deduplicates by builtIds so repeated calls keep module and instance counts unchanged', () => {
+  const scene = new THREE.Scene();
+  const defs = createSampleCastleDistrict();
+  const built = buildGothicCastleModules(scene, []);
+  try {
+    const firstCount = built.mount(defs);
+    const firstStats = built.getStats();
+    assert.equal(firstCount, defs.length);
+    assert.equal(firstStats.modules, defs.length);
+    assert.ok(firstStats.totalInstances > 0, 'expected instances after initial mount');
+
+    const secondCount = built.mount(defs);
+    const secondStats = built.getStats();
+    assert.equal(secondCount, firstCount);
+    assert.equal(secondStats.modules, firstStats.modules);
+    assert.equal(secondStats.totalInstances, firstStats.totalInstances);
+    assert.equal(secondStats.drawCalls, firstStats.drawCalls);
+    assert.equal(secondStats.triangles, firstStats.triangles);
+  } finally {
+    built.dispose();
+  }
+});
+
 test('live shared/district.json Gothic castle & viaduct provide continuous multi-level navigation north of Mirador de las Estrellas with client/server parity', () => {
   const district = JSON.parse(
     readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
