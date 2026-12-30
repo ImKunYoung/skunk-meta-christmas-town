@@ -33,115 +33,11 @@ import {
 } from '../src/chat-format.js';
 import { restoreFocusBeforeHide } from '../src/focus.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
+import { createChatFakeDom } from './helpers/chat-fake-dom.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const hudShellCss = readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 const hudSessionJs = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
-
-function createFakeDom() {
-  class FakeNode {
-    constructor(nodeType, tagName = null) {
-      this.nodeType = nodeType;
-      this.tagName = tagName;
-      this.children = [];
-      this.parentNode = null;
-      this.dataset = {};
-      this.className = '';
-      this.attributes = {};
-      this.listeners = {};
-      this.hidden = false;
-      this.style = {
-        props: {},
-        setProperty(name, value) {
-          this.props[name] = value;
-        },
-      };
-      this.classList = {
-        add: (...cls) => {
-          const set = new Set(this.className.split(/\s+/).filter(Boolean));
-          for (const c of cls) set.add(c);
-          this.className = [...set].join(' ');
-        },
-        remove: (...cls) => {
-          const set = new Set(this.className.split(/\s+/).filter(Boolean));
-          for (const c of cls) set.delete(c);
-          this.className = [...set].join(' ');
-        },
-        contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
-      };
-      this.textContent = '';
-    }
-    set innerHTML(_val) {
-      throw new Error('innerHTML must never be used');
-    }
-    setAttribute(name, value) {
-      this.attributes[name] = String(value);
-    }
-    getAttribute(name) {
-      return this.attributes[name] ?? null;
-    }
-    removeAttribute(name) {
-      delete this.attributes[name];
-    }
-    addEventListener(type, fn) {
-      this.listeners[type] = fn;
-    }
-    remove() {
-      if (!this.parentNode) return;
-      const idx = this.parentNode.children.indexOf(this);
-      if (idx !== -1) this.parentNode.children.splice(idx, 1);
-      this.parentNode = null;
-    }
-    replaceChildren(...items) {
-      for (const child of this.children) child.parentNode = null;
-      this.children = [];
-      this.append(...items);
-    }
-    append(...items) {
-      for (const item of items) {
-        if (!item) continue;
-        if (item.nodeType === 11) {
-          for (const child of item.children) {
-            child.parentNode = this;
-            this.children.push(child);
-          }
-          item.children = [];
-          continue;
-        }
-        if (item.parentNode) item.remove();
-        item.parentNode = this;
-        this.children.push(item);
-      }
-    }
-    querySelectorAll(selector) {
-      const results = [];
-      const match = (node) => {
-        const classes = (node.className || '').split(/\s+/).filter(Boolean);
-        if (selector === '.chat-time[data-ts]') {
-          return classes.includes('chat-time') && node.dataset.ts !== undefined;
-        }
-        return classes.includes(selector.slice(1));
-      };
-      const walk = (node) => {
-        for (const child of node.children || []) {
-          if (match(child)) results.push(child);
-          walk(child);
-        }
-      };
-      walk(this);
-      return results;
-    }
-  }
-  return {
-    createDocumentFragment: () => new FakeNode(11, '#fragment'),
-    createElement: (tag) => new FakeNode(1, tag.toLowerCase()),
-    createTextNode: (value) => {
-      const node = new FakeNode(3, '#text');
-      node.text = String(value);
-      return node;
-    },
-  };
-}
 
 test('shared/chat-reactions.js allowlist matches every emoji in the chat picker and rejects custom strings', () => {
   const chatEmojiPopoverJs = readFileSync(
@@ -515,7 +411,7 @@ test('populateChatLine and syncChatLineReactions render accessible controls, omi
   const prevLocale = getLocale();
   try {
     setLocale('en');
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const chatLog = doc.createElement('ol');
     const line = doc.createElement('li');
     chatLog.append(line);
@@ -601,7 +497,7 @@ test('hud-session chat_react patches DOM in place and never increments unread, s
     return match[0];
   }
 
-  const doc = createFakeDom();
+  const doc = createChatFakeDom();
   const chatLog = doc.createElement('ol');
   Object.defineProperty(chatLog, 'childElementCount', { get: () => chatLog.children.length });
   Object.defineProperty(chatLog, 'scrollHeight', { get: () => 400 });
@@ -948,7 +844,7 @@ test('populateChatLine renders inline action row with .chat-react-trigger beside
   const prevLocale = getLocale();
   try {
     setLocale('en');
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const chatLog = doc.createElement('ol');
     const dmLine = doc.createElement('li');
     chatLog.append(dmLine);
@@ -1028,7 +924,7 @@ test('applyChatReactionPacket scrolls #chat-log to bottom when near bottom and p
     return match[0];
   }
 
-  const doc = createFakeDom();
+  const doc = createChatFakeDom();
   const chatLog = doc.createElement('ol');
   Object.defineProperty(chatLog, 'childElementCount', { get: () => chatLog.children.length });
   let fakeScrollHeight = 200;
@@ -1230,7 +1126,7 @@ test('reaction pills render singular ARIA copy and reactor-name tooltips with de
   const prevLocale = getLocale();
   try {
     setLocale('en');
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const chatLog = doc.createElement('ol');
     const line = doc.createElement('li');
     chatLog.append(line);
@@ -1365,7 +1261,7 @@ test('syncChatLineReactions reconciles pills in place, preserves focus, updates 
     setLocale('en');
 
     // Fake DOM supporting childNodes, insertBefore, contains, focus, and doc.activeElement
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     doc.activeElement = null;
     const rawCreateElement = doc.createElement;
     const rawCreateTextNode = doc.createTextNode;
@@ -1579,7 +1475,7 @@ test('closeOpenChatReactBars restores focus before hiding and preserves unrelate
   assert.ok(closeMatch, 'expected closeOpenChatReactBars() in src/chat-composer-popovers.js');
   assert.ok(hasOpenMatch, 'expected hasOpenChatReactBar() in src/chat-composer-popovers.js');
 
-  const doc = createFakeDom();
+  const doc = createChatFakeDom();
   doc.activeElement = null;
   function makeNode(tag) {
     const node = doc.createElement(tag);
@@ -1733,7 +1629,7 @@ test('syncChatLineReactions skips attribute writes on unchanged controls and avo
   const prevLocale = getLocale();
   try {
     setLocale('en');
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     let createElementCalls = 0;
     let createTextNodeCalls = 0;
     const rawCreateElement = doc.createElement;
@@ -1841,7 +1737,7 @@ test('applyChatReactionPacket and unchanged replayChatHistory skip getMentionNam
       return match[0];
     }
 
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     let createElementCalls = 0;
     let createTextNodeCalls = 0;
     const rawCreateElement = doc.createElement;
@@ -1969,7 +1865,7 @@ test('reaction updates defer scroll pinning to rAF with zero post-write scrollHe
   }
 
   function createReactionScrollHarness({ onSyncWrite = null } = {}) {
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const chatLog = doc.createElement('ol');
     Object.defineProperty(chatLog, 'childElementCount', { get: () => chatLog.children.length });
     Object.defineProperty(chatLog, 'firstElementChild', { get: () => chatLog.children[0] ?? null });

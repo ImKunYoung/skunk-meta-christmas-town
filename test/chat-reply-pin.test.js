@@ -21,136 +21,8 @@ import {
   restoreFocusBeforeHide,
 } from '../src/focus.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
+import { createChatFakeDom } from './helpers/chat-fake-dom.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
-
-function createFakeDom() {
-  class FakeNode {
-    constructor(nodeType, tagName = null) {
-      this.nodeType = nodeType;
-      this.tagName = tagName;
-      this.children = [];
-      this.parentNode = null;
-      this.dataset = {};
-      this.className = '';
-      this.attributes = {};
-      this.listeners = {};
-      this.hidden = false;
-      this.value = '';
-      this.title = '';
-      this.style = {
-        props: {},
-        setProperty(name, value) {
-          this.props[name] = value;
-        },
-      };
-      this.classList = {
-        add: (...cls) => {
-          const set = new Set(this.className.split(/\s+/).filter(Boolean));
-          for (const c of cls) set.add(c);
-          this.className = [...set].join(' ');
-        },
-        remove: (...cls) => {
-          const set = new Set(this.className.split(/\s+/).filter(Boolean));
-          for (const c of cls) set.delete(c);
-          this.className = [...set].join(' ');
-        },
-        contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
-      };
-      this.textContent = '';
-    }
-    set innerHTML(_val) {
-      throw new Error('innerHTML must never be used');
-    }
-    setAttribute(name, value) {
-      this.attributes[name] = String(value);
-    }
-    getAttribute(name) {
-      return this.attributes[name] ?? null;
-    }
-    removeAttribute(name) {
-      delete this.attributes[name];
-    }
-    addEventListener(type, fn) {
-      this.listeners[type] = fn;
-    }
-    remove() {
-      if (!this.parentNode) return;
-      const idx = this.parentNode.children.indexOf(this);
-      if (idx !== -1) this.parentNode.children.splice(idx, 1);
-      this.parentNode = null;
-    }
-    replaceChildren(...items) {
-      for (const child of this.children) child.parentNode = null;
-      this.children = [];
-      this.append(...items);
-    }
-    append(...items) {
-      for (const item of items) {
-        if (!item) continue;
-        if (item.nodeType === 11) {
-          for (const child of item.children) {
-            child.parentNode = this;
-            this.children.push(child);
-          }
-          item.children = [];
-          continue;
-        }
-        if (item.parentNode) item.remove();
-        item.parentNode = this;
-        this.children.push(item);
-      }
-    }
-    prepend(...items) {
-      const normalized = [];
-      for (const item of items) {
-        if (!item) continue;
-        if (item.parentNode) item.remove();
-        item.parentNode = this;
-        normalized.push(item);
-      }
-      this.children.unshift(...normalized);
-    }
-    insertBefore(item, refNode) {
-      if (!item) return item;
-      if (item.parentNode) item.remove();
-      item.parentNode = this;
-      const idx = this.children.indexOf(refNode);
-      if (idx === -1) {
-        this.children.push(item);
-      } else {
-        this.children.splice(idx, 0, item);
-      }
-      return item;
-    }
-    querySelectorAll(selector) {
-      const results = [];
-      const match = (node) => {
-        const classes = (node.className || '').split(/\s+/).filter(Boolean);
-        if (selector === '.chat-time[data-ts]') {
-          return classes.includes('chat-time') && node.dataset.ts !== undefined;
-        }
-        return classes.includes(selector.slice(1));
-      };
-      const walk = (node) => {
-        for (const child of node.children || []) {
-          if (match(child)) results.push(child);
-          walk(child);
-        }
-      };
-      walk(this);
-      return results;
-    }
-  }
-  return {
-    createDocumentFragment: () => new FakeNode(11, '#fragment'),
-    createElement: (tag) => new FakeNode(1, tag.toLowerCase()),
-    createTextNode: (value) => {
-      const node = new FakeNode(3, '#text');
-      node.text = String(value);
-      return node;
-    },
-  };
-}
 
 test('server: replyTo attaches server-verified snapshots across room, nearby, and dm, enforces channel boundaries, and updates history on edit/delete', async (t) => {
   const { origin } = await startRoomServer(t);
@@ -448,7 +320,7 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
   const prevLocale = getLocale();
   setLocale('en');
   try {
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const chatLog = doc.createElement('ol');
     const roomLine = doc.createElement('li');
     const unpinnedRoomLine = doc.createElement('li');
@@ -682,7 +554,7 @@ test('pinned messages bar buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name in EN 
     return match[0];
   };
 
-  const doc = createFakeDom();
+  const doc = createChatFakeDom();
   const chatBody = doc.createElement('div');
   const chatTabpanel = doc.createElement('div');
   const chatLog = doc.createElement('ol');
