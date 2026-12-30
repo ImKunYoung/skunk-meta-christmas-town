@@ -330,7 +330,7 @@ test('createWorld initializes camera.far from graphics.drawDistance and updates 
 
   assert.match(
     createWorldBody,
-    /const camera = new THREE\.PerspectiveCamera\(VISTA_FOV,\s*1,\s*0\.085,\s*graphics\.drawDistance\);/,
+    /const camera = new THREE\.PerspectiveCamera\(VISTA_FOV,\s*1,\s*0\.25,\s*graphics\.drawDistance\);/,
     'createWorld must initialize PerspectiveCamera far plane from graphics.drawDistance',
   );
 
@@ -342,5 +342,19 @@ test('createWorld initializes camera.far from graphics.drawDistance and updates 
     setQualityMatch[0],
     /camera\.far\s*=\s*graphics\.drawDistance;[\s\S]*?camera\.updateProjectionMatrix\(\);/,
     'setGraphicsQuality() must update camera.far and call camera.updateProjectionMatrix()',
+  );
+
+  const marginMatch = worldSource.match(/const CAMERA_COLLISION_MARGIN = ([0-9.]+);/);
+  assert.ok(marginMatch, 'expected CAMERA_COLLISION_MARGIN constant in src/world.js');
+  assert.ok(
+    Number(marginMatch[1]) >= 0.3,
+    `CAMERA_COLLISION_MARGIN (${marginMatch[1]}) must clear near plane 0.25`,
+  );
+
+  const charSource = readFileSync(new URL('../src/character.js', import.meta.url), 'utf8');
+  assert.match(
+    charSource,
+    /const ringTone = applyAtmosphericFogShader\(\s*new MeshStandardMaterial\(\{[\s\S]*?polygonOffset:\s*true,[\s\S]*?polygonOffsetFactor:\s*-2,[\s\S]*?polygonOffsetUnits:\s*-2,/,
+    'ringTone in src/character.js must enable polygonOffset (-2, -2) to prevent ground Z-fighting',
   );
 });

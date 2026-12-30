@@ -210,9 +210,10 @@ function buildLanternPavilion(def, { geometries, materials }) {
     const nextAngle = ((i + 1) * Math.PI) / 2 + Math.PI / 4;
     const nx = x + Math.cos(nextAngle) * radius;
     const nz = z + Math.sin(nextAngle) * radius;
+    const beamLen = i % 2 === 1 ? Math.max(0.2, span - 0.18) : span;
     collector.push(beamGeo, trimMat, [(px + nx) * 0.5, floor + 3.55, (pz + nz) * 0.5], {
       rotation: [0, -Math.atan2(nz - pz, nx - px), 0],
-      scale: [span, 1, 1],
+      scale: [beamLen, 1, 1],
       color: i % 2 === 0 ? accent : secondary,
     });
   }
@@ -328,7 +329,8 @@ function buildStationStair(def, { geometries, materials }) {
   const treadRun = run / steps;
   const treadThick = Math.max(0.08, Math.min(0.2, Math.abs(rise) / steps + 0.04));
 
-  // Stepped iron treads
+  // Stepped iron treads (inset so tread ends sit cleanly inside the sloped stringers)
+  const treadWidth = Math.max(0.2, width - 0.04);
   for (let i = 0; i < steps; i++) {
     const t = (i + 0.5) / steps;
     const stepY = z0 + t * rise - treadThick * 0.5;
@@ -336,14 +338,14 @@ function buildStationStair(def, { geometries, materials }) {
       const sn = n0 + t * (n1 - n0);
       collector.pushBox(
         [(x0 + x1) * 0.5, stepY, -sn],
-        [width, treadThick, treadRun + 0.04],
+        [treadWidth, treadThick, treadRun + 0.04],
         ironMat,
       );
     } else {
       const sx = x0 + t * (x1 - x0);
       collector.pushBox(
         [sx, stepY, -(n0 + n1) * 0.5],
-        [treadRun + 0.04, treadThick, width],
+        [treadRun + 0.04, treadThick, treadWidth],
         ironMat,
       );
     }
@@ -554,16 +556,19 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
   collector.pushBox([cx, floor - 0.14, cz], [dx, 0.28, dn], ironMat);
 
   const halfW = width * 0.5 - 0.06;
+  const trimHalfW = width * 0.5 - 0.045;
   const spanMin = alongX ? minX : minN;
   const spanMax = alongX ? maxX : maxN;
   for (const side of [-1, 1]) {
     const segments = subtractIntervals(spanMin, spanMax, openingsBySide.get(side));
     for (const [s0, s1] of segments) {
       const segLen = s1 - s0;
+      const trimSegLen = Math.max(0.02, segLen - 0.02);
       const segMid = (s0 + s1) * 0.5;
       if (alongX) {
         const rz = cz + side * halfW;
-        collector.pushBox([segMid, floor - 0.02, rz], [segLen, 0.08, 0.12], trimMat, {
+        const trimRz = cz + side * trimHalfW;
+        collector.pushBox([segMid, floor - 0.02, trimRz], [trimSegLen, 0.08, 0.12], trimMat, {
           color: accent,
         });
         collector.pushBox([segMid, floor + 0.96, rz], [segLen, 0.08, 0.1], trimMat, {
@@ -572,8 +577,9 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
         collector.pushBox([segMid, floor + 0.5, rz], [segLen, 0.06, 0.06], ironMat);
       } else {
         const rx = cx + side * halfW;
+        const trimRx = cx + side * trimHalfW;
         const segCz = -segMid;
-        collector.pushBox([rx, floor - 0.02, segCz], [0.12, 0.08, segLen], trimMat, {
+        collector.pushBox([trimRx, floor - 0.02, segCz], [0.12, 0.08, trimSegLen], trimMat, {
           color: accent,
         });
         collector.pushBox([rx, floor + 0.96, segCz], [0.1, 0.08, segLen], trimMat, {
@@ -712,7 +718,7 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     const lcz = -((l[2] + l[3]) * 0.5);
     const ly = l[4];
     collector.pushBox([lcx, ly - 0.16, lcz], [lw, 0.32, ld], stoneMat);
-    collector.pushBox([lcx, ly - 0.04, lcz], [lw + 0.1, 0.08, ld + 0.1], trimMat, {
+    collector.pushBox([lcx, ly - 0.06, lcz], [lw + 0.1, 0.08, ld + 0.1], trimMat, {
       color: secondary,
     });
   }
@@ -823,9 +829,10 @@ function buildCafeTerrace(def, { geometries, materials }) {
     const next = corners[(i + 1) % corners.length];
     const [nx, nz] = toWorld(next[0], next[1]);
     const span = Math.hypot(nx - cx, nz - cz);
+    const beamLen = i % 2 === 1 ? Math.max(0.2, span - 0.18) : span;
     collector.push(beamGeo, trimMat, [(cx + nx) * 0.5, floor + 3.02, (cz + nz) * 0.5], {
       rotation: [0, -Math.atan2(nz - cz, nx - cx), 0],
-      scale: [span, 1, 1],
+      scale: [beamLen, 1, 1],
       color: i % 2 === 0 ? accent : secondary,
     });
   }

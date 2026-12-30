@@ -1499,3 +1499,127 @@ test('src/world.js invokes expansionOverlays.updateLod in render loop and setGra
     'expected frame loop in src/world.js to call expansionOverlays.updateLod before renderScene(dt)',
   );
 });
+
+test('procedural overlay builders avoid coplanar face overlaps on landings, bridges, stairs, and pergola beams', () => {
+  const registry = createExpansionOverlayRegistry();
+  const makePools = () => {
+    const geometries = {
+      map: new Map(),
+      get(key, factory) {
+        if (!this.map.has(key)) this.map.set(key, factory());
+        return this.map.get(key);
+      },
+    };
+    const materials = {
+      map: new Map(),
+      get(key) {
+        if (!this.map.has(key)) this.map.set(key, { key });
+        return this.map.get(key);
+      },
+    };
+    return { geometries, materials };
+  };
+
+  // 1. Trolley infill station landing trim top clears stone landing slab top (ly)
+  {
+    const pools = makePools();
+    const res = registry.get('trolley-infill-station')(
+      {
+        id: 'test-station',
+        deck: { x0: 0, x1: 8, n0: 0, n1: 6 },
+        floor: 19.2,
+        landings: [[0, 4, 0, 3, 19.2]],
+      },
+      pools,
+    );
+    const box = new THREE.Box3();
+    const landingTrim = res.instances.find((inst) => {
+      if (inst.material.key !== 'trim') return false;
+      box.setFromCenterAndSize(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1));
+      box.applyMatrix4(inst.matrix);
+      return Math.abs(box.max.x - box.min.x - 4.1) < 1e-3;
+    });
+    assert.ok(landingTrim, 'expected landing trim box');
+    box.setFromCenterAndSize(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1));
+    box.applyMatrix4(landingTrim.matrix);
+    assert.ok(
+      box.max.y < 19.2 - 0.01,
+      `expected landing trim top (${box.max.y}) below landing slab top (19.2)`,
+    );
+  }
+
+  // 2. Terrace bridge edge trim clears deck side faces and end faces
+  {
+    const pools = makePools();
+    const res = registry.get('terrace-bridge')(
+      { id: 'test-bridge', x0: -61.16, x1: -39.1, n0: 41, n1: 43.1, floor: 7.2 },
+      pools,
+    );
+    const box = new THREE.Box3();
+    const edgeTrims = res.instances.filter((inst) => {
+      if (inst.material.key !== 'trim') return false;
+      box.setFromCenterAndSize(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1));
+      box.applyMatrix4(inst.matrix);
+      return box.min.y < 7.2;
+    });
+    assert.equal(edgeTrims.length, 2, 'expected 2 edge trim strips');
+    for (const trim of edgeTrims) {
+      box.setFromCenterAndSize(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1));
+      box.applyMatrix4(trim.matrix);
+      assert.ok(box.min.x > -61.16 + 0.005 && box.max.x < -39.1 - 0.005);
+      const outerCleared = box.min.z < -43.1 - 0.005 || box.max.z > -41 + 0.005;
+      assert.ok(outerCleared, 'expected bridge edge trim outer face to clear deck side face');
+    }
+  }
+
+  // 3. Station stair treads sit inside stringer outer faces
+  {
+    const pools = makePools();
+    const res = registry.get('station-stair')(
+      { id: 'test-stair', x0: 105, x1: 106.8, n0: 101, n1: 109, z0: 2.7, z1: 7.1, axis: 'y' },
+      pools,
+    );
+    const box = new THREE.Box3();
+    const treads = res.instances.filter((inst) => {
+      if (inst.material.key !== 'iron') return false;
+      box.setFromCenterAndSize(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1));
+      box.applyMatrix4(inst.matrix);
+      return box.max.x - box.min.x > 1.0 && box.max.x - box.min.x < 1.8;
+    });
+    assert.ok(treads.length >= 4, 'expected inset stair treads');
+    for (const tread of treads) {
+      box.setFromCenterAndSize(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1));
+      box.applyMatrix4(tread.matrix);
+      assert.ok(box.min.x > 105 + 0.01 && box.max.x < 106.8 - 0.01);
+    }
+  }
+
+  // 4. Lantern pavilion and cafe terrace alternating perimeter beams are shortened by 0.18
+  for (const [kind, def] of [
+    ['lantern-pavilion', { id: 'test-pav', x: 0, north: 0, floor: 0, radius: 4 }],
+    ['cafe-terrace', { id: 'test-cafe', x: 0, north: 0, floor: 0, width: 4.8, depth: 3.6 }],
+  ]) {
+    const pools = makePools();
+    const res = registry.get(kind)(def, pools);
+    const beamGeo = pools.geometries.map.get('beam');
+    const beams = res.instances.filter((inst) => inst.geometry === beamGeo);
+    assert.equal(beams.length, 4, `expected 4 perimeter beams for ${kind}`);
+    const scale = new THREE.Vector3();
+    const lengths = beams.map((b) => {
+      scale.setFromMatrixScale(b.matrix);
+      return scale.x;
+    });
+    if (kind === 'lantern-pavilion') {
+      const fullSpan = 4 * Math.SQRT2;
+      assert.ok(Math.abs(lengths[0] - fullSpan) < 1e-6);
+      assert.ok(Math.abs(lengths[1] - (fullSpan - 0.18)) < 1e-6);
+      assert.ok(Math.abs(lengths[2] - fullSpan) < 1e-6);
+      assert.ok(Math.abs(lengths[3] - (fullSpan - 0.18)) < 1e-6);
+    } else {
+      assert.ok(Math.abs(lengths[0] - 4.8) < 1e-6);
+      assert.ok(Math.abs(lengths[1] - (3.6 - 0.18)) < 1e-6);
+      assert.ok(Math.abs(lengths[2] - 4.8) < 1e-6);
+      assert.ok(Math.abs(lengths[3] - (3.6 - 0.18)) < 1e-6);
+    }
+  }
+});

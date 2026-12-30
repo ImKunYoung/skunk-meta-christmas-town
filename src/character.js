@@ -51,6 +51,9 @@ const ringTone = applyAtmosphericFogShader(
     color: 0xffc378,
     emissive: 0xe19e6e,
     emissiveIntensity: 0.5,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   }),
 );
 const { fabric: fabricPbr } = getCharacterPbrTextures();

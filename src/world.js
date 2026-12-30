@@ -74,7 +74,7 @@ export {
 const GROUND_PICK_FLOOR_PADDING = 4;
 const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
-const CAMERA_COLLISION_MARGIN = 0.24;
+const CAMERA_COLLISION_MARGIN = 0.3;
 const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
 
 export { GLB_BYTES, GLB_URL };
@@ -1484,7 +1484,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const sightingCamDir = new THREE.Vector3();
   let reducedMotionActive = false;
 
-  const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, graphics.drawDistance);
+  const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.25, graphics.drawDistance);
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
   let cameraMatrixDirty = true;

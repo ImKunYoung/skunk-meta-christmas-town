@@ -11,6 +11,7 @@ import {
   optimizeCityGlbBuffer,
   parseGlb,
   partitionMergedGeometryBySpatialGrid,
+  pruneDegenerateTriangles,
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
 import district from '../shared/district.json' with { type: 'json' };
@@ -3280,4 +3281,75 @@ test('dedicated Gothic castle district module stays within isolated triangle, dr
   } finally {
     castle.dispose();
   }
+});
+
+test('pruneDegenerateTriangles and weldPositions drop collinear triangles and ciudad.glb has 0 degenerate triangles in City_Static_Consolidated', async () => {
+  // Collinear triangle (0,0,0)-(1,0,0)-(2,0,0) + valid triangle (0,0,0)-(1,0,0)-(0,1,0)
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0]);
+  const indices = new Uint32Array([0, 1, 2, 0, 1, 3]);
+  const pruned = pruneDegenerateTriangles(positions, indices, { quantizationBits: 13 });
+  assert.equal(pruned.droppedCount, 1);
+  assert.equal(pruned.indices.length, 3);
+
+  const welded = weldPositions(positions, indices, { quantizationBits: 13 });
+  assert.equal(welded.indices.length, 3);
+
+  // Verify public/assets/ciudad.glb City_Static_Consolidated has 0 degenerate triangles
+  const decModule = await draco3d.createDecoderModule({});
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const { gltf, bin } = parseGlb(buf);
+  const consolidated = gltf.meshes.find((m) => m.name === 'City_Static_Consolidated');
+  assert.ok(consolidated, 'expected City_Static_Consolidated mesh in ciudad.glb');
+
+  let degenerateCount = 0;
+  for (const prim of consolidated.primitives) {
+    const ext = prim.extensions?.KHR_draco_mesh_compression;
+    if (!ext) continue;
+    const bv = gltf.bufferViews[ext.bufferView];
+    const bytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+    const decoder = new decModule.Decoder();
+    const dbuf = new decModule.DecoderBuffer();
+    const mesh = new decModule.Mesh();
+    try {
+      dbuf.Init(new Int8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), bytes.byteLength);
+      decoder.DecodeBufferToMesh(dbuf, mesh);
+      const posAttr = decoder.GetAttributeByUniqueId(mesh, ext.attributes.POSITION);
+      const nPts = mesh.num_points();
+      const nFaces = mesh.num_faces();
+      const pos = new Float32Array(nPts * 3);
+      const fa = new decModule.DracoFloat32Array();
+      decoder.GetAttributeFloatForAllPoints(mesh, posAttr, fa);
+      for (let i = 0; i < nPts * 3; i++) pos[i] = fa.GetValue(i);
+      decModule.destroy(fa);
+      const ia = new decModule.DracoInt32Array();
+      for (let f = 0; f < nFaces; f++) {
+        decoder.GetFaceFromMesh(mesh, f, ia);
+        const a = ia.GetValue(0);
+        const b = ia.GetValue(1);
+        const c = ia.GetValue(2);
+        const ax = pos[a * 3];
+        const ay = pos[a * 3 + 1];
+        const az = pos[a * 3 + 2];
+        const abx = pos[b * 3] - ax;
+        const aby = pos[b * 3 + 1] - ay;
+        const abz = pos[b * 3 + 2] - az;
+        const acx = pos[c * 3] - ax;
+        const acy = pos[c * 3 + 1] - ay;
+        const acz = pos[c * 3 + 2] - az;
+        const area =
+          0.5 * Math.hypot(aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx);
+        if (a === b || b === c || c === a || area <= 1e-8) degenerateCount += 1;
+      }
+      decModule.destroy(ia);
+    } finally {
+      decModule.destroy(mesh);
+      decModule.destroy(dbuf);
+      decModule.destroy(decoder);
+    }
+  }
+  assert.equal(
+    degenerateCount,
+    0,
+    `expected 0 degenerate triangles in City_Static_Consolidated, found ${degenerateCount}`,
+  );
 });

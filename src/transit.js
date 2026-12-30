@@ -249,7 +249,7 @@ export function getTrolleyTemplateParts() {
 
   // Open observation floor deck (top flush with TROLLEY_DECK_OFFSET_Y = 0.810)
   addBox('wood-deck', 2.42, deckHeight, 8.2, 0, deckBottomY + deckHeight / 2, 0, 'wood');
-  addBox('deck-stripe', 2.48, 0.1, 8.3, 0, deckBottomY + 0.05, 0, 'stripe');
+  addBox('deck-stripe', 2.48, 0.1, 8.3, 0, deckBottomY + 0.06, 0, 'stripe');
 
   // Enclosed passenger cabin in middle (z ∈ [-2.3, +2.3])
   const cabinLowerY = 1.32;
@@ -483,8 +483,8 @@ export function getGondolaTemplateParts() {
   // Waist-high cabin walls & floor (floor top at y = CABLE_CABIN_OFFSET_Y = -4.070)
   addBox('wall-rear', 2.42, 0.92, 0.12, 0, -3.65, -1.26, 'cabin');
   addBox('wall-front', 2.42, 0.92, 0.12, 0, -3.65, 1.26, 'cabin');
-  addBox('wall-left', 0.12, 0.92, 2.52, -1.18, -3.65, 0, 'cabin');
-  addBox('wall-right', 0.12, 0.92, 2.52, 1.18, -3.65, 0, 'cabin');
+  addBox('wall-left', 0.12, 0.92, 2.4, -1.18, -3.65, 0, 'cabin');
+  addBox('wall-right', 0.12, 0.92, 2.4, 1.18, -3.65, 0, 'cabin');
   addBox('cabin-floor', 2.48, floorHeight, 2.66, 0, floorCenterY, 0, 'gold');
   // Warm interior hanging lantern & suspension rod bridging roofBottomY (-1.840) to lanternTopY (-1.900)
   addBox('lantern-rod', 0.05, rodHeight, 0.05, 0, (rodTopY + rodBottomY) / 2, 0, 'iron');
