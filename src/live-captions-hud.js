@@ -83,7 +83,7 @@ export function formatTranscriptText(
   if (!Array.isArray(entries) || entries.length === 0) return '';
   return entries
     .map((entry) => {
-      const time = formatTime(entry.timestamp);
+      const time = entry.formattedTime || formatTime(entry.timestamp);
       const name = String(entry.name ?? '');
       let tag = '';
       if (entry.spotlightZoneId && spotlightById?.has?.(entry.spotlightZoneId)) {
@@ -189,7 +189,7 @@ export function createLiveCaptionsHudController({
 } = {}) {
   // Map<peerId, { id, text, isFinal, updatedAt, expiresAt, spotlightZoneId }>
   const entries = new Map();
-  // Array<{ id, name, color, timestamp, text, spotlightZoneId, spotlightTag }>
+  // Array<{ seq, id, name, color, timestamp, formattedTime, text, spotlightZoneId, spotlightTag }>
   const transcript = [];
   const spotlightById = new Map();
   for (const zone of spotlightZones ?? []) {
@@ -199,7 +199,6 @@ export function createLiveCaptionsHudController({
   let expiryTimer = null;
   let statusTimer = null;
   let lastRenderKey = '';
-  let lastTranscriptRenderKey = '';
   let lastInterimRenderKey = '';
   let lastAnnouncement = '';
   let drawerOpen = false;
@@ -207,6 +206,15 @@ export function createLiveCaptionsHudController({
   let captureStatus = null;
   let noticeDismissed = false;
   let lastCaptureAnnouncementKey = '';
+  let nextTranscriptSeq = 0;
+  let transcriptRevision = 0;
+  let visibleTranscriptCount = 0;
+  let renderedTranscriptRevision = -1;
+  let renderedLocale = '';
+  let drawerListDirty = true;
+  let pendingAppends = [];
+  let pendingPrunes = 0;
+  let renderedSeqs = [];
 
   function cancelExpiryTimer() {
     if (expiryTimer !== null) {
@@ -228,7 +236,7 @@ export function createLiveCaptionsHudController({
     const delay = Math.max(0, Math.ceil(nextWakeAt - currentNow));
     expiryTimer = setTimer(() => {
       expiryTimer = null;
-      sync();
+      sync({ checkFilters: false });
     }, delay);
   }
 
@@ -438,7 +446,7 @@ export function createLiveCaptionsHudController({
 
     const timeEl = doc.createElement('span');
     timeEl.className = 'voice-transcript-time';
-    timeEl.textContent = formatTime(entry.timestamp);
+    timeEl.textContent = entry.formattedTime || formatTime(entry.timestamp);
 
     const dot = doc.createElement('span');
     dot.className = 'voice-caption-dot voice-transcript-dot';
@@ -489,8 +497,7 @@ export function createLiveCaptionsHudController({
     }
   }
 
-  function syncTranscriptControls(visibleTranscript) {
-    const count = visibleTranscript.length;
+  function syncTranscriptControls(count) {
     const hasEntries = count > 0;
 
     if (trayToggleBtn) {
@@ -513,9 +520,9 @@ export function createLiveCaptionsHudController({
     setElementDisabled(drawerClearBtn, !hasEntries, { doc, candidates: drawerFocusCandidates });
   }
 
-  function renderDrawer(visibleLiveItems, visibleTranscript) {
+  function renderDrawer(visibleLiveItems, visibleTranscript, visibleCount) {
     const captionsActive = Boolean(isEnabled()) && !isQuietMode();
-    syncTranscriptControls(visibleTranscript);
+    syncTranscriptControls(visibleCount);
 
     if (drawerError) {
       drawerError.textContent = languageError;
@@ -561,29 +568,80 @@ export function createLiveCaptionsHudController({
     }
 
     if (drawerEmpty) {
-      drawerEmpty.hidden = visibleTranscript.length > 0;
+      drawerEmpty.hidden = visibleCount > 0;
     }
 
     if (drawerList && doc) {
       const locale = getLocale();
-      const renderKey = `${locale}|${visibleTranscript
-        .map(
-          (entry) =>
-            `${entry.id}:${entry.timestamp}:${entry.name}:${entry.color}:${entry.spotlightZoneId ?? ''}:${entry.text}`,
-        )
-        .join('\n')}`;
-      if (renderKey !== lastTranscriptRenderKey) {
+      const needsFullRebuild = drawerListDirty || renderedLocale !== locale;
+      const needsUpdate = needsFullRebuild || renderedTranscriptRevision !== transcriptRevision;
+      if (needsUpdate) {
+        const prevScrollHeight = drawerList.scrollHeight;
+        const prevClientHeight = drawerList.clientHeight;
+        const prevScrollTop = drawerList.scrollTop;
         const wasNearBottom =
-          typeof drawerList.scrollHeight === 'number' &&
-          typeof drawerList.clientHeight === 'number' &&
-          typeof drawerList.scrollTop === 'number'
-            ? drawerList.scrollHeight - drawerList.clientHeight - drawerList.scrollTop <= 28
+          typeof prevScrollHeight === 'number' &&
+          typeof prevClientHeight === 'number' &&
+          typeof prevScrollTop === 'number'
+            ? prevScrollHeight - prevClientHeight - prevScrollTop <= 28
             : true;
-        lastTranscriptRenderKey = renderKey;
-        const nodes = visibleTranscript.map((entry) => buildTranscriptRow(entry));
-        drawerList.replaceChildren(...nodes);
-        if (wasNearBottom && typeof drawerList.scrollHeight === 'number') {
-          drawerList.scrollTop = drawerList.scrollHeight;
+
+        const canIncrementalPrune =
+          pendingPrunes === 0 ||
+          (typeof drawerList.removeChild === 'function' && 'firstElementChild' in drawerList);
+        const canIncrementalAppend =
+          pendingAppends.length === 0 || typeof drawerList.append === 'function';
+
+        let didIncremental = false;
+        if (!needsFullRebuild && canIncrementalPrune && canIncrementalAppend) {
+          let prunedOk = true;
+          let removedCount = 0;
+          for (let i = 0; i < pendingPrunes; i++) {
+            const first = drawerList.firstElementChild;
+            if (!first) {
+              prunedOk = false;
+              break;
+            }
+            drawerList.removeChild(first);
+            removedCount += 1;
+          }
+          if (prunedOk) {
+            if (removedCount > 0) {
+              renderedSeqs.splice(0, removedCount);
+            }
+            if (pendingAppends.length > 0) {
+              const nodes = pendingAppends.map((entry) => buildTranscriptRow(entry));
+              drawerList.append(...nodes);
+              for (const entry of pendingAppends) {
+                renderedSeqs.push(entry.seq);
+              }
+            }
+            didIncremental = true;
+          }
+        }
+
+        if (!didIncremental) {
+          const resolvedVisible = visibleTranscript ?? getVisibleTranscript();
+          visibleTranscriptCount = resolvedVisible.length;
+          if (drawerEmpty) {
+            drawerEmpty.hidden = visibleTranscriptCount > 0;
+          }
+          const nodes = resolvedVisible.map((entry) => buildTranscriptRow(entry));
+          drawerList.replaceChildren(...nodes);
+          renderedSeqs = resolvedVisible.map((entry) => entry.seq);
+        }
+
+        pendingAppends = [];
+        pendingPrunes = 0;
+        drawerListDirty = false;
+        renderedLocale = locale;
+        renderedTranscriptRevision = transcriptRevision;
+
+        if (wasNearBottom) {
+          const nextScrollHeight = drawerList.scrollHeight;
+          if (typeof nextScrollHeight === 'number') {
+            drawerList.scrollTop = nextScrollHeight;
+          }
         }
       }
     }
@@ -675,13 +733,28 @@ export function createLiveCaptionsHudController({
     renderStatusBar({ candidates: [trayToggleBtn, retryBtn, dismissBtn] });
   }
 
-  function sync() {
-    const visibleTranscript = getVisibleTranscript();
+  function sync({ checkFilters = true } = {}) {
+    let visibleTranscript = null;
+    if (checkFilters) {
+      visibleTranscript = getVisibleTranscript();
+      visibleTranscriptCount = visibleTranscript.length;
+      if (drawerOpen && !drawerListDirty) {
+        if (
+          visibleTranscript.length !== renderedSeqs.length ||
+          visibleTranscript.some((entry, index) => entry.seq !== renderedSeqs[index])
+        ) {
+          drawerListDirty = true;
+          pendingAppends = [];
+          pendingPrunes = 0;
+          transcriptRevision += 1;
+        }
+      }
+    }
     if (!isEnabled() || isQuietMode()) {
       entries.clear();
       cancelExpiryTimer();
       clearTrayRender();
-      renderDrawer([], visibleTranscript);
+      renderDrawer([], visibleTranscript, visibleTranscriptCount);
       return [];
     }
 
@@ -724,7 +797,7 @@ export function createLiveCaptionsHudController({
 
     scheduleNextTick(nextWakeAt, currentNow);
     renderTray(trimmed);
-    renderDrawer(trimmed, visibleTranscript);
+    renderDrawer(trimmed, visibleTranscript, visibleTranscriptCount);
     return trimmed;
   }
 
@@ -761,29 +834,58 @@ export function createLiveCaptionsHudController({
     if (isFinal) {
       const spotlightZone = resolveSpotlightZone(peer, spotlightZoneId);
       const spotlightTag = resolveSpotlightTag(spotlightZone, spotlightMode);
-      transcript.push({
+      const entry = {
+        seq: ++nextTranscriptSeq,
         id: packet.id,
         name: String(peer.name ?? ''),
         color: String(peer.color ?? ''),
         timestamp: currentNow,
+        formattedTime: formatTime(currentNow),
         text,
         spotlightZoneId: spotlightZone?.id ?? spotlightZoneId,
         spotlightTag,
-      });
+      };
+      transcript.push(entry);
+      visibleTranscriptCount += 1;
+      transcriptRevision += 1;
+      const trackIncremental = drawerOpen && Boolean(drawerList) && !drawerListDirty;
+      if (trackIncremental) {
+        pendingAppends.push(entry);
+      } else {
+        drawerListDirty = true;
+        pendingAppends = [];
+        pendingPrunes = 0;
+      }
       if (transcript.length > maxTranscriptEntries) {
-        transcript.splice(0, transcript.length - maxTranscriptEntries);
+        const pruned = transcript.splice(0, transcript.length - maxTranscriptEntries);
+        let prunedVisible = 0;
+        for (const item of pruned) {
+          if (isTranscriptEntryVisible(item)) {
+            prunedVisible += 1;
+          }
+        }
+        visibleTranscriptCount = Math.max(0, visibleTranscriptCount - prunedVisible);
+        if (trackIncremental) {
+          if (pendingPrunes + prunedVisible > renderedSeqs.length) {
+            drawerListDirty = true;
+            pendingAppends = [];
+            pendingPrunes = 0;
+          } else {
+            pendingPrunes += prunedVisible;
+          }
+        }
       }
       announceFinal(String(peer.name ?? ''), spotlightTag, text);
     }
 
-    sync();
+    sync({ checkFilters: false });
     return true;
   }
 
   function handlePeerLeft(id) {
     if (!id || !entries.has(id)) return;
     entries.delete(id);
-    sync();
+    sync({ checkFilters: false });
   }
 
   function setDrawerOpen(nextOpen) {
@@ -791,8 +893,10 @@ export function createLiveCaptionsHudController({
     if (drawerOpen === open) return drawerOpen;
     drawerOpen = open;
     lastRenderKey = '';
-    lastTranscriptRenderKey = '';
     lastInterimRenderKey = '';
+    drawerListDirty = true;
+    pendingAppends = [];
+    pendingPrunes = 0;
     sync();
     return drawerOpen;
   }
@@ -835,12 +939,12 @@ export function createLiveCaptionsHudController({
       captureStatus = null;
       lastCaptureAnnouncementKey = '';
     }
-    sync();
+    sync({ checkFilters: false });
   }
 
   function dismissNotice() {
     noticeDismissed = true;
-    sync();
+    sync({ checkFilters: false });
   }
 
   function clearDismissedNotice() {
@@ -889,7 +993,12 @@ export function createLiveCaptionsHudController({
   function clearTranscript() {
     if (transcript.length === 0) return false;
     transcript.length = 0;
-    lastTranscriptRenderKey = '';
+    visibleTranscriptCount = 0;
+    transcriptRevision += 1;
+    drawerListDirty = true;
+    pendingAppends = [];
+    pendingPrunes = 0;
+    renderedSeqs = [];
     const msg = t('captions.transcriptCleared');
     setDrawerStatusMessage(msg);
     onAnnounce?.(msg);
@@ -908,8 +1017,11 @@ export function createLiveCaptionsHudController({
       drawerList.setAttribute('aria-label', t('captions.transcriptRegionAria'));
     }
     lastRenderKey = '';
-    lastTranscriptRenderKey = '';
     lastInterimRenderKey = '';
+    renderedLocale = '';
+    drawerListDirty = true;
+    pendingAppends = [];
+    pendingPrunes = 0;
     sync();
   }
 
@@ -922,8 +1034,15 @@ export function createLiveCaptionsHudController({
     noticeDismissed = false;
     lastCaptureAnnouncementKey = '';
     lastAnnouncement = '';
-    lastTranscriptRenderKey = '';
     lastInterimRenderKey = '';
+    transcriptRevision += 1;
+    visibleTranscriptCount = 0;
+    renderedTranscriptRevision = -1;
+    renderedLocale = '';
+    drawerListDirty = true;
+    pendingAppends = [];
+    pendingPrunes = 0;
+    renderedSeqs = [];
     cancelExpiryTimer();
     cancelStatusTimer();
     clearTrayRender();
@@ -943,7 +1062,7 @@ export function createLiveCaptionsHudController({
     }
     setElementHidden(pillBtn, true, { doc, fallback: onRestoreFocus });
     if (liveRegion) liveRegion.textContent = '';
-    syncTranscriptControls([]);
+    syncTranscriptControls(0);
   }
 
   return {

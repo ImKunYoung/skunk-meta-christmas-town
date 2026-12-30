@@ -40,6 +40,12 @@ function createMockElement(tagName = 'div') {
     hidden: false,
     dataset: {},
     children: [],
+    appendCalls: 0,
+    replaceChildrenCalls: 0,
+    removeChildCalls: 0,
+    get firstElementChild() {
+      return node.children[0] ?? null;
+    },
     style: {
       setProperty(k, v) {
         styleProps.set(k, v);
@@ -55,11 +61,29 @@ function createMockElement(tagName = 'div') {
       return attrs.get(k) ?? null;
     },
     append(...nodes) {
+      node.appendCalls += 1;
       for (const child of nodes) {
         if (child) node.children.push(child);
       }
     },
+    removeChild(child) {
+      node.removeChildCalls += 1;
+      const idx = node.children.indexOf(child);
+      if (idx >= 0) {
+        node.children.splice(idx, 1);
+        if (child && 'parentElement' in child && child.parentElement === node) {
+          child.parentElement = null;
+        }
+      }
+      return child;
+    },
+    remove() {
+      if (node.parentElement?.removeChild) {
+        node.parentElement.removeChild(node);
+      }
+    },
     replaceChildren(...nodes) {
+      node.replaceChildrenCalls += 1;
       node.children = nodes.filter(Boolean);
     },
   };
@@ -1277,4 +1301,374 @@ test('transcript drawer preserves keyboard focus across open, close, clear, live
   hud.reset();
   assert.equal(drawer.hidden, true);
   assert.equal(restoreFocusCalls, 3);
+});
+
+test('transcript drawer incrementally appends and prunes rows, reuses preformatted timestamps, and falls back when removeChild is missing', () => {
+  const doc = createMockDoc();
+  const tray = createMockElement('div');
+  tray.hidden = true;
+  const list = createMockElement('div');
+  const drawer = createMockElement('section');
+  drawer.hidden = true;
+  const drawerList = createMockElement('div');
+  const drawerEmpty = createMockElement('p');
+  const drawerInterim = createMockElement('div');
+  drawerInterim.hidden = true;
+  const clock = createFakeClock(10_000);
+  const self = { id: 'self-1', name: 'Alex', x: 0, north: 0, floor: 0 };
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'Marisol', color: '#ffb866', x: 1, north: 0, floor: 0 }],
+    ['p2', { id: 'p2', name: 'Jin', color: '#6feee1', x: 2, north: 0, floor: 0 }],
+  ]);
+
+  let formatTimeCalls = 0;
+  const hud = createLiveCaptionsHudController({
+    tray,
+    list,
+    drawer,
+    drawerList,
+    drawerEmpty,
+    drawerInterim,
+    getSelf: () => self,
+    others,
+    isEnabled: () => true,
+    maxTranscriptEntries: 4,
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    formatTime: () => {
+      formatTimeCalls += 1;
+      return '09:42';
+    },
+    doc,
+  });
+
+  hud.setDrawerOpen(true);
+  assert.equal(drawerList.replaceChildrenCalls, 1);
+  assert.equal(drawerList.appendCalls, 0);
+  assert.equal(drawerList.removeChildCalls, 0);
+
+  // Finalized appends reuse existing DOM rows without calling replaceChildren
+  hud.handleCaption({ id: 'p1', text: 'First', isFinal: true });
+  clock.advance(100);
+  hud.handleCaption({ id: 'p2', text: 'Second', isFinal: true });
+  clock.advance(100);
+  hud.handleCaption({ id: 'p1', text: 'Third', isFinal: true });
+  clock.advance(100);
+  hud.handleCaption({ id: 'p2', text: 'Fourth', isFinal: true });
+
+  assert.equal(drawerList.replaceChildrenCalls, 1);
+  assert.equal(drawerList.appendCalls, 4);
+  assert.equal(drawerList.removeChildCalls, 0);
+  assert.equal(drawerList.children.length, 4);
+  assert.equal(formatTimeCalls, 4);
+
+  const [row1, row2, row3, row4] = drawerList.children;
+
+  // Ring-buffer overflow removes oldest row via removeChild and preserves remaining DOM rows
+  clock.advance(100);
+  hud.handleCaption({ id: 'p1', text: 'Fifth', isFinal: true });
+  assert.equal(drawerList.replaceChildrenCalls, 1);
+  assert.equal(drawerList.removeChildCalls, 1);
+  assert.equal(drawerList.appendCalls, 5);
+  assert.equal(drawerList.children.length, 4);
+  assert.strictEqual(drawerList.children[0], row2);
+  assert.strictEqual(drawerList.children[1], row3);
+  assert.strictEqual(drawerList.children[2], row4);
+  assert.notStrictEqual(drawerList.children[0], row1);
+  assert.equal(formatTimeCalls, 5);
+
+  // formatTranscript reuses preformatted timestamps without calling formatTime again
+  const exported = hud.formatTranscript();
+  assert.equal(formatTimeCalls, 5);
+  assert.ok(exported.includes('[09:42] Marisol: Fifth'));
+
+  // Minimal mock DOM without removeChild falls back cleanly to replaceChildren on prune
+  const minimalDrawerList = {
+    children: [],
+    appendCalls: 0,
+    replaceChildrenCalls: 0,
+    append(...nodes) {
+      this.appendCalls += 1;
+      for (const child of nodes) {
+        if (child) this.children.push(child);
+      }
+    },
+    replaceChildren(...nodes) {
+      this.replaceChildrenCalls += 1;
+      this.children = nodes.filter(Boolean);
+    },
+  };
+  const fallbackHud = createLiveCaptionsHudController({
+    tray: createMockElement('div'),
+    list: createMockElement('div'),
+    drawer: createMockElement('section'),
+    drawerList: minimalDrawerList,
+    getSelf: () => self,
+    others,
+    isEnabled: () => true,
+    maxTranscriptEntries: 2,
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    formatTime: () => '09:43',
+    doc,
+  });
+  fallbackHud.setDrawerOpen(true);
+  fallbackHud.handleCaption({ id: 'p1', text: 'A', isFinal: true });
+  fallbackHud.handleCaption({ id: 'p2', text: 'B', isFinal: true });
+  const replaceCountBeforePrune = minimalDrawerList.replaceChildrenCalls;
+  fallbackHud.handleCaption({ id: 'p1', text: 'C', isFinal: true });
+  assert.equal(minimalDrawerList.replaceChildrenCalls, replaceCountBeforePrune + 1);
+  assert.equal(minimalDrawerList.children.length, 2);
+  assert.deepEqual(
+    fallbackHud.getTranscript().map((entry) => entry.text),
+    ['B', 'C'],
+  );
+});
+
+test('transcript drawer skips closed-drawer filter scans, avoids interim drawer rebuilds, and batches scrollHeight reads', () => {
+  const doc = createMockDoc();
+  const tray = createMockElement('div');
+  tray.hidden = true;
+  const list = createMockElement('div');
+  const drawer = createMockElement('section');
+  drawer.hidden = true;
+  const drawerList = createMockElement('div');
+  const drawerEmpty = createMockElement('p');
+  const drawerInterim = createMockElement('div');
+  drawerInterim.hidden = true;
+  const pillBtn = createMockElement('button');
+  const pillCount = createMockElement('span');
+  const trayToggleCount = createMockElement('span');
+
+  let scrollHeightVal = 0;
+  let scrollTopVal = 0;
+  let scrollHeightReads = 0;
+  Object.defineProperties(drawerList, {
+    clientHeight: { value: 200, writable: true, configurable: true },
+    scrollHeight: {
+      get() {
+        scrollHeightReads += 1;
+        return scrollHeightVal;
+      },
+      set(v) {
+        scrollHeightVal = v;
+      },
+      configurable: true,
+    },
+    scrollTop: {
+      get() {
+        return scrollTopVal;
+      },
+      set(v) {
+        scrollTopVal = v;
+      },
+      configurable: true,
+    },
+  });
+  const baseAppend = drawerList.append;
+  drawerList.append = (...nodes) => {
+    baseAppend(...nodes);
+    scrollHeightVal += nodes.length * 40;
+  };
+  const baseReplace = drawerList.replaceChildren;
+  drawerList.replaceChildren = (...nodes) => {
+    baseReplace(...nodes);
+    scrollHeightVal = nodes.length * 40;
+  };
+
+  const clock = createFakeClock(10_000);
+  const self = { id: 'self-1', name: 'Alex', x: 0, north: 0, floor: 0 };
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'Marisol', color: '#ffb866', x: 1, north: 0, floor: 0 }],
+    ['p2', { id: 'p2', name: 'Jin', color: '#6feee1', x: 2, north: 0, floor: 0 }],
+  ]);
+
+  let muteChecks = 0;
+  let blockChecks = 0;
+  const mutedPeers = new Set();
+  const blockedBacking = new Set();
+  const blockedPeers = {
+    has(id) {
+      blockChecks += 1;
+      return blockedBacking.has(id);
+    },
+  };
+  const voice = {
+    isPeerMuted(id) {
+      muteChecks += 1;
+      return mutedPeers.has(id);
+    },
+  };
+
+  const hud = createLiveCaptionsHudController({
+    tray,
+    list,
+    drawer,
+    drawerList,
+    drawerEmpty,
+    drawerInterim,
+    pillBtn,
+    pillCount,
+    trayToggleCount,
+    getSelf: () => self,
+    others,
+    getVoice: () => voice,
+    blockedPeers,
+    isEnabled: () => true,
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    formatTime: () => '10:00',
+    doc,
+  });
+
+  // Seed 20 finalized captions while drawer is closed
+  for (let i = 0; i < 20; i++) {
+    clock.advance(50);
+    hud.handleCaption({ id: 'p1', text: `Closed line ${i}`, isFinal: true });
+  }
+  assert.equal(pillCount.textContent, '20');
+  assert.equal(trayToggleCount.textContent, '20');
+
+  // Verify closed-drawer interim and final caption ticks do not scan all 20 transcript entries
+  muteChecks = 0;
+  blockChecks = 0;
+  clock.advance(50);
+  hud.handleCaption({ id: 'p1', text: 'Interim while closed', isFinal: false });
+  assert.ok(
+    muteChecks <= 2 && blockChecks <= 2,
+    `Expected O(1) filter checks on closed-drawer interim, got mute=${muteChecks}, block=${blockChecks}`,
+  );
+
+  muteChecks = 0;
+  blockChecks = 0;
+  clock.advance(50);
+  hud.handleCaption({ id: 'p1', text: 'Final while closed', isFinal: true });
+  assert.ok(
+    muteChecks <= 2 && blockChecks <= 2,
+    `Expected O(1) filter checks on closed-drawer final, got mute=${muteChecks}, block=${blockChecks}`,
+  );
+  assert.equal(pillCount.textContent, '21');
+
+  // Open drawer and pin near bottom
+  hud.setDrawerOpen(true);
+  scrollTopVal = scrollHeightVal - drawerList.clientHeight;
+  scrollHeightReads = 0;
+  const replaceBeforeAppend = drawerList.replaceChildrenCalls;
+
+  // Finalized append when near bottom reads scrollHeight at most 2 times and pins scrollTop
+  clock.advance(50);
+  hud.handleCaption({ id: 'p2', text: 'Near bottom line', isFinal: true });
+  assert.equal(drawerList.replaceChildrenCalls, replaceBeforeAppend);
+  assert.ok(
+    scrollHeightReads <= 2,
+    `Expected <= 2 scrollHeight reads on near-bottom append, got ${scrollHeightReads}`,
+  );
+  assert.equal(scrollTopVal, scrollHeightVal);
+
+  // Interim update while drawer is open performs 0 drawerList mutations and 0 scrollHeight reads
+  scrollHeightReads = 0;
+  const appendBeforeInterim = drawerList.appendCalls;
+  clock.advance(50);
+  hud.handleCaption({ id: 'p2', text: 'Interim while open...', isFinal: false });
+  assert.equal(drawerList.replaceChildrenCalls, replaceBeforeAppend);
+  assert.equal(drawerList.appendCalls, appendBeforeInterim);
+  assert.equal(scrollHeightReads, 0);
+
+  // Finalized append when scrolled up reads scrollHeight at most once and preserves scrollTop
+  scrollTopVal = 0;
+  scrollHeightReads = 0;
+  clock.advance(50);
+  hud.handleCaption({ id: 'p2', text: 'Scrolled up line', isFinal: true });
+  assert.equal(scrollHeightReads, 1);
+  assert.equal(scrollTopVal, 0);
+});
+
+test('transcript drawer reconciles rows on peer mute/block sync and rebuilds localized spotlight tags on locale switch', () => {
+  const doc = createMockDoc();
+  const tray = createMockElement('div');
+  const list = createMockElement('div');
+  const drawer = createMockElement('section');
+  drawer.hidden = true;
+  const drawerList = createMockElement('div');
+  const pillCount = createMockElement('span');
+  const clock = createFakeClock(10_000);
+  const self = { id: 'self-1', name: 'Alex', x: 0, north: 0, floor: 0 };
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'Marisol', color: '#ffb866', x: 1, north: 0, floor: 0 }],
+    ['p2', { id: 'p2', name: 'Jin', color: '#6feee1', x: 2, north: 0, floor: 0 }],
+  ]);
+  const mutedPeers = new Set();
+  const blockedPeers = new Set();
+  let locale = 'en';
+
+  const hud = createLiveCaptionsHudController({
+    tray,
+    list,
+    drawer,
+    drawerList,
+    pillCount,
+    getSelf: () => self,
+    others,
+    getVoice: () => ({ isPeerMuted: (id) => mutedPeers.has(id) }),
+    blockedPeers,
+    isEnabled: () => true,
+    getLocale: () => locale,
+    t: (key, vars = {}) => {
+      if (key === 'activeSpeakers.spotlightTag') {
+        return locale === 'ko' ? `스포트라이트 · ${vars.name}` : `Spotlight · ${vars.name}`;
+      }
+      return key;
+    },
+    localizeSpot: (spot) => ({
+      name: locale === 'ko' ? '피에스타 콘서트' : (spot?.name ?? 'Fiesta Concert'),
+    }),
+    spotlightZones: SPOTLIGHT_SPOT ? [SPOTLIGHT_SPOT] : [],
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    formatTime: () => '10:05',
+    doc,
+  });
+
+  hud.setDrawerOpen(true);
+  hud.handleCaption({
+    id: 'p1',
+    text: 'Stage line',
+    isFinal: true,
+    spotlightZoneId: SPOTLIGHT_SPOT?.id ?? null,
+  });
+  clock.advance(50);
+  hud.handleCaption({ id: 'p2', text: 'Audience line', isFinal: true });
+  assert.equal(drawerList.children.length, 2);
+
+  // Muting p1 while drawer is open reconciles rows via hud.sync()
+  mutedPeers.add('p1');
+  hud.sync();
+  assert.equal(drawerList.children.length, 1);
+  assert.equal(drawerList.children[0].dataset.peerId, 'p2');
+  assert.equal(pillCount.textContent, '1');
+
+  // Unmuting p1 restores their row
+  mutedPeers.delete('p1');
+  hud.sync();
+  assert.equal(drawerList.children.length, 2);
+  assert.equal(pillCount.textContent, '2');
+
+  // Locale switch rebuilds rows with localized spotlight tag
+  locale = 'ko';
+  hud.refreshLocale();
+  const stageTagEl = drawerList.children[0].children[2].children[1];
+  assert.equal(stageTagEl.textContent, '스포트라이트 · 피에스타 콘서트');
+
+  // Blocking p2 while drawer is closed updates badge count and reconciles when drawer reopens
+  hud.setDrawerOpen(false);
+  blockedPeers.add('p2');
+  hud.sync();
+  assert.equal(pillCount.textContent, '1');
+  hud.setDrawerOpen(true);
+  assert.equal(drawerList.children.length, 1);
+  assert.equal(drawerList.children[0].dataset.peerId, 'p1');
 });
