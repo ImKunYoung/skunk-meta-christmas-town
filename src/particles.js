@@ -2,16 +2,32 @@ import * as THREE from 'three';
 import { fountains as fountainDefs } from '../shared/navigation.js';
 import { scaleParticleCount } from './graphics.js';
 
+export const ADDITIVE_FOG_FRAGMENT_GLSL = /* glsl */ `
+#ifdef USE_FOG
+#ifdef FOG_EXP2
+float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+#else
+float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+#endif
+col *= (1.0 - fogFactor);
+#endif
+`;
+
 const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
 uniform float uOpacity;
 varying vec3 vColor;
 #include <fog_pars_fragment>
-
 void main() {
-  gl_FragColor = vec4(vColor, uOpacity);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-  #include <fog_fragment>
+float dist = length(gl_PointCoord - 0.5);
+if (dist > 0.5) discard;
+float halo = 1.0 - smoothstep(0.0, 0.5, dist);
+float core = 1.0 - smoothstep(0.0, 0.22, dist);
+float falloff = halo * halo * 0.65 + core * 0.35;
+vec3 col = vColor;
+${ADDITIVE_FOG_FRAGMENT_GLSL}
+gl_FragColor = vec4(col, uOpacity * falloff);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
 }
 `;
 
@@ -28,6 +44,7 @@ export function buildParticleVertexShader({
 uniform float uTime;
 uniform float uSize;
 uniform float uScale;
+uniform float uMaxPointSize;
 ${customUniforms ? `${customUniforms}\n` : ''}attribute vec3 color;
 ${customAttributes ? `${customAttributes}\n` : ''}varying vec3 vColor;
 #include <fog_pars_vertex>
@@ -37,7 +54,7 @@ ${body}
   vColor = ${colorExpression};
   vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mvPosition;
-  gl_PointSize = ${sizeExpression} * (uScale / max(0.001, -mvPosition.z));
+  gl_PointSize = clamp(${sizeExpression} * (uScale / max(0.001, -mvPosition.z)), 0.0, uMaxPointSize);
   #include <fog_vertex>
 }
 `;
@@ -47,6 +64,7 @@ export function createParticleShaderMaterial({
   size,
   opacity,
   vertexShader,
+  maxPointSize = 36,
   extraUniforms = null,
 }) {
   return new THREE.ShaderMaterial({
@@ -56,6 +74,7 @@ export function createParticleShaderMaterial({
         uTime: { value: 0 },
         uSize: { value: size },
         uScale: { value: 450 },
+        uMaxPointSize: { value: maxPointSize },
         uOpacity: { value: opacity },
       },
       ...(extraUniforms ? [extraUniforms] : []),
