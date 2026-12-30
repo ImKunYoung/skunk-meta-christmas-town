@@ -29,7 +29,6 @@ import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
 import { isSoftwareWebglRenderer, readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
-import { beginNameplateFrame, flushNameplateFrame } from './nameplate.js';
 import {
   ADDITIVE_FOG_FRAGMENT_GLSL,
   createFireworks,
@@ -280,6 +279,9 @@ export function createLazyCharacterController(scene, names, options = {}) {
   return {
     get loaded() {
       return Boolean(characterModule && actors);
+    },
+    get nameplateBatch() {
+      return actors ?? null;
     },
     get localAvatar() {
       return localAvatar;
@@ -2441,7 +2443,8 @@ export function createWorld(canvas, names, initialGraphics) {
       fireworks.update(ambientDt);
       fountainSparkles?.update(ambientTime);
       fireflies.update(ambientTime);
-      beginNameplateFrame();
+      const nameplateBatch = npcSystem ?? characters.nameplateBatch;
+      nameplateBatch?.beginNameplateFrame?.();
       try {
         npcSystem?.update(
           ambientTime,
@@ -2487,7 +2490,7 @@ export function createWorld(canvas, names, initialGraphics) {
         });
         characters.animateActors(camera, width, height, dt, reducedMotion);
       } finally {
-        flushNameplateFrame();
+        nameplateBatch?.flushNameplateFrame?.();
       }
       renderer.info.reset();
       renderScene(dt);

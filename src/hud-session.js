@@ -142,6 +142,7 @@ import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { executeTickStep } from './motion.js';
 import { createScalarSpeedEnvelope } from './movement-envelope.js';
+import { observeNameplateViewport } from './nameplate-viewport.js';
 import {
   applySinglePeerPresenceUpdate,
   createAfkTracker,
@@ -547,6 +548,10 @@ export function createHudSession(bridge) {
   } = bridge;
 
   const world = getWorld();
+  observeNameplateViewport({
+    topBar: hud?.querySelector?.('.top-bar') ?? null,
+    hud,
+  });
 
   const hudTitle = get('hud-title');
 
