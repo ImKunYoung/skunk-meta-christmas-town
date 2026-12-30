@@ -213,7 +213,7 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
       {
         name: 'alebrijeStardust',
         points: createAlebrijeStardust().points,
-        expectedCount: worldCounts.alebrijes * 24 + 32,
+        expectedCount: worldCounts.alebrijes * 24 + 128,
         expectedAttribute: 'attribute vec4 aOrbit;',
       },
     ];
@@ -599,7 +599,7 @@ test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-b
 
   const activeLow = stardust.setDensity(0.25);
   assert.equal(stardust.points.geometry.drawRange.count, activeLow);
-  assert.equal(activeLow, 80);
+  assert.equal(activeLow, 104);
 
   stardust.setScale(480);
   assert.equal(stardust.points.material.uniforms.uScale.value, 480);
@@ -615,17 +615,100 @@ test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-b
   assert.equal(color.version, colV0 + 1);
   assert.equal(aOrbit.version, orbV0 + 1);
   assert.equal(aTrail.version, trlV0 + 1);
-  assert.deepEqual(position.updateRanges, [
-    { start: 0, count: 4 * 3 },
-    { start: 40 * 3, count: 4 * 3 },
-  ]);
+  assert.deepEqual(position.updateRanges, [{ start: 0, count: 16 * 3 }]);
   assert.equal(aTrail.array[0], 4.0, 'burst spawnTime must match current time');
   assert.equal(aTrail.array[3], 1, 'burst particle must set mode=1');
+
+  // Second 16-particle burst occupies tier 1 without overwriting tier 0
+  stardust.burst(14, 24, -82, 0x35fff4, 0xff42cc, 16);
+  assert.deepEqual(position.updateRanges, [{ start: 52 * 3, count: 16 * 3 }]);
 
   // Steady ticks at same or advancing time must not re-upload VBOs
   stardust.update(4.0);
   stardust.update(4.5);
-  assert.equal(position.version, posV0 + 1);
+  assert.equal(position.version, posV0 + 2);
+});
+
+test('createAlebrijeStardust retains overlapping bursts without midair clipping at 1.0, 0.5, and 0.25 density', () => {
+  const countLiveBurstParticles = (stardust, activeVertices, now) => {
+    const trailArr = stardust.points.geometry.attributes.aTrail.array;
+    const bySpawnTime = new Map();
+    for (let i = 0; i < activeVertices; i++) {
+      const i4 = i * 4;
+      if (trailArr[i4 + 3] <= 0.5) continue;
+      const spawn = trailArr[i4];
+      const dur = trailArr[i4 + 1];
+      if (dur > 0 && now >= spawn && now < spawn + dur) {
+        bySpawnTime.set(spawn, (bySpawnTime.get(spawn) ?? 0) + 1);
+      }
+    }
+    return bySpawnTime;
+  };
+
+  // Density 1.0 (128 burst slots): 2 two-bird swoops (64) + 2 heart bursts (40) = 104 particles
+  const full = createAlebrijeStardust();
+  const active100 = full.setDensity(1.0);
+  const fullPlan = [
+    { t: 10.0, amount: 16 },
+    { t: 10.25, amount: 16 },
+    { t: 10.5, amount: 20 },
+    { t: 10.75, amount: 16 },
+    { t: 11.0, amount: 16 },
+    { t: 11.25, amount: 20 },
+  ];
+  for (const { t, amount } of fullPlan) {
+    full.update(t, t);
+    full.burst(0, 22, -78, 0x35fff4, 0xff42cc, amount);
+  }
+  const live100 = countLiveBurstParticles(full, active100, 11.5);
+  for (const { t, amount } of fullPlan) {
+    assert.equal(
+      live100.get(t),
+      amount,
+      `density 1.0 must retain all ${amount} live particles from t=${t}`,
+    );
+  }
+
+  // Density 0.5 (64 burst slots): two-bird swoop (32) + heart burst (20) = 52 particles
+  const half = createAlebrijeStardust();
+  const active50 = half.setDensity(0.5);
+  const halfPlan = [
+    { t: 20.0, amount: 16 },
+    { t: 20.25, amount: 16 },
+    { t: 20.5, amount: 20 },
+  ];
+  for (const { t, amount } of halfPlan) {
+    half.update(t, t);
+    half.burst(0, 22, -78, 0x35fff4, 0xff42cc, amount);
+  }
+  const live50 = countLiveBurstParticles(half, active50, 21.0);
+  for (const { t, amount } of halfPlan) {
+    assert.equal(
+      live50.get(t),
+      amount,
+      `density 0.5 must retain all ${amount} live particles from t=${t}`,
+    );
+  }
+
+  // Density 0.25 (32 burst slots): two-bird swoop (16 + 16 = 32 particles) fits without clipping
+  const low = createAlebrijeStardust();
+  const active25 = low.setDensity(0.25);
+  const lowPlan = [
+    { t: 30.0, amount: 16 },
+    { t: 30.25, amount: 16 },
+  ];
+  for (const { t, amount } of lowPlan) {
+    low.update(t, t);
+    low.burst(0, 22, -78, 0x35fff4, 0xff42cc, amount);
+  }
+  const live25 = countLiveBurstParticles(low, active25, 31.0);
+  for (const { t, amount } of lowPlan) {
+    assert.equal(
+      live25.get(t),
+      amount,
+      `density 0.25 must retain all ${amount} live particles from t=${t}`,
+    );
+  }
 });
 
 test('createAlebrijeStardust scales burst and trail vertices proportionally at low density without starving trails', () => {
@@ -641,7 +724,7 @@ test('createAlebrijeStardust scales burst and trail vertices proportionally at l
   }));
   const stardust8 = createAlebrijeStardust(eightBirds);
   const trailAttr8 = stardust8.points.geometry.attributes.aTrail;
-  assert.equal(trailAttr8.count, 224, '8 birds x 24 trails + 32 bursts = 224 vertices');
+  assert.equal(trailAttr8.count, 320, '8 birds x 24 trails + 128 bursts = 320 vertices');
 
   const countModes = (attr, active) => {
     let bursts = 0;
@@ -659,11 +742,11 @@ test('createAlebrijeStardust scales burst and trail vertices proportionally at l
     return { bursts, trails, perBirdCounts };
   };
 
-  // At density = 0.25 (56 vertices): 8 burst slots (25%) + 48 trail slots (6 per bird across all 8 birds)
+  // At density = 0.25 (80 vertices): 32 burst slots (25%) + 48 trail slots (6 per bird across all 8 birds)
   const active25 = stardust8.setDensity(0.25);
-  assert.equal(active25, 56);
+  assert.equal(active25, 80);
   const stats25 = countModes(trailAttr8, active25);
-  assert.equal(stats25.bursts, 8);
+  assert.equal(stats25.bursts, 32);
   assert.equal(stats25.trails, 48);
   assert.equal(stats25.perBirdCounts.size, 8);
   for (let b = 0; b < 8; b++) {
@@ -674,7 +757,7 @@ test('createAlebrijeStardust scales burst and trail vertices proportionally at l
     );
   }
 
-  // At density = 0.14 (31 vertices): trail vertices remain non-zero across all 8 birds
+  // At density = 0.14 (45 vertices): trail vertices remain non-zero across all 8 birds
   const active14 = stardust8.setDensity(0.14);
   const stats14 = countModes(trailAttr8, active14);
   assert.ok(stats14.trails > 0, 'trail vertices must remain non-zero at density = 0.14');
