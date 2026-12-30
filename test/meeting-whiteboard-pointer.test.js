@@ -27,6 +27,7 @@ import {
   renderWhiteboardCanvas,
 } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
+import { createKeyboard2DSurfaceController } from '../src/meeting-keyboard-surface.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 async function teleportToSpot(client, spotId) {
@@ -1949,4 +1950,669 @@ test('client runtime caches slide rect, coalesces pointermove into rAF translate
   });
   assert.equal(appliedOutside, false);
   assert.equal(setTimeoutCalls, 0);
+});
+
+function createKeyEvent(key, extras = {}) {
+  let prevented = false;
+  let stopped = false;
+  return {
+    type: 'keydown',
+    key,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    ...extras,
+    preventDefault() {
+      prevented = true;
+    },
+    stopPropagation() {
+      stopped = true;
+    },
+    get prevented() {
+      return prevented;
+    },
+    get stopped() {
+      return stopped;
+    },
+  };
+}
+
+test('createKeyboard2DSurfaceController tracks [0,1] coords with coarse/fine steps, Home reset, action/escape keys, and no Tab trap', () => {
+  const moves = [];
+  let actions = 0;
+  let escapes = 0;
+  let enabled = true;
+  const surface = createKeyboard2DSurfaceController({
+    isEnabled: () => enabled,
+    allowActionKey: true,
+    allowEscapeKey: true,
+    onMove: (payload) => moves.push({ x: payload.x, y: payload.y, fine: payload.fine }),
+    onAction: () => {
+      actions += 1;
+    },
+    onEscape: () => {
+      escapes += 1;
+    },
+  });
+
+  assert.deepEqual(surface.getPosition(), { x: 0.5, y: 0.5 });
+
+  // Coarse ArrowRight (+0.05) and fine Shift+ArrowUp (-0.01)
+  const rightEv = createKeyEvent('ArrowRight');
+  assert.equal(surface.handleKeyDown(rightEv).handled, true);
+  assert.equal(rightEv.prevented, true);
+  assert.equal(rightEv.stopped, true);
+  assert.deepEqual(surface.getPosition(), { x: 0.55, y: 0.5 });
+
+  const fineUpEv = createKeyEvent('ArrowUp', { shiftKey: true });
+  assert.equal(surface.handleKeyDown(fineUpEv).handled, true);
+  assert.equal(fineUpEv.prevented, true);
+  assert.equal(fineUpEv.stopped, true);
+  assert.deepEqual(surface.getPosition(), { x: 0.55, y: 0.49 });
+
+  // Clamps to [0, 1]
+  surface.setPosition(0.98, 0.02);
+  surface.handleKeyDown(createKeyEvent('ArrowRight'));
+  surface.handleKeyDown(createKeyEvent('ArrowUp'));
+  assert.deepEqual(surface.getPosition(), { x: 1, y: 0 });
+
+  // Home resets to center (0.5, 0.5)
+  const homeEv = createKeyEvent('Home');
+  assert.equal(surface.handleKeyDown(homeEv).handled, true);
+  assert.equal(homeEv.prevented, true);
+  assert.deepEqual(surface.getPosition(), { x: 0.5, y: 0.5 });
+
+  // Space/Enter trigger action, Escape triggers escape
+  const spaceEv = createKeyEvent(' ');
+  assert.equal(surface.handleKeyDown(spaceEv).handled, true);
+  assert.equal(spaceEv.prevented, true);
+  assert.equal(spaceEv.stopped, true);
+  assert.equal(actions, 1);
+
+  const escEv = createKeyEvent('Escape');
+  assert.equal(surface.handleKeyDown(escEv).handled, true);
+  assert.equal(escEv.prevented, true);
+  assert.equal(escEv.stopped, true);
+  assert.equal(escapes, 1);
+
+  // Tab and Ctrl+Z are never intercepted (WCAG SC 2.1.2 No Keyboard Trap)
+  const tabEv = createKeyEvent('Tab');
+  assert.equal(surface.handleKeyDown(tabEv).handled, false);
+  assert.equal(tabEv.prevented, false);
+  assert.equal(tabEv.stopped, false);
+
+  const ctrlZEv = createKeyEvent('z', { ctrlKey: true });
+  assert.equal(surface.handleKeyDown(ctrlZEv).handled, false);
+  assert.equal(ctrlZEv.prevented, false);
+
+  // Disabled state ignores all keys
+  enabled = false;
+  const disabledEv = createKeyEvent('ArrowLeft');
+  assert.equal(surface.handleKeyDown(disabledEv).handled, false);
+  assert.equal(disabledEv.prevented, false);
+  assert.ok(moves.length >= 4);
+});
+
+test('keyboard 2D surface controller operates slide laser pointer, respects throttle and presenter lock, and exits cleanly on Escape without trapping Tab', () => {
+  const { byId, getElementById } = createFakeMeetingDom();
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const sentPointer = [];
+  const announcements = [];
+  let nowMs = 5_000;
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({ id: 'self-1', name: 'Mina' }),
+    getIsRoomHost: () => false,
+    triggerMeetingSlideAction: () => true,
+    triggerMeetingPresenterAction: () => true,
+    triggerMeetingPollAction: () => true,
+    triggerMeetingTimerAction: () => true,
+    triggerMeetingNotesAction: () => true,
+    triggerMeetingWhiteboardAction: () => true,
+    triggerMeetingPointerAction: (spotId, payload) => {
+      sentPointer.push({ spotId, ...payload });
+      return true;
+    },
+    announcer: {
+      announcePolite: (msg) => announcements.push(msg),
+      resetKey: () => {},
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+    nowFn: () => nowMs,
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-slide-toggle').click();
+  byId.get('meeting-slide-pointer-toggle').click();
+  assert.equal(byId.get('meeting-slide-pointer-toggle').getAttribute('aria-pressed'), 'true');
+  assert.match(announcements[announcements.length - 1], /Arrow keys/i);
+
+  const slideBody = byId.get('meeting-slide-body');
+
+  // ArrowRight moves +0.05 from center (0.5, 0.5) -> (0.55, 0.5)
+  const rightEv = createKeyEvent('ArrowRight');
+  slideBody.dispatchEvent(rightEv);
+  assert.equal(rightEv.prevented, true);
+  assert.equal(rightEv.stopped, true);
+  assert.equal(sentPointer.length, 1);
+  assert.deepEqual(sentPointer[0], { spotId: consejo.id, action: 'move', x: 0.55, y: 0.5 });
+  assert.equal(byId.get('meeting-slide-pointer-overlay').hidden, false);
+  assert.equal(
+    byId.get('meeting-slide-pointer-cursor').style.transform,
+    'translate3d(264px, 135px, 0) translate(-6px, -6px)',
+  );
+
+  // Within MEETING_POINTER_THROTTLE_MS -> local cursor updates, network send throttled
+  nowMs += MEETING_POINTER_THROTTLE_MS - 10;
+  const fineDownEv = createKeyEvent('ArrowDown', { shiftKey: true });
+  slideBody.dispatchEvent(fineDownEv);
+  assert.equal(fineDownEv.prevented, true);
+  assert.equal(sentPointer.length, 1);
+  assert.equal(
+    byId.get('meeting-slide-pointer-cursor').style.transform,
+    'translate3d(264px, 137.7px, 0) translate(-6px, -6px)',
+  );
+
+  // After throttle window -> Home resets to (0.5, 0.5) and sends
+  nowMs += 20;
+  const homeEv = createKeyEvent('Home');
+  slideBody.dispatchEvent(homeEv);
+  assert.equal(homeEv.prevented, true);
+  assert.equal(sentPointer.length, 2);
+  assert.deepEqual(sentPointer[1], { spotId: consejo.id, action: 'move', x: 0.5, y: 0.5 });
+
+  // Tab is NOT trapped on #meeting-slide-body
+  const tabEv = createKeyEvent('Tab');
+  slideBody.dispatchEvent(tabEv);
+  assert.equal(tabEv.prevented, false);
+  assert.equal(tabEv.stopped, false);
+
+  // Interactive child <input> inside slide body is not hijacked
+  const childInputEv = createKeyEvent('ArrowLeft', { target: { tagName: 'INPUT' } });
+  slideBody.dispatchEvent(childInputEv);
+  assert.equal(childInputEv.prevented, false);
+  assert.equal(sentPointer.length, 2);
+
+  // Escape disables local pointer mode, hides overlay, emits hide, and announces
+  const escEv = createKeyEvent('Escape');
+  slideBody.dispatchEvent(escEv);
+  assert.equal(escEv.prevented, true);
+  assert.equal(escEv.stopped, true);
+  assert.equal(byId.get('meeting-slide-pointer-toggle').getAttribute('aria-pressed'), 'false');
+  assert.equal(byId.get('meeting-slide-pointer-overlay').hidden, true);
+  assert.equal(sentPointer.length, 3);
+  assert.deepEqual(sentPointer[2], { spotId: consejo.id, action: 'hide' });
+  assert.match(announcements[announcements.length - 1], /disabled/i);
+
+  // Presenter lock blocks keyboard pointer activation and movement
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: 'other-2',
+    presenterName: 'Carlos',
+  });
+  byId.get('meeting-slide-pointer-toggle').click();
+  assert.equal(byId.get('meeting-slide-pointer-toggle').getAttribute('aria-pressed'), 'false');
+  const lockedMoveEv = createKeyEvent('ArrowRight');
+  slideBody.dispatchEvent(lockedMoveEv);
+  assert.equal(lockedMoveEv.prevented, false);
+  assert.equal(sentPointer.length, 3);
+});
+
+test('keyboard 2D surface controller draws, erases, cancels, renders focus reticle without PNG leakage, respects presenter lock, and supports KO locale', () => {
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /<canvas id="meeting-board-canvas"[^>]*tabindex="0"[^>]*aria-describedby="meeting-board-hint"/,
+  );
+  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  assert.match(css, /#meeting-board-canvas:focus-visible/);
+
+  const { doc, byId, swatches, getElementById } = createFakeMeetingDom();
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const sentWhiteboard = [];
+  const announcements = [];
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({ id: 'self-1', name: 'Mina' }),
+    getIsRoomHost: () => false,
+    triggerMeetingSlideAction: () => true,
+    triggerMeetingPresenterAction: () => true,
+    triggerMeetingPollAction: () => true,
+    triggerMeetingTimerAction: () => true,
+    triggerMeetingNotesAction: () => true,
+    triggerMeetingWhiteboardAction: (spotId, payload) => {
+      sentWhiteboard.push({ spotId, ...payload });
+      return true;
+    },
+    triggerMeetingPointerAction: () => true,
+    announcer: {
+      announcePolite: (msg) => announcements.push(msg),
+      resetKey: () => {},
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+    requestAnimationFrameFn: (fn) => {
+      fn();
+      return 1;
+    },
+    cancelAnimationFrameFn: () => {},
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-board-toggle').click();
+  swatches[1].click(); // Warm amber #fabc45
+
+  const canvas = byId.get('meeting-board-canvas');
+
+  // Focusing canvas renders keyboard cursor reticle (arc + crosshair strokes)
+  canvas._ctx.calls.length = 0;
+  canvas.focus();
+  assert.ok(
+    canvas._ctx.calls.some((c) => c[0] === 'arc'),
+    'Expected keyboard cursor reticle to render on canvas focus',
+  );
+
+  // Rapid Arrow moves do not flood screen reader announcements
+  const beforeMoveAnnouncements = announcements.length;
+  const moveRightEv = createKeyEvent('ArrowRight');
+  canvas.dispatchEvent(moveRightEv);
+  assert.equal(moveRightEv.prevented, true);
+  assert.equal(moveRightEv.stopped, true);
+  canvas.dispatchEvent(createKeyEvent('ArrowDown', { shiftKey: true }));
+  assert.equal(announcements.length, beforeMoveAnnouncements);
+
+  // Space starts stroke (announces start), Arrow keys extend it, Enter commits it (announces commit)
+  const startEv = createKeyEvent(' ');
+  canvas.dispatchEvent(startEv);
+  assert.equal(startEv.prevented, true);
+  assert.equal(startEv.stopped, true);
+  assert.equal(announcements.length, beforeMoveAnnouncements + 1);
+  assert.match(announcements[announcements.length - 1], /Drawing started/i);
+
+  canvas.dispatchEvent(createKeyEvent('ArrowRight'));
+  canvas.dispatchEvent(createKeyEvent('ArrowDown'));
+  assert.equal(sentWhiteboard.length, 0);
+
+  const commitEv = createKeyEvent('Enter');
+  canvas.dispatchEvent(commitEv);
+  assert.equal(commitEv.prevented, true);
+  assert.equal(commitEv.stopped, true);
+  assert.equal(sentWhiteboard.length, 1);
+  assert.equal(sentWhiteboard[0].action, 'stroke');
+  assert.equal(sentWhiteboard[0].stroke.tool, 'pen');
+  assert.equal(sentWhiteboard[0].stroke.color, '#fabc45');
+  assert.deepEqual(sentWhiteboard[0].stroke.points, [
+    [0.55, 0.51],
+    [0.6, 0.51],
+    [0.6, 0.56],
+  ]);
+  assert.match(announcements[announcements.length - 1], /finished/i);
+
+  // Escape cancels an in-progress keyboard stroke without submitting
+  canvas.dispatchEvent(createKeyEvent(' '));
+  canvas.dispatchEvent(createKeyEvent('ArrowLeft'));
+  const escEv = createKeyEvent('Escape');
+  canvas.dispatchEvent(escEv);
+  assert.equal(escEv.prevented, true);
+  assert.equal(escEv.stopped, true);
+  assert.equal(sentWhiteboard.length, 1);
+  assert.match(announcements[announcements.length - 1], /cancelled/i);
+
+  // Tab is never trapped on #meeting-board-canvas
+  const tabEv = createKeyEvent('Tab');
+  canvas.dispatchEvent(tabEv);
+  assert.equal(tabEv.prevented, false);
+  assert.equal(tabEv.stopped, false);
+
+  // Eraser tool works via keyboard
+  byId.get('meeting-board-tool-eraser').click();
+  canvas.dispatchEvent(createKeyEvent('Home'));
+  canvas.dispatchEvent(createKeyEvent('Enter'));
+  canvas.dispatchEvent(createKeyEvent('ArrowUp'));
+  canvas.dispatchEvent(createKeyEvent('Enter'));
+  assert.equal(sentWhiteboard.length, 2);
+  assert.equal(sentWhiteboard[1].stroke.tool, 'eraser');
+  assert.deepEqual(sentWhiteboard[1].stroke.points, [
+    [0.5, 0.5],
+    [0.5, 0.45],
+  ]);
+
+  // Export PNG does not render the temporary keyboard cursor reticle
+  const exportCanvases = [];
+  const origCreateElement = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const created = origCreateElement(tag);
+    if (tag === 'canvas') exportCanvases.push(created);
+    return created;
+  };
+  const exported = exportWhiteboardToPngDataUrl([], doc);
+  assert.match(exported, /^data:image\/png/);
+  // Ink canvas should have zero reticle calls when strokes array is empty
+  const inkCanvas = exportCanvases[exportCanvases.length - 1];
+  assert.equal(inkCanvas._ctx.calls.length, 0);
+
+  // Blurring canvas removes the keyboard reticle
+  canvas._ctx.calls.length = 0;
+  canvas.dispatchEvent({ type: 'blur' });
+  assert.equal(
+    canvas._ctx.calls.some((c) => c[0] === 'arc'),
+    false,
+    'Expected blur to clear keyboard cursor reticle',
+  );
+
+  // Presenter lock blocks keyboard drawing and hides reticle even when focused
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: 'other-2',
+    presenterName: 'Carlos',
+  });
+  canvas._ctx.calls.length = 0;
+  canvas.focus();
+  assert.equal(
+    canvas._ctx.calls.some((c) => c[0] === 'arc'),
+    false,
+    'Expected reticle to remain hidden while presenter-locked',
+  );
+  const lockedDrawEv = createKeyEvent(' ');
+  canvas.dispatchEvent(lockedDrawEv);
+  assert.equal(lockedDrawEv.prevented, false);
+  assert.equal(sentWhiteboard.length, 2);
+
+  // Direct renderWhiteboardCanvas helper supports optional keyboardCursor
+  canvas._ctx.calls.length = 0;
+  assert.equal(
+    renderWhiteboardCanvas(canvas, [], {
+      keyboardCursor: { x: 0.25, y: 0.75, drawing: true, color: '#3ce8c9', tool: 'pen' },
+    }),
+    true,
+  );
+  assert.ok(canvas._ctx.calls.some((c) => c[0] === 'arc'));
+
+  // Korean locale strings for keyboard pointer & whiteboard announcements
+  setLocale('ko');
+  assert.match(t('meeting.pointerEnabledAnnounce'), /[가-힣]/);
+  assert.match(t('meeting.boardKeyboardStrokeStartedAnnounce'), /[가-힣]/);
+  assert.match(t('meeting.boardKeyboardStrokeCommittedAnnounce'), /[가-힣]/);
+  assert.match(t('meeting.boardKeyboardStrokeCancelledAnnounce'), /[가-힣]/);
+  setLocale('en');
+});
+
+test('slide pointer CSS disables vertical touch panning only while pointer mode is active', () => {
+  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  assert.match(css, /\.meeting-slide-body\s*\{[^}]*touch-action:\s*pan-y;/s);
+  assert.match(
+    css,
+    /\.meeting-slide-body\[data-pointer-active="true"\]\s*\{[^}]*touch-action:\s*none;/s,
+  );
+});
+
+test('slide pointer captures touch drags, cleans up on pointerup and pointercancel, and preserves mouse hover', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { byId, getElementById } = createFakeMeetingDom();
+
+  const slideBody = byId.get('meeting-slide-body');
+  const pointerToggle = byId.get('meeting-slide-pointer-toggle');
+  const pointerOverlay = byId.get('meeting-slide-pointer-overlay');
+  const pointerCursor = byId.get('meeting-slide-pointer-cursor');
+
+  const capturedIds = [];
+  const releasedIds = [];
+  slideBody.setPointerCapture = (id) => {
+    capturedIds.push(id);
+  };
+  slideBody.releasePointerCapture = (id) => {
+    releasedIds.push(id);
+  };
+
+  let nowMs = 10_000;
+  const sentPointer = [];
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    nowFn: () => nowMs,
+    setTimeoutFn: () => 1,
+    clearTimeoutFn: () => {},
+    triggerMeetingPointerAction: (spotId, payload) => {
+      sentPointer.push({ spotId, ...payload });
+      return true;
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-slide-toggle').click();
+  pointerToggle.click();
+  assert.equal(slideBody.dataset.pointerActive, 'true');
+
+  // Touch pointerdown captures pointerId, prevents default pan, and emits immediately
+  let prevented = false;
+  slideBody.dispatchEvent({
+    type: 'pointerdown',
+    pointerType: 'touch',
+    pointerId: 7,
+    clientX: 240,
+    clientY: 67.5,
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(capturedIds, [7]);
+  assert.equal(sentPointer.length, 1);
+  assert.deepEqual(sentPointer[0], { spotId: consejo.id, action: 'move', x: 0.5, y: 0.25 });
+  assert.equal(pointerOverlay.hidden, false);
+
+  // Secondary finger is ignored while primary touch pointer is captured
+  nowMs += MEETING_POINTER_THROTTLE_MS + 10;
+  slideBody.dispatchEvent({
+    type: 'pointerdown',
+    pointerType: 'touch',
+    pointerId: 8,
+    clientX: 48,
+    clientY: 27,
+  });
+  slideBody.dispatchEvent({
+    type: 'pointermove',
+    pointerType: 'touch',
+    pointerId: 8,
+    clientX: 48,
+    clientY: 27,
+  });
+  assert.deepEqual(capturedIds, [7]);
+  assert.equal(sentPointer.length, 1);
+
+  // Vertical touch drag emits continuous updates and ignores pointerleave while captured
+  slideBody.dispatchEvent({
+    type: 'pointermove',
+    pointerType: 'touch',
+    pointerId: 7,
+    clientX: 240,
+    clientY: 202.5,
+  });
+  assert.equal(sentPointer.length, 2);
+  assert.deepEqual(sentPointer[1], { spotId: consejo.id, action: 'move', x: 0.5, y: 0.75 });
+  assert.equal(
+    pointerCursor.style.transform,
+    'translate3d(240px, 202.5px, 0) translate(-6px, -6px)',
+  );
+
+  slideBody.dispatchEvent({ type: 'pointerleave' });
+  assert.equal(pointerOverlay.hidden, false);
+  assert.equal(sentPointer.length, 2);
+
+  // pointerup releases capture, clears local pointer, and emits hide
+  slideBody.dispatchEvent({ type: 'pointerup', pointerType: 'touch', pointerId: 7 });
+  assert.deepEqual(releasedIds, [7]);
+  assert.equal(pointerOverlay.hidden, true);
+  assert.deepEqual(sentPointer[2], { spotId: consejo.id, action: 'hide' });
+
+  // Touch pointercancel releases capture, clears local pointer, and emits hide
+  nowMs += 10;
+  slideBody.dispatchEvent({
+    type: 'pointerdown',
+    pointerType: 'touch',
+    pointerId: 9,
+    clientX: 120,
+    clientY: 135,
+  });
+  assert.deepEqual(capturedIds, [7, 9]);
+  assert.equal(pointerOverlay.hidden, false);
+  assert.equal(sentPointer.length, 4);
+  assert.deepEqual(sentPointer[3], { spotId: consejo.id, action: 'move', x: 0.25, y: 0.5 });
+
+  slideBody.dispatchEvent({ type: 'pointercancel', pointerType: 'touch', pointerId: 9 });
+  assert.deepEqual(releasedIds, [7, 9]);
+  assert.equal(pointerOverlay.hidden, true);
+  assert.deepEqual(sentPointer[4], { spotId: consejo.id, action: 'hide' });
+
+  // Mouse hover tracking continues without pointer capture and mouse pointerup does not hide it
+  nowMs += MEETING_POINTER_THROTTLE_MS + 10;
+  slideBody.dispatchEvent({
+    type: 'pointerdown',
+    pointerType: 'mouse',
+    pointerId: 1,
+    clientX: 240,
+    clientY: 135,
+  });
+  assert.deepEqual(capturedIds, [7, 9]);
+  slideBody.dispatchEvent({
+    type: 'pointermove',
+    pointerType: 'mouse',
+    pointerId: 1,
+    clientX: 240,
+    clientY: 135,
+  });
+  assert.equal(pointerOverlay.hidden, false);
+  slideBody.dispatchEvent({ type: 'pointerup', pointerType: 'mouse', pointerId: 1 });
+  assert.equal(pointerOverlay.hidden, false);
+  slideBody.dispatchEvent({ type: 'pointerleave', pointerType: 'mouse', pointerId: 1 });
+  assert.equal(pointerOverlay.hidden, true);
+});
+
+test('slide pointer anchors vertical coordinates to scrollTop and scrollHeight and preserves un-scrolled parity', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { byId, getElementById } = createFakeMeetingDom();
+
+  const slideBody = byId.get('meeting-slide-body');
+  const pointerToggle = byId.get('meeting-slide-pointer-toggle');
+  const pointerOverlay = byId.get('meeting-slide-pointer-overlay');
+  const pointerCursor = byId.get('meeting-slide-pointer-cursor');
+
+  const nowMs = 20_000;
+  const sentPointer = [];
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    nowFn: () => nowMs,
+    setTimeoutFn: () => 1,
+    clearTimeoutFn: () => {},
+    triggerMeetingPointerAction: (spotId, payload) => {
+      sentPointer.push({ spotId, ...payload });
+      return true;
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-slide-toggle').click();
+  pointerToggle.click();
+
+  // Scrolled tall slide: viewport height 150, total scrollable content height 600, scrolled 300px down
+  slideBody._rect = { left: 10, top: 100, width: 480, height: 150 };
+  slideBody.scrollHeight = 600;
+  slideBody.scrollTop = 300;
+  slideBody.dispatchEvent({ type: 'scroll' });
+
+  // Point at vertical midpoint of visible viewport (clientY = 175 -> contentY = 375 -> y = 0.625)
+  slideBody.dispatchEvent({
+    type: 'pointermove',
+    pointerType: 'mouse',
+    clientX: 250,
+    clientY: 175,
+  });
+  assert.equal(sentPointer.length, 1);
+  assert.deepEqual(sentPointer[0], { spotId: consejo.id, action: 'move', x: 0.5, y: 0.625 });
+  assert.equal(pointerOverlay.hidden, false);
+  assert.equal(pointerOverlay.style.height, '600px');
+  assert.equal(pointerCursor.style.transform, 'translate3d(240px, 375px, 0) translate(-6px, -6px)');
+
+  // Attendee scrolled to a different scrollTop renders the remote pointer at the same content coordinate
+  pointerToggle.click();
+  assert.equal(pointerOverlay.hidden, true);
+  assert.equal(pointerOverlay.style.height, '');
+
+  slideBody.scrollTop = 120;
+  slideBody.dispatchEvent({ type: 'scroll' });
+  runtime.applyPacket({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: consejo.id,
+    presenterId: 'other-2',
+    presenterName: 'Carlos',
+    x: 0.5,
+    y: 0.625,
+  });
+  assert.equal(pointerOverlay.hidden, false);
+  assert.equal(pointerOverlay.style.height, '600px');
+  assert.equal(pointerCursor.style.transform, 'translate3d(240px, 375px, 0) translate(-6px, -6px)');
+
+  // Non-overflowing slide (scrollTop === 0 and scrollHeight === rect.height) matches prior pixel math
+  slideBody._rect = { left: 0, top: 0, width: 480, height: 270 };
+  slideBody.scrollHeight = 270;
+  slideBody.scrollTop = 0;
+  slideBody.dispatchEvent({ type: 'scroll' });
+  runtime.applyPacket({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: consejo.id,
+    presenterId: 'other-2',
+    presenterName: 'Carlos',
+    x: 0.5,
+    y: 0.5,
+  });
+  assert.equal(pointerOverlay.style.height, '');
+  assert.equal(pointerCursor.style.transform, 'translate3d(240px, 135px, 0) translate(-6px, -6px)');
 });

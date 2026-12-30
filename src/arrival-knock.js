@@ -45,7 +45,7 @@ export function createArrivalKnockController({
     }
   }
 
-  function start({ roomId, name, passcode = '' }) {
+  function start({ roomId, name, passcode = '', note = '' }) {
     cancel({ sendCancel: true, showCancelledStatus: false });
     const roomLabel = formatRoomName(roomId);
     setElementHidden(knockCancelButton, false);
@@ -85,14 +85,20 @@ export function createArrivalKnockController({
       roomId,
       name,
       passcode,
+      note,
       onAdmitted: (admissionToken) => {
         setElementHidden(knockCancelButton, true, {
           candidates: [entryButton, roomPasscodeInput, visitorNameInput],
         });
         onAdmitted?.(admissionToken);
       },
-      onDenied: () => {
-        finishWithError('knock.deniedStatus', { room: roomLabel });
+      onDenied: (packet) => {
+        const reason = typeof packet?.reason === 'string' ? packet.reason.trim() : '';
+        if (reason) {
+          finishWithError('knock.deniedWithReasonStatus', { room: roomLabel, reason });
+        } else {
+          finishWithError('knock.deniedStatus', { room: roomLabel });
+        }
       },
       onExpired: ({ reason }) => {
         const key = reason === 'room_closed' ? 'knock.roomClosedStatus' : 'knock.expiredStatus';

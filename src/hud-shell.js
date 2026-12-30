@@ -215,7 +215,12 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
   <section id="webcam-bubble-strip" class="webcam-bubble-strip" role="region" aria-label="Nearby webcam videos" data-i18n-aria-label="webcam.stripAria" data-expanded="false" hidden></section>
 
   <div id="hud-stack" class="hud-stack" role="region" aria-label="Status notices" data-i18n-aria-label="hud.stackAria">
-    <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
+    <div class="hud-location-row">
+      <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
+      <button id="quick-jump-trigger" type="button" class="plaque quick-jump-trigger target-min" aria-haspopup="dialog" aria-expanded="false" aria-label="Open Quick Jump" data-i18n-aria-label="quickJump.openAria" title="Quick Jump (Cmd/Ctrl+K)" data-i18n-title="quickJump.openTitle">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+      </button>
+    </div>
     <div id="private-zone-badge" class="private-zone-badge plaque" hidden>
       <span class="private-zone-dot" aria-hidden="true"></span>
       <span id="private-zone-label" class="private-zone-label"></span>

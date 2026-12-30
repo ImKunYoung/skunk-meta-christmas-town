@@ -1,4 +1,5 @@
 import {
+  CHAT_IMAGE_ALT_MAX_LENGTH,
   CHAT_IMAGE_MAX_BYTES,
   formatChatFileSize,
   isAllowedChatImageMime,
@@ -67,12 +68,13 @@ export function createChatImageController({
     stagedEl.setAttribute('aria-label', t('chat.stagedPreviewAria'));
     stagedEl.dataset.i18nAriaLabel = 'chat.stagedPreviewAria';
     stagedEl.hidden = true;
-    stagedEl.innerHTML = `<div class="chat-staged-info"><img id="chat-staged-thumb" class="chat-staged-thumb" alt="" /><span id="chat-staged-meta" class="chat-staged-meta"></span></div><button type="button" id="chat-staged-remove" class="chat-staged-remove target-min" aria-label="${t('chat.stagedRemoveAria')}" data-i18n-aria-label="chat.stagedRemoveAria" title="${t('chat.stagedRemoveAria')}" data-i18n-title="chat.stagedRemoveAria"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg></button>`;
+    stagedEl.innerHTML = `<div class="chat-staged-top"><div class="chat-staged-info"><img id="chat-staged-thumb" class="chat-staged-thumb" alt="" /><span id="chat-staged-meta" class="chat-staged-meta"></span></div><button type="button" id="chat-staged-remove" class="chat-staged-remove target-min" aria-label="${t('chat.stagedRemoveAria')}" data-i18n-aria-label="chat.stagedRemoveAria" title="${t('chat.stagedRemoveAria')}" data-i18n-title="chat.stagedRemoveAria"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg></button></div><div class="chat-staged-alt-row"><label for="chat-staged-alt" class="chat-staged-alt-label" data-i18n="chat.stagedAltLabel">${t('chat.stagedAltLabel')}</label><input id="chat-staged-alt" class="chat-staged-alt-input" type="text" maxlength="${CHAT_IMAGE_ALT_MAX_LENGTH}" autocomplete="off" placeholder="${t('chat.stagedAltPlaceholder')}" data-i18n-placeholder="chat.stagedAltPlaceholder" /></div>`;
     chatBody.insertBefore(stagedEl, chatForm);
   }
   const stagedThumb = doc.getElementById('chat-staged-thumb');
   const stagedMeta = doc.getElementById('chat-staged-meta');
   const stagedRemove = doc.getElementById('chat-staged-remove');
+  const stagedAltInput = doc.getElementById('chat-staged-alt');
 
   // Mount lightbox modal dynamically inside #hud
   let lightboxEl = doc.getElementById('chat-lightbox');
@@ -397,6 +399,10 @@ export function createChatImageController({
       stagedThumb.alt = '';
     }
     if (stagedMeta) stagedMeta.textContent = '';
+    if (stagedAltInput) {
+      stagedAltInput.value = '';
+      stagedAltInput.disabled = false;
+    }
     if (stagedEl) stagedEl.hidden = true;
     if (chatAttachBtn) delete chatAttachBtn.dataset.staged;
     if (announce) {
@@ -440,6 +446,7 @@ export function createChatImageController({
       file,
       previewUrl,
       filename,
+      alt: '',
       size: file.size,
       mimeType: file.type,
       width: null,
@@ -454,10 +461,14 @@ export function createChatImageController({
         }
       };
       stagedThumb.src = previewUrl;
-      stagedThumb.alt = filename;
+      stagedThumb.alt = '';
     }
     if (stagedMeta) {
       stagedMeta.textContent = `${filename} (${sizeLabel})`;
+    }
+    if (stagedAltInput) {
+      stagedAltInput.value = '';
+      stagedAltInput.disabled = false;
     }
     if (stagedEl) stagedEl.hidden = false;
     if (chatAttachBtn) chatAttachBtn.dataset.staged = 'true';
@@ -487,6 +498,10 @@ export function createChatImageController({
       return { ok: false, errorKey: 'chat.imageUploadFailed' };
     }
     try {
+      const altSource =
+        stagedAltInput && typeof stagedAltInput.value === 'string'
+          ? stagedAltInput.value
+          : staged.alt;
       const response = await fetchFn(`/api/rooms/${encodeURIComponent(roomId)}/chat-assets`, {
         method: 'POST',
         headers: {
@@ -498,7 +513,7 @@ export function createChatImageController({
           mimeType: staged.mimeType,
           width: staged.width,
           height: staged.height,
-          alt: staged.filename,
+          alt: normalizeChatAttachmentAlt(altSource),
         }),
       });
       if (!response.ok) {
@@ -565,7 +580,8 @@ export function createChatImageController({
     activeLightboxMessageId = payload.messageId ?? null;
     if (lightboxImg) {
       lightboxImg.dataset.assetUrl = payload.attachment.url;
-      lightboxImg.alt = payload.attachment.alt || t('chat.imageAltFallback');
+      lightboxImg.alt =
+        normalizeChatAttachmentAlt(payload.attachment.alt) || t('chat.imageAltFallback');
       const resolvedSrc = loadAttachmentSrc(payload.attachment.url, lightboxImg);
       if (resolvedSrc) {
         lightboxImg.src = resolvedSrc;
@@ -613,6 +629,16 @@ export function createChatImageController({
     clearStaged({ announce: true });
     chatInput?.focus?.();
   });
+  stagedAltInput?.addEventListener('input', () => {
+    if (stagedChatImage) {
+      stagedChatImage.alt = stagedAltInput.value;
+    }
+  });
+  stagedAltInput?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault?.();
+    chatForm?.requestSubmit?.();
+  });
   lightboxEl?.addEventListener('click', (event) => {
     if (event.target === lightboxEl) {
       overlayManager?.close('chat-lightbox', { reason: 'pointer' });
@@ -633,6 +659,7 @@ export function createChatImageController({
     uploading = true;
     if (chatAttachBtn) chatAttachBtn.disabled = true;
     if (chatSubmit) chatSubmit.disabled = true;
+    if (stagedAltInput) stagedAltInput.disabled = true;
     showChatStatus?.(t('chat.imageUploading'));
     let uploadedAttachment = null;
     try {
@@ -654,6 +681,7 @@ export function createChatImageController({
       uploading = false;
       if (chatAttachBtn) chatAttachBtn.disabled = false;
       if (chatSubmit) chatSubmit.disabled = false;
+      if (stagedAltInput) stagedAltInput.disabled = false;
     }
     if (!isSocketOpen?.()) {
       showChatStatus?.(t('chat.imageOfflineRejected'));
@@ -692,14 +720,17 @@ export function createChatImageController({
     thumbBtn.className = 'chat-attachment-btn';
     thumbBtn.dataset.assetId = attachment.assetId;
     thumbBtn.dataset.assetUrl = attachment.url;
+    const altText = normalizeChatAttachmentAlt(attachment.alt);
     thumbBtn.setAttribute(
       'aria-label',
-      t('chat.imageOpenLightboxAria', { name: payload.name ?? '' }),
+      altText
+        ? t('chat.imageOpenLightboxWithAltAria', { name: payload.name ?? '', alt: altText })
+        : t('chat.imageOpenLightboxAria', { name: payload.name ?? '' }),
     );
 
     const img = targetDoc.createElement('img');
     img.className = 'chat-attachment-thumb';
-    img.alt = attachment.alt || t('chat.imageAltFallback');
+    img.alt = altText || t('chat.imageAltFallback');
     img.loading = 'lazy';
     img.decoding = 'async';
     img.dataset.assetUrl = attachment.url;

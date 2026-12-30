@@ -856,6 +856,7 @@ export function normalizeMeetingPointer(raw) {
   };
 }
 
+export const MEETING_SCREEN_MAX_SHARERS = 4;
 export const MEETING_SCREEN_MAX_VIEWERS = 12;
 export const MEETING_SCREEN_MAX_TOTAL_BITRATE_BPS = 1_500_000;
 export const MEETING_SCREEN_MIN_VIEWER_BITRATE_BPS = 150_000;
@@ -865,8 +866,20 @@ export const MEETING_SCREEN_WS_MAX_PAYLOAD_BYTES = 16_384;
 export const MEETING_SCREEN_SDP_MAX_LENGTH = 12_000;
 export const MEETING_SCREEN_ICE_CANDIDATE_MAX_LENGTH = 2_048;
 export const MEETING_SCREEN_SESSION_ID_MAX_LENGTH = 64;
-export const MEETING_SCREEN_ACTIONS = Object.freeze(['start', 'stop', 'watch']);
+export const MEETING_SCREEN_ACTIONS = Object.freeze(['start', 'stop', 'watch', 'unwatch']);
 export const MEETING_SCREEN_SIGNAL_TYPES = Object.freeze(['offer', 'answer', 'ice']);
+export const MEETING_SCREEN_ANNOTATION_ACTIONS = Object.freeze([
+  'pointer',
+  'pointer_hide',
+  'stroke',
+]);
+export const MEETING_SCREEN_ANNOTATION_MODES = Object.freeze(['off', 'pointer', 'draw']);
+export const MEETING_SCREEN_ANNOTATION_POINTER_THROTTLE_MS = 50;
+export const MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS = 2_000;
+export const MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS = 4_000;
+export const MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT = 32;
+export const MEETING_SCREEN_ANNOTATION_DEFAULT_POINTER_COLOR = '#fabc45';
+export const MEETING_SCREEN_ANNOTATION_DEFAULT_STROKE_COLOR = MEETING_WHITEBOARD_DEFAULT_COLOR;
 export const DEFAULT_MEETING_ICE_SERVERS = Object.freeze([
   Object.freeze({ urls: 'stun:stun.l.google.com:19302' }),
   Object.freeze({ urls: 'stun:stun1.l.google.com:19302' }),
@@ -874,6 +887,7 @@ export const DEFAULT_MEETING_ICE_SERVERS = Object.freeze([
 
 const MEETING_SCREEN_ACTION_SET = new Set(MEETING_SCREEN_ACTIONS);
 const MEETING_SCREEN_SIGNAL_TYPE_SET = new Set(MEETING_SCREEN_SIGNAL_TYPES);
+const MEETING_SCREEN_ANNOTATION_ACTION_SET = new Set(MEETING_SCREEN_ANNOTATION_ACTIONS);
 const SAFE_ICE_URL_RE = /^(?:stuns?|turns?):[^\s]{1,256}$/i;
 
 function normalizeBoundedId(value, maxLength = MEETING_SCREEN_SESSION_ID_MAX_LENGTH) {
@@ -991,6 +1005,72 @@ export function validateMeetingScreenSignal(message) {
   };
 }
 
+export function validateMeetingScreenAnnotation(message) {
+  if (!message || typeof message !== 'object') {
+    return { ok: false, error: 'annotation_invalid' };
+  }
+  const sessionId = normalizeBoundedId(message.sessionId);
+  if (!sessionId) {
+    return { ok: false, error: 'annotation_session_invalid' };
+  }
+  const action = message.action;
+  if (typeof action !== 'string' || !MEETING_SCREEN_ANNOTATION_ACTION_SET.has(action)) {
+    return { ok: false, error: 'annotation_action_invalid' };
+  }
+  if (action === 'pointer_hide') {
+    return { ok: true, action: 'pointer_hide', sessionId };
+  }
+  if (action === 'pointer') {
+    const coords = validateMeetingPointerCoords(message);
+    if (!coords.ok) {
+      return { ok: false, error: coords.error };
+    }
+    let color = MEETING_SCREEN_ANNOTATION_DEFAULT_POINTER_COLOR;
+    if (message.color !== undefined) {
+      if (typeof message.color !== 'string') {
+        return { ok: false, error: 'annotation_color_invalid' };
+      }
+      const lowered = message.color.trim().toLowerCase();
+      if (!MEETING_WHITEBOARD_COLOR_SET.has(lowered)) {
+        return { ok: false, error: 'annotation_color_invalid' };
+      }
+      color = lowered;
+    }
+    return {
+      ok: true,
+      action: 'pointer',
+      sessionId,
+      x: coords.x,
+      y: coords.y,
+      color,
+    };
+  }
+  const validatedStroke = validateMeetingWhiteboardStroke(message.stroke);
+  if (!validatedStroke.ok) {
+    return validatedStroke;
+  }
+  if (validatedStroke.stroke.tool !== 'pen') {
+    return { ok: false, error: 'stroke_tool_invalid' };
+  }
+  let strokeId = null;
+  if (message.strokeId !== undefined && message.strokeId !== null) {
+    const normalizedStrokeId = normalizeBoundedId(message.strokeId, 64);
+    if (!normalizedStrokeId) {
+      return { ok: false, error: 'annotation_stroke_id_invalid' };
+    }
+    strokeId = normalizedStrokeId;
+  }
+  const final = message.final === undefined ? true : Boolean(message.final);
+  return {
+    ok: true,
+    action: 'stroke',
+    sessionId,
+    strokeId,
+    final,
+    stroke: validatedStroke.stroke,
+  };
+}
+
 export function computeScreenShareViewerBitrate(
   viewerCount,
   totalBitrateBps = MEETING_SCREEN_MAX_TOTAL_BITRATE_BPS,
@@ -1004,8 +1084,8 @@ export function computeScreenShareViewerBitrate(
   return Math.max(MEETING_SCREEN_MIN_VIEWER_BITRATE_BPS, Math.min(safeTotal, perViewer));
 }
 
-export function normalizeMeetingScreenShare(raw) {
-  if (!raw || typeof raw !== 'object') return null;
+function normalizeSingleMeetingScreenShare(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const sessionId = normalizeBoundedId(raw.sessionId);
   const presenterId = normalizeBoundedId(raw.presenterId);
   if (!sessionId || !presenterId) return null;
@@ -1015,6 +1095,33 @@ export function normalizeMeetingScreenShare(raw) {
     presenterName: typeof raw.presenterName === 'string' ? raw.presenterName.trim() : '',
     startedAt: Number.isFinite(raw.startedAt) ? raw.startedAt : null,
   };
+}
+
+export function normalizeMeetingScreenShares(raw) {
+  if (!raw) return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  const seenSessions = new Set();
+  const seenPresenters = new Set();
+  const result = [];
+  for (const item of list) {
+    if (result.length >= MEETING_SCREEN_MAX_SHARERS) break;
+    const normalized = normalizeSingleMeetingScreenShare(item);
+    if (!normalized) continue;
+    if (seenSessions.has(normalized.sessionId) || seenPresenters.has(normalized.presenterId)) {
+      continue;
+    }
+    seenSessions.add(normalized.sessionId);
+    seenPresenters.add(normalized.presenterId);
+    result.push(normalized);
+  }
+  return result;
+}
+
+export function normalizeMeetingScreenShare(raw) {
+  if (Array.isArray(raw)) {
+    return normalizeMeetingScreenShares(raw);
+  }
+  return normalizeSingleMeetingScreenShare(raw);
 }
 
 function sanitizeIceServerEntry(entry) {
