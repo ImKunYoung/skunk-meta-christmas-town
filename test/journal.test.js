@@ -6,10 +6,12 @@ import * as THREE from 'three';
 import { alebrijes, allTransitPlatforms, events, npcs, spots } from '../shared/navigation.js';
 import { getLocale, localizeNpc, setLocale, t } from '../src/i18n.js';
 import {
+  buildResidentDistrictOptions,
   districtOf,
   groupByDistrict,
   loadProgress,
   nearestTransitPlatform,
+  RESIDENT_OTHER_DISTRICT_KEY,
   STORAGE_KEY,
   saveProgress,
   spotCategory,
@@ -900,4 +902,39 @@ test('finishNpcTalk unlocks Talk 1 context.repeat for syncMetNpcs-restored resid
   } finally {
     setLocale(prevLocale);
   }
+});
+
+test('buildResidentDistrictOptions collapses single-resident sub-areas and accurately partitions all NPCs', () => {
+  const enriched = npcs.map((n) => {
+    const home = n.path?.[0] ?? [0, 0, n.floor ?? 0];
+    return {
+      ...n,
+      district: districtOf(home[0] ?? 0, home[1] ?? 0, n.floor ?? home[2] ?? 0),
+    };
+  });
+  const rawDistinct = new Set(enriched.map((n) => n.district));
+  const { options, matchDistrict } = buildResidentDistrictOptions(enriched, (d) => d);
+
+  assert.ok(
+    options.length < rawDistinct.size / 2,
+    `expected grouped options (${options.length}) to sharply reduce raw distinct districts (${rawDistinct.size})`,
+  );
+  const otherOption = options.find((o) => o.value === RESIDENT_OTHER_DISTRICT_KEY);
+  assert.ok(otherOption?.isOther && otherOption.count > 0);
+
+  let totalCount = 0;
+  for (const opt of options) {
+    if (!opt.isOther) {
+      assert.ok(opt.count >= 2, `expected multi-resident group for ${opt.value}, got ${opt.count}`);
+    }
+    const matched = enriched.filter((n) => matchDistrict(n.district, opt.value));
+    assert.equal(matched.length, opt.count, `count mismatch for ${opt.value}`);
+    totalCount += matched.length;
+  }
+  assert.equal(
+    totalCount,
+    enriched.length,
+    'grouped buckets must partition every NPC exactly once',
+  );
+  assert.equal(enriched.filter((n) => matchDistrict(n.district, 'all')).length, enriched.length);
 });

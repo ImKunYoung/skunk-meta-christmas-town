@@ -137,6 +137,16 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
               <p id="map-detail-meta" class="map-detail-meta"></p>
               <p id="map-detail-extra" class="map-detail-extra" hidden></p>
             </div>
+            <div id="map-detail-quote-stepper" class="map-detail-quote-stepper" hidden>
+              <div class="map-detail-quote-meta">
+                <span id="map-detail-quote-tag" class="map-detail-quote-tag"></span>
+                <span id="map-detail-quote-counter" class="map-detail-quote-counter"></span>
+              </div>
+              <div class="map-detail-quote-controls">
+                <button id="map-detail-quote-prev" type="button" class="map-quote-btn" aria-label="Previous quote" data-i18n="map.quotePrev" data-i18n-aria-label="map.quotePrevAria">Previous</button>
+                <button id="map-detail-quote-next" type="button" class="map-quote-btn" aria-label="Next quote" data-i18n="map.quoteNext" data-i18n-aria-label="map.quoteNextAria">Next</button>
+              </div>
+            </div>
             <div class="map-detail-actions reflow-row">
               <button id="map-detail-follow" type="button" class="map-follow-btn reflow-btn" aria-pressed="false" data-i18n="follow.action" hidden>Follow</button>
               <button id="map-detail-warp" type="button" class="map-warp-btn reflow-btn" data-i18n="teleport.warpHere" hidden>Warp here</button>
@@ -324,6 +334,11 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
             </div>
             <div class="journal-filter-row reflow-row">
               <select id="journal-district-filter" class="journal-select" aria-label="Filter by district" data-i18n-aria-label="map.journalDistrictFilterAria"></select>
+              <label id="journal-performers-toggle" class="journal-toggle journal-performers-toggle" hidden>
+                <input id="journal-performers-only" type="checkbox" />
+                <span class="journal-toggle-icon" aria-hidden="true">♪</span>
+                <span data-i18n="map.journalPerformers">Performers</span>
+              </label>
               <label class="journal-toggle">
                 <input id="journal-undiscovered-only" type="checkbox" />
                 <span data-i18n="map.journalUndiscovered">Undiscovered</span>

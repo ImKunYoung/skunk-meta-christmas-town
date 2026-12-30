@@ -2184,30 +2184,57 @@
   resize: none;
   outline: none;
 }
-.meeting-board-item-delete {
+.meeting-board-item-actions {
   position: absolute;
-  top: -9px;
-  right: -9px;
-  width: 20px;
-  height: 20px;
-  padding: 0;
+  top: -16px;
+  right: -8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
   border-radius: 999px;
-  background: #222a3d;
+  background: rgba(8, 13, 30, 0.96);
   border: 1px solid var(--control-border);
-  color: #e0e0fe;
-  font-size: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+  z-index: 6;
+}
+.meeting-board-item-action {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #bacac4;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  z-index: 6;
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.12s ease;
+}
+.meeting-board-item-action:active {
+  transform: scale(0.94);
+}
+.meeting-board-item-action:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: 1px;
+}
+.meeting-board-item-edit:hover {
+  background: rgba(46, 230, 197, 0.18);
+  color: #83ffe2;
 }
 .meeting-board-item-delete:hover {
-  background: #4b1d2f;
-  border-color: #ffb4ab;
-  color: #ffffff;
+  background: rgba(147, 0, 10, 0.55);
+  color: #ffb4ab;
 }
 .meeting-board-footer {
   display: flex;
@@ -2951,6 +2978,19 @@ html[lang="ko"] .meeting-slide-reader {
   .meeting-screen-audio-volume::-moz-range-thumb {
     width: 20px;
     height: 20px;
+  }
+  .meeting-board-item-actions {
+    top: -20px;
+    right: -8px;
+    gap: 4px;
+    padding: 3px 5px;
+  }
+  .meeting-board-item-action {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+    font-size: 15px;
   }
   .meeting-slide-controls,
   .meeting-slide-alt-row,

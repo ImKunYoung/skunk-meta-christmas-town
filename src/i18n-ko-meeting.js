@@ -272,6 +272,7 @@ export const MESSAGES_KO_MEETING = {
   'meeting.boardFollowing': '{name} 따라가는 중',
   'meeting.boardFollowingGeneric': '따라가는 중',
   'meeting.boardMinimapAria': '화이트보드 미니맵',
+  'meeting.boardItemEditAria': '보드 항목 편집',
   'meeting.boardItemDeleteAria': '보드 항목 삭제',
   'meeting.boardItemEditPlaceholder': '메모나 라벨 입력…',
   'meeting.boardKeyboardHint':
