@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import {
@@ -14,9 +15,12 @@ import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
+  CABLE_ESTE_PASSING_OFFSETS,
+  CABLE_NORTE_DEPARTURE_LIFT,
   CABLE_PASSING_OFFSET,
   findVehiclePlatform,
   getCablePassingOffset,
+  getCableVerticalOffset,
   getTransitVehicle,
   getTrolleySpecs,
   isPositionOnVehicleRoute,
@@ -61,8 +65,11 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
     THREE.BufferGeometry.prototype.dispose = originalDispose;
   }
 
-  // Temporary primitive geometries must be disposed after merging template buckets
-  const expectedDisposed = (trolleyCount > 0 ? 84 : 0) + (cableLineCount > 0 ? 17 : 0);
+  // Temporary primitive geometries must be disposed after merging template buckets,
+  // dual-track cable tubes (2 per line), and terminal boarding platform boxes (4 per terminal)
+  const expectedCableTemp = cableLineCount > 0 ? totalCableCars + cableLineCount * 2 * 4 : 0;
+  const expectedDisposed =
+    (trolleyCount > 0 ? 84 : 0) + (cableLineCount > 0 ? 17 : 0) + expectedCableTemp;
   assert.equal(
     disposedTempCount,
     expectedDisposed,
@@ -106,25 +113,35 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
   const expectedGondolaAccent = cableLineCount;
   const expectedInstanced =
     expectedTrolleyInstanced + expectedGondolaShared + expectedGondolaAccent;
-  const expectedGeometries = (trolleyCount > 0 ? 9 : 0) + (cableLineCount > 0 ? 5 : 0);
+  // Static runtime meshes: 1 merged dual-track cable mesh per cable line + 1 merged boarding platform mesh
+  const expectedRuntimeStatic = cableLineCount > 0 ? cableLineCount + 1 : 0;
+  const expectedGeometries =
+    (trolleyCount > 0 ? 9 : 0) + (cableLineCount > 0 ? 5 : 0) + expectedRuntimeStatic;
   const expectedMaterials =
-    expectedTrolleyInstanced + expectedGondolaShared + expectedGondolaAccent;
+    expectedTrolleyInstanced +
+    expectedGondolaShared +
+    expectedGondolaAccent +
+    (cableLineCount > 0 ? 2 : 0);
 
   assert.equal(
     instancedMeshes.length,
     expectedInstanced,
     `expected ${expectedInstanced} InstancedMesh objects (${expectedTrolleyInstanced} trolley + ${expectedGondolaShared + expectedGondolaAccent} gondola)`,
   );
-  assert.equal(regularMeshes.length, 0, 'expected 0 non-instanced trolley stripe meshes');
+  assert.equal(
+    regularMeshes.length,
+    expectedRuntimeStatic,
+    `expected ${expectedRuntimeStatic} merged runtime static meshes (${cableLineCount} dual-track cable lines + 1 boarding platform mesh)`,
+  );
   assert.equal(
     allMeshes.length,
-    expectedInstanced,
-    `expected ${expectedInstanced} total draw calls`,
+    expectedInstanced + expectedRuntimeStatic,
+    `expected ${expectedInstanced + expectedRuntimeStatic} total draw calls`,
   );
   assert.equal(
     uniqueGeometries.size,
     expectedGeometries,
-    `expected ${expectedGeometries} unique shared BufferGeometry templates`,
+    `expected ${expectedGeometries} unique BufferGeometry instances`,
   );
   assert.equal(
     uniqueMaterials.size,
@@ -2275,4 +2292,244 @@ test('trolley and gondola templates have zero floating parts, zero wheel embeddi
       `${label} must attach to cable-clamp`,
     );
   }
+});
+
+test('runtime dual-track overhead cable meshes stay within 0.05 m of every gondola cable-clamp across all 201 samples', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+
+  try {
+    for (const line of transit.cablecars ?? []) {
+      const trackMesh = scene.children.find((obj) => obj.name === `cable-track-${line.id}`);
+      assert.ok(trackMesh?.isMesh, `expected merged runtime cable mesh for ${line.id}`);
+      const posAttr = trackMesh.geometry.attributes.position;
+      assert.ok(posAttr && posAttr.count > 0, `cable mesh for ${line.id} must have vertices`);
+
+      // Collect triangle vertices from merged cable mesh to compute exact closest distance to cable surface/centerline
+      const indexAttr = trackMesh.geometry.index;
+      const vertCount = posAttr.count;
+      const vx = new Float32Array(vertCount);
+      const vy = new Float32Array(vertCount);
+      const vz = new Float32Array(vertCount);
+      for (let i = 0; i < vertCount; i++) {
+        vx[i] = posAttr.getX(i);
+        vy[i] = posAttr.getY(i);
+        vz[i] = posAttr.getZ(i);
+      }
+
+      // Compute ring centers (7 vertices per ring for radialSegments = 6) along both car tubes
+      const vertsPerRing = 7;
+      const ringCount = Math.floor(vertCount / vertsPerRing);
+      const ringX = new Float64Array(ringCount);
+      const ringY = new Float64Array(ringCount);
+      const ringZ = new Float64Array(ringCount);
+      for (let r = 0; r < ringCount; r++) {
+        let sx = 0;
+        let sy = 0;
+        let sz = 0;
+        const base = r * vertsPerRing;
+        for (let j = 0; j < 6; j++) {
+          sx += vx[base + j];
+          sy += vy[base + j];
+          sz += vz[base + j];
+        }
+        ringX[r] = sx / 6;
+        ringY[r] = sy / 6;
+        ringZ[r] = sz / 6;
+      }
+      assert.ok(indexAttr && indexAttr.count > 0, 'cable tube geometry should be indexed');
+
+      const ringsPerCar = ringCount / 2;
+      for (let k = 0; k < 2; k++) {
+        const vehicle = getTransitVehicle(`${line.id}-${k}`);
+        assert.ok(vehicle, `expected vehicle ${line.id}-${k}`);
+        const ringStart = k * ringsPerCar;
+        let maxClampDist = 0;
+
+        for (let i = 0; i <= 200; i++) {
+          const u = i / 200;
+          const [px, pNorth, pFloor] = vehicle.sampler.getPointAt(u);
+          // Cable-clamp center is at local (0, 0.05, 0) in gondola coordinates
+          const cx = px;
+          const cy = pFloor + 0.05;
+          const cz = -pNorth;
+
+          let bestSq = Infinity;
+          for (let r = ringStart; r < ringStart + ringsPerCar - 1; r++) {
+            const ax = ringX[r];
+            const ay = ringY[r];
+            const az = ringZ[r];
+            const abx = ringX[r + 1] - ax;
+            const aby = ringY[r + 1] - ay;
+            const abz = ringZ[r + 1] - az;
+            const lenSq = abx * abx + aby * aby + abz * abz;
+            let s = lenSq > 0 ? ((cx - ax) * abx + (cy - ay) * aby + (cz - az) * abz) / lenSq : 0;
+            if (s < 0) s = 0;
+            else if (s > 1) s = 1;
+            const dx = cx - (ax + abx * s);
+            const dy = cy - (ay + aby * s);
+            const dz = cz - (az + abz * s);
+            const dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq < bestSq) bestSq = dSq;
+          }
+          const dist = Math.sqrt(bestSq);
+          if (dist > maxClampDist) maxClampDist = dist;
+        }
+
+        assert.ok(
+          maxClampDist <= 0.05,
+          `${line.id}-${k} cable-clamp must stay within 0.05 m of runtime cable mesh (max ${maxClampDist.toFixed(4)} m)`,
+        );
+      }
+    }
+  } finally {
+    sys.dispose();
+  }
+});
+
+test('asymmetric teleferico-este offsets clear Hill_E162L5 colliders and teleferico-norte clears Crown Hub Hillside Stair', () => {
+  // Asymmetric teleferico-este passing offset checks
+  assert.equal(getCablePassingOffset(0, 0, 'teleferico-este'), 0);
+  assert.equal(getCablePassingOffset(1, 1, 'teleferico-este'), 0);
+  assert.ok(
+    Math.abs(getCablePassingOffset(0.5, 0, 'teleferico-este') - CABLE_ESTE_PASSING_OFFSETS[0]) <
+      1e-12,
+  );
+  assert.ok(
+    Math.abs(getCablePassingOffset(0.5, 1, 'teleferico-este') - CABLE_ESTE_PASSING_OFFSETS[1]) <
+      1e-12,
+  );
+  assert.ok(
+    Math.abs(getCableVerticalOffset(0, 'teleferico-norte') - CABLE_NORTE_DEPARTURE_LIFT) < 1e-12,
+  );
+  assert.equal(getCableVerticalOffset(0.5, 'teleferico-norte'), 0);
+  assert.equal(getCableVerticalOffset(0, 'teleferico-este'), 0);
+
+  const district = JSON.parse(
+    fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const hillE162L5Boxes = (district.boxes ?? []).filter(
+    (b) =>
+      b[0] >= 44.8 &&
+      b[1] <= 49.41 &&
+      b[2] >= 162.19 &&
+      b[3] <= 166.41 &&
+      b[4] >= 23.39 &&
+      b[5] <= 29.51,
+  );
+  assert.ok(hillE162L5Boxes.length >= 3, 'expected Hill_E162L5 upper wall colliders in district');
+
+  const crownStairWalks = (district.walks ?? []).filter(
+    (w) => w[0] === 'Hillside Stair' && w[1] >= -29 && w[2] <= -22 && w[3] >= 155 && w[4] <= 170,
+  );
+  assert.ok(crownStairWalks.length > 0, 'expected Crown Hub Hillside Stair walks in district');
+
+  const walkZRangeInFootprint = (w, x0, x1, n0, n1) => {
+    if (!(x0 < w[2] && x1 > w[1] && n0 < w[4] && n1 > w[3])) return null;
+    if (w.length < 7) return [w[5], w[5]];
+    if (w[7] === 'y') {
+      const oy0 = Math.max(n0, w[3]);
+      const oy1 = Math.min(n1, w[4]);
+      const t0 = (oy0 - w[3]) / (w[4] - w[3]);
+      const t1 = (oy1 - w[3]) / (w[4] - w[3]);
+      const za = w[5] + (w[6] - w[5]) * t0;
+      const zb = w[5] + (w[6] - w[5]) * t1;
+      return [Math.min(za, zb), Math.max(za, zb)];
+    }
+    return [Math.min(w[5], w[6]), Math.max(w[5], w[6])];
+  };
+
+  // Zero Hill_E162L5 collider intersections across all 201 samples for both teleferico-este gondolas
+  for (const id of ['teleferico-este-0', 'teleferico-este-1']) {
+    const v = getTransitVehicle(id);
+    let hits = 0;
+    for (let i = 0; i <= 200; i++) {
+      const u = i / 200;
+      const pt = v.sampler.getPointAt(u);
+      const tan = v.sampler.getTangentAt(u);
+      const yaw = Math.atan2(tan[0], -tan[1]);
+      const c = Math.abs(Math.cos(yaw));
+      const s = Math.abs(Math.sin(yaw));
+      const hx = 1.325 * c + 1.425 * s;
+      const hn = 1.325 * s + 1.425 * c;
+      const x0 = pt[0] - hx;
+      const x1 = pt[0] + hx;
+      const n0 = pt[1] - hn;
+      const n1 = pt[1] + hn;
+      const y0 = pt[2] - 4.25;
+      const y1 = pt[2] - 1.6;
+      if (
+        hillE162L5Boxes.some(
+          (b) => x0 < b[1] && x1 > b[0] && n0 < b[3] && n1 > b[2] && y0 < b[5] && y1 > b[4],
+        )
+      ) {
+        hits += 1;
+      }
+    }
+    assert.equal(hits, 0, `${id} must have 0 intersections with Hill_E162L5 colliders`);
+  }
+
+  // Zero Crown Hub Hillside Stair intersections across all 201 samples for both teleferico-norte gondolas
+  for (const id of ['teleferico-norte-0', 'teleferico-norte-1']) {
+    const v = getTransitVehicle(id);
+    let hits = 0;
+    for (let i = 0; i <= 200; i++) {
+      const u = i / 200;
+      const pt = v.sampler.getPointAt(u);
+      const tan = v.sampler.getTangentAt(u);
+      const yaw = Math.atan2(tan[0], -tan[1]);
+      const c = Math.abs(Math.cos(yaw));
+      const s = Math.abs(Math.sin(yaw));
+      const hx = 1.325 * c + 1.425 * s;
+      const hn = 1.325 * s + 1.425 * c;
+      const x0 = pt[0] - hx;
+      const x1 = pt[0] + hx;
+      const n0 = pt[1] - hn;
+      const n1 = pt[1] + hn;
+      const y0 = pt[2] - 4.25;
+      const y1 = pt[2] - 1.6;
+      if (
+        crownStairWalks.some((w) => {
+          const range = walkZRangeInFootprint(w, x0, x1, n0, n1);
+          return range && y0 <= range[1] && y1 >= range[0];
+        })
+      ) {
+        hits += 1;
+      }
+    }
+    assert.equal(hits, 0, `${id} must have 0 intersections with Crown Hub Hillside Stair walks`);
+  }
+});
+
+test('runtime boarding platforms align within 0.15 m of docked cabin-floor heights at all four terminals and dispose cleanly', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+
+  const boardingMesh = scene.children.find((obj) => obj.name === 'cable-boarding-platforms');
+  assert.ok(boardingMesh?.isMesh, 'expected merged runtime boarding platforms mesh');
+  const terminals = boardingMesh.userData?.terminals ?? [];
+  assert.equal(terminals.length, 4, 'expected boarding platforms for all 4 cable car terminals');
+
+  for (const line of transit.cablecars ?? []) {
+    const vehicle = getTransitVehicle(`${line.id}-0`);
+    for (const endKey of ['start', 'end']) {
+      const id = `${line.id}:${endKey}`;
+      const entry = terminals.find((term) => term.id === id);
+      assert.ok(entry, `expected boarding platform entry for ${id}`);
+      const u = endKey === 'start' ? 0 : 1;
+      const dockedFloorY = vehicle.sampler.getPointAt(u)[2] + CABLE_CABIN_OFFSET_Y;
+      const gap = Math.abs(entry.topY - dockedFloorY);
+      assert.ok(
+        gap <= 0.15,
+        `boarding platform at ${id} must align within 0.15 m of docked cabin floor (gap ${gap.toFixed(3)} m)`,
+      );
+    }
+  }
+
+  sys.dispose();
+  assert.equal(
+    scene.children.length,
+    0,
+    'dispose() must remove runtime cable and boarding platform meshes cleanly',
+  );
 });
