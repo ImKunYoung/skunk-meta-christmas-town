@@ -301,6 +301,7 @@ function createMergedBatchMaterial(template, info) {
     side: info.side,
     transparent: false,
     alphaTest: 0,
+    dithering: true,
     ...(template.map ? { map: template.map } : {}),
     ...(template.normalMap
       ? {
