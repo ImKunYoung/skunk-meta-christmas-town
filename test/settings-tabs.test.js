@@ -448,3 +448,25 @@ test('Audio settings panel includes #ptt-key-field presets, custom capture butto
     '#ptt-key-field must be hidden on coarse-pointer touch viewports',
   );
 });
+
+test('Minimap .route-map caps its SVG height so expanded district bounds keep #route-card clear of .audio-popover', () => {
+  const routeMapRule = styleCss.match(/\.route-map\s*\{([^}]+)\}/);
+  assert.ok(routeMapRule, 'Expected base .route-map rule in HUD CSS');
+  const routeMapBody = routeMapRule[1];
+  assert.match(
+    routeMapBody,
+    /display:\s*block/,
+    '.route-map must use block layout without inline baseline gap',
+  );
+  assert.match(
+    routeMapBody,
+    /height:\s*auto/,
+    '.route-map must size from aspect ratio up to its max-height cap',
+  );
+  const maxHeightMatch = routeMapBody.match(/max-height:\s*(\d+(?:\.\d+)?)px/);
+  assert.ok(maxHeightMatch, '.route-map must declare a pixel max-height cap');
+  assert.ok(
+    Number(maxHeightMatch[1]) <= 120,
+    `Expected .route-map max-height <= 120px to clear desktop .audio-popover at 1280x800, got ${maxHeightMatch[1]}px`,
+  );
+});

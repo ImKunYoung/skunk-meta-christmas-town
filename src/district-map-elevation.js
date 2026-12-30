@@ -1,4 +1,5 @@
-import { quads, transit, walks } from '../shared/navigation.js';
+import { transit } from '../shared/navigation.js';
+import { resolveMapSurfaces } from './map-geometry.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -80,7 +81,12 @@ function svgEl(tag, attrs = {}) {
   return el;
 }
 
-export function buildElevationMapGeometry(baseGeometry = null) {
+export function buildElevationMapGeometry(baseGeometry = null, surfaceOptions = undefined) {
+  const { walks: mergedWalks, quads: mergedQuads } = resolveMapSurfaces(surfaceOptions);
+  const sourceTransit =
+    surfaceOptions && typeof surfaceOptions === 'object' && surfaceOptions.transit !== undefined
+      ? surfaceOptions.transit
+      : transit;
   let west = Infinity;
   let east = -Infinity;
   let south = Infinity;
@@ -88,7 +94,7 @@ export function buildElevationMapGeometry(baseGeometry = null) {
 
   const outlinesByTier = Object.fromEntries(ELEVATION_TIERS.map((tier) => [tier.id, new Set()]));
 
-  for (const [, x0, x1, n0, n1, floor, end = floor] of walks) {
+  for (const [, x0, x1, n0, n1, floor, end = floor] of mergedWalks) {
     if (!baseGeometry?.bounds) {
       west = Math.min(west, x0);
       east = Math.max(east, x1);
@@ -100,7 +106,7 @@ export function buildElevationMapGeometry(baseGeometry = null) {
     outlinesByTier[tierId].add(outline);
   }
 
-  for (const [, ax, ay, bx, by, cx, cy, dx, dy, h0, h1 = h0] of quads) {
+  for (const [, ax, ay, bx, by, cx, cy, dx, dy, h0, h1 = h0] of mergedQuads) {
     if (!baseGeometry?.bounds) {
       west = Math.min(west, ax, bx, cx, dx);
       east = Math.max(east, ax, bx, cx, dx);
@@ -127,13 +133,13 @@ export function buildElevationMapGeometry(baseGeometry = null) {
   const trolleyPath =
     typeof baseGeometry?.trolleyPath === 'string'
       ? baseGeometry.trolleyPath
-      : transit.trolley?.points?.length
-        ? `${transit.trolley.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join('')}Z`
+      : sourceTransit?.trolley?.points?.length
+        ? `${sourceTransit.trolley.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join('')}Z`
         : '';
 
   const cablePaths = Array.isArray(baseGeometry?.cablePaths)
     ? [...baseGeometry.cablePaths]
-    : (transit.cablecars ?? [])
+    : (sourceTransit?.cablecars ?? [])
         .filter((line) => line.points?.length)
         .map((line) => line.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(''));
 
