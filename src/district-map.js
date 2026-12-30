@@ -439,6 +439,7 @@ export function createDistrictMap({
 
   let activeFilter = 'all';
   let activeElevationTier = 'all';
+  let occupiedElevationTiers = null;
   let activeTab = 'journal';
   let journalView = 'landmarks';
   let selectedDistrictFilter = 'all';
@@ -615,6 +616,12 @@ export function createDistrictMap({
     if ((modalNpcsLayer?.children?.length ?? 0) > 0) modalNpcsLayer.replaceChildren();
     if ((modalAlebrijesLayer?.children?.length ?? 0) > 0) modalAlebrijesLayer.replaceChildren();
     districtInitialized = true;
+    occupiedElevationTiers = new Set();
+    for (const tier of ELEVATION_TIERS) {
+      const count = elevationGeometry.tierCounts?.[tier.id] ?? 0;
+      const hasPath = Boolean(elevationGeometry.tiers?.[tier.id]);
+      if (count > 0 || hasPath) occupiedElevationTiers.add(tier.id);
+    }
     renderElevationMapPaths(modalRegions, elevationGeometry);
     syncElevationMapPathStates(modalRegions, activeElevationTier);
     syncElevationBarUI();
@@ -4051,9 +4058,21 @@ export function createDistrictMap({
   function syncElevationBarUI() {
     if (!elevationBar) return;
     for (const btn of elevationBar.querySelectorAll?.('[data-elevation-tier]') ?? []) {
-      const active = btn.dataset.elevationTier === activeElevationTier;
+      const tierId = btn.dataset.elevationTier;
+      if (occupiedElevationTiers && (tierId === 'battlement' || tierId === 'spire')) {
+        btn.hidden = !occupiedElevationTiers.has(tierId);
+      }
+      const active = tierId === activeElevationTier;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
+    }
+    if (occupiedElevationTiers && modal?.querySelectorAll) {
+      for (const legendItem of modal.querySelectorAll('[data-elevation-legend-tier]') ?? []) {
+        const tierId = legendItem.dataset?.elevationLegendTier;
+        if (tierId === 'battlement' || tierId === 'spire') {
+          legendItem.hidden = !occupiedElevationTiers.has(tierId);
+        }
+      }
     }
     const myLevelBtn =
       elevationMyLevelBtn ?? elevationBar.querySelector?.('[data-elevation-action="my-level"]');

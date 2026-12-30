@@ -20,6 +20,7 @@ import {
   canStand,
   events,
   floorAt,
+  getFloorBounds,
   moveFloor,
   npcs,
   RUN_SPEED,
@@ -142,6 +143,7 @@ import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { executeTickStep } from './motion.js';
 import { createScalarSpeedEnvelope } from './movement-envelope.js';
+import { observeNameplateViewport } from './nameplate-viewport.js';
 import {
   applySinglePeerPresenceUpdate,
   createAfkTracker,
@@ -547,6 +549,10 @@ export function createHudSession(bridge) {
   } = bridge;
 
   const world = getWorld();
+  observeNameplateViewport({
+    topBar: hud?.querySelector?.('.top-bar') ?? null,
+    hud,
+  });
 
   const hudTitle = get('hud-title');
 
@@ -1634,6 +1640,7 @@ export function createHudSession(bridge) {
           moveFloor,
           resolveSlidingStep,
           getDistrictVersion: () => walks,
+          getFloorBounds,
           walkSpeed: WALK_SPEED,
           runSpeed: RUN_SPEED,
           angleLerp: mod.lerpAngle,

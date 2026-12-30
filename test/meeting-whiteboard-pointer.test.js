@@ -274,7 +274,7 @@ function createFakeMeetingDom() {
 }
 
 test('shared/meeting.js validates whiteboard strokes, color palette, point caps, and pointer coordinates', () => {
-  assert.equal(MEETING_WHITEBOARD_MAX_STROKES, 200);
+  assert.equal(MEETING_WHITEBOARD_MAX_STROKES, 600);
   assert.equal(MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE, 128);
   assert.equal(MEETING_WHITEBOARD_COLORS.length, 4);
   for (const color of MEETING_WHITEBOARD_COLORS) {
@@ -309,24 +309,25 @@ test('shared/meeting.js validates whiteboard strokes, color palette, point caps,
     }).ok,
     false,
   );
-  assert.equal(validateMeetingWhiteboardStroke({ tool: 'pen', points: [[1.05, 0.5]] }).ok, false);
+  assert.equal(validateMeetingWhiteboardStroke({ tool: 'pen', points: [[5.05, 0.5]] }).ok, false);
+  assert.equal(validateMeetingWhiteboardStroke({ tool: 'pen', points: [[-4.05, 0.5]] }).ok, false);
   assert.equal(
     validateMeetingWhiteboardStroke({ tool: 'pen', points: [[Number.NaN, 0.5]] }).ok,
     false,
   );
 
-  // normalizeMeetingWhiteboard caps to 200 strokes
-  const manyStrokes = Array.from({ length: 215 }, (_, idx) => ({
+  // normalizeMeetingWhiteboard caps to 600 strokes
+  const manyStrokes = Array.from({ length: 615 }, (_, idx) => ({
     id: `s-${idx}`,
     tool: 'pen',
     color: MEETING_WHITEBOARD_COLORS[idx % 4],
     width: 2.5,
     points: [[0.1, 0.2]],
   }));
-  const normalizedBoard = normalizeMeetingWhiteboard({ strokes: manyStrokes, revision: 215 });
-  assert.equal(normalizedBoard.strokes.length, 200);
+  const normalizedBoard = normalizeMeetingWhiteboard({ strokes: manyStrokes, revision: 615 });
+  assert.equal(normalizedBoard.strokes.length, 600);
   assert.equal(normalizedBoard.strokes[0].id, 's-15');
-  assert.equal(normalizedBoard.strokes[199].id, 's-214');
+  assert.equal(normalizedBoard.strokes[599].id, 's-614');
 
   // Pointer validation
   const ptr = validateMeetingPointerCoords({ x: 0.33333, y: 0.66666 });

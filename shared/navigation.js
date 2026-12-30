@@ -28,6 +28,7 @@ export const {
   clipCameraSegment,
   findStandableOffset,
   floorAt,
+  getFloorBounds,
   isIndexed,
   moveFloor,
   regionAt,

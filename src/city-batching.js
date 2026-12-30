@@ -776,3 +776,320 @@ export async function optimizeInstancingAsync(
     if (!matRefCounts.has(mat)) mat.dispose();
   }
 }
+
+export const FOG_DENSITY = Object.freeze({
+  outdoorStreet: 0.0024,
+  outdoorVista: 0.0015,
+  cave: 0.011,
+  tunnel: 0.0085,
+});
+
+export function resolveMoodFogTarget({ mood = 'outdoor', player = null, cameraDir = null } = {}) {
+  if (mood === 'cave') {
+    return { density: FOG_DENSITY.cave, altitudeStrength: 0 };
+  }
+  if (mood === 'tunnel') {
+    return { density: FOG_DENSITY.tunnel, altitudeStrength: 0 };
+  }
+  let clarity = 1;
+  if (player) {
+    const northAlign = cameraDir ? THREE.MathUtils.clamp(-cameraDir.z, 0, 1) : 0.5;
+    const corridor = 1 - THREE.MathUtils.smoothstep(Math.abs(player.x ?? 0), 32, 95);
+    const elevation = THREE.MathUtils.smoothstep(player.floor ?? 0, 1.5, 12);
+    const vantage = Math.max(corridor, elevation);
+    clarity = THREE.MathUtils.clamp(vantage * (0.45 + 0.55 * northAlign) + northAlign * 0.35, 0, 1);
+  }
+  const density =
+    FOG_DENSITY.outdoorStreet + (FOG_DENSITY.outdoorVista - FOG_DENSITY.outdoorStreet) * clarity;
+  return { density, altitudeStrength: 1 };
+}
+
+export const ALTITUDE_FOG_CONFIG = Object.freeze({
+  baseY: 14.0,
+  topY: 62.0,
+  towerMinDensityScale: 0.46,
+  emissiveMinDensityScale: 0.34,
+});
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Analytical mirror of the fragment shader's altitude-attenuated FogExp2 factor.
+ * Street level (y <= baseY) retains full exponential fog while upper castle towers
+ * and emissive stained-glass windows preserve skyline contrast across 450-650 m.
+ */
+export function computeAltitudeFogFactor({
+  distance,
+  worldY,
+  density,
+  isEmissive = false,
+  altitudeStrength = 1,
+}) {
+  if (!Number.isFinite(distance) || distance <= 0 || !Number.isFinite(density) || density <= 0) {
+    return 0;
+  }
+  const strength = Math.max(
+    0,
+    Math.min(1, Number.isFinite(altitudeStrength) ? altitudeStrength : 0),
+  );
+  const heightT = smoothstep(ALTITUDE_FOG_CONFIG.baseY, ALTITUDE_FOG_CONFIG.topY, worldY);
+  const minScale = isEmissive
+    ? ALTITUDE_FOG_CONFIG.emissiveMinDensityScale
+    : ALTITUDE_FOG_CONFIG.towerMinDensityScale;
+  const densityScale = 1 + (minScale - 1) * heightT * strength;
+  const effectiveDensity = density * densityScale;
+  const depthTerm = effectiveDensity * distance;
+  return 1 - Math.exp(-(depthTerm * depthTerm));
+}
+
+function isEmissiveCityMaterial(material) {
+  if (!material?.emissive) return false;
+  const intensity = material.emissiveIntensity ?? 1;
+  return (
+    intensity > 0 && (material.emissive.r > 0 || material.emissive.g > 0 || material.emissive.b > 0)
+  );
+}
+
+/**
+ * Patches a static city MeshStandardMaterial with altitude-attenuated exponential fog
+ * and a skyline silhouette factor while chaining any prior onBeforeCompile hooks.
+ */
+export function applyAltitudeFogShader(material, { altitudeFogStrengthUniform } = {}) {
+  if (!material || material.fog === false || material.userData?.altitudeFogShaderApplied) {
+    return material;
+  }
+  const isEmissive = isEmissiveCityMaterial(material);
+  const minScale = (
+    isEmissive
+      ? ALTITUDE_FOG_CONFIG.emissiveMinDensityScale
+      : ALTITUDE_FOG_CONFIG.towerMinDensityScale
+  ).toFixed(2);
+  const baseY = ALTITUDE_FOG_CONFIG.baseY.toFixed(1);
+  const topY = ALTITUDE_FOG_CONFIG.topY.toFixed(1);
+  const uniform = altitudeFogStrengthUniform ?? { value: 1 };
+  const cacheTag = isEmissive ? 'city-alt-fog-emissive' : 'city-alt-fog-tower';
+  const prevBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey;
+
+  material.customProgramCacheKey = () => {
+    const base =
+      prevCacheKey && prevCacheKey !== THREE.Material.prototype.customProgramCacheKey
+        ? prevCacheKey.call(material)
+        : '';
+    return base ? `${base}|${cacheTag}` : cacheTag;
+  };
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevBeforeCompile && prevBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
+      prevBeforeCompile.call(material, shader, renderer);
+    }
+    shader.uniforms.uAltitudeFogStrength = uniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <fog_pars_vertex>',
+        '#include <fog_pars_vertex>\n#ifdef USE_FOG\n  varying float vCocoFogWorldY;\n#endif',
+      )
+      .replace(
+        '#include <fog_vertex>',
+        `#include <fog_vertex>
+#ifdef USE_FOG
+  vec4 cocoFogWorldPos = vec4( transformed, 1.0 );
+  #ifdef USE_BATCHING
+    cocoFogWorldPos = batchingMatrix * cocoFogWorldPos;
+  #endif
+  #ifdef USE_INSTANCING
+    cocoFogWorldPos = instanceMatrix * cocoFogWorldPos;
+  #endif
+  cocoFogWorldPos = modelMatrix * cocoFogWorldPos;
+  vCocoFogWorldY = cocoFogWorldPos.y;
+#endif`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <fog_pars_fragment>',
+        '#include <fog_pars_fragment>\n#ifdef USE_FOG\n  varying float vCocoFogWorldY;\n  uniform float uAltitudeFogStrength;\n#endif',
+      )
+      .replace(
+        '#include <fog_fragment>',
+        `#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float cocoHeightT = smoothstep( ${baseY}, ${topY}, vCocoFogWorldY );
+    float cocoDensityScale = mix( 1.0, ${minScale}, cocoHeightT * uAltitudeFogStrength );
+    float cocoEffDensity = fogDensity * cocoDensityScale;
+    float fogFactor = 1.0 - exp( - cocoEffDensity * cocoEffDensity * vFogDepth * vFogDepth );
+  #else
+    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+  #endif
+  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+#endif`,
+      );
+  };
+  material.userData = {
+    ...material.userData,
+    altitudeFogShaderApplied: true,
+    altitudeFogEmissive: isEmissive,
+  };
+  material.needsUpdate = true;
+  return material;
+}
+
+export function applyAltitudeFogToCity(root, altitudeFogStrengthUniform = { value: 1 }) {
+  if (!root) return { materialsPatched: 0, emissivePatched: 0 };
+  const visited = new Set();
+  let materialsPatched = 0;
+  let emissivePatched = 0;
+  const patchMat = (mat) => {
+    if (!mat || visited.has(mat) || mat.fog === false) return;
+    visited.add(mat);
+    const already = Boolean(mat.userData?.altitudeFogShaderApplied);
+    applyAltitudeFogShader(mat, { altitudeFogStrengthUniform });
+    if (!already && mat.userData?.altitudeFogShaderApplied) {
+      materialsPatched++;
+      if (mat.userData.altitudeFogEmissive) emissivePatched++;
+    }
+  };
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    if (Array.isArray(obj.material)) {
+      for (let i = 0; i < obj.material.length; i++) patchMat(obj.material[i]);
+    } else {
+      patchMat(obj.material);
+    }
+  });
+  return { materialsPatched, emissivePatched };
+}
+
+export const FAR_LOD_CONFIG = Object.freeze({
+  low: Object.freeze({
+    detailCullDistance: 260,
+    lowTownCullDistance: 480,
+    skylineMinCenterY: 32,
+  }),
+  medium: Object.freeze({
+    detailCullDistance: 460,
+    lowTownCullDistance: Number.POSITIVE_INFINITY,
+    skylineMinCenterY: 32,
+  }),
+  high: Object.freeze({
+    detailCullDistance: Number.POSITIVE_INFINITY,
+    lowTownCullDistance: Number.POSITIVE_INFINITY,
+    skylineMinCenterY: 32,
+  }),
+});
+
+const SKYLINE_CORE_MATERIAL_PREFIXES = [
+  'Coco | VCol_PBR_Front_r80',
+  'Coco | VCol_Emissive_Front_r30',
+  'Coco | VCol_Emissive_Front_r25',
+];
+
+export function classifyFarLodBatch(mesh) {
+  const matName = mesh?.material?.name ?? '';
+  for (let i = 0; i < SKYLINE_CORE_MATERIAL_PREFIXES.length; i++) {
+    if (matName.startsWith(SKYLINE_CORE_MATERIAL_PREFIXES[i])) return 'skyline';
+  }
+  return 'detail';
+}
+
+/**
+ * Far-tier LOD visibility controller for static city batches.
+ * On `low` (and lightly on `medium`), culls distant non-skyline detail batches
+ * and far low-elevation town chunks so raising `low.drawDistance` to 720 m keeps
+ * northern Gothic castle towers and stained-glass windows visible without
+ * regressing submitted triangle counts.
+ */
+export function createCityFarLodController(root) {
+  const entries = [];
+  if (root) {
+    root.traverse((obj) => {
+      if (!obj.isMesh || !obj.visible) return;
+      const sphere = obj.boundingSphere ?? obj.geometry?.boundingSphere ?? null;
+      if (!sphere || !Number.isFinite(sphere.radius)) return;
+      entries.push({
+        mesh: obj,
+        cx: sphere.center.x,
+        cy: sphere.center.y,
+        cz: sphere.center.z,
+        radius: sphere.radius,
+        tier: classifyFarLodBatch(obj),
+      });
+    });
+  }
+
+  let lastPreset = null;
+  let lastX = Number.NaN;
+  let lastY = Number.NaN;
+  let lastZ = Number.NaN;
+  let culledCount = 0;
+  const MOVE_THRESHOLD_SQ = 4; // 2 m hysteresis avoids per-frame churn
+
+  function update(cameraPosition, preset = 'high', { force = false } = {}) {
+    if (!cameraPosition || entries.length === 0) return { culled: 0, total: entries.length };
+    const x = cameraPosition.x;
+    const y = cameraPosition.y;
+    const z = cameraPosition.z;
+    if (!force && preset === lastPreset) {
+      const dx = x - lastX;
+      const dy = y - lastY;
+      const dz = z - lastZ;
+      if (dx * dx + dy * dy + dz * dz < MOVE_THRESHOLD_SQ) {
+        return { culled: culledCount, total: entries.length };
+      }
+    }
+    lastPreset = preset;
+    lastX = x;
+    lastY = y;
+    lastZ = z;
+
+    const cfg = FAR_LOD_CONFIG[preset] ?? FAR_LOD_CONFIG.high;
+    const detailCull = cfg.detailCullDistance;
+    const lowTownCull = cfg.lowTownCullDistance;
+    const skylineMinY = cfg.skylineMinCenterY;
+    const noCulling = !Number.isFinite(detailCull) && !Number.isFinite(lowTownCull);
+
+    let culled = 0;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (noCulling) {
+        entry.mesh.visible = true;
+        continue;
+      }
+      const dx = entry.cx - x;
+      const dy = entry.cy - y;
+      const dz = entry.cz - z;
+      const nearDist = Math.sqrt(dx * dx + dy * dy + dz * dz) - entry.radius;
+      const shouldCull =
+        entry.tier === 'detail'
+          ? nearDist > detailCull
+          : entry.cy < skylineMinY && nearDist > lowTownCull;
+      entry.mesh.visible = !shouldCull;
+      if (shouldCull) culled++;
+    }
+    culledCount = culled;
+    return { culled, total: entries.length };
+  }
+
+  function reset() {
+    for (let i = 0; i < entries.length; i++) {
+      entries[i].mesh.visible = true;
+    }
+    lastPreset = null;
+    lastX = Number.NaN;
+    lastY = Number.NaN;
+    lastZ = Number.NaN;
+    culledCount = 0;
+  }
+
+  return {
+    update,
+    reset,
+    get total() {
+      return entries.length;
+    },
+    get culled() {
+      return culledCount;
+    },
+  };
+}

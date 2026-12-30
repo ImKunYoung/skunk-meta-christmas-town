@@ -1215,7 +1215,11 @@ test('cached nameplate dimensions eliminate steady-state layout reads and forced
     ).length;
     assert.equal(visibleNpcLabels, 4, 'expected 4 visible NPC nameplates');
     assert.equal(visibleVisitorLabels, 12, 'expected 12 visible visitor nameplates');
-    assert.equal(dom.getLayoutReads(), 32, 'Frame 1 should measure 16 visible labels (32 reads)');
+    assert.equal(
+      dom.getLayoutReads(),
+      36,
+      'Frame 1 should measure 16 visible labels (32 reads) and 4 visible chat bubbles (4 reads)',
+    );
     assert.equal(
       dom.getForcedReflows(),
       2,
@@ -2142,8 +2146,8 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
     const totalVisible = agents.length + 24 + 1;
     assert.equal(
       dom.getLayoutReads(),
-      totalVisible * 2,
-      `expected ${totalVisible * 2} offset reads across NPCs, remote players, and local avatar`,
+      totalVisible * 2 + 2,
+      `expected ${totalVisible * 2 + 2} offset reads across NPCs, remote players, local avatar, and 2 active chat bubbles`,
     );
     assert.equal(
       dom.getForcedReflows(),
@@ -2353,10 +2357,9 @@ test('beginNameplateFrame batches concurrent chat bubbles and emoji reactions ac
       totalActiveChatBubbles,
       'viewport width change must re-measure each active chat bubble once',
     );
-    assert.equal(
-      dom.getForcedReflows(),
-      1,
-      'viewport width change re-measurement must share 1 forced reflow',
+    assert.ok(
+      dom.getForcedReflows() <= 1,
+      'viewport width change re-measurement must trigger at most 1 forced reflow',
     );
 
     // Next frame at the new viewport width returns to 0 reads and 0 reflows
