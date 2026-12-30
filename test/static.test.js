@@ -76,19 +76,19 @@ async function createFixtureServer(t) {
     'assets/pdf.worker.min-CIqJB0yW.mjs': Buffer.from(
       `export const worker = "${'pdfjs-worker '.repeat(120)}";\n`,
     ),
-    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.js': Buffer.from(
-      `globalThis.SelfieSegmentation = function () { return "${'mediapipe '.repeat(80)}"; };\n`,
+    'assets/tasks-vision-a1b2c3d4/vision_wasm_internal.js': Buffer.from(
+      `export const visionWasm = function () { return "${'mediapipe '.repeat(80)}"; };\n`,
     ),
-    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation_landscape.tflite': Buffer.concat([
+    'assets/tasks-vision-a1b2c3d4/selfie_segmenter_landscape.tflite': Buffer.concat([
       Buffer.from('TFL3'),
       Buffer.alloc(2048, 0x19),
     ]),
-    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.binarypb': Buffer.concat([
-      Buffer.from('node { calculator: "SelfieSegmentation" }\n'),
-      Buffer.alloc(512, 0x0a),
+    'assets/tasks-vision-a1b2c3d4/vision_wasm_internal.wasm': Buffer.concat([
+      Buffer.from([0x00, 0x61, 0x73, 0x6d]),
+      Buffer.alloc(2048, 0x0a),
     ]),
-    'assets/selfie-segmentation/selfie_segmentation.js': Buffer.from(
-      `globalThis.SelfieSegmentation = function () { return "${'unhashed '.repeat(40)}"; };\n`,
+    'assets/tasks-vision/vision_wasm_internal.js': Buffer.from(
+      `export const visionWasm = function () { return "${'unhashed '.repeat(40)}"; };\n`,
     ),
     'assets/tiny-AbCd1234.js': Buffer.from('1;'),
   };
@@ -124,9 +124,9 @@ test('compressDist creates .br and .gz sidecars only when smaller than raw files
     'assets/ciudad.glb',
     'assets/twilight-env.hdr',
     'assets/pdf.worker.min-CIqJB0yW.mjs',
-    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.js',
-    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation_landscape.tflite',
-    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.binarypb',
+    'assets/tasks-vision-a1b2c3d4/vision_wasm_internal.js',
+    'assets/tasks-vision-a1b2c3d4/selfie_segmenter_landscape.tflite',
+    'assets/tasks-vision-a1b2c3d4/vision_wasm_internal.wasm',
   ]) {
     assert.equal(await exists(join(distDir, `${rel}.br`)), true, `${rel}.br should exist`);
     assert.equal(await exists(join(distDir, `${rel}.gz`)), true, `${rel}.gz should exist`);
@@ -234,14 +234,14 @@ test('negotiates br, gzip, and identity with original Content-Type and Vary: Acc
       type: /^text\/javascript\b/,
     },
     {
-      url: '/assets/selfie-segmentation-a1b2c3d4/selfie_segmentation_landscape.tflite',
-      key: 'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation_landscape.tflite',
+      url: '/assets/tasks-vision-a1b2c3d4/selfie_segmenter_landscape.tflite',
+      key: 'assets/tasks-vision-a1b2c3d4/selfie_segmenter_landscape.tflite',
       type: /^application\/octet-stream\b/,
     },
     {
-      url: '/assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.binarypb',
-      key: 'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.binarypb',
-      type: /^application\/octet-stream\b/,
+      url: '/assets/tasks-vision-a1b2c3d4/vision_wasm_internal.wasm',
+      key: 'assets/tasks-vision-a1b2c3d4/vision_wasm_internal.wasm',
+      type: /^application\/wasm\b/,
     },
   ];
 
@@ -303,18 +303,18 @@ test('emits immutable, no-cache, and short-lived Cache-Control headers per asset
     ['/assets/ciudad.glb?v=', 'no-cache'],
     ['/assets/pdf.worker.min-CIqJB0yW.mjs', 'public, max-age=31536000, immutable'],
     [
-      '/assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.js',
+      '/assets/tasks-vision-a1b2c3d4/vision_wasm_internal.js',
       'public, max-age=31536000, immutable',
     ],
     [
-      '/assets/selfie-segmentation-a1b2c3d4/selfie_segmentation_landscape.tflite',
+      '/assets/tasks-vision-a1b2c3d4/selfie_segmenter_landscape.tflite',
       'public, max-age=31536000, immutable',
     ],
     [
-      '/assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.binarypb',
+      '/assets/tasks-vision-a1b2c3d4/vision_wasm_internal.wasm',
       'public, max-age=31536000, immutable',
     ],
-    ['/assets/selfie-segmentation/selfie_segmentation.js', 'public, max-age=3600'],
+    ['/assets/tasks-vision/vision_wasm_internal.js', 'public, max-age=3600'],
     ['/favicon.svg', 'public, max-age=3600'],
   ];
 
