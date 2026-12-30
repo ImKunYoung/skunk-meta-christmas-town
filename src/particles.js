@@ -89,6 +89,17 @@ function createParticlePoints(geo, mat) {
   return points;
 }
 
+function createPointsDisposer(points, geo, mat) {
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    points.parent?.remove(points);
+    geo.dispose();
+    mat.dispose();
+  };
+}
+
 function createSeededRandom(seed) {
   return () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -196,6 +207,7 @@ export function createSkyLanterns() {
       currentTime = time;
       mat.uniforms.uTime.value = time;
     },
+    dispose: createPointsDisposer(points, geo, mat),
   };
 }
 
@@ -277,6 +289,7 @@ export function createFountainSparkles() {
     update(time) {
       mat.uniforms.uTime.value = time;
     },
+    dispose: createPointsDisposer(points, geo, mat),
   };
 }
 
@@ -341,6 +354,7 @@ export function createWonderlandFireflies() {
     update(time) {
       mat.uniforms.uTime.value = time;
     },
+    dispose: createPointsDisposer(points, geo, mat),
   };
 }
 
@@ -491,5 +505,6 @@ export function createFireworks() {
         );
       }
     },
+    dispose: createPointsDisposer(points, geo, mat),
   };
 }

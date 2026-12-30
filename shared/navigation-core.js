@@ -1128,25 +1128,118 @@ export function createNavigation(initialDistrict = null, options = null) {
   };
 }
 
-export function resolveSlidingStep(x, north, floor, angle, distance, moveFloor) {
-  let x1 = x + Math.sin(angle) * distance;
-  let n1 = north + Math.cos(angle) * distance;
-  let nextFloor = moveFloor(x, north, x1, n1, floor);
-  if (nextFloor === undefined && x !== x1 && north !== n1) {
-    nextFloor = moveFloor(x, north, x1, north, floor);
+const MAX_SLIDE_SUBSTEP = 0.04;
+const MAX_SLIDE_SUBSTEPS = 32;
+const CONTACT_CLAMP_ITERS = 6;
+const AXIS_EPSILON = 1e-12;
+
+function clampSlideContact(x, north, dx, dn, floor, moveFloor) {
+  let lo = 0;
+  let hi = 1;
+  let bestT = 0;
+  let bestFloor = floor;
+  for (let i = 0; i < CONTACT_CLAMP_ITERS; i++) {
+    const mid = (lo + hi) * 0.5;
+    const nextFloor = moveFloor(x, north, x + dx * mid, north + dn * mid, floor);
     if (nextFloor !== undefined) {
-      n1 = north;
+      lo = mid;
+      bestT = mid;
+      bestFloor = nextFloor;
     } else {
-      x1 = x;
-      nextFloor = moveFloor(x, north, x, n1, floor);
+      hi = mid;
     }
   }
-  if (nextFloor === undefined) return null;
+  return bestT > 0 ? { t: bestT, floor: bestFloor } : null;
+}
+
+export function resolveSlidingStep(x, north, floor, angle, distance, moveFloor) {
+  if (!Number.isFinite(distance) || distance <= 0 || !Number.isFinite(angle)) return null;
+  const sinA = Math.sin(angle);
+  const cosA = Math.cos(angle);
+  const subSteps = Math.min(
+    MAX_SLIDE_SUBSTEPS,
+    Math.max(1, Math.ceil(distance / MAX_SLIDE_SUBSTEP)),
+  );
+  const subDist = distance / subSteps;
+  const dx = sinA * subDist;
+  const dn = cosA * subDist;
+  const hasBothAxes = Math.abs(dx) > AXIS_EPSILON && Math.abs(dn) > AXIS_EPSILON;
+
+  let curX = x;
+  let curN = north;
+  let curFloor = floor;
+  let totalMoved = 0;
+
+  for (let s = 0; s < subSteps; s++) {
+    const fullFloor = moveFloor(curX, curN, curX + dx, curN + dn, curFloor);
+    if (fullFloor !== undefined) {
+      curX += dx;
+      curN += dn;
+      curFloor = fullFloor;
+      totalMoved += subDist;
+      continue;
+    }
+
+    let remScale = 1;
+    let subMoved = 0;
+
+    const clamped = clampSlideContact(curX, curN, dx, dn, curFloor, moveFloor);
+    if (clamped) {
+      curX += dx * clamped.t;
+      curN += dn * clamped.t;
+      curFloor = clamped.floor;
+      subMoved += subDist * clamped.t;
+      remScale = 1 - clamped.t;
+    }
+
+    if (hasBothAxes && remScale > 0) {
+      const remDx = dx * remScale;
+      const remDn = dn * remScale;
+      const canProbeX = curX + remDx !== curX;
+      const canProbeN = curN + remDn !== curN;
+      let slideFloor = canProbeX ? moveFloor(curX, curN, curX + remDx, curN, curFloor) : undefined;
+      if (slideFloor !== undefined) {
+        curX += remDx;
+        curFloor = slideFloor;
+        subMoved += Math.abs(remDx);
+      } else {
+        slideFloor = canProbeN ? moveFloor(curX, curN, curX, curN + remDn, curFloor) : undefined;
+        if (slideFloor !== undefined) {
+          curN += remDn;
+          curFloor = slideFloor;
+          subMoved += Math.abs(remDn);
+        } else {
+          const clampedX = canProbeX
+            ? clampSlideContact(curX, curN, remDx, 0, curFloor, moveFloor)
+            : null;
+          if (clampedX) {
+            curX += remDx * clampedX.t;
+            curFloor = clampedX.floor;
+            subMoved += Math.abs(remDx) * clampedX.t;
+          } else {
+            const clampedN = canProbeN
+              ? clampSlideContact(curX, curN, 0, remDn, curFloor, moveFloor)
+              : null;
+            if (clampedN) {
+              curN += remDn * clampedN.t;
+              curFloor = clampedN.floor;
+              subMoved += Math.abs(remDn) * clampedN.t;
+            }
+          }
+        }
+      }
+    }
+
+    totalMoved += subMoved;
+    if (subMoved === 0) break;
+  }
+
+  if (totalMoved === 0) return null;
   return {
-    x: x1,
-    north: n1,
-    floor: nextFloor,
-    moved: Math.hypot(x1 - x, n1 - north),
+    x: curX,
+    north: curN,
+    floor: curFloor,
+    moved: totalMoved,
   };
 }
 

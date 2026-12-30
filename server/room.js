@@ -48,6 +48,7 @@ import {
   validateMeetingNotesDraft,
   validateMeetingPointerCoords,
   validateMeetingScreenAction,
+  validateMeetingScreenAnnotation,
   validateMeetingScreenSignal,
   validateMeetingWhiteboardItem,
   validateMeetingWhiteboardItemPatch,
@@ -169,6 +170,8 @@ const MEETING_SCREEN_CONTROL_INTERVAL = 500;
 const MEETING_SCREEN_CONTROL_BURST = 4;
 const MEETING_SCREEN_SIGNAL_INTERVAL = 40;
 const MEETING_SCREEN_SIGNAL_BURST = 48;
+const MEETING_SCREEN_ANNOTATION_INTERVAL = 40;
+const MEETING_SCREEN_ANNOTATION_BURST = 24;
 const MEETING_NOTES_FEEDBACK_HALO = 4;
 const MEETING_SCREEN_VISIBILITY_HALO = 24;
 const MEETING_SPOT_FLOOR_TOLERANCE = PRIVATE_ZONE_FLOOR_TOLERANCE;
@@ -199,6 +202,9 @@ const RAISE_HAND_INTERVAL = 250;
 const RAISE_HAND_BURST = 4;
 const RING_GLOBAL_COOLDOWN_MS = 5_000;
 const RING_TARGET_COOLDOWN_MS = 15_000;
+const FOLLOW_INVITE_GLOBAL_COOLDOWN_MS = 5_000;
+const FOLLOW_INVITE_TARGET_COOLDOWN_MS = 15_000;
+const FOLLOW_INVITE_RESPONSE_TTL_MS = 60_000;
 const GATHER_ALL_COOLDOWN_MS = 30_000;
 const MAX_RING_TARGET_TRACKED = 64;
 const TYPING_INTERVAL = 400;
@@ -582,6 +588,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
     options.respawnIntervalMs ?? Math.min(RESPAWN_INTERVAL, teleportIntervalMs);
   const ringGlobalCooldownMs = options.ringGlobalCooldownMs ?? RING_GLOBAL_COOLDOWN_MS;
   const ringTargetCooldownMs = options.ringTargetCooldownMs ?? RING_TARGET_COOLDOWN_MS;
+  const followInviteGlobalCooldownMs =
+    options.followInviteGlobalCooldownMs ?? FOLLOW_INVITE_GLOBAL_COOLDOWN_MS;
+  const followInviteTargetCooldownMs =
+    options.followInviteTargetCooldownMs ?? FOLLOW_INVITE_TARGET_COOLDOWN_MS;
+  const followInviteResponseTtlMs =
+    options.followInviteResponseTtlMs ?? FOLLOW_INVITE_RESPONSE_TTL_MS;
   const gatherAllCooldownMs = Math.max(0, options.gatherAllCooldownMs ?? GATHER_ALL_COOLDOWN_MS);
   const moveFlushIntervalMs = options.moveFlushIntervalMs ?? MOVE_INTERVAL;
   const passcodeUpdateIntervalMs = options.passcodeUpdateIntervalMs ?? PASSCODE_UPDATE_INTERVAL;
@@ -632,6 +644,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const meetingScreenSignalIntervalMs =
     options.meetingScreenSignalIntervalMs ?? MEETING_SCREEN_SIGNAL_INTERVAL;
   const meetingScreenSignalBurst = options.meetingScreenSignalBurst ?? MEETING_SCREEN_SIGNAL_BURST;
+  const meetingScreenAnnotationIntervalMs =
+    options.meetingScreenAnnotationIntervalMs ?? MEETING_SCREEN_ANNOTATION_INTERVAL;
+  const meetingScreenAnnotationBurst =
+    options.meetingScreenAnnotationBurst ?? MEETING_SCREEN_ANNOTATION_BURST;
 
   function refreshPeerVoiceZones(peer, isZoneAdmitted = null) {
     const candidate = resolvePrivateZone(peer.player, MEETING_SPOTS);
@@ -4018,6 +4034,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         respawnAt: -Infinity,
         ringGlobalAt: -Infinity,
         ringTargetsAt: new Map(),
+        followInviteGlobalAt: -Infinity,
+        followInviteTargetsAt: new Map(),
+        receivedFollowInvitesAt: new Map(),
         rateLimits: {
           move: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
           correction: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
@@ -4058,6 +4077,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           meetingScreenSignal: createTokenBucket(
             meetingScreenSignalBurst,
             meetingScreenSignalIntervalMs,
+            now,
+          ),
+          meetingScreenAnnotation: createTokenBucket(
+            meetingScreenAnnotationBurst,
+            meetingScreenAnnotationIntervalMs,
             now,
           ),
           cameraState: createTokenBucket(CAMERA_STATE_BURST, CAMERA_STATE_INTERVAL, now),
@@ -4406,6 +4430,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
       send(socket, JSON.stringify(payload));
     }
 
+    function sendFollowInviteRejected(socket, targetId, reason, retryAfterMs) {
+      const payload = { type: 'follow_invite_rejected', targetId, reason };
+      if (retryAfterMs !== undefined) payload.retryAfterMs = retryAfterMs;
+      send(socket, JSON.stringify(payload));
+    }
+
     function sendGatherRejected(socket, reason, retryAfterMs) {
       const payload = { type: 'gather_rejected', reason };
       if (retryAfterMs !== undefined) payload.retryAfterMs = retryAfterMs;
@@ -4594,14 +4624,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function relayVoice(socket, peer, data) {
-      if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
+      if (
+        !peer?.player.mic ||
+        peer.player.afk ||
+        peer.player.status === 'away' ||
+        data.length !== VOICE_SAMPLES
+      ) {
+        return;
+      }
       if (micsLocked && !isRoomModerator(peer)) return;
       if (!consumeToken(peer.rateLimits.voice)) return;
       relayVoiceFrame(players, socket, peer, data, computeDirectionalVoiceVolume);
     }
 
     function handleVoiceCaption(socket, peer, message) {
-      if (!peer?.player.mic || peer.player.quietMode) return;
+      if (
+        !peer?.player.mic ||
+        peer.player.quietMode ||
+        peer.player.afk ||
+        peer.player.status === 'away'
+      ) {
+        return;
+      }
       if (micsLocked && !isRoomHost(peer)) return;
       if (!consumeToken(peer.rateLimits.voiceCaption)) return;
       const captionText = sanitizeVoiceCaptionText(message.text);
@@ -6148,6 +6192,48 @@ export function attachRoom(http, publicOrigin, options = {}) {
       send(targetEntry.socket, JSON.stringify(relay));
     }
 
+    function handleMeetingScreenAnnotation(socket, peer, message) {
+      if (peer.riding || peer.player.afk) return;
+      const validated = validateMeetingScreenAnnotation(message);
+      if (!validated.ok) return;
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+      if (!isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)) return;
+      const active = findSpotScreenBySession(spot.id, validated.sessionId);
+      if (!active) return;
+      const senderId = peer.player.id;
+      if (senderId !== active.presenterId && !active.viewers.has(senderId)) return;
+      if (!consumeToken(peer.rateLimits.meetingScreenAnnotation)) return;
+
+      const relay = {
+        type: 'meeting_screen_annotation',
+        spotId: spot.id,
+        sessionId: active.sessionId,
+        action: validated.action,
+        authorId: senderId,
+        authorName: peer.player.name,
+      };
+      if (validated.action === 'pointer') {
+        relay.x = validated.x;
+        relay.y = validated.y;
+        relay.color = validated.color;
+      } else if (validated.action === 'stroke') {
+        relay.stroke = validated.stroke;
+        if (validated.strokeId) relay.strokeId = validated.strokeId;
+        relay.final = validated.final;
+      }
+      const encoded = JSON.stringify(relay);
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket === socket || targetSocket.readyState !== WebSocket.OPEN) continue;
+        const targetId = targetPeer.player.id;
+        if (targetId !== active.presenterId && !active.viewers.has(targetId)) continue;
+        if (targetPeer.riding || meetingSpotDistance(targetPeer.player, spot) === null) continue;
+        if (!isPeerAdmittedToMeetingSpot(spot.id, targetId)) continue;
+        if (peer.blockedIds.has(targetId) || targetPeer.blockedIds.has(senderId)) continue;
+        send(targetSocket, encoded);
+      }
+    }
+
     function canSeeCameraState(senderPeer, targetPeer) {
       const senderZone = senderPeer.privateVoiceZone ?? null;
       const targetZone = targetPeer.privateVoiceZone ?? null;
@@ -6604,6 +6690,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'meeting_screen') handleMeetingScreen(socket, peer, message);
       if (message.type === 'meeting_screen_signal') {
         handleMeetingScreenSignal(socket, peer, message);
+      }
+      if (message.type === 'meeting_screen_annotation') {
+        handleMeetingScreenAnnotation(socket, peer, message);
       }
       if (message.type === 'camera_state') {
         handleCameraState(socket, peer, message);
@@ -7319,6 +7408,103 @@ export function attachRoom(http, publicOrigin, options = {}) {
           }),
         );
       }
+      if (message.type === 'follow_invite') {
+        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+        if (!targetId || targetId === peer.player.id) {
+          sendFollowInviteRejected(socket, targetId, 'invalid_target');
+          return;
+        }
+        if (!isPeerInviteAvailable(peer)) {
+          sendFollowInviteRejected(socket, targetId, 'sender_unavailable');
+          return;
+        }
+        const target = findPeerById(targetId);
+        if (!target || target.socket.readyState !== WebSocket.OPEN) {
+          sendFollowInviteRejected(socket, targetId, 'player_not_found');
+          return;
+        }
+        if (!isPeerAvailableTo(target.peer, peer.player.id) || peer.blockedIds.has(targetId)) {
+          sendFollowInviteRejected(socket, targetId, 'target_unavailable');
+          return;
+        }
+        const now = performance.now();
+        const lastTargetAt = peer.followInviteTargetsAt.get(targetId) ?? -Infinity;
+        const targetRemaining = followInviteTargetCooldownMs - (now - lastTargetAt);
+        const globalRemaining = followInviteGlobalCooldownMs - (now - peer.followInviteGlobalAt);
+        const remaining = Math.max(targetRemaining, globalRemaining);
+        if (remaining > 0) {
+          sendFollowInviteRejected(socket, targetId, 'cooldown', Math.ceil(remaining));
+          return;
+        }
+        peer.followInviteGlobalAt = now;
+        peer.followInviteTargetsAt.set(targetId, now);
+        if (peer.followInviteTargetsAt.size > MAX_RING_TARGET_TRACKED) {
+          for (const [trackedId, ts] of peer.followInviteTargetsAt) {
+            if (now - ts >= followInviteTargetCooldownMs) {
+              peer.followInviteTargetsAt.delete(trackedId);
+            }
+          }
+        }
+        target.peer.receivedFollowInvitesAt.set(peer.player.id, now);
+        if (target.peer.receivedFollowInvitesAt.size > MAX_RING_TARGET_TRACKED) {
+          for (const [trackedId, ts] of target.peer.receivedFollowInvitesAt) {
+            if (now - ts >= followInviteResponseTtlMs) {
+              target.peer.receivedFollowInvitesAt.delete(trackedId);
+            }
+          }
+        }
+        send(
+          target.socket,
+          JSON.stringify({
+            type: 'follow_invite',
+            fromId: peer.player.id,
+            fromName: peer.player.name,
+            fromColor: peer.player.color,
+            x: peer.player.x,
+            north: peer.player.north,
+            floor: peer.player.floor,
+          }),
+        );
+        send(
+          socket,
+          JSON.stringify({
+            type: 'follow_invite_sent',
+            targetId: target.peer.player.id,
+            targetName: target.peer.player.name,
+            cooldownMs: followInviteTargetCooldownMs,
+          }),
+        );
+      }
+      if (message.type === 'follow_invite_response') {
+        const fromId = typeof message.fromId === 'string' ? message.fromId.trim() : '';
+        const action = message.action;
+        if (
+          !fromId ||
+          fromId === peer.player.id ||
+          (action !== 'follow' && action !== 'jump' && action !== 'decline')
+        ) {
+          return;
+        }
+        const invitedAt = peer.receivedFollowInvitesAt.get(fromId);
+        if (invitedAt === undefined) return;
+        peer.receivedFollowInvitesAt.delete(fromId);
+        const now = performance.now();
+        if (now - invitedAt > followInviteResponseTtlMs) return;
+        const sender = findPeerById(fromId);
+        if (!sender || sender.socket.readyState !== WebSocket.OPEN) return;
+        if (!isPeerAvailableTo(sender.peer, peer.player.id) || peer.blockedIds.has(fromId)) {
+          return;
+        }
+        send(
+          sender.socket,
+          JSON.stringify({
+            type: 'follow_invite_response',
+            byId: peer.player.id,
+            byName: peer.player.name,
+            action,
+          }),
+        );
+      }
       if (message.type === 'gather_all') {
         if (!isRoomModerator(peer)) {
           sendGatherRejected(socket, 'not_host');
@@ -7433,6 +7619,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         if (!consumeToken(peer.rateLimits.status)) return;
         const becameAfk = !peer.player.afk && nextAfk;
+        const becameAway = peer.player.status !== 'away' && nextStatus === 'away';
         peer.player.status = nextStatus;
         peer.player.afk = nextAfk;
         peer.player.statusText = nextStatusText;
@@ -7448,6 +7635,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
           statusEmoji: peer.player.statusEmoji,
           statusExpiresAt: peer.player.statusExpiresAt,
         });
+        if ((becameAfk || becameAway) && (peer.player.mic || peer.player.speaking)) {
+          peer.player.mic = false;
+          peer.player.speaking = false;
+          broadcast({
+            type: 'voice',
+            id: peer.player.id,
+            mic: false,
+            speaking: false,
+          });
+        }
         if (becameAfk) {
           releasePresenterLocksForPeer(peer);
         }

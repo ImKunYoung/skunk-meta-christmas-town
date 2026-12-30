@@ -61,6 +61,8 @@ export function createHudRosterUiController({
   onSyncOpenVisitorCard,
   locateVisitor,
   toggleFollowVisitor,
+  requestFollowInvite = null,
+  getFollowInviteCooldownRemaining = null,
   requestTeleport,
   startDirectMessage,
   requestRing,
@@ -168,6 +170,7 @@ export function createHudRosterUiController({
       isModeratorInCustomRoom,
       getCoHostCount,
       isFollowing: (id) => Boolean(getWayfinding()?.isFollowing(id)),
+      getFollowInviteCooldownRemaining,
       focusWorld,
     });
   }
@@ -272,6 +275,7 @@ export function createHudRosterUiController({
     let hostBanButton = null;
     let locateBtn = null;
     let followBtn = null;
+    let inviteFollowBtn = null;
     let jumpBtn = null;
     let messageBtn = null;
     let ringBtn = null;
@@ -302,6 +306,7 @@ export function createHudRosterUiController({
         hostBanButton,
         locateBtn,
         followBtn,
+        inviteFollowBtn,
         jumpBtn,
         messageBtn,
         ringBtn,
@@ -347,6 +352,7 @@ export function createHudRosterUiController({
       hostBanButton,
       locateBtn,
       followBtn,
+      inviteFollowBtn,
       jumpBtn,
       messageBtn,
       ringBtn,
@@ -365,6 +371,7 @@ export function createHudRosterUiController({
         isFollowing: (id) => Boolean(getWayfinding()?.isFollowing(id)),
         locateVisitor,
         toggleFollowVisitor,
+        requestFollowInvite,
         requestTeleport,
         startDirectMessage,
         requestRing,
