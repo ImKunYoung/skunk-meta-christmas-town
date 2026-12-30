@@ -252,8 +252,8 @@ function createFakeBoardDom() {
   return { doc, win: fakeWin, byId, swatches, getElementById: (id) => byId.get(id) ?? null };
 }
 
-test('shared/meeting.js validates structured whiteboard items, sanitizes text, and caps items at 100', () => {
-  assert.equal(MEETING_WHITEBOARD_MAX_ITEMS, 100);
+test('shared/meeting.js validates structured whiteboard items, sanitizes text, and caps items at 250', () => {
+  assert.equal(MEETING_WHITEBOARD_MAX_ITEMS, 250);
   assert.equal(MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH, 160);
   assert.deepEqual(MEETING_WHITEBOARD_ITEM_TYPES, ['sticky', 'text', 'rect', 'circle', 'arrow']);
 
@@ -291,13 +291,14 @@ test('shared/meeting.js validates structured whiteboard items, sanitizes text, a
   assert.equal(arrow.item.x2, 0.7);
   assert.equal(arrow.item.text, 'WebSocket sync');
 
-  // Invalid inputs rejected
+  // Invalid inputs rejected (outside [-4, 5] world space)
   assert.equal(validateMeetingWhiteboardItem({ type: 'polygon', x: 0.2, y: 0.2 }).ok, false);
   assert.equal(
     validateMeetingWhiteboardItem({ type: 'sticky', x: 0.2, y: 0.2, color: '#000000' }).ok,
     false,
   );
-  assert.equal(validateMeetingWhiteboardItem({ type: 'rect', x: -0.1, y: 0.2 }).ok, false);
+  assert.equal(validateMeetingWhiteboardItem({ type: 'rect', x: -4.1, y: 0.2 }).ok, false);
+  assert.equal(validateMeetingWhiteboardItem({ type: 'rect', x: 5.1, y: 0.2 }).ok, false);
   assert.equal(
     validateMeetingWhiteboardItem({ type: 'rect', x: 0.2, y: 0.2, w: 0.01, h: 0.1 }).ok,
     false,
@@ -310,8 +311,8 @@ test('shared/meeting.js validates structured whiteboard items, sanitizes text, a
   assert.equal(patched.item.text, 'Updated');
   assert.equal(patched.item.color, '#fabc45');
 
-  // 100-item cap on normalizeMeetingWhiteboard
-  const manyItems = Array.from({ length: 115 }, (_, idx) => ({
+  // 250-item cap on normalizeMeetingWhiteboard
+  const manyItems = Array.from({ length: 265 }, (_, idx) => ({
     id: `it-${idx}`,
     type: 'sticky',
     x: 0.1,
@@ -319,10 +320,10 @@ test('shared/meeting.js validates structured whiteboard items, sanitizes text, a
     color: MEETING_WHITEBOARD_COLORS[idx % 4],
     text: `Note ${idx}`,
   }));
-  const normalized = normalizeMeetingWhiteboard({ items: manyItems, revision: 115 });
-  assert.equal(normalized.items.length, 100);
+  const normalized = normalizeMeetingWhiteboard({ items: manyItems, revision: 265 });
+  assert.equal(normalized.items.length, 250);
   assert.equal(normalized.items[0].id, 'it-15');
-  assert.equal(normalized.items[99].id, 'it-114');
+  assert.equal(normalized.items[249].id, 'it-264');
 });
 
 test('MEETING_SLIDE_READER_HTML includes Select, Sticky, Text, Rect, Circle, Arrow, Add at center, Redo, and items layer', () => {

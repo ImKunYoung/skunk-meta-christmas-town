@@ -309,6 +309,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <div class="meeting-board-toolbar reflow-row">
       <div class="meeting-board-tools" role="group" aria-label="Whiteboard drawing tools" data-i18n-aria-label="meeting.boardToolsAria">
         <button id="meeting-board-tool-select" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="select" aria-pressed="false" data-i18n="meeting.boardToolSelect">Select</button>
+        <button id="meeting-board-tool-hand" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="hand" aria-pressed="false" data-i18n="meeting.boardToolHand">Hand</button>
         <button id="meeting-board-tool-pen" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="pen" aria-pressed="true" data-i18n="meeting.boardToolPen">Pen</button>
         <button id="meeting-board-tool-eraser" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="eraser" aria-pressed="false" data-i18n="meeting.boardToolEraser">Eraser</button>
         <button id="meeting-board-tool-sticky" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="sticky" aria-pressed="false" data-i18n="meeting.boardToolSticky">Sticky</button>
@@ -334,10 +335,21 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <div id="meeting-board-stage" class="meeting-board-stage">
       <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria"></canvas>
       <div id="meeting-board-items-layer" class="meeting-board-items-layer" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
+      <div id="meeting-board-viewport-controls" class="meeting-board-viewport-controls" role="group" aria-label="Whiteboard viewport controls" data-i18n-aria-label="meeting.boardViewportAria">
+        <button id="meeting-board-zoom-out" type="button" class="meeting-board-viewport-btn target-min" aria-label="Zoom out" data-i18n-aria-label="meeting.boardZoomOutAria">−</button>
+        <span id="meeting-board-zoom-label" class="meeting-board-zoom-label">100%</span>
+        <button id="meeting-board-zoom-in" type="button" class="meeting-board-viewport-btn target-min" aria-label="Zoom in" data-i18n-aria-label="meeting.boardZoomInAria">+</button>
+        <button id="meeting-board-fit" type="button" class="meeting-board-viewport-btn meeting-board-fit-btn target-min" data-i18n="meeting.boardFit">Fit</button>
+        <span class="meeting-board-viewport-divider" aria-hidden="true"></span>
+        <button id="meeting-board-follow" type="button" class="meeting-board-viewport-btn meeting-board-follow-btn target-min" aria-pressed="false" data-i18n="meeting.boardFollow">Follow</button>
+      </div>
+      <div id="meeting-board-minimap" class="meeting-board-minimap" role="region" aria-label="Whiteboard minimap" data-i18n-aria-label="meeting.boardMinimapAria">
+        <canvas id="meeting-board-minimap-canvas" class="meeting-board-minimap-canvas" width="160" height="96"></canvas>
+      </div>
     </div>
     <div class="meeting-board-footer reflow-row">
       <p id="meeting-board-status" class="meeting-board-status">Shared board · Empty · Synced</p>
-      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Enter to add · Arrows to nudge</span>
+      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Space + drag to pan · Drag minimap to jump</span>
     </div>
   </div>
 </div>`;

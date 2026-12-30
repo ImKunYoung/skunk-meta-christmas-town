@@ -25,9 +25,21 @@ const MEETING_SLIDE_MAX_BULLETS = 6;
 export const MEETING_SLIDE_ALT_MAX_LENGTH = 200;
 const MEETING_DECK_ALLOWED_IMAGE_MIMES = Object.freeze(['image/png', 'image/jpeg', 'image/webp']);
 
-export const MEETING_WHITEBOARD_MAX_STROKES = 200;
+export const MEETING_WHITEBOARD_MAX_STROKES = 600;
 export const MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE = 128;
-export const MEETING_WHITEBOARD_MAX_ITEMS = 100;
+export const MEETING_WHITEBOARD_MAX_ITEMS = 250;
+export const MEETING_WHITEBOARD_WORLD_MIN = -4;
+export const MEETING_WHITEBOARD_WORLD_MAX = 5;
+export const MEETING_WHITEBOARD_WORLD_SPAN =
+  MEETING_WHITEBOARD_WORLD_MAX - MEETING_WHITEBOARD_WORLD_MIN;
+export const MEETING_WHITEBOARD_MIN_ZOOM = 0.25;
+export const MEETING_WHITEBOARD_MAX_ZOOM = 4;
+export const MEETING_WHITEBOARD_DEFAULT_CAMERA = Object.freeze({
+  centerX: 0.5,
+  centerY: 0.5,
+  zoom: 1,
+});
+export const MEETING_WHITEBOARD_VIEWPORT_SYNC_MIN_INTERVAL_MS = 250;
 export const MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH = 160;
 export const MEETING_WHITEBOARD_MAX_HISTORY = 50;
 export const MEETING_WHITEBOARD_COLORS = Object.freeze([
@@ -47,6 +59,7 @@ export const MEETING_WHITEBOARD_ITEM_TYPES = Object.freeze([
 ]);
 export const MEETING_WHITEBOARD_INTERACTION_TOOLS = Object.freeze([
   'select',
+  'hand',
   'pen',
   'eraser',
   'sticky',
@@ -633,10 +646,10 @@ export function validateMeetingWhiteboardStroke(rawStroke) {
       typeof rawY !== 'number' ||
       !Number.isFinite(rawX) ||
       !Number.isFinite(rawY) ||
-      rawX < 0 ||
-      rawX > 1 ||
-      rawY < 0 ||
-      rawY > 1
+      rawX < MEETING_WHITEBOARD_WORLD_MIN ||
+      rawX > MEETING_WHITEBOARD_WORLD_MAX ||
+      rawY < MEETING_WHITEBOARD_WORLD_MIN ||
+      rawY > MEETING_WHITEBOARD_WORLD_MAX
     ) {
       return { ok: false, error: 'stroke_point_out_of_bounds' };
     }
@@ -653,8 +666,39 @@ export function validateMeetingWhiteboardStroke(rawStroke) {
   };
 }
 
-function isValidNormalizedCoord(value) {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+function isValidWorldCoord(value) {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= MEETING_WHITEBOARD_WORLD_MIN &&
+    value <= MEETING_WHITEBOARD_WORLD_MAX
+  );
+}
+
+export function validateMeetingWhiteboardViewport(rawViewport) {
+  if (!rawViewport || typeof rawViewport !== 'object') {
+    return { ok: false, error: 'viewport_invalid' };
+  }
+  const { centerX, centerY, zoom } = rawViewport;
+  if (!isValidWorldCoord(centerX) || !isValidWorldCoord(centerY)) {
+    return { ok: false, error: 'viewport_center_out_of_bounds' };
+  }
+  if (
+    typeof zoom !== 'number' ||
+    !Number.isFinite(zoom) ||
+    zoom < MEETING_WHITEBOARD_MIN_ZOOM ||
+    zoom > MEETING_WHITEBOARD_MAX_ZOOM
+  ) {
+    return { ok: false, error: 'viewport_zoom_out_of_bounds' };
+  }
+  return {
+    ok: true,
+    viewport: {
+      centerX: roundNormalizedCoord(centerX),
+      centerY: roundNormalizedCoord(centerY),
+      zoom: Math.round(zoom * 1_000) / 1_000,
+    },
+  };
 }
 
 export function validateMeetingWhiteboardItem(rawItem) {
@@ -676,7 +720,7 @@ export function validateMeetingWhiteboardItem(rawItem) {
     }
     color = lowered;
   }
-  if (!isValidNormalizedCoord(rawItem.x) || !isValidNormalizedCoord(rawItem.y)) {
+  if (!isValidWorldCoord(rawItem.x) || !isValidWorldCoord(rawItem.y)) {
     return { ok: false, error: 'item_coord_invalid' };
   }
   if (rawItem.text !== undefined && typeof rawItem.text !== 'string') {
@@ -690,9 +734,9 @@ export function validateMeetingWhiteboardItem(rawItem) {
     const rawX2 =
       rawItem.x2 !== undefined
         ? rawItem.x2
-        : Math.min(1, x + MEETING_WHITEBOARD_ITEM_DEFAULTS.arrow.dx);
+        : Math.min(MEETING_WHITEBOARD_WORLD_MAX, x + MEETING_WHITEBOARD_ITEM_DEFAULTS.arrow.dx);
     const rawY2 = rawItem.y2 !== undefined ? rawItem.y2 : y;
-    if (!isValidNormalizedCoord(rawX2) || !isValidNormalizedCoord(rawY2)) {
+    if (!isValidWorldCoord(rawX2) || !isValidWorldCoord(rawY2)) {
       return { ok: false, error: 'item_coord_invalid' };
     }
     return {
@@ -730,8 +774,12 @@ export function validateMeetingWhiteboardItem(rawItem) {
     ok: true,
     item: {
       type,
-      x: roundNormalizedCoord(Math.min(x, Math.max(0, 1 - w))),
-      y: roundNormalizedCoord(Math.min(y, Math.max(0, 1 - h))),
+      x: roundNormalizedCoord(
+        Math.min(x, Math.max(MEETING_WHITEBOARD_WORLD_MIN, MEETING_WHITEBOARD_WORLD_MAX - w)),
+      ),
+      y: roundNormalizedCoord(
+        Math.min(y, Math.max(MEETING_WHITEBOARD_WORLD_MIN, MEETING_WHITEBOARD_WORLD_MAX - h)),
+      ),
       w,
       h,
       color,
