@@ -1870,6 +1870,18 @@ export const MESSAGES_KO_HUD = {
   'hud.webcamLowBandwidth': '저대역폭 비디오 (180p · 15 fps)',
   'hud.webcamLowBandwidthHint':
     '3D 프레임을 부드럽게 유지하기 위해 해상도와 비트레이트를 낮춥니다.',
+  'arrival.stopCameraPreview': '미리보기 중지',
+  'webcam.previewPending': '카메라 시작 중…',
+  'webcam.previewActive': '로컬 미리보기 켜짐 — 입장하기 전까지 공유되지 않습니다.',
+  'webcam.errorDenied':
+    '카메라 권한이 차단되었습니다. 브라우저 사이트 설정에서 카메라를 허용해 주세요. 음성 대화는 유지됩니다.',
+  'webcam.errorNotFound': '연결된 카메라를 찾을 수 없습니다. 음성 대화는 유지됩니다.',
+  'webcam.errorBusy': '다른 앱이나 탭에서 카메라를 사용 중입니다. 종료한 뒤 다시 시도해 주세요.',
+  'webcam.errorInsecure':
+    '카메라는 HTTPS 또는 로컬 주소에서만 사용할 수 있습니다. 음성 대화는 유지됩니다.',
+  'webcam.errorUnsupported': '이 브라우저에서는 카메라 캡처를 지원하지 않습니다.',
+  'webcam.errorFailed': '카메라를 시작할 수 없습니다. 다른 장치를 선택하거나 다시 시도해 주세요.',
+  'webcam.blurFallback': '이 기기에서 배경 흐림을 시작할 수 없어 일반 비디오로 계속합니다.',
   'webcam.stripAria': '주변 웹캠 비디오',
   'webcam.selfPreviewAria': '내 웹캠 미리보기',
   'webcam.youLabel': '나',

@@ -20,6 +20,8 @@ import {
   WEBCAM_MAX_REMOTE_NARROW,
   WEBCAM_SDP_MAX_LENGTH,
 } from '../shared/webcam.js';
+import { createArrivalCameraPreviewController } from '../src/arrival-camera-preview.js';
+import { syncToggleButton } from '../src/audio-check-ui.js';
 import { computePeerVoiceRange } from '../src/voice-range.js';
 import {
   buildWebcamConstraints,
@@ -1193,4 +1195,85 @@ test('hud-session coalesces move/moves webcam proximity syncs onto the 150ms int
   assert.match(tickMatch[0], /now - lastInteractionCheck >= 150/);
   assert.match(tickMatch[0], /webcamProximityDirty/);
   assert.match(tickMatch[0], /syncWebcamProximity\(\);/);
+});
+
+test('arrival camera preview controller starts, populates devices, stops cleanly, and aborts when panel closes mid-open', async () => {
+  const details = { open: true };
+  const toggleBtn = createMockElement('button');
+  const toggleLabel = createMockElement('span');
+  const previewWrap = createMockElement('div');
+  previewWrap.hidden = true;
+  const previewVideo = createMockElement('video');
+  previewVideo.play = async () => {};
+  const statusEl = createMockElement('p');
+  statusEl.hidden = true;
+  const recoveryEl = createMockElement('p');
+  recoveryEl.hidden = true;
+  const announcements = [];
+  const populated = [];
+  const track = createFakeTrack('video');
+  const stream = createFakeStream([track]);
+  let resolveOpen;
+
+  const ctrl = createArrivalCameraPreviewController({
+    arrivalAudioCheck: details,
+    arrivalCameraDeviceSelect: createMockElement('select'),
+    arrivalCameraTestToggle: toggleBtn,
+    arrivalCameraTestLabel: toggleLabel,
+    arrivalCameraPreview: previewWrap,
+    arrivalCameraPreviewVideo: previewVideo,
+    arrivalCameraTestStatus: statusEl,
+    arrivalCameraRecoveryNote: recoveryEl,
+    syncToggleButton,
+    populateAudioDeviceSelect: (_sel, devices, defaultLabel, selectedId) => {
+      populated.push({ devices, defaultLabel, selectedId });
+    },
+    announcer: {
+      announcePolite(msg) {
+        announcements.push(msg);
+      },
+    },
+    t: (key) => key,
+    getSavedCameraDeviceId: () => 'cam-1',
+    getSavedWebcamLowBandwidth: () => false,
+    getSavedWebcamBlur: () => 'off',
+    setSavedWebcamBlur: () => {},
+    getHudSession: () => null,
+    openStream: () =>
+      new Promise((resolve) => {
+        resolveOpen = resolve;
+      }),
+    listDevices: async () => [{ deviceId: 'cam-1', label: 'Studio Cam' }],
+  });
+
+  const startPromise = ctrl.start('cam-1');
+  assert.equal(ctrl.getState(), 'pending');
+  assert.equal(statusEl.textContent, 'webcam.previewPending');
+  resolveOpen({ ok: true, reason: 'ok', stream });
+  await startPromise;
+
+  assert.equal(ctrl.getState(), 'on');
+  assert.equal(previewWrap.hidden, false);
+  assert.equal(previewVideo.srcObject, stream);
+  assert.equal(toggleLabel.textContent, 'arrival.stopCameraPreview');
+  assert.equal(statusEl.textContent, 'webcam.previewActive');
+  assert.equal(populated.length, 1);
+  assert.equal(populated[0].devices[0].label, 'Studio Cam');
+
+  ctrl.stop({ clearError: true });
+  assert.equal(ctrl.getState(), 'off');
+  assert.equal(track.stopped, true);
+  assert.equal(previewWrap.hidden, true);
+  assert.equal(previewVideo.srcObject, null);
+
+  // Closing the details panel while openStream is in flight must stop the late stream immediately.
+  const lateTrack = createFakeTrack('video');
+  const lateStream = createFakeStream([lateTrack]);
+  const lateStart = ctrl.start('cam-1');
+  details.open = false;
+  resolveOpen({ ok: true, reason: 'ok', stream: lateStream });
+  await lateStart;
+  assert.equal(ctrl.getState(), 'off');
+  assert.equal(lateTrack.stopped, true);
+  assert.equal(previewVideo.srcObject, null);
 });

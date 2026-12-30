@@ -1855,6 +1855,20 @@ export const MESSAGES_EN_HUD = {
   'hud.webcamSection': 'Webcam video',
   'hud.webcamLowBandwidth': 'Low-bandwidth video (180p · 15 fps)',
   'hud.webcamLowBandwidthHint': 'Reduces video resolution and bitrate for smoother 3D frame rates.',
+  'arrival.stopCameraPreview': 'Stop preview',
+  'webcam.previewPending': 'Starting camera…',
+  'webcam.previewActive': 'Local preview active — not shared until you enter.',
+  'webcam.errorDenied':
+    'Camera access was blocked. Allow camera permission in your browser site settings — voice audio stays active.',
+  'webcam.errorNotFound': 'No camera was found on this device. Voice audio stays active.',
+  'webcam.errorBusy':
+    'Camera is already in use by another app or tab. Close it there and try again.',
+  'webcam.errorInsecure':
+    'Camera requires HTTPS or a local loopback address. Voice audio stays active.',
+  'webcam.errorUnsupported': 'Camera capture is not supported in this browser.',
+  'webcam.errorFailed': 'Could not start the camera. Try selecting another device or retrying.',
+  'webcam.blurFallback':
+    'Background blur could not start on this device. Continuing with normal video.',
   'webcam.stripAria': 'Nearby webcam videos',
   'webcam.selfPreviewAria': 'Your webcam preview',
   'webcam.youLabel': 'You',

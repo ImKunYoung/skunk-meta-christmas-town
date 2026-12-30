@@ -1,5 +1,4 @@
 import './style.css';
-import './webcam-bubbles.css';
 import districtKoUrl from 'virtual:district-ko-url';
 import { parseInviteSearch } from '../shared/invite-parse.js';
 import { loadDistrictArrival, loadDistrictNav, regionAt, spots } from '../shared/navigation.js';
@@ -10,7 +9,6 @@ import {
   normalizeRoomId,
   parseRoomSearch,
 } from '../shared/rooms.js';
-import { normalizeWebcamBlurMode } from '../shared/webcam.js';
 import { announceMicTestStatus, announceSpeakerStatus, createAnnouncer } from './announcer.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import { supportsAudioOutputSelection } from './audio-output.js';
@@ -47,12 +45,6 @@ import {
   syncArrivalPasscodeField,
   syncRoomUrl,
 } from './room-occupancy.js';
-import {
-  getWebcamVideoProfile,
-  listWebcamDevices,
-  openWebcamStream,
-  stopWebcamStream,
-} from './webcam.js';
 import { createWebglNoticeController } from './webgl-notice.js';
 import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
@@ -399,16 +391,19 @@ let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
 let savedJoinMuted = parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.joinMuted));
+function normalizeSavedWebcamBlur(value) {
+  if (typeof value !== 'string') return 'off';
+  const normalized = value.trim().toLowerCase();
+  return normalized === 'light' || normalized === 'strong' ? normalized : 'off';
+}
+
 let savedCameraDeviceId = readStorage(AUDIO_STORAGE_KEYS.cameraDeviceId) || '';
 let savedWebcamLowBandwidth = readStorage(AUDIO_STORAGE_KEYS.webcamLowBandwidth) === 'true';
-let savedWebcamBlur = normalizeWebcamBlurMode(readStorage(AUDIO_STORAGE_KEYS.webcamBlur));
+let savedWebcamBlur = normalizeSavedWebcamBlur(readStorage(AUDIO_STORAGE_KEYS.webcamBlur));
 let arrivalJoinCameraOff = true;
-let arrivalCameraPreviewRawStream = null;
-let arrivalCameraPreviewBlurProcessor = null;
-let arrivalCameraPreviewStream = null;
-let arrivalCameraPreviewGen = 0;
-let arrivalCameraPreviewState = 'off';
-let arrivalCameraErrorKey = null;
+let arrivalCameraPreviewController = null;
+let arrivalCameraPreviewLoadGen = 0;
+let arrivalCameraPreviewPendingLoad = false;
 let savedAudioProcessing = {
   echoCancellation: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.echoCancellation)),
   noiseSuppression: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.noiseSuppression)),
@@ -560,6 +555,17 @@ function applyLocale() {
   renderMicTestUI({ announce: false });
   renderSpeakerStatus({ announce: false });
   renderArrivalJoinMuteUI();
+  if (arrivalCameraPreviewController) {
+    if (!hasLocaleMessages(locale, 'hud')) {
+      void loadLocaleMessages(locale, 'hud')
+        .then(() => {
+          arrivalCameraPreviewController?.renderUI({ announce: false });
+        })
+        .catch(() => {});
+    } else {
+      arrivalCameraPreviewController.renderUI({ announce: false });
+    }
+  }
   const speakerTestText =
     arrivalSpeakerTestButton?.dataset.state === 'playing'
       ? t('hud.speakerTestPlaying')
@@ -907,67 +913,11 @@ function renderArrivalJoinMuteUI() {
   }
 }
 
-const WEBCAM_ERROR_KEYS = {
-  denied: 'webcam.errorDenied',
-  not_found: 'webcam.errorNotFound',
-  busy: 'webcam.errorBusy',
-  insecure: 'webcam.errorInsecure',
-  unsupported: 'webcam.errorUnsupported',
-  failed: 'webcam.errorFailed',
-};
-
 function renderArrivalJoinCameraUI() {
   const off = Boolean(arrivalJoinCameraOff);
   if (arrivalJoinCameraOffSwitch) {
     arrivalJoinCameraOffSwitch.setAttribute('aria-checked', String(off));
     arrivalJoinCameraOffSwitch.dataset.state = off ? 'off' : 'on';
-  }
-}
-
-function renderArrivalCameraPreviewUI({ announce = true } = {}) {
-  const active = arrivalCameraPreviewState === 'on';
-  const pending = arrivalCameraPreviewState === 'pending';
-  const errorText = arrivalCameraErrorKey ? t(arrivalCameraErrorKey) : '';
-  const statusText = pending ? t('webcam.previewPending') : active ? t('webcam.previewActive') : '';
-  if (arrivalCameraTestToggle) {
-    syncToggleButton(arrivalCameraTestToggle, {
-      pressed: active,
-      state: arrivalCameraPreviewState,
-      label: active ? t('arrival.stopCameraPreview') : t('arrival.testCamera'),
-      labelEl: arrivalCameraTestLabel,
-      ariaLabel: null,
-      describedBy: errorText
-        ? 'arrival-camera-recovery-note'
-        : statusText
-          ? 'arrival-camera-test-status'
-          : null,
-    });
-  }
-  if (arrivalCameraPreview) {
-    arrivalCameraPreview.hidden = !active;
-  }
-  if (arrivalCameraTestStatus) {
-    if (!statusText) {
-      arrivalCameraTestStatus.hidden = true;
-      arrivalCameraTestStatus.textContent = '';
-      delete arrivalCameraTestStatus.dataset.tone;
-    } else {
-      arrivalCameraTestStatus.hidden = false;
-      arrivalCameraTestStatus.dataset.tone = active ? 'active' : 'warning';
-      arrivalCameraTestStatus.textContent = statusText;
-    }
-  }
-  if (arrivalCameraRecoveryNote) {
-    if (!errorText) {
-      arrivalCameraRecoveryNote.hidden = true;
-      arrivalCameraRecoveryNote.textContent = '';
-    } else {
-      arrivalCameraRecoveryNote.hidden = false;
-      arrivalCameraRecoveryNote.textContent = errorText;
-    }
-  }
-  if (announce && (errorText || statusText)) {
-    announcer.announcePolite(errorText || statusText, { dedupeKey: 'arrival-camera-preview' });
   }
 }
 
@@ -978,148 +928,90 @@ function renderArrivalCameraBlurUI() {
   }
 }
 
-function stopArrivalCameraPreviewBlur() {
-  if (arrivalCameraPreviewBlurProcessor) {
-    arrivalCameraPreviewBlurProcessor.stop();
-    arrivalCameraPreviewBlurProcessor = null;
-  }
+function ensureHudLocaleForArrivalCamera() {
+  const locale = getLocale();
+  if (hasLocaleMessages(locale, 'hud')) return Promise.resolve();
+  return loadLocaleMessages(locale, 'hud').catch(() => {});
 }
+
+const ensureArrivalCameraPreview = createSingleFlightLoader(
+  () =>
+    Promise.all([import('./camera-preview.css'), import('./arrival-camera-preview.js')]).then(
+      ([, { createArrivalCameraPreviewController }]) => {
+        arrivalCameraPreviewController = createArrivalCameraPreviewController({
+          arrivalAudioCheck,
+          arrivalCameraDeviceSelect,
+          arrivalCameraTestToggle,
+          arrivalCameraTestLabel,
+          arrivalCameraPreview,
+          arrivalCameraPreviewVideo,
+          arrivalCameraTestStatus,
+          arrivalCameraRecoveryNote,
+          syncToggleButton,
+          populateAudioDeviceSelect,
+          announcer,
+          t,
+          getSavedCameraDeviceId: () => savedCameraDeviceId,
+          getSavedWebcamLowBandwidth: () => savedWebcamLowBandwidth,
+          getSavedWebcamBlur: () => savedWebcamBlur,
+          setSavedWebcamBlur: (value) => {
+            savedWebcamBlur = normalizeSavedWebcamBlur(value);
+            writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, savedWebcamBlur);
+            renderArrivalCameraBlurUI();
+          },
+          getHudSession: () => hudSession,
+        });
+        return arrivalCameraPreviewController;
+      },
+    ),
+  {
+    onError(error) {
+      console.error('Could not load arrival camera preview:', error);
+    },
+  },
+);
 
 function stopArrivalCameraPreview({ clearError = false } = {}) {
-  arrivalCameraPreviewGen += 1;
-  stopArrivalCameraPreviewBlur();
-  if (arrivalCameraPreviewRawStream) {
-    stopWebcamStream(arrivalCameraPreviewRawStream);
-    arrivalCameraPreviewRawStream = null;
-  } else if (arrivalCameraPreviewStream) {
-    stopWebcamStream(arrivalCameraPreviewStream);
-  }
-  arrivalCameraPreviewStream = null;
-  if (arrivalCameraPreviewVideo) {
-    arrivalCameraPreviewVideo.srcObject = null;
-  }
-  arrivalCameraPreviewState = 'off';
-  if (clearError) arrivalCameraErrorKey = null;
-  renderArrivalCameraPreviewUI({ announce: false });
-}
-
-async function applyBlurToArrivalCameraPreview(myGen) {
-  if (!arrivalCameraPreviewRawStream || arrivalCameraPreviewState !== 'on') return;
-  if (savedWebcamBlur === 'off') {
-    stopArrivalCameraPreviewBlur();
-    arrivalCameraPreviewStream = arrivalCameraPreviewRawStream;
-    if (arrivalCameraPreviewVideo) {
-      arrivalCameraPreviewVideo.srcObject = arrivalCameraPreviewStream;
-      void arrivalCameraPreviewVideo.play?.().catch(() => {});
-    }
-    return;
-  }
-  if (arrivalCameraPreviewBlurProcessor && !arrivalCameraPreviewBlurProcessor.stopped) {
-    arrivalCameraPreviewBlurProcessor.setBlurMode(savedWebcamBlur);
-    return;
-  }
-  try {
-    const { createWebcamBlurProcessor } = await import('./webcam-blur.js');
-    if (myGen !== arrivalCameraPreviewGen || !arrivalCameraPreviewRawStream) return;
-    const processor = createWebcamBlurProcessor({
-      rawStream: arrivalCameraPreviewRawStream,
-      blurMode: savedWebcamBlur,
-      lowBandwidth: savedWebcamLowBandwidth,
-      profile: getWebcamVideoProfile({ lowBandwidth: savedWebcamLowBandwidth }),
-      onError: () => {
-        if (myGen !== arrivalCameraPreviewGen) return;
-        stopArrivalCameraPreviewBlur();
-        savedWebcamBlur = 'off';
-        writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, savedWebcamBlur);
-        renderArrivalCameraBlurUI();
-        arrivalCameraPreviewStream = arrivalCameraPreviewRawStream;
-        if (arrivalCameraPreviewVideo) {
-          arrivalCameraPreviewVideo.srcObject = arrivalCameraPreviewStream;
-        }
-        arrivalCameraErrorKey = 'webcam.blurFallback';
-        renderArrivalCameraPreviewUI({ announce: true });
-      },
-    });
-    const processedStream = await processor.start();
-    if (myGen !== arrivalCameraPreviewGen || !arrivalCameraPreviewRawStream) {
-      processor.stop();
-      return;
-    }
-    arrivalCameraPreviewBlurProcessor = processor;
-    arrivalCameraPreviewStream = processedStream;
-    if (arrivalCameraPreviewVideo) {
-      arrivalCameraPreviewVideo.srcObject = processedStream;
-      void arrivalCameraPreviewVideo.play?.().catch(() => {});
-    }
-  } catch {
-    if (myGen !== arrivalCameraPreviewGen) return;
-    stopArrivalCameraPreviewBlur();
-    savedWebcamBlur = 'off';
-    writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, savedWebcamBlur);
-    renderArrivalCameraBlurUI();
-    arrivalCameraPreviewStream = arrivalCameraPreviewRawStream;
-    if (arrivalCameraPreviewVideo) {
-      arrivalCameraPreviewVideo.srcObject = arrivalCameraPreviewStream;
-    }
-    arrivalCameraErrorKey = 'webcam.blurFallback';
-    renderArrivalCameraPreviewUI({ announce: true });
-  }
+  arrivalCameraPreviewLoadGen += 1;
+  arrivalCameraPreviewPendingLoad = false;
+  arrivalCameraPreviewController?.stop({ clearError });
 }
 
 async function refreshCameraDevices() {
-  const devices = await listWebcamDevices({ t });
-  const defaultLabel = t('hud.defaultCamera');
-  populateAudioDeviceSelect(arrivalCameraDeviceSelect, devices, defaultLabel, savedCameraDeviceId);
-  hudSession?.populateHudCameraDevices?.(devices, defaultLabel, savedCameraDeviceId);
-  return devices;
-}
-
-async function startArrivalCameraPreview(deviceId = savedCameraDeviceId) {
-  stopArrivalCameraPreview({ clearError: true });
-  const myGen = ++arrivalCameraPreviewGen;
-  arrivalCameraPreviewState = 'pending';
-  renderArrivalCameraPreviewUI({ announce: false });
-  const res = await openWebcamStream({
-    deviceId,
-    lowBandwidth: savedWebcamLowBandwidth,
-  });
-  if (myGen !== arrivalCameraPreviewGen) {
-    if (res.stream) stopWebcamStream(res.stream);
-    return;
-  }
-  if (!res.ok || !res.stream) {
-    arrivalCameraPreviewState = 'off';
-    arrivalCameraErrorKey = WEBCAM_ERROR_KEYS[res.reason] || 'webcam.errorFailed';
-    renderArrivalCameraPreviewUI({ announce: true });
-    return;
-  }
-  if (!arrivalAudioCheck?.open) {
-    stopWebcamStream(res.stream);
-    arrivalCameraPreviewState = 'off';
-    renderArrivalCameraPreviewUI({ announce: false });
-    return;
-  }
-  arrivalCameraPreviewRawStream = res.stream;
-  arrivalCameraPreviewStream = res.stream;
-  arrivalCameraPreviewState = 'on';
-  arrivalCameraErrorKey = null;
-  if (savedWebcamBlur !== 'off') {
-    await applyBlurToArrivalCameraPreview(myGen);
-    if (myGen !== arrivalCameraPreviewGen) return;
-  } else if (arrivalCameraPreviewVideo) {
-    arrivalCameraPreviewVideo.srcObject = arrivalCameraPreviewStream;
-    void arrivalCameraPreviewVideo.play?.().catch(() => {});
-  }
-  renderArrivalCameraPreviewUI({ announce: true });
-  void refreshCameraDevices();
+  const [ctrl] = await Promise.all([
+    ensureArrivalCameraPreview(),
+    ensureHudLocaleForArrivalCamera(),
+  ]);
+  if (!ctrl) return [];
+  return ctrl.refreshCameraDevices();
 }
 
 function toggleArrivalCameraPreview() {
-  if (arrivalCameraPreviewState === 'on' || arrivalCameraPreviewState === 'pending') {
+  if (arrivalCameraPreviewController) {
+    if (arrivalCameraPreviewController.getState() === 'off') {
+      const myGen = ++arrivalCameraPreviewLoadGen;
+      void ensureHudLocaleForArrivalCamera().then(() => {
+        if (myGen !== arrivalCameraPreviewLoadGen || !arrivalAudioCheck?.open) return;
+        arrivalCameraPreviewController?.toggle();
+      });
+      return;
+    }
+    arrivalCameraPreviewController.toggle();
+    return;
+  }
+  if (arrivalCameraPreviewPendingLoad) {
     stopArrivalCameraPreview({ clearError: true });
     return;
   }
-  void startArrivalCameraPreview(savedCameraDeviceId);
+  const myGen = ++arrivalCameraPreviewLoadGen;
+  arrivalCameraPreviewPendingLoad = true;
+  void Promise.all([ensureArrivalCameraPreview(), ensureHudLocaleForArrivalCamera()]).then(
+    ([ctrl]) => {
+      arrivalCameraPreviewPendingLoad = false;
+      if (myGen !== arrivalCameraPreviewLoadGen || !ctrl || !arrivalAudioCheck?.open) return;
+      void ctrl.start(savedCameraDeviceId);
+    },
+  );
 }
 
 function toggleJoinCameraOff() {
@@ -1490,7 +1382,6 @@ renderMicTestUI({ announce: false });
 renderSpeakerStatus({ announce: false });
 renderArrivalJoinMuteUI();
 renderArrivalJoinCameraUI();
-renderArrivalCameraPreviewUI({ announce: false });
 
 function updateMotionButton() {
   const paused = motion.paused;
@@ -1811,7 +1702,7 @@ const ensureHudSession = createSingleFlightLoader(
           },
           getSavedWebcamBlur: () => savedWebcamBlur,
           setSavedWebcamBlur: (value) => {
-            savedWebcamBlur = normalizeWebcamBlurMode(value);
+            savedWebcamBlur = normalizeSavedWebcamBlur(value);
             writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, savedWebcamBlur);
             renderArrivalCameraBlurUI();
           },
@@ -2036,22 +1927,17 @@ arrivalCameraTestToggle?.addEventListener('click', toggleArrivalCameraPreview);
 arrivalCameraDeviceSelect?.addEventListener('change', () => {
   savedCameraDeviceId = arrivalCameraDeviceSelect.value || '';
   writeStorage(AUDIO_STORAGE_KEYS.cameraDeviceId, savedCameraDeviceId);
-  if (arrivalCameraPreviewState === 'on') {
-    void startArrivalCameraPreview(savedCameraDeviceId);
-  }
+  arrivalCameraPreviewController?.onDeviceSelected(savedCameraDeviceId);
 });
 renderArrivalCameraBlurUI();
 arrivalCameraBlurGroup?.addEventListener('click', (event) => {
   const btn = event.target?.closest?.('[data-blur-mode]');
   const nextMode = btn?.dataset?.blurMode;
   if (!nextMode) return;
-  savedWebcamBlur = normalizeWebcamBlurMode(nextMode);
+  savedWebcamBlur = normalizeSavedWebcamBlur(nextMode);
   writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, savedWebcamBlur);
-  arrivalCameraErrorKey = null;
   renderArrivalCameraBlurUI();
-  if (arrivalCameraPreviewState === 'on') {
-    void applyBlurToArrivalCameraPreview(arrivalCameraPreviewGen);
-  }
+  arrivalCameraPreviewController?.onBlurModeSelected();
 });
 arrivalAudioCheck?.addEventListener('toggle', () => {
   if (arrivalAudioCheck.open) {

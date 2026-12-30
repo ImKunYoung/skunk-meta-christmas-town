@@ -127,6 +127,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'hud-mic-recovery',
       'hud-connection-banner',
       'chat-mention-popover',
+      'webcam-bubbles',
+      'camera-preview',
     ]) {
       const cssChunk = assetFiles.find((name) => new RegExp(`^${cssPrefix}-.*\\.css$`).test(name));
       assert.ok(cssChunk, `expected separate lazy CSS chunk ${cssPrefix}-*.css in ${assetsDir}`);
@@ -254,6 +256,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'src/presentation-screens.js',
       'src/city-batching.js',
       'src/batched-mesh-utils.js',
+      'src/webcam.js',
+      'shared/webcam.js',
+      'src/webcam-runtime.js',
+      'src/arrival-camera-preview.js',
     ]) {
       assert.equal(
         entryModuleIds.has(deferredModule),
@@ -298,6 +304,9 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     const indexHtml = await readFile(path.join(outDir, 'index.html'), 'utf8');
     const indexJs = await readFile(path.join(assetsDir, indexBundleName), 'utf8');
+    const indexCssName = assetFiles.find((name) => /^index-.*\.css$/.test(name));
+    assert.ok(indexCssName, `expected index-*.css in ${assetsDir}`);
+    const indexCss = await readFile(path.join(assetsDir, indexCssName), 'utf8');
     const threeJs = await readFile(path.join(assetsDir, threeBundleName), 'utf8');
     const districtArrivalJsonText = await readFile(
       path.join(assetsDir, districtArrivalAssetName),
@@ -477,10 +486,26 @@ test('production build emits a pruned district JSON asset and excludes district.
       'npc-dialogue-ko chunk must contain Korean NPC dialogue lines',
     );
 
-    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, and deferred features).
+    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, webcam capture/preview, and deferred features).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 142_500,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 142,500 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 139_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 139,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, webcam, or deferred modules may have merged back in`,
+    );
+    // Main render-blocking CSS must exclude lazy webcam bubble/preview styles and stay under 34,000 B.
+    for (const deferredCssSelector of [
+      '.webcam-bubble',
+      '#camera-toggle',
+      '.camera-preview-frame',
+    ]) {
+      assert.equal(
+        indexCss.includes(deferredCssSelector),
+        false,
+        `index CSS ${indexCssName} must exclude deferred selector "${deferredCssSelector}"`,
+      );
+    }
+    assert.ok(
+      Buffer.byteLength(indexCss, 'utf8') < 34_000,
+      `index CSS (${Buffer.byteLength(indexCss, 'utf8')} bytes) exceeds 34,000 B budget; lazy webcam or HUD styles may have merged back in`,
     );
     assert.ok(
       Buffer.byteLength(threeJs, 'utf8') > 400_000,

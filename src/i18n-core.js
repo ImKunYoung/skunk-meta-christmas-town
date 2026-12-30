@@ -302,28 +302,14 @@ export const MESSAGES_EN_STARTUP = {
   'arrival.testMic': 'Test mic',
   'arrival.joinCameraOff': 'Join with camera off',
   'arrival.testCamera': 'Preview camera',
-  'arrival.stopCameraPreview': 'Stop preview',
   'arrival.cameraPreviewAria': 'Local camera preview',
   'hud.cameraDevice': 'Camera',
   'hud.defaultCamera': 'Default camera',
   'hud.cameraNumbered': 'Camera {index}',
-  'webcam.previewPending': 'Starting camera…',
-  'webcam.previewActive': 'Local preview active — not shared until you enter.',
-  'webcam.errorDenied':
-    'Camera access was blocked. Allow camera permission in your browser site settings — voice audio stays active.',
-  'webcam.errorNotFound': 'No camera was found on this device. Voice audio stays active.',
-  'webcam.errorBusy':
-    'Camera is already in use by another app or tab. Close it there and try again.',
-  'webcam.errorInsecure':
-    'Camera requires HTTPS or a local loopback address. Voice audio stays active.',
-  'webcam.errorUnsupported': 'Camera capture is not supported in this browser.',
-  'webcam.errorFailed': 'Could not start the camera. Try selecting another device or retrying.',
   'webcam.blurLabel': 'Background blur',
   'webcam.blurOff': 'Off',
   'webcam.blurLight': 'Light blur',
   'webcam.blurStrong': 'Strong blur',
-  'webcam.blurFallback':
-    'Background blur could not start on this device. Continuing with normal video.',
   'locale.toggleAria': 'EN / KO, switch language between English and Korean',
   'status.loading': 'Lighting the city…',
   'status.downloading': 'Downloading city…',
