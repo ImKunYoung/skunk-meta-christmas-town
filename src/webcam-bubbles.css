@@ -167,6 +167,19 @@
   background: #ffc880;
 }
 
+.webcam-bubble-blur[data-blur-state="pending"] {
+  color: #f6c478;
+  border-color: rgba(245, 158, 11, 0.85);
+  background: rgba(245, 158, 11, 0.18);
+  cursor: progress;
+}
+
+.webcam-bubble-blur[data-blur-state="paused"] {
+  color: #ffca88;
+  border-color: #f59e0b;
+  background: rgba(120, 53, 15, 0.56);
+}
+
 .webcam-bubble-action-icon {
   width: 13px;
   height: 13px;
@@ -258,7 +271,7 @@
   transform: scale(0.95);
 }
 
-/* Camera toggle button active/off states in .audio-quick-group */
+/* Camera toggle button active/pending/off states in .audio-quick-group */
 #camera-toggle[data-state="on"] {
   color: #ffc640;
   border-color: #ffc640;
@@ -266,12 +279,197 @@
   box-shadow: 0 0 14px rgba(245, 158, 11, 0.24);
 }
 
-#camera-toggle[data-state="on"] .camera-slash {
+#camera-toggle[data-state="pending"] {
+  color: #f6c478;
+  border-color: rgba(245, 158, 11, 0.82);
+  background: rgba(245, 158, 11, 0.14);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.18);
+}
+
+#camera-toggle[data-state="on"] .camera-slash,
+#camera-toggle[data-state="pending"] .camera-slash {
   display: none;
 }
 
 #camera-toggle[data-state="off"] .camera-slash {
   display: block;
+}
+
+/* Privacy-first background blur pre-flight & fallback decision card inside #hud-stack */
+.hud-top:has(#webcam-blur-gate:not([hidden])) {
+  max-height: calc(100dvh - 140px);
+  grid-row: 1 / -1;
+  align-self: start;
+}
+
+#hud .webcam-blur-gate {
+  pointer-events: auto;
+}
+
+.webcam-blur-gate {
+  position: static;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(360px, calc(100vw - 24px));
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: rgba(26, 14, 38, 0.94);
+  border: 1.5px solid rgba(245, 198, 100, 0.72);
+  box-shadow: 0 14px 36px rgba(8, 4, 18, 0.68);
+}
+
+.webcam-blur-gate[hidden] {
+  display: none;
+}
+
+.webcam-blur-gate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.webcam-blur-gate-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--cream);
+}
+
+.webcam-blur-gate-close {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--control-border);
+  background: rgba(20, 12, 34, 0.78);
+  color: var(--cream);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.webcam-blur-gate-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--input-border);
+  background: #140b22;
+}
+
+.webcam-blur-gate-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.webcam-blur-gate-video.is-mirrored {
+  transform: scaleX(-1);
+}
+
+.webcam-blur-gate-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(20, 12, 34, 0.86);
+  border: 1px solid rgba(255, 221, 180, 0.35);
+  color: #f6e7d8;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.webcam-blur-gate-progress {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 214, 153, 0.16);
+}
+
+.webcam-blur-gate-progress[hidden] {
+  display: none;
+}
+
+.webcam-blur-gate-progress-bar {
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b, #ffc640);
+  transform-origin: left center;
+  animation: webcam-blur-gate-fill var(--blur-init-timeout, 12000ms) linear forwards;
+}
+
+@keyframes webcam-blur-gate-fill {
+  from {
+    transform: scaleX(0.06);
+  }
+  to {
+    transform: scaleX(0.96);
+  }
+}
+
+.webcam-blur-gate-body {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dim);
+}
+
+.webcam-blur-gate-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.webcam-blur-gate-primary {
+  flex: 1 1 130px;
+  padding: 8px 14px;
+  border: 1px solid #ffcf8f;
+  border-radius: 9px;
+  background: #f5b642;
+  color: #291604;
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.webcam-blur-gate-primary:hover:not(:disabled) {
+  background: #ffc864;
+}
+
+.webcam-blur-gate-secondary {
+  flex: 1 1 130px;
+  padding: 8px 14px;
+  border: 1px solid var(--control-border);
+  border-radius: 9px;
+  background: rgba(20, 12, 34, 0.84);
+  color: var(--cream);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.webcam-blur-gate-secondary[hidden] {
+  display: none;
+}
+
+.webcam-blur-gate-secondary:hover:not(:disabled) {
+  border-color: #ffc640;
+  color: #ffc640;
 }
 
 @media (max-width: 768px) {
@@ -303,6 +501,32 @@
   .webcam-bubble-self {
     width: 104px;
     height: 104px;
+    overflow: visible;
+    cursor: pointer;
+  }
+
+  .webcam-bubble-self .webcam-bubble-video {
+    border-radius: 12px;
+  }
+
+  .webcam-bubble-self .webcam-bubble-actions {
+    top: 50%;
+    left: calc(100% + 8px);
+    right: auto;
+    z-index: 4;
+    transform: translateY(-50%);
+    display: none;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px;
+    border-radius: 14px;
+    background: rgba(20, 10, 32, 0.94);
+    border: 1px solid var(--input-border);
+    box-shadow: 0 8px 22px rgba(8, 4, 18, 0.62);
+  }
+
+  .webcam-bubble-self[data-controls-open="true"] .webcam-bubble-actions {
+    display: inline-flex;
   }
 
   .webcam-bubble-action {
@@ -313,5 +537,12 @@
   .webcam-bubble-action-icon {
     width: 18px;
     height: 18px;
+  }
+
+  .webcam-blur-gate-primary,
+  .webcam-blur-gate-secondary,
+  .webcam-blur-gate-close {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
   }
 }

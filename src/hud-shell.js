@@ -221,6 +221,24 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
       </button>
     </div>
+    <div id="webcam-blur-gate" class="webcam-blur-gate plaque" role="region" aria-label="Background blur privacy check" data-i18n-aria-label="webcam.blurGateRegionAria" data-mode="preparing" hidden>
+      <div class="webcam-blur-gate-head">
+        <p id="webcam-blur-gate-title" class="webcam-blur-gate-title" data-i18n="webcam.blurGatePreparingTitle">Preparing background blur</p>
+        <button id="webcam-blur-gate-close" type="button" class="button-quiet webcam-blur-gate-close target-min" aria-label="Close preview and keep camera off" data-i18n-aria-label="webcam.blurGateCloseAria"><span aria-hidden="true">&times;</span></button>
+      </div>
+      <div class="webcam-blur-gate-preview">
+        <video id="webcam-blur-gate-video" class="webcam-blur-gate-video is-mirrored" autoplay muted playsinline aria-label="Your webcam preview" data-i18n-aria-label="webcam.selfPreviewAria"></video>
+        <span id="webcam-blur-gate-badge" class="webcam-blur-gate-badge" data-i18n="webcam.blurGateNotShared">Not shared yet</span>
+      </div>
+      <div id="webcam-blur-gate-progress" class="webcam-blur-gate-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden>
+        <span class="webcam-blur-gate-progress-bar"></span>
+      </div>
+      <p id="webcam-blur-gate-body" class="webcam-blur-gate-body" data-i18n="webcam.blurGatePreparingBody">Preparing background blur… Your camera stays private until blur is ready.</p>
+      <div id="webcam-blur-gate-actions" class="webcam-blur-gate-actions">
+        <button id="webcam-blur-gate-keep-off" type="button" class="webcam-blur-gate-primary" data-i18n="webcam.blurGateKeepOff">Keep camera off</button>
+        <button id="webcam-blur-gate-stream-raw" type="button" class="button-quiet webcam-blur-gate-secondary" data-i18n="webcam.blurGateStreamWithoutBlur" hidden>Stream without blur</button>
+      </div>
+    </div>
     <div id="private-zone-badge" class="private-zone-badge plaque" hidden>
       <span class="private-zone-dot" aria-hidden="true"></span>
       <span id="private-zone-label" class="private-zone-label"></span>
