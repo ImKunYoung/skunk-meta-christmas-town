@@ -351,6 +351,18 @@ function sanitizeVoiceCaptionText(value) {
     : cleaned;
 }
 
+const KNOCK_TEXT_MAX_LENGTH = 120;
+
+function sanitizeKnockText(value, maxLength = KNOCK_TEXT_MAX_LENGTH) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLength ? cleaned.slice(0, maxLength).trimEnd() : cleaned;
+}
+
 function sanitizePasscode(value) {
   if (typeof value !== 'string' || value.length > PASSCODE_MAX_LENGTH) return '';
   return value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
@@ -3127,6 +3139,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           knockId: knock.id,
           roomId: id,
           name: knock.name,
+          ...(knock.note ? { note: knock.note } : {}),
           pendingCount: pendingKnocks.size,
           expiresAt: knock.expiresAt,
         }),
@@ -3264,7 +3277,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return { ok: true, admissionToken, expiresAt };
     }
 
-    function denyPendingKnock(knock) {
+    function denyPendingKnock(knock, reason = '') {
       recordKnockDenyCooldown(knock.ip);
       if (knock.socket.readyState === WebSocket.OPEN) {
         send(
@@ -3273,6 +3286,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             type: 'knock_denied',
             knockId: knock.id,
             roomId: id,
+            ...(reason ? { reason } : {}),
           }),
         );
         knock.socket.close(1008, 'Entry declined by host');
@@ -3291,7 +3305,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
-    function addPendingKnock(socket, name, ip, verifiedPasscodeGeneration, onSettled = null) {
+    function addPendingKnock(
+      socket,
+      name,
+      ip,
+      verifiedPasscodeGeneration,
+      onSettled = null,
+      note = '',
+    ) {
       if (pendingKnocks.size >= maxPendingKnocksPerRoom) {
         return { ok: false, code: 'knock_queue_full' };
       }
@@ -3302,10 +3323,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
         expireKnock(knockId, 'expired');
       }, knockTtlMs);
       timer.unref?.();
+      const sanitizedNote = sanitizeKnockText(note);
       const knock = {
         id: knockId,
         socket,
         name,
+        note: sanitizedNote,
         ip,
         passcodeGeneration: verifiedPasscodeGeneration,
         createdAt: nowMs,
@@ -6419,6 +6442,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         const knockId = randomUUID();
+        const note = sanitizeKnockText(message.note);
         const expiresAt = nowMs + zoneKnockTtlMs;
         const timer = setTimeout(() => {
           expireZoneKnock(spot.id, knockId, 'expired');
@@ -6429,6 +6453,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           spotId: spot.id,
           requesterId: peer.player.id,
           requesterName: peer.player.name,
+          note,
           createdAt: nowMs,
           expiresAt,
           timer,
@@ -6453,6 +6478,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             knockId,
             requesterId: peer.player.id,
             requesterName: peer.player.name,
+            ...(note ? { note } : {}),
             expiresAt,
             pendingCount: lock.pendingKnocks.size,
           },
@@ -6524,6 +6550,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
 
       // action === 'decline'
+      const declineReason = sanitizeKnockText(message.reason);
       if (zoneKnockDenyCooldownMs > 0) {
         lock.denyCooldownByPeerId.set(knock.requesterId, Date.now() + zoneKnockDenyCooldownMs);
       }
@@ -6538,6 +6565,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             knockId,
             actorId: peer.player.id,
             actorName: peer.player.name,
+            ...(declineReason ? { reason: declineReason } : {}),
           }),
         );
       }
@@ -7717,7 +7745,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
             });
           }
         } else {
-          denyPendingKnock(knock);
+          const declineReason = sanitizeKnockText(message.reason);
+          denyPendingKnock(knock, declineReason);
           sendKnockResolvedToSocket(socket, knockId, 'denied');
           sendModerationResult(socket, 'knock_deny', {
             knockId,
@@ -8212,6 +8241,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             rejectJoin(socket, 1008, 'room_not_found', 'This room is no longer available.');
           };
           const passcode = sanitizePasscode(message.passcode);
+          const knockNote = sanitizeKnockText(message.note);
           const rejectRoomNotFoundTimingSafe = () => {
             if (!passcode) {
               rejectRoomNotFound();
@@ -8284,6 +8314,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
               () => {
                 if (activeKnock?.room === targetRoom) activeKnock = null;
               },
+              knockNote,
             );
             if (!added.ok) {
               rejectJoin(

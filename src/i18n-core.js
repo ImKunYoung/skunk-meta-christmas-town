@@ -441,6 +441,9 @@ export const MESSAGES_EN_STARTUP = {
   'knock.waitingStatus': 'Knocking on {room}… Waiting for the host to let you in.',
   'knock.admittedStatus': 'Host let you in! Entering {room}…',
   'knock.deniedStatus': 'The host declined your request to enter {room}.',
+  'knock.deniedWithReasonStatus': 'The host declined your request to enter {room}: “{reason}”',
+  'knock.noteLabel': 'Add a short note (optional, 120 chars)',
+  'knock.notePlaceholder': 'e.g. Quick question on Q4 slides',
   'knock.expiredStatus':
     'No response from the host of {room}. Try knocking again or choose another room.',
   'knock.roomClosedStatus': '{room} closed while you were waiting. Choose another room.',

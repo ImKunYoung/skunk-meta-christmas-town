@@ -6319,14 +6319,27 @@ export function createPrivateMeetingRuntime({
   const zoneLockLabelEl = getElementById('meeting-zone-lock-label');
   const zoneKnockStripEl = getElementById('meeting-zone-knock-strip');
   const zoneKnockTextEl = getElementById('meeting-zone-knock-text');
+  const zoneKnockNoteTextEl = getElementById('meeting-zone-knock-note-text');
   const zoneKnockAdmitEl = getElementById('meeting-zone-knock-admit');
   const zoneKnockDeclineEl = getElementById('meeting-zone-knock-decline');
+  const zoneKnockDeclineBarEl = getElementById('meeting-zone-knock-decline-bar');
+  const zoneKnockDeclineInputEl = getElementById('meeting-zone-knock-decline-input');
+  const zoneKnockDeclineSendEl = getElementById('meeting-zone-knock-decline-send');
+  const zoneKnockReasonChipEls = [
+    getElementById('meeting-zone-knock-reason-wrapping'),
+    getElementById('meeting-zone-knock-reason-private'),
+    getElementById('meeting-zone-knock-reason-busy'),
+  ].filter(Boolean);
   const zoneLockedBannerEl = getElementById('meeting-zone-locked-banner');
   const zoneLockedTitleEl = getElementById('meeting-zone-locked-title');
   const zoneLockedDetailEl = getElementById('meeting-zone-locked-detail');
+  const zoneKnockNoteWrapEl = getElementById('meeting-zone-knock-note-wrap');
+  const zoneKnockNoteInputEl = getElementById('meeting-zone-knock-note');
   const zoneKnockBtnEl = getElementById('meeting-zone-knock-btn');
   const zoneKnockCancelBtnEl = getElementById('meeting-zone-knock-cancel-btn');
   const zoneForceUnlockBtnEl = getElementById('meeting-zone-force-unlock-btn');
+  let selectedZoneDeclineReasonKey = '';
+  let lastRenderedZoneKnockId = null;
   const privateZoneBadgeEl = getElementById('private-zone-badge');
   const timerToggleEl = getElementById('meeting-timer-toggle');
   const timerBodyEl = getElementById('meeting-timer-body');
@@ -7420,19 +7433,64 @@ export function createPrivateMeetingRuntime({
         },
       );
     });
-    zoneKnockBtnEl?.addEventListener('click', () => {
+    const sanitizeZoneKnockField = (value) => {
+      if (typeof value !== 'string') return '';
+      const cleaned = value.replace(/\s+/g, ' ').trim();
+      if (!cleaned) return '';
+      return cleaned.length > 120 ? cleaned.slice(0, 120).trimEnd() : cleaned;
+    };
+    const resetZoneDeclineBar = () => {
+      selectedZoneDeclineReasonKey = '';
+      if (zoneKnockDeclineBarEl) zoneKnockDeclineBarEl.hidden = true;
+      zoneKnockDeclineEl?.setAttribute?.('aria-expanded', 'false');
+      if (zoneKnockDeclineInputEl) zoneKnockDeclineInputEl.value = '';
+      for (const chip of zoneKnockReasonChipEls) {
+        chip.setAttribute?.('aria-pressed', 'false');
+      }
+    };
+    const submitZoneKnock = () => {
       const activeZone = getActiveZone();
       if (!activeZone) return;
+      const note = sanitizeZoneKnockField(zoneKnockNoteInputEl?.value ?? '');
       sendMeetingActionPacket?.(
         'meeting_zone_knock',
         activeZone.id,
-        { action: 'knock' },
+        { action: 'knock', ...(note ? { note } : {}) },
         {
           allowWhenLocked: true,
           offlineTitleKey: 'meeting.zoneKnockBtn',
           offlineDedupeKey: 'meeting-zone-knock',
         },
       );
+    };
+    const submitZoneDecline = () => {
+      const activeZone = getActiveZone();
+      const knockId = zoneKnockStripEl?.dataset?.knockId;
+      if (!activeZone || !knockId) return;
+      const customReason = sanitizeZoneKnockField(zoneKnockDeclineInputEl?.value ?? '');
+      const presetReason = selectedZoneDeclineReasonKey
+        ? sanitizeZoneKnockField(translate(selectedZoneDeclineReasonKey))
+        : '';
+      const reason = customReason || presetReason;
+      sendMeetingActionPacket?.(
+        'meeting_zone_knock',
+        activeZone.id,
+        { action: 'decline', knockId, ...(reason ? { reason } : {}) },
+        {
+          allowWhenLocked: true,
+          offlineTitleKey: 'meeting.zoneKnockDecline',
+          offlineDedupeKey: 'meeting-zone-knock',
+        },
+      );
+      resetZoneDeclineBar();
+    };
+    zoneKnockBtnEl?.addEventListener('click', submitZoneKnock);
+    zoneKnockNoteInputEl?.addEventListener('focus', () => clearInput?.());
+    zoneKnockNoteInputEl?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault?.();
+        submitZoneKnock();
+      }
     });
     zoneKnockCancelBtnEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();
@@ -7453,6 +7511,7 @@ export function createPrivateMeetingRuntime({
       const activeZone = getActiveZone();
       const knockId = zoneKnockStripEl?.dataset?.knockId;
       if (!activeZone || !knockId) return;
+      resetZoneDeclineBar();
       sendMeetingActionPacket?.(
         'meeting_zone_knock',
         activeZone.id,
@@ -7465,20 +7524,51 @@ export function createPrivateMeetingRuntime({
       );
     });
     zoneKnockDeclineEl?.addEventListener('click', () => {
-      const activeZone = getActiveZone();
-      const knockId = zoneKnockStripEl?.dataset?.knockId;
-      if (!activeZone || !knockId) return;
-      sendMeetingActionPacket?.(
-        'meeting_zone_knock',
-        activeZone.id,
-        { action: 'decline', knockId },
-        {
-          allowWhenLocked: true,
-          offlineTitleKey: 'meeting.zoneKnockDecline',
-          offlineDedupeKey: 'meeting-zone-knock',
-        },
-      );
+      if (!zoneKnockDeclineBarEl) {
+        submitZoneDecline();
+        return;
+      }
+      const nextOpen = zoneKnockDeclineBarEl.hidden;
+      zoneKnockDeclineBarEl.hidden = !nextOpen;
+      zoneKnockDeclineEl.setAttribute?.('aria-expanded', String(nextOpen));
+      if (nextOpen) {
+        (zoneKnockReasonChipEls[0] ?? zoneKnockDeclineInputEl)?.focus?.({ preventScroll: true });
+      }
     });
+    for (const chip of zoneKnockReasonChipEls) {
+      chip.addEventListener('click', () => {
+        const key = chip.dataset?.zoneKnockReasonKey || '';
+        const isSame = Boolean(key && selectedZoneDeclineReasonKey === key);
+        selectedZoneDeclineReasonKey = isSame ? '' : key;
+        for (const other of zoneKnockReasonChipEls) {
+          const pressed = other === chip && !isSame;
+          other.setAttribute?.('aria-pressed', String(pressed));
+        }
+        if (!isSame && zoneKnockDeclineInputEl?.value) {
+          zoneKnockDeclineInputEl.value = '';
+        }
+      });
+    }
+    zoneKnockDeclineInputEl?.addEventListener('focus', () => clearInput?.());
+    zoneKnockDeclineInputEl?.addEventListener('input', () => {
+      if (selectedZoneDeclineReasonKey && (zoneKnockDeclineInputEl.value ?? '').trim()) {
+        selectedZoneDeclineReasonKey = '';
+        for (const chip of zoneKnockReasonChipEls) {
+          chip.setAttribute?.('aria-pressed', 'false');
+        }
+      }
+    });
+    zoneKnockDeclineInputEl?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault?.();
+        submitZoneDecline();
+      } else if (event.key === 'Escape') {
+        event.preventDefault?.();
+        resetZoneDeclineBar();
+        zoneKnockDeclineEl?.focus?.({ preventScroll: true });
+      }
+    });
+    zoneKnockDeclineSendEl?.addEventListener('click', submitZoneDecline);
     timerToggleEl?.addEventListener('click', () => {
       if (localPointerEnabled) disableLocalPointer({ emitHide: true });
       controller.toggleTimerExpanded();
@@ -8639,9 +8729,15 @@ export function createPrivateMeetingRuntime({
             name: zoneName,
           });
         } else if (outgoing?.status === 'declined') {
-          zoneLockedDetailEl.textContent = translate('meeting.zoneKnockDeclined', {
-            name: zoneName,
-          });
+          const declineReason = typeof outgoing.reason === 'string' ? outgoing.reason.trim() : '';
+          zoneLockedDetailEl.textContent = declineReason
+            ? translate('meeting.zoneKnockDeclinedWithReason', {
+                name: zoneName,
+                reason: declineReason,
+              })
+            : translate('meeting.zoneKnockDeclined', {
+                name: zoneName,
+              });
         } else if (outgoing?.status === 'expired') {
           zoneLockedDetailEl.textContent = translate('meeting.zoneKnockExpired', {
             name: zoneName,
@@ -8653,6 +8749,9 @@ export function createPrivateMeetingRuntime({
         } else {
           zoneLockedDetailEl.textContent = translate('meeting.zoneLockedBannerDetail');
         }
+      }
+      if (zoneKnockNoteWrapEl) {
+        zoneKnockNoteWrapEl.hidden = isPending;
       }
       if (zoneKnockBtnEl) {
         zoneKnockBtnEl.hidden = isPending;
@@ -8697,6 +8796,16 @@ export function createPrivateMeetingRuntime({
     if (zoneKnockStripEl) {
       if (visibleKnocks.length > 0) {
         const first = visibleKnocks[0];
+        if (lastRenderedZoneKnockId !== first.knockId) {
+          lastRenderedZoneKnockId = first.knockId;
+          selectedZoneDeclineReasonKey = '';
+          if (zoneKnockDeclineBarEl) zoneKnockDeclineBarEl.hidden = true;
+          zoneKnockDeclineEl?.setAttribute?.('aria-expanded', 'false');
+          if (zoneKnockDeclineInputEl) zoneKnockDeclineInputEl.value = '';
+          for (const chip of zoneKnockReasonChipEls) {
+            chip.setAttribute?.('aria-pressed', 'false');
+          }
+        }
         zoneKnockStripEl.hidden = false;
         if (zoneKnockStripEl.dataset) {
           zoneKnockStripEl.dataset.knockId = first.knockId;
@@ -8714,7 +8823,29 @@ export function createPrivateMeetingRuntime({
                   zone: zoneName,
                 });
         }
+        if (zoneKnockNoteTextEl) {
+          const visitorNote = typeof first.note === 'string' ? first.note.trim() : '';
+          if (visitorNote) {
+            zoneKnockNoteTextEl.textContent = `“${visitorNote}”`;
+            zoneKnockNoteTextEl.hidden = false;
+          } else {
+            zoneKnockNoteTextEl.textContent = '';
+            zoneKnockNoteTextEl.hidden = true;
+          }
+        }
       } else {
+        lastRenderedZoneKnockId = null;
+        selectedZoneDeclineReasonKey = '';
+        if (zoneKnockDeclineBarEl) zoneKnockDeclineBarEl.hidden = true;
+        zoneKnockDeclineEl?.setAttribute?.('aria-expanded', 'false');
+        if (zoneKnockDeclineInputEl) zoneKnockDeclineInputEl.value = '';
+        for (const chip of zoneKnockReasonChipEls) {
+          chip.setAttribute?.('aria-pressed', 'false');
+        }
+        if (zoneKnockNoteTextEl) {
+          zoneKnockNoteTextEl.textContent = '';
+          zoneKnockNoteTextEl.hidden = true;
+        }
         zoneKnockStripEl.hidden = true;
         if (zoneKnockStripEl.dataset) delete zoneKnockStripEl.dataset.knockId;
       }
@@ -8962,6 +9093,7 @@ export function createPrivateMeetingRuntime({
             knockId,
             requesterId,
             requesterName: typeof packet.requesterName === 'string' ? packet.requesterName : '',
+            note: typeof packet.note === 'string' ? packet.note.trim() : '',
             expiresAt: Number.isFinite(packet.expiresAt) ? packet.expiresAt : null,
           });
           renderZoneLockUI();
@@ -8987,6 +9119,7 @@ export function createPrivateMeetingRuntime({
         }
         if (action === 'admitted') {
           outgoingZoneKnocks.delete(spotId);
+          if (zoneKnockNoteInputEl) zoneKnockNoteInputEl.value = '';
           renderZoneLockUI();
           if (allowFeedback) {
             const msg = translate('meeting.zoneKnockAdmitted', { name: zoneName });
@@ -8999,12 +9132,28 @@ export function createPrivateMeetingRuntime({
           return true;
         }
         if (action === 'declined' || action === 'expired' || action === 'cancelled') {
-          outgoingZoneKnocks.set(spotId, { status: action, knockId: null });
+          const declineReason =
+            action === 'declined' && typeof packet.reason === 'string' ? packet.reason.trim() : '';
+          outgoingZoneKnocks.set(spotId, {
+            status: action,
+            knockId: null,
+            ...(declineReason ? { reason: declineReason } : {}),
+          });
           renderZoneLockUI();
           if (allowFeedback && action !== 'cancelled') {
-            const msgKey =
-              action === 'declined' ? 'meeting.zoneKnockDeclined' : 'meeting.zoneKnockExpired';
-            packetAnnouncer?.announcePolite?.(translate(msgKey, { name: zoneName }), {
+            const announcement =
+              action === 'declined' && declineReason
+                ? translate('meeting.zoneKnockDeclinedWithReason', {
+                    name: zoneName,
+                    reason: declineReason,
+                  })
+                : translate(
+                    action === 'declined'
+                      ? 'meeting.zoneKnockDeclined'
+                      : 'meeting.zoneKnockExpired',
+                    { name: zoneName },
+                  );
+            packetAnnouncer?.announcePolite?.(announcement, {
               dedupeKey: 'meeting-zone-knock',
               forceRepeat: true,
             });
