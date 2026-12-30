@@ -12,6 +12,15 @@ import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/
 export { mountDistrictMapModal } from './district-map-modal.js';
 
 import {
+  buildElevationMapGeometry,
+  classifyElevationTier,
+  ELEVATION_TIERS,
+  matchesElevationTier,
+  renderElevationMapPaths,
+  syncElevationMapPathStates,
+  VALID_ELEVATION_TIERS,
+} from './district-map-elevation.js';
+import {
   createBackgroundInertController,
   findAdjacentEntry,
   isFocusableElement,
@@ -39,7 +48,7 @@ import {
   t,
 } from './i18n-core.js';
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
-import { buildMapGeometry, getTransitLabelLayout, renderBaseMapPaths } from './map-geometry.js';
+import { getTransitLabelLayout } from './map-geometry.js';
 import { createRemotePinCoalescer } from './minimap.js';
 import { formatMinimapWaypointLabel } from './navigation-helpers.js';
 import { isMusicalPerformer, resolveNpcSoundCategory } from './npc-performers.js';
@@ -355,6 +364,12 @@ export function createDistrictMap({
   const modalSelfGroup = get('modal-map-self');
   const modalSelfArrow = modalSelfGroup?.querySelector('.self-arrow') ?? null;
   const filterBar = get('map-filter-bar');
+  const elevationBar = get('map-elevation-bar');
+  const elevationMyLevelBtn = get('map-elevation-my-level');
+  const elevationStatusEl = get('map-elevation-status');
+  const elevationSearchHint = get('map-elevation-search-hint');
+  const elevationSearchHintText = get('map-elevation-search-hint-text');
+  const elevationShowAllBtn = get('map-elevation-show-all');
   const panNorthBtn = get('map-pan-north');
   const panSouthBtn = get('map-pan-south');
   const panWestBtn = get('map-pan-west');
@@ -423,6 +438,7 @@ export function createDistrictMap({
   let enrichedAlebrijes = [];
 
   let activeFilter = 'all';
+  let activeElevationTier = 'all';
   let activeTab = 'journal';
   let journalView = 'landmarks';
   let selectedDistrictFilter = 'all';
@@ -509,10 +525,13 @@ export function createDistrictMap({
     backgroundInert.setActive(active);
   }
 
-  function initDistrict(nextGeometry = buildMapGeometry()) {
+  function initDistrict(nextGeometry = buildElevationMapGeometry()) {
     if (!nextGeometry) return;
-    mapBounds = nextGeometry.bounds;
-    ({ vbX, vbY, vbW, vbH } = nextGeometry.bounds);
+    const elevationGeometry = nextGeometry.tiers
+      ? nextGeometry
+      : buildElevationMapGeometry(nextGeometry);
+    mapBounds = elevationGeometry.bounds;
+    ({ vbX, vbY, vbW, vbH } = elevationGeometry.bounds);
     centerX = vbX + vbW / 2;
     centerY = vbY + vbH / 2;
     const landmarkOffsets = computeCoLocatedLandmarkOffsets(spots);
@@ -596,7 +615,9 @@ export function createDistrictMap({
     if ((modalNpcsLayer?.children?.length ?? 0) > 0) modalNpcsLayer.replaceChildren();
     if ((modalAlebrijesLayer?.children?.length ?? 0) > 0) modalAlebrijesLayer.replaceChildren();
     districtInitialized = true;
-    renderBaseMapPaths(modalRegions, nextGeometry);
+    renderElevationMapPaths(modalRegions, elevationGeometry);
+    syncElevationMapPathStates(modalRegions, activeElevationTier);
+    syncElevationBarUI();
     renderStaticPins();
     applyViewBox();
     updatePinStates();
@@ -756,7 +777,7 @@ export function createDistrictMap({
 
   function ensureDistrictInitialized() {
     if (districtInitialized) return;
-    initDistrict(geometry || buildMapGeometry());
+    initDistrict(geometry || buildElevationMapGeometry());
   }
 
   function getJournalSource(view = journalView) {
@@ -1308,6 +1329,7 @@ export function createDistrictMap({
     const entries = [];
     for (const s of enrichedSpots) {
       if (s.kind === 'station') continue;
+      if (!matchesElevationTier(s.floor, activeElevationTier)) continue;
       const el = spotPinEls.get(s.id);
       if (!el || el.classList.contains('is-dimmed')) continue;
       entries.push({
@@ -1323,6 +1345,7 @@ export function createDistrictMap({
       });
     }
     for (const p of platforms) {
+      if (!matchesElevationTier(p.floor, activeElevationTier)) continue;
       const el = transitPinEls.get(p.id);
       if (!el || el.classList.contains('is-dimmed')) continue;
       entries.push({
@@ -1402,7 +1425,7 @@ export function createDistrictMap({
     if (!districtInitialized || (spotPinEls.size === 0 && transitPinEls.size === 0)) return;
     const useTouchScale = shouldUseTouchHitScale();
     const hitScale = useTouchScale ? lastPinHitScaleNum : lastPinHitScaleDesktopNum;
-    const signature = `${zoom}|${hitScale.toFixed(4)}|${useTouchScale ? 1 : 0}|${activeFilter}|${searchQuery}`;
+    const signature = `${zoom}|${hitScale.toFixed(4)}|${useTouchScale ? 1 : 0}|${activeFilter}|${activeElevationTier}|${searchQuery}`;
     if (!force && signature === lastClusterSignature) return;
     lastClusterSignature = signature;
 
@@ -1860,6 +1883,7 @@ export function createDistrictMap({
       el.classList.toggle('is-selected', selectedPin?.kind === 'spot' && selectedPin.id === s.id);
       const visible =
         (activeFilter === 'all' || activeFilter === s.category) &&
+        matchesElevationTier(s.floor, activeElevationTier) &&
         matchesSpotSearch(s, searchQuery);
       el.classList.toggle('is-dimmed', !visible);
       el.classList.toggle('is-search-match', hasSearch && visible);
@@ -1876,6 +1900,7 @@ export function createDistrictMap({
       );
       const visible =
         (activeFilter === 'all' || activeFilter === 'transit') &&
+        matchesElevationTier(p.floor, activeElevationTier) &&
         matchesStationSearch(p, searchQuery);
       el.classList.toggle('is-dimmed', !visible);
       el.classList.toggle('is-search-match', hasSearch && visible);
@@ -1887,8 +1912,9 @@ export function createDistrictMap({
     for (const entry of visitorPins.values()) {
       if (!entry.modalGroup) continue;
       const player = others.get(entry.id);
-      let pinVisible = visitorsVisible;
-      if (visitorsVisible && searchQuery && player) {
+      let pinVisible =
+        visitorsVisible && (!player || matchesElevationTier(player.floor, activeElevationTier));
+      if (pinVisible && searchQuery && player) {
         const rawDistrict = districtOf(player.x, player.north, player.floor);
         pinVisible = matchesVisitorSearch(
           { name: player.name, district: rawDistrict },
@@ -1905,6 +1931,7 @@ export function createDistrictMap({
     syncNpcPinLayer(hasSearch);
     syncAlebrijePinLayer(hasSearch);
     syncPinClusters();
+    syncElevationSearchHint();
   }
 
   function syncNpcPinLayer(hasSearch = searchQuery.length > 0) {
@@ -1954,10 +1981,12 @@ export function createDistrictMap({
     for (const entity of entities) {
       const isSelected = selectedPin?.kind === kind && selectedPin.id === entity.id;
       const searchMatch = hasSearch && matchesSearch(entity, searchQuery);
+      const tierMatch = matchesElevationTier(entity.floor, activeElevationTier);
       const visible =
-        (activeFilter === filterKey && (!hasSearch || searchMatch)) ||
-        (activeFilter === 'all' && searchMatch) ||
-        isSelected;
+        tierMatch &&
+        ((activeFilter === filterKey && (!hasSearch || searchMatch)) ||
+          (activeFilter === 'all' && searchMatch) ||
+          isSelected);
       if (!visible) continue;
       const el = ensurePin(entity);
       setAttrIfChanged(
@@ -2755,6 +2784,7 @@ export function createDistrictMap({
         `translate(${self.x.toFixed(2)} ${(-self.north).toFixed(2)})`,
       );
       if (modalSelfArrow) modalSelfArrow.setAttribute('transform', `rotate(${deg})`);
+      syncElevationBarUI();
     }
     if (positionChanged) {
       if (!checkWaypointReached() && waypoint) {
@@ -2823,6 +2853,7 @@ export function createDistrictMap({
 
   function visitorPinVisible(player, visitorsVisible, district = null) {
     if (!visitorsVisible) return false;
+    if (!matchesElevationTier(player.floor, activeElevationTier)) return false;
     if (!searchQuery) return true;
     const resolvedDistrict = district ?? districtOf(player.x, player.north, player.floor);
     return matchesVisitorSearch({ name: player.name, district: resolvedDistrict }, searchQuery);
@@ -3868,6 +3899,12 @@ export function createDistrictMap({
             ) {
               setFilter('all');
             }
+            if (
+              activeElevationTier !== 'all' &&
+              !matchesElevationTier(itemEntry.item.floor, activeElevationTier)
+            ) {
+              setElevationTier('all', { announce: false });
+            }
             const linkedPlatform =
               itemEntry.view === 'landmarks' && itemEntry.item.kind === 'station'
                 ? findPlatformForStationSpot(itemEntry.item.id)
@@ -3997,7 +4034,126 @@ export function createDistrictMap({
       openPickerState.entries = sortStaticPinEntries(openPickerState.entries);
       renderPinPickerEntries(openPickerState.entries);
     }
+    syncElevationSearchHint();
     if (!modal.hidden) renderJournalSidebar();
+  }
+
+  function getSelfElevationTier() {
+    const self = getSelf();
+    return classifyElevationTier(self?.floor ?? 0);
+  }
+
+  function localizedElevationTierLabel(tierId) {
+    const meta = ELEVATION_TIERS.find((tier) => tier.id === tierId);
+    return meta ? t(meta.legendKey) : t('map.tierAll');
+  }
+
+  function syncElevationBarUI() {
+    if (!elevationBar) return;
+    for (const btn of elevationBar.querySelectorAll?.('[data-elevation-tier]') ?? []) {
+      const active = btn.dataset.elevationTier === activeElevationTier;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    const myLevelBtn =
+      elevationMyLevelBtn ?? elevationBar.querySelector?.('[data-elevation-action="my-level"]');
+    if (myLevelBtn) {
+      const myLevelActive =
+        activeElevationTier !== 'all' && activeElevationTier === getSelfElevationTier();
+      myLevelBtn.classList.toggle('is-active', myLevelActive);
+      myLevelBtn.setAttribute('aria-pressed', String(myLevelActive));
+    }
+  }
+
+  function announceElevationTier(tierId, { fromMyLevel = false } = {}) {
+    const message =
+      tierId === 'all'
+        ? t('map.elevationAnnounceAll')
+        : t(fromMyLevel ? 'map.elevationAnnounceMyLevel' : 'map.elevationAnnounceTier', {
+            tier: localizedElevationTierLabel(tierId),
+          });
+    if (elevationStatusEl) {
+      setTextIfChanged(elevationStatusEl, message);
+    }
+    announcer?.announce?.(message, { dedupeKey: 'map-elevation-tier' });
+  }
+
+  function countOtherElevationSearchMatches() {
+    if (!searchQuery || activeElevationTier === 'all') return 0;
+    let count = 0;
+    for (const s of enrichedSpots) {
+      if (s.kind === 'station') continue;
+      if (activeFilter !== 'all' && activeFilter !== s.category) continue;
+      if (matchesElevationTier(s.floor, activeElevationTier)) continue;
+      if (matchesSpotSearch(s, searchQuery)) count += 1;
+    }
+    if (activeFilter === 'all' || activeFilter === 'transit') {
+      for (const p of platforms) {
+        if (matchesElevationTier(p.floor, activeElevationTier)) continue;
+        if (matchesStationSearch(p, searchQuery)) count += 1;
+      }
+    }
+    if (activeFilter === 'all' || activeFilter === 'npcs') {
+      for (const n of enrichedNpcs) {
+        if (matchesElevationTier(n.floor, activeElevationTier)) continue;
+        if (matchesNpcSearch(n, searchQuery)) count += 1;
+      }
+    }
+    if (activeFilter === 'all' || activeFilter === 'alebrijes') {
+      for (const a of enrichedAlebrijes) {
+        if (matchesElevationTier(a.floor, activeElevationTier)) continue;
+        if (matchesAlebrijeSearch(a, searchQuery)) count += 1;
+      }
+    }
+    if (activeFilter === 'all' || activeFilter === 'visitors') {
+      const others = getOthers();
+      for (const p of others.values()) {
+        if (isBlocked(p.id)) continue;
+        if (matchesElevationTier(p.floor, activeElevationTier)) continue;
+        const pDistrict = districtOf(p.x, p.north, p.floor);
+        if (matchesVisitorSearch({ name: p.name, district: pDistrict }, searchQuery)) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }
+
+  function syncElevationSearchHint() {
+    if (!elevationSearchHint) return;
+    const otherCount = countOtherElevationSearchMatches();
+    if (otherCount <= 0) {
+      elevationSearchHint.hidden = true;
+      if (elevationSearchHintText) setTextIfChanged(elevationSearchHintText, '');
+      return;
+    }
+    const hintText =
+      otherCount === 1
+        ? t('map.elevationSearchHintSingular')
+        : t('map.elevationSearchHintPlural', { count: otherCount });
+    if (elevationSearchHintText) setTextIfChanged(elevationSearchHintText, hintText);
+    elevationSearchHint.hidden = false;
+  }
+
+  function setElevationTier(tierId, { announce = true, fromMyLevel = false } = {}) {
+    const nextTier = VALID_ELEVATION_TIERS.has(tierId) ? tierId : 'all';
+    closePinPicker({ restoreFocus: false, announce: false });
+    activeElevationTier = nextTier;
+    syncElevationBarUI();
+    syncElevationMapPathStates(modalRegions, activeElevationTier);
+    updatePinStates();
+    if (announce) {
+      announceElevationTier(activeElevationTier, { fromMyLevel });
+    }
+  }
+
+  function selectMyElevationTier() {
+    const selfTier = getSelfElevationTier();
+    if (activeElevationTier === selfTier) {
+      setElevationTier('all', { announce: true, fromMyLevel: false });
+    } else {
+      setElevationTier(selfTier, { announce: true, fromMyLevel: true });
+    }
   }
 
   function setFilter(filterId) {
@@ -4124,6 +4280,22 @@ export function createDistrictMap({
     const btn = e.target.closest('.map-filter-chip');
     if (!btn) return;
     setFilter(btn.dataset.filter);
+  });
+
+  elevationBar?.addEventListener('click', (e) => {
+    const btn = e.target?.closest?.('.map-elevation-chip');
+    if (!btn) return;
+    if (btn.dataset?.elevationAction === 'my-level') {
+      selectMyElevationTier();
+      return;
+    }
+    if (btn.dataset?.elevationTier) {
+      setElevationTier(btn.dataset.elevationTier);
+    }
+  });
+
+  elevationShowAllBtn?.addEventListener('click', () => {
+    setElevationTier('all');
   });
 
   function wirePanButton(btn, dxSteps, dySteps) {
@@ -4716,5 +4888,7 @@ export function createDistrictMap({
     clearWaypoint,
     getWaypoint: () => waypoint,
     checkWaypointReached,
+    setElevationTier,
+    getElevationTier: () => activeElevationTier,
   };
 }
