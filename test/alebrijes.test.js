@@ -2750,10 +2750,10 @@ test('alebrije body merge disposes temporary primitives and tail pivot locks to 
   const { instancedMeshes } = collectBatches(scene);
   assert.equal(instancedMeshes.length, 3, 'expected 3 InstancedMesh batches');
   const bodies = instancedMeshes.find(
-    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.25,
   );
   const tails = instancedMeshes.find(
-    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.85,
+    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.4,
   );
   assert.ok(bodies && tails);
 
