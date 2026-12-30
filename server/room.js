@@ -5010,7 +5010,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const { buffer, mimeType: detectedMime } = decoded;
       const width = normalizeChatImageDimension(body.width);
       const height = normalizeChatImageDimension(body.height);
-      const alt = normalizeChatAttachmentAlt(body.alt ?? body.filename ?? '');
+      const alt = normalizeChatAttachmentAlt(body.alt ?? '');
       if (!evictChatAssetsForBytes(buffer.length, peer.player.id)) {
         return { status: 507, error: 'chat_storage_full' };
       }
@@ -6624,8 +6624,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const finalizeAttachment = (messageId, scope, audienceIds = null) => {
           if (!pendingAsset) return null;
           if (typeof rawAttachment?.alt === 'string') {
-            const normalizedAlt = normalizeChatAttachmentAlt(rawAttachment.alt);
-            if (normalizedAlt) pendingAsset.alt = normalizedAlt;
+            pendingAsset.alt = normalizeChatAttachmentAlt(rawAttachment.alt);
           }
           pendingAsset.attached = true;
           pendingAsset.messageId = messageId;
