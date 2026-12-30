@@ -299,8 +299,9 @@ function buildConicalTurret(def, { geometries, materials }) {
     });
   }
 
-  // Crenellated battlements around the observation deck.
+  // Crenellated battlements and continuous octagonal breastwork around the observation deck.
   const merlonCount = 8;
+  const ringR = radius * 0.96;
   const entrySide = def.entrySide ?? 'south';
   const entryAngle =
     entrySide === 'north'
@@ -309,24 +310,46 @@ function buildConicalTurret(def, { geometries, materials }) {
         ? Math.PI / 2
         : entrySide === 'west'
           ? -Math.PI / 2
-          : 0;
+          : entrySide === 'south'
+            ? 0
+            : null;
+  const isEntryMerlon = (idx) => {
+    if (def.walkableDeck === false || entryAngle === null) return false;
+    const localA = (idx * Math.PI * 2) / merlonCount;
+    return (
+      Math.abs(Math.atan2(Math.sin(localA - entryAngle), Math.cos(localA - entryAngle))) < 0.45
+    );
+  };
+  const breastworkH = parapetH * 0.62;
+  const segR = ringR * Math.cos(Math.PI / merlonCount);
+  const segLen = 2 * ringR * Math.sin(Math.PI / merlonCount) + 0.18;
   for (let i = 0; i < merlonCount; i++) {
     const localA = (i * Math.PI * 2) / merlonCount;
-    if (
-      def.walkableDeck !== false &&
-      Math.abs(Math.atan2(Math.sin(localA - entryAngle), Math.cos(localA - entryAngle))) < 0.45
-    ) {
-      continue;
+    if (!isEntryMerlon(i)) {
+      const a = yaw + localA;
+      const mx = x + Math.sin(a) * ringR;
+      const mz = z + Math.cos(a) * ringR;
+      collector.pushBox([mx, deckFloor + parapetH * 0.5, mz], [0.68, parapetH, 0.38], stoneMat, {
+        rotation: [0, a, 0],
+      });
+      collector.pushBox([mx, deckFloor + parapetH + 0.06, mz], [0.74, 0.12, 0.42], slateMat, {
+        rotation: [0, a, 0],
+      });
     }
-    const a = yaw + localA;
-    const mx = x + Math.sin(a) * (radius * 0.96);
-    const mz = z + Math.cos(a) * (radius * 0.96);
-    collector.pushBox([mx, deckFloor + parapetH * 0.5, mz], [0.68, parapetH, 0.38], stoneMat, {
-      rotation: [0, a, 0],
-    });
-    collector.pushBox([mx, deckFloor + parapetH + 0.08, mz], [0.74, 0.12, 0.42], slateMat, {
-      rotation: [0, a, 0],
-    });
+    const nextIdx = (i + 1) % merlonCount;
+    if (!isEntryMerlon(i) && !isEntryMerlon(nextIdx)) {
+      const segA = yaw + ((i + 0.5) * Math.PI * 2) / merlonCount;
+      const bx = x + Math.sin(segA) * segR;
+      const bz = z + Math.cos(segA) * segR;
+      collector.pushBox(
+        [bx, deckFloor + breastworkH * 0.5, bz],
+        [segLen, breastworkH, 0.36],
+        stoneMat,
+        {
+          rotation: [0, segA, 0],
+        },
+      );
+    }
   }
 
   // Elevated conical dark-slate roof canopy supported by slender iron corner posts when walkable.
@@ -511,20 +534,58 @@ function buildRibbedCorridor(def, { geometries, materials }) {
     rotation: [0, yaw, 0],
   });
 
-  // Flanking lower parapet / side walls.
+  // Transverse pointed vault ribs, engaged columns, and framed clerestory glass openings per bay.
   const wallH = def.openArcade ? GOTHIC_CLEARANCE.PARAPET_HEIGHT : springY - floor;
-  for (const side of [-1, 1]) {
-    const [wx, wz] = toWorldXZ(side * wallOffset, 0);
-    collector.pushBox([wx, floor + wallH * 0.5, wz], [wallThickness, wallH, length], stoneMat, {
-      rotation: [0, yaw, 0],
-    });
-  }
-
-  // Transverse pointed vault ribs, engaged columns, and clerestory glass panels per bay.
   const bayCount = Math.max(2, Math.min(8, Math.round(length / 3.6)));
+  const bayLen = length / bayCount;
   const ribRise = apexY - springY;
   const ribLen = Math.hypot(halfW, ribRise);
   const ribAngle = Math.atan2(ribRise, halfW);
+
+  const glassW = Math.min(0.9, bayLen * 0.55);
+  const glassH = Math.min(1.35, Math.max(0.6, wallH * 0.44));
+  const dadoH = Math.max(0.4, Math.min(wallH - glassH - 0.28, wallH * 0.65 - glassH * 0.5));
+  const glassBottomY = floor + dadoH;
+  const glassTopY = glassBottomY + glassH;
+  const lintelH = Math.max(0.18, wallH - dadoH - glassH);
+
+  // Flanking lower parapet (openArcade) or framed clerestory side walls (dado + lintel + piers).
+  for (const side of [-1, 1]) {
+    const [wx, wz] = toWorldXZ(side * wallOffset, 0);
+    if (def.openArcade) {
+      collector.pushBox([wx, floor + wallH * 0.5, wz], [wallThickness, wallH, length], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+    } else {
+      collector.pushBox([wx, floor + dadoH * 0.5, wz], [wallThickness, dadoH, length], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+      collector.pushBox(
+        [wx, glassTopY + lintelH * 0.5, wz],
+        [wallThickness, lintelH, length],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+      const endPierLen = (bayLen - glassW) * 0.5;
+      const midPierLen = bayLen - glassW;
+      const pierY = glassBottomY + glassH * 0.5;
+      for (const endLn of [-halfL + endPierLen * 0.5, halfL - endPierLen * 0.5]) {
+        const [px, pz] = toWorldXZ(side * wallOffset, endLn);
+        collector.pushBox([px, pierY, pz], [wallThickness, glassH, endPierLen], stoneMat, {
+          rotation: [0, yaw, 0],
+        });
+      }
+      for (let i = 1; i < bayCount; i++) {
+        const pierLn = -halfL + i * bayLen;
+        const [px, pz] = toWorldXZ(side * wallOffset, pierLn);
+        collector.pushBox([px, pierY, pz], [wallThickness, glassH, midPierLen], stoneMat, {
+          rotation: [0, yaw, 0],
+        });
+      }
+    }
+  }
 
   for (let i = 0; i <= bayCount; i++) {
     const ln = -halfL + (i / bayCount) * length;
@@ -543,10 +604,10 @@ function buildRibbedCorridor(def, { geometries, materials }) {
     }
 
     if (i < bayCount && !def.openArcade) {
-      const midLn = ln + length / (bayCount * 2);
+      const midLn = ln + bayLen * 0.5;
       for (const side of [-1, 1]) {
         const [gx, gz] = toWorldXZ(side * wallOffset, midLn);
-        collector.pushBox([gx, floor + wallH * 0.65, gz], [0.14, 1.35, 0.9], glassMat, {
+        collector.pushBox([gx, glassBottomY + glassH * 0.5, gz], [0.14, glassH, glassW], glassMat, {
           rotation: [0, yaw, 0],
           color: glassColor,
         });
@@ -694,9 +755,15 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
   const collector = createGothicCollector(boxGeo);
 
   const sillH = 0.42;
+  const lintelH = 0.28;
   const jambW = 0.28;
   const innerW = Math.max(0.8, width - jambW * 2);
-  const lancetH = Math.max(1.2, height - sillH - innerW * 0.55);
+  const clearH = Math.max(1.0, height - sillH - lintelH);
+  const roseDiameter = Math.min(innerW * 0.92, clearH * 0.38);
+  const roseOuterR = roseDiameter * 0.5;
+  const lancetH = clearH - roseDiameter;
+  const roseScale = roseOuterR / (0.555 * 1.85);
+  const roseY = floor + sillH + lancetH + roseOuterR;
 
   // Stone sill & flanking jambs.
   collector.pushBox(
@@ -714,7 +781,7 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
     });
   }
 
-  // Glowing twin lancet panes separated by a wrought-iron mullion.
+  // Glowing twin lancet panes separated by a wrought-iron mullion and upper transom bar.
   const paneW = innerW * 0.46;
   const paneY = floor + sillH + lancetH * 0.5;
   for (const side of [-1, 1]) {
@@ -735,10 +802,11 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
       rotation: [0, yaw, 0],
     },
   );
+  collector.pushBox([x, floor + sillH + lancetH, z], [innerW, 0.08, thickness * 0.55], ironMat, {
+    rotation: [0, yaw, 0],
+  });
 
-  // Upper rose window medallion + iron tracery ring.
-  const roseY = floor + sillH + lancetH + innerW * 0.26;
-  const roseScale = innerW * 0.42;
+  // Upper rose window medallion + iron tracery ring contained between lancets and crown lintel.
   collector.push(discGeo, glassMat, [x, roseY, z], {
     rotation: [Math.PI / 2, yaw, 0],
     order: 'YXZ',
@@ -752,8 +820,8 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
 
   // Stone crown lintel framing the top of the window.
   collector.pushBox(
-    [x, floor + height - 0.14, z],
-    [width + 0.16, 0.28, thickness + 0.1],
+    [x, floor + height - lintelH * 0.5, z],
+    [width + 0.16, lintelH, thickness + 0.1],
     stoneMat,
     {
       rotation: [0, yaw, 0],
@@ -899,37 +967,70 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
     );
   }
 
-  // Open astronomy observatory canopy: 4 corner iron columns, armillary rings, and dark-slate spire.
+  // Open astronomy observatory canopy: 4 corner iron columns, ring beam, diagonal truss,
+  // axial spindle-mounted armillary rings, and dark-slate spire seated directly on the ring beam.
   const domeBaseY = deckFloor + 3.4;
+  const colOffset = halfW - 0.45;
+  const beamH = 0.24;
+  const beamY = domeBaseY + beamH * 0.5;
+  const spireBaseY = domeBaseY + beamH;
   for (const sx of [-1, 1]) {
     for (const sn of [-1, 1]) {
-      const [px, pz] = toWorldXZ(sx * (halfW - 0.45), sn * (halfW - 0.45));
+      const [px, pz] = toWorldXZ(sx * colOffset, sn * colOffset);
       collector.pushBox([px, deckFloor + 1.7, pz], [0.24, 3.4, 0.24], ironMat, {
         rotation: [0, yaw, 0],
       });
     }
   }
-  const armillaryScale = width * 0.56;
-  collector.push(ringGeo, ironMat, [x, domeBaseY + 1.1, z], {
-    rotation: [0.35, yaw, 0.2],
+  const ringSpan = colOffset * 2 + 0.24;
+  for (const sn of [-1, 1]) {
+    const [bx, bz] = toWorldXZ(0, sn * colOffset);
+    collector.pushBox([bx, beamY, bz], [ringSpan, beamH, 0.24], ironMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+  for (const sx of [-1, 1]) {
+    const [bx, bz] = toWorldXZ(sx * colOffset, 0);
+    collector.pushBox([bx, beamY, bz], [0.24, beamH, ringSpan], ironMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+  const diagLen = colOffset * 2 * Math.SQRT2;
+  for (const diagAngle of [Math.PI / 4, -Math.PI / 4]) {
+    collector.pushBox([x, beamY, z], [diagLen, beamH * 0.85, 0.18], ironMat, {
+      rotation: [0, yaw + diagAngle, 0],
+    });
+  }
+
+  const armillaryR = Math.min(colOffset * 0.45, 0.62);
+  const armillaryScale = armillaryR / 0.5;
+  const armillaryY = domeBaseY - armillaryR;
+  const spindleBottomY = armillaryY - armillaryR;
+  const spindleTopY = spireBaseY + 0.12;
+  const spindleH = spindleTopY - spindleBottomY;
+  collector.pushBox([x, spindleBottomY + spindleH * 0.5, z], [0.14, spindleH, 0.14], ironMat, {
+    rotation: [0, yaw, 0],
+  });
+  collector.push(ringGeo, ironMat, [x, armillaryY, z], {
+    rotation: [0, yaw + Math.PI / 4, 0],
     order: 'YXZ',
     scale: [armillaryScale, armillaryScale, 1.3],
   });
-  collector.push(ringGeo, ironMat, [x, domeBaseY + 1.1, z], {
-    rotation: [-0.35, yaw + Math.PI / 2, 0.2],
+  collector.push(ringGeo, ironMat, [x, armillaryY, z], {
+    rotation: [0, yaw - Math.PI / 4, 0],
     order: 'YXZ',
     scale: [armillaryScale * 0.86, armillaryScale * 0.86, 1.3],
   });
-  collector.push(discGeo, glassMat, [x, domeBaseY + 1.1, z], {
+  collector.push(discGeo, glassMat, [x, armillaryY, z], {
     rotation: [0, yaw, 0],
-    scale: [0.9, 4.0, 0.9],
+    scale: [0.7, 3.5, 0.7],
     color: glassColor,
   });
-  collector.push(spireGeo, slateMat, [x, domeBaseY + 2.1 + spireHeight * 0.5, z], {
+  collector.push(spireGeo, slateMat, [x, spireBaseY + spireHeight * 0.5, z], {
     rotation: [0, yaw + Math.PI / 4, 0],
     scale: [halfW * 0.85, spireHeight, halfW * 0.85],
   });
-  collector.push(finialGeo, ironMat, [x, domeBaseY + 2.5 + spireHeight, z], {
+  collector.push(finialGeo, ironMat, [x, spireBaseY + spireHeight + 0.4, z], {
     rotation: [0, yaw, 0],
     scale: [1.3, 1.8, 1.3],
   });
@@ -944,7 +1045,7 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
     far.pushBox([x, foundationBase + totalShaftH * 0.5, z], [width, totalShaftH, width], stoneMat, {
       rotation: [0, yaw, 0],
     });
-    far.push(spireGeo, slateMat, [x, domeBaseY + 2.1 + spireHeight * 0.5, z], {
+    far.push(spireGeo, slateMat, [x, spireBaseY + spireHeight * 0.5, z], {
       rotation: [0, yaw + Math.PI / 4, 0],
       scale: [halfW * 0.85, spireHeight, halfW * 0.85],
     });
@@ -1006,7 +1107,7 @@ function buildGothicStaircase(def, { geometries, materials }) {
     });
   }
 
-  // Optional bottom and top landing slabs.
+  // Optional bottom and top landing slabs + vertical support piers under the elevated top landing.
   if (landingDepth > 0) {
     const [bx, bz] = toWorldXZ(0, -halfRun - landingDepth * 0.5);
     collector.pushBox(
@@ -1026,15 +1127,43 @@ function buildGothicStaircase(def, { geometries, materials }) {
         rotation: [0, yaw, 0],
       },
     );
+    const pierH = topFloor - 0.32 - floor;
+    if (pierH > 0.05) {
+      const pierW = Math.min(0.44, railThickness + 0.16);
+      const pierD = Math.min(0.44, Math.max(0.24, landingDepth * 0.45));
+      const pierLn = halfRun + landingDepth - pierD * 0.5;
+      for (const side of [-1, 1]) {
+        const [px, pz] = toWorldXZ(side * (halfW + railThickness * 0.5), pierLn);
+        collector.pushBox([px, floor + pierH * 0.5, pz], [pierW, pierH, pierD], stoneMat, {
+          rotation: [0, yaw, 0],
+        });
+      }
+    }
   }
 
-  // Twin sloped stone balustrades, wrought-iron handrails, and newel lanterns.
+  // Twin sloped stone stringer beams under treads, balustrades, wrought-iron stanchions, handrails,
+  // top-landing side railings, and newel lanterns.
   const slopeLen = Math.hypot(run, rise);
   const pitch = Math.atan2(rise, run);
   const midY = (floor + topFloor) * 0.5;
   const railOffset = halfW + railThickness * 0.5;
+  const stanchionCount = Math.max(3, Math.min(10, Math.round(run / 1.1)));
+  const landingStanchions =
+    landingDepth > 0 ? Math.max(1, Math.min(4, Math.round(landingDepth / 0.8))) : 0;
 
   for (const side of [-1, 1]) {
+    // Sloped stone stringer beam supporting the treads along each outer edge.
+    const [strX, strZ] = toWorldXZ(side * (halfW - 0.14), 0);
+    collector.pushBox(
+      [strX, midY - treadThick * 0.5 - 0.14, strZ],
+      [0.28, 0.34, slopeLen],
+      stoneMat,
+      {
+        rotation: [pitch, yaw, 0],
+        order: 'YXZ',
+      },
+    );
+
     const [sx, sz] = toWorldXZ(side * railOffset, 0);
     collector.pushBox(
       [sx, midY + railHeight * 0.35, sz],
@@ -1049,6 +1178,67 @@ function buildGothicStaircase(def, { geometries, materials }) {
       rotation: [pitch, yaw, 0],
       order: 'YXZ',
     });
+
+    // Wrought-iron stanchions connecting sloped stone balustrade to iron handrail.
+    for (let i = 0; i < stanchionCount; i++) {
+      const t = (i + 0.5) / stanchionCount;
+      const ln = -halfRun + t * run;
+      const stairY = floor + t * rise;
+      const [stx, stz] = toWorldXZ(side * railOffset, ln);
+      collector.pushBox(
+        [stx, stairY + railHeight * 0.75, stz],
+        [0.07, railHeight * 0.5, 0.07],
+        ironMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    }
+
+    // Extended side railings along the elevated top landing depth.
+    if (landingDepth > 0) {
+      const landingMidLn = halfRun + landingDepth * 0.5;
+      const [lx, lz] = toWorldXZ(side * railOffset, landingMidLn);
+      collector.pushBox(
+        [lx, topFloor + railHeight * 0.35, lz],
+        [railThickness, railHeight * 0.7, landingDepth],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+      collector.pushBox(
+        [lx, topFloor + railHeight, lz],
+        [railThickness * 0.65, 0.1, landingDepth],
+        ironMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+      for (let i = 0; i < landingStanchions; i++) {
+        const t = (i + 0.5) / landingStanchions;
+        const ln = halfRun + t * landingDepth;
+        const [stx, stz] = toWorldXZ(side * railOffset, ln);
+        collector.pushBox(
+          [stx, topFloor + railHeight * 0.75, stz],
+          [0.07, railHeight * 0.5, 0.07],
+          ironMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
+      }
+      const endPostH = railHeight + 0.1;
+      const [ex, ez] = toWorldXZ(side * railOffset, halfRun + landingDepth - railThickness * 0.5);
+      collector.pushBox(
+        [ex, topFloor + endPostH * 0.5, ez],
+        [railThickness + 0.06, endPostH, railThickness + 0.06],
+        slateMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    }
 
     // Bottom and top newel posts with glowing stained-glass lantern finials.
     for (const [endLn, endY] of [
@@ -1142,22 +1332,22 @@ function buildGothicBalcony(def, { geometries, materials }) {
     { rotation: [0, yaw, 0] },
   );
 
+  const balusterBottom = Math.min(floor + 0.44, floor + railHeight * 0.4);
+  const balusterTop = floor + railHeight;
+  const balusterH = Math.max(0.1, balusterTop - balusterBottom);
+  const balusterY = (balusterBottom + balusterTop) * 0.5;
   const balusterCount = Math.max(3, Math.min(10, Math.round(width / 0.75)));
   for (let i = 0; i < balusterCount; i++) {
     const t = (i + 0.5) / balusterCount;
     const lx = -halfW + t * width;
     const [bx, bz] = toWorldXZ(lx, frontLn);
-    collector.pushBox(
-      [bx, floor + railHeight * 0.68, bz],
-      [0.07, railHeight * 0.58, 0.07],
-      ironMat,
-      {
-        rotation: [0, yaw, 0],
-      },
-    );
+    collector.pushBox([bx, balusterY, bz], [0.07, balusterH, 0.07], ironMat, {
+      rotation: [0, yaw, 0],
+    });
   }
 
-  // Side (-lx, +lx) stone plinths, iron top rails, and front corner finials.
+  // Side (-lx, +lx) stone plinths, wrought-iron balusters, iron top rails, rear corner posts, and front corner finials.
+  const sideBalusterCount = Math.max(2, Math.min(8, Math.round(depth / 0.75)));
   for (const side of [-1, 1]) {
     const sideLx = side * (halfW + railThickness * 0.5);
     const [sx, sz] = toWorldXZ(sideLx, 0);
@@ -1167,11 +1357,31 @@ function buildGothicBalcony(def, { geometries, materials }) {
     collector.pushBox([sx, floor + railHeight, sz], [railThickness * 0.75, 0.09, depth], ironMat, {
       rotation: [0, yaw, 0],
     });
+    for (let i = 0; i < sideBalusterCount; i++) {
+      const t = (i + 0.5) / sideBalusterCount;
+      const ln = -halfD + t * depth;
+      const [sbx, sbz] = toWorldXZ(sideLx, ln);
+      collector.pushBox([sbx, balusterY, sbz], [0.07, balusterH, 0.07], ironMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
+
+    // Rear corner stone post anchoring the back edge of each side railing.
+    const postH = railHeight + 0.1;
+    const [rpx, rpz] = toWorldXZ(sideLx, -halfD);
+    collector.pushBox(
+      [rpx, floor + postH * 0.5, rpz],
+      [railThickness + 0.08, postH, railThickness + 0.08],
+      stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
 
     const [px, pz] = toWorldXZ(sideLx, frontLn);
     collector.pushBox(
-      [px, floor + railHeight * 0.55, pz],
-      [railThickness + 0.08, railHeight + 0.1, railThickness + 0.08],
+      [px, floor + postH * 0.5, pz],
+      [railThickness + 0.08, postH, railThickness + 0.08],
       stoneMat,
       {
         rotation: [0, yaw, 0],

@@ -1258,3 +1258,451 @@ test('clearGothicCastleCorridor trims central Mirador north rails and removes bl
   assert.equal(flankingSpire.parent, city, 'outer flanking spire must remain attached');
   assert.equal(flankingSpire.visible, true, 'outer flanking spire must remain visible');
 });
+
+function buildSingleModuleParts(def) {
+  const registry = createGothicCastleRegistry();
+  const builder = registry.get(def.kind);
+  const geoPool = new Map();
+  const matPool = new Map();
+  const geometries = {
+    get(key, factory) {
+      if (!geoPool.has(key)) {
+        const geo = factory();
+        geo.userData.gothicKey = key;
+        geoPool.set(key, geo);
+      }
+      return geoPool.get(key);
+    },
+  };
+  const materials = {
+    get(key, opts) {
+      if (!matPool.has(key)) {
+        const mat = new THREE.MeshStandardMaterial(opts);
+        mat.userData.gothicKey = key;
+        matPool.set(key, mat);
+      }
+      return matPool.get(key);
+    },
+  };
+  const built = builder(def, { geometries, materials });
+  const parts = built.instances.map((inst) => {
+    const pos = inst.geometry.attributes.position;
+    const box = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(inst.matrix);
+      box.expandByPoint(v);
+    }
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+    return {
+      geoKey: inst.geometry.userData.gothicKey,
+      matKey: inst.material.userData.gothicKey,
+      box,
+      center,
+    };
+  });
+  for (const geo of geoPool.values()) geo.dispose();
+  for (const mat of matPool.values()) mat.dispose();
+  return parts;
+}
+
+function boxesTouchOrOverlap(a, b, eps = 1e-3) {
+  return (
+    a.min.x <= b.max.x + eps &&
+    a.max.x >= b.min.x - eps &&
+    a.min.y <= b.max.y + eps &&
+    a.max.y >= b.min.y - eps &&
+    a.min.z <= b.max.z + eps &&
+    a.max.z >= b.min.z - eps
+  );
+}
+
+test('buildClockAstronomyTower connects corner columns, ring beam, diagonal struts, spire, and axial spindle armillary with zero air gaps', () => {
+  for (const def of [
+    { id: 'clock-default', kind: 'clock-astronomy-tower' },
+    {
+      id: 'clock-custom',
+      kind: 'clock-astronomy-tower',
+      width: 10.4,
+      shaftHeight: 10.8,
+      spireHeight: 16,
+      floor: 18.9,
+    },
+  ]) {
+    const floor = def.floor ?? 0;
+    const shaftHeight = def.shaftHeight ?? 12.0;
+    const deckFloor = floor + shaftHeight;
+    const domeBaseY = deckFloor + 3.4;
+    const parts = buildSingleModuleParts(def);
+
+    const ironBoxes = parts.filter((p) => p.geoKey === 'unit-box' && p.matKey === 'wrought-iron');
+    const columns = ironBoxes.filter(
+      (p) => Math.abs(p.box.min.y - deckFloor) < 0.05 && Math.abs(p.box.max.y - domeBaseY) < 0.05,
+    );
+    assert.equal(columns.length, 4, `${def.id}: expected 4 corner canopy columns`);
+
+    const ringBeams = ironBoxes.filter(
+      (p) =>
+        Math.abs(p.box.min.y - domeBaseY) < 0.02 &&
+        p.box.max.y - p.box.min.y > 0.2 &&
+        p.box.max.y - p.box.min.y < 0.3 &&
+        Math.max(p.box.max.x - p.box.min.x, p.box.max.z - p.box.min.z) > 3.0,
+    );
+    assert.ok(ringBeams.length >= 4, `${def.id}: expected 4 perimeter ring beams at domeBaseY`);
+    for (const col of columns) {
+      assert.ok(
+        ringBeams.some((b) => boxesTouchOrOverlap(col.box, b.box)),
+        `${def.id}: every corner column must contact the perimeter ring beam`,
+      );
+    }
+
+    const spire = parts.find((p) => p.geoKey === 'conical-spire');
+    const finial = parts.find((p) => p.geoKey === 'spire-finial');
+    assert.ok(spire && finial, `${def.id}: expected conical spire and finial`);
+    const ringTopY = Math.max(...ringBeams.map((b) => b.box.max.y));
+    assert.ok(
+      Math.abs(spire.box.min.y - ringTopY) < 0.01,
+      `${def.id}: spire base (${spire.box.min.y.toFixed(3)}) must seat directly on ring beam (${ringTopY.toFixed(3)})`,
+    );
+    assert.ok(
+      boxesTouchOrOverlap(spire.box, finial.box),
+      `${def.id}: finial must contact spire apex`,
+    );
+
+    const spindle = ironBoxes.find(
+      (p) =>
+        Math.abs(p.center.x) < 0.05 &&
+        Math.abs(p.center.z) < 0.05 &&
+        p.box.max.y >= domeBaseY &&
+        p.box.min.y < domeBaseY - 0.5,
+    );
+    assert.ok(spindle, `${def.id}: expected central axial spindle below domeBaseY`);
+
+    const armillaryRings = parts.filter(
+      (p) => p.geoKey === 'rose-ring' && p.matKey === 'wrought-iron' && p.center.y > deckFloor,
+    );
+    assert.equal(armillaryRings.length, 2, `${def.id}: expected 2 observatory armillary rings`);
+    for (const ring of armillaryRings) {
+      assert.ok(
+        boxesTouchOrOverlap(spindle.box, ring.box),
+        `${def.id}: armillary ring must mount onto central axial spindle`,
+      );
+    }
+    const centralDisc = parts.find(
+      (p) => p.geoKey === 'clock-disc' && p.matKey === 'stained-glass' && p.center.y > deckFloor,
+    );
+    assert.ok(centralDisc, `${def.id}: expected central observatory disc`);
+    assert.ok(
+      boxesTouchOrOverlap(spindle.box, centralDisc.box),
+      `${def.id}: central disc must mount onto central axial spindle`,
+    );
+  }
+});
+
+test('buildGothicStaircase and deriveGothicStaircase connect handrails, stringers, landing piers, and landing side barriers', () => {
+  for (const def of [
+    { id: 'stair-default', kind: 'gothic-staircase' },
+    {
+      id: 'stair-custom',
+      kind: 'gothic-staircase',
+      width: 3.0,
+      run: 9.6,
+      rise: 4.8,
+      landingDepth: 2.0,
+      floor: 18.9,
+    },
+  ]) {
+    const floor = def.floor ?? 0;
+    const width = def.width ?? 2.6;
+    const run = def.run ?? 7.2;
+    const rise = def.rise ?? 3.6;
+    const topFloor = floor + rise;
+    const landingDepth = def.landingDepth ?? 1.6;
+    const railThickness = def.railThickness ?? 0.28;
+    const railHeight = def.railHeight ?? GOTHIC_CLEARANCE.PARAPET_HEIGHT;
+    const railOffset = width * 0.5 + railThickness * 0.5;
+    const halfRun = run * 0.5;
+    const parts = buildSingleModuleParts(def);
+
+    // 1. Wrought-iron stanchions bridge sloped balustrades and iron handrails on both sides.
+    const ironStanchions = parts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'wrought-iron' &&
+        p.box.max.x - p.box.min.x < 0.1 &&
+        p.box.max.z - p.box.min.z < 0.1,
+    );
+    const leftFlightStanchions = ironStanchions.filter(
+      (p) => p.center.x < 0 && -p.center.z >= -halfRun && -p.center.z <= halfRun,
+    );
+    const rightFlightStanchions = ironStanchions.filter(
+      (p) => p.center.x > 0 && -p.center.z >= -halfRun && -p.center.z <= halfRun,
+    );
+    assert.ok(
+      leftFlightStanchions.length >= 3 && rightFlightStanchions.length >= 3,
+      `${def.id}: expected wrought-iron stanchions along both flight sides`,
+    );
+    for (const st of [...leftFlightStanchions, ...rightFlightStanchions]) {
+      const t = (-st.center.z + halfRun) / run;
+      const stairY = floor + t * rise;
+      assert.ok(
+        st.box.min.y <= stairY + railHeight * 0.7 && st.box.max.y >= stairY + railHeight - 0.05,
+        `${def.id}: stanchion must bridge balustrade top and handrail bottom`,
+      );
+    }
+
+    // 2. Twin sloped stone stringer beams under treads.
+    const stoneBoxes = parts.filter(
+      (p) => p.geoKey === 'unit-box' && p.matKey === 'weathered-stone',
+    );
+    const stringers = stoneBoxes.filter(
+      (p) =>
+        Math.abs(Math.abs(p.center.x) - (width * 0.5 - 0.14)) < 0.05 &&
+        p.box.max.z - p.box.min.z > run * 0.8 &&
+        p.box.max.y < topFloor,
+    );
+    assert.equal(stringers.length, 2, `${def.id}: expected 2 sloped stone stringer beams`);
+
+    // 3. Vertical support piers under the elevated top landing connecting floor to landing slab underside.
+    const landingPiers = stoneBoxes.filter(
+      (p) =>
+        Math.abs(p.box.min.y - floor) < 0.02 &&
+        Math.abs(p.box.max.y - (topFloor - 0.32)) < 0.02 &&
+        -p.center.z > halfRun,
+    );
+    assert.equal(landingPiers.length, 2, `${def.id}: expected 2 top landing support piers`);
+
+    // 4. Visual top-landing side railings & stanchions.
+    const landingIronRails = parts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'wrought-iron' &&
+        -p.center.z > halfRun &&
+        Math.abs(p.center.y - (topFloor + railHeight)) < 0.05,
+    );
+    assert.equal(landingIronRails.length, 2, `${def.id}: expected 2 top-landing side handrails`);
+
+    // 5. Derived colliders emit side barriers along both flight and top landing.
+    const nav = createNavigation({
+      walks: [],
+      quads: [],
+      boxes: [],
+      obbs: [],
+      circles: [],
+      gothicModules: [def],
+    });
+    const landingMidN = halfRun + landingDepth * 0.5;
+    assert.equal(
+      nav.canStand(0, landingMidN, topFloor),
+      true,
+      `${def.id}: top landing center must remain walkable`,
+    );
+    assert.equal(
+      nav.canStand(railOffset, landingMidN, topFloor),
+      false,
+      `${def.id}: east top landing side barrier must block player`,
+    );
+    assert.equal(
+      nav.canStand(-railOffset, landingMidN, topFloor),
+      false,
+      `${def.id}: west top landing side barrier must block player`,
+    );
+  }
+});
+
+test('buildGothicBalcony completes both side railings with wrought-iron balusters and rear corner stone posts', () => {
+  for (const def of [
+    { id: 'balcony-default', kind: 'gothic-balcony' },
+    { id: 'balcony-custom', kind: 'gothic-balcony', width: 3.2, depth: 3.2, floor: 23.7 },
+  ]) {
+    const floor = def.floor ?? 0;
+    const width = def.width ?? 5.2;
+    const depth = def.depth ?? 2.8;
+    const railThickness = def.railThickness ?? 0.28;
+    const railHeight = def.railHeight ?? GOTHIC_CLEARANCE.PARAPET_HEIGHT;
+    const sideX = width * 0.5 + railThickness * 0.5;
+    const halfD = depth * 0.5;
+    const parts = buildSingleModuleParts(def);
+
+    for (const side of [-1, 1]) {
+      const sideBalusters = parts.filter(
+        (p) =>
+          p.geoKey === 'unit-box' &&
+          p.matKey === 'wrought-iron' &&
+          Math.abs(p.center.x - side * sideX) < 0.05 &&
+          p.box.max.x - p.box.min.x < 0.1 &&
+          p.box.max.z - p.box.min.z < 0.1,
+      );
+      assert.ok(
+        sideBalusters.length >= 2,
+        `${def.id}: expected side wrought-iron balusters on side ${side}`,
+      );
+      for (const b of sideBalusters) {
+        assert.ok(
+          b.box.min.y <= floor + 0.48 + 1e-3 && b.box.max.y >= floor + railHeight - 0.045 - 1e-3,
+          `${def.id}: side baluster must bridge stone plinth (0.48) and iron top rail`,
+        );
+      }
+
+      const rearPost = parts.find(
+        (p) =>
+          p.geoKey === 'unit-box' &&
+          p.matKey === 'weathered-stone' &&
+          Math.abs(p.center.x - side * sideX) < 0.05 &&
+          Math.abs(-p.center.z - -halfD) < 0.05 &&
+          p.box.min.y <= floor + 1e-3 &&
+          p.box.max.y >= floor + railHeight,
+      );
+      assert.ok(rearPost, `${def.id}: expected rear corner stone post on side ${side}`);
+    }
+  }
+});
+
+test('buildRibbedCorridor keeps clerestory stained-glass panels unoccluded from interior and exterior views', () => {
+  for (const def of [
+    { id: 'corridor-default', kind: 'ribbed-corridor' },
+    { id: 'corridor-custom', kind: 'ribbed-corridor', width: 3.6, length: 16.0, height: 4.2 },
+  ]) {
+    const parts = buildSingleModuleParts(def);
+    const glassPanels = parts.filter((p) => p.matKey === 'stained-glass');
+    const opaqueBoxes = parts.filter(
+      (p) => p.geoKey === 'unit-box' && p.matKey !== 'stained-glass',
+    );
+    assert.ok(glassPanels.length >= 4, `${def.id}: expected clerestory glass panels on both sides`);
+
+    for (const glass of glassPanels) {
+      const innerY0 = glass.box.min.y + 0.02;
+      const innerY1 = glass.box.max.y - 0.02;
+      const innerZ0 = glass.box.min.z + 0.02;
+      const innerZ1 = glass.box.max.z - 0.02;
+      for (const wall of opaqueBoxes) {
+        const overlapsY = wall.box.min.y < innerY1 && wall.box.max.y > innerY0;
+        const overlapsZ = wall.box.min.z < innerZ1 && wall.box.max.z > innerZ0;
+        const overlapsX = wall.box.min.x < glass.box.max.x && wall.box.max.x > glass.box.min.x;
+        assert.equal(
+          overlapsX && overlapsY && overlapsZ,
+          false,
+          `${def.id}: opaque wall must not occlude clerestory glass panel`,
+        );
+      }
+    }
+  }
+});
+
+test('buildStainedGlassWindow contains the rose medallion strictly between lancets, jambs, and crown lintel', () => {
+  for (const def of [
+    { id: 'window-default', kind: 'stained-glass-window' },
+    { id: 'window-tall', kind: 'stained-glass-window', width: 3.0, height: 5.2, floor: 18.9 },
+    { id: 'window-short', kind: 'stained-glass-window', width: 3.0, height: 2.4 },
+  ]) {
+    const floor = def.floor ?? 0;
+    const width = def.width ?? 2.4;
+    const height = def.height ?? 4.2;
+    const parts = buildSingleModuleParts(def);
+
+    const roseRing = parts.find((p) => p.geoKey === 'rose-ring');
+    const roseDisc = parts.find((p) => p.geoKey === 'clock-disc');
+    const lancets = parts.filter((p) => p.geoKey === 'unit-box' && p.matKey === 'stained-glass');
+    const lintel = parts.find(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'weathered-stone' &&
+        Math.abs(p.box.max.y - (floor + height)) < 0.01 &&
+        p.box.max.x - p.box.min.x > width,
+    );
+    assert.ok(roseRing && roseDisc && lintel && lancets.length === 2, `${def.id}: missing parts`);
+
+    const lancetTopY = Math.max(...lancets.map((l) => l.box.max.y));
+    const innerHalfW = (width - 0.56) * 0.5;
+    assert.ok(
+      roseRing.box.max.y <= lintel.box.min.y + 1e-3,
+      `${def.id}: rose ring top (${roseRing.box.max.y.toFixed(3)}) must not exceed crown lintel bottom (${lintel.box.min.y.toFixed(3)})`,
+    );
+    assert.ok(
+      roseRing.box.min.y >= lancetTopY - 1e-3,
+      `${def.id}: rose ring bottom (${roseRing.box.min.y.toFixed(3)}) must not clip into lancet panes (${lancetTopY.toFixed(3)})`,
+    );
+    assert.ok(
+      roseRing.box.min.x >= -innerHalfW - 1e-3 && roseRing.box.max.x <= innerHalfW + 1e-3,
+      `${def.id}: rose ring must stay within horizontal jamb opening`,
+    );
+    assert.ok(
+      roseDisc.box.max.y <= roseRing.box.max.y + 1e-3 &&
+        roseDisc.box.min.y >= roseRing.box.min.y - 1e-3,
+      `${def.id}: rose glass disc must stay inside rose iron ring`,
+    );
+  }
+});
+
+test('buildConicalTurret seats merlon coping caps flush, adds octagonal breastwork, and aligns with deriveConicalTurret colliders', () => {
+  for (const def of [
+    { id: 'turret-default', kind: 'conical-turret' },
+    {
+      id: 'turret-closed',
+      kind: 'conical-turret',
+      radius: 3.2,
+      shaftHeight: 14,
+      walkableDeck: false,
+    },
+  ]) {
+    const floor = def.floor ?? 0;
+    const radius = def.radius ?? 2.8;
+    const shaftHeight = def.shaftHeight ?? 8.0;
+    const parapetH = def.parapetHeight ?? GOTHIC_CLEARANCE.PARAPET_HEIGHT;
+    const deckFloor = floor + shaftHeight;
+    const parts = buildSingleModuleParts(def);
+
+    const copingCaps = parts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'dark-slate' &&
+        p.box.min.y >= deckFloor + parapetH - 0.05 &&
+        p.box.max.y <= deckFloor + parapetH + 0.2,
+    );
+    const expectedMerlons = def.walkableDeck === false ? 8 : 7;
+    assert.equal(
+      copingCaps.length,
+      expectedMerlons,
+      `${def.id}: expected ${expectedMerlons} coping caps`,
+    );
+    for (const cap of copingCaps) {
+      assert.ok(
+        Math.abs(cap.box.min.y - (deckFloor + parapetH)) < 1e-3,
+        `${def.id}: coping cap bottom (${cap.box.min.y.toFixed(4)}) must sit flush on merlon top (${(deckFloor + parapetH).toFixed(4)})`,
+      );
+    }
+
+    const breastworkSegs = parts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'weathered-stone' &&
+        Math.abs(p.box.min.y - deckFloor) < 0.01 &&
+        Math.abs(p.box.max.y - (deckFloor + parapetH * 0.62)) < 0.02,
+    );
+    const expectedSegs = def.walkableDeck === false ? 8 : 6;
+    assert.equal(
+      breastworkSegs.length,
+      expectedSegs,
+      `${def.id}: expected ${expectedSegs} octagonal breastwork wall segments`,
+    );
+
+    if (def.walkableDeck !== false) {
+      const derived = deriveGothicColliders([def]);
+      const parapetBoxes = derived.boxes.filter(
+        (b) => Math.abs(b[4] - deckFloor) < 0.01 && Math.abs(b[5] - (deckFloor + parapetH)) < 0.01,
+      );
+      assert.equal(parapetBoxes.length, 3, `${def.id}: expected 3 non-entry parapet colliders`);
+      const visualRingR = radius * 0.96;
+      for (const box of parapetBoxes) {
+        const cx = (box[0] + box[1]) * 0.5;
+        const cn = (box[2] + box[3]) * 0.5;
+        const radialOffset = Math.hypot(cx, cn);
+        assert.ok(
+          Math.abs(radialOffset - visualRingR) <= 0.05,
+          `${def.id}: parapet collider center (${radialOffset.toFixed(3)}) must align within 0.05m of visual parapet ring (${visualRingR.toFixed(3)})`,
+        );
+      }
+    }
+  }
+});
