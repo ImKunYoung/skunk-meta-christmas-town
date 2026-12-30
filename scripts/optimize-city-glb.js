@@ -817,6 +817,17 @@ function splitFlatAndSmoothFaces(
   };
 }
 
+export const DEFAULT_STATIC_WELD_GRID_STEP = 0.065;
+export const THIN_TRIM_WELD_GRID_STEP = 0.025;
+const THIN_TRIM_MATERIAL_RE = /(?:^|\|\s*)(?:gold|iron|marble-[wb]|VCol_PBR_Front_r36_m0)\b/i;
+
+export function getStaticWeldGridStep(materialName) {
+  if (typeof materialName === 'string' && THIN_TRIM_MATERIAL_RE.test(materialName)) {
+    return THIN_TRIM_WELD_GRID_STEP;
+  }
+  return DEFAULT_STATIC_WELD_GRID_STEP;
+}
+
 export function weldPositions(
   positions,
   indices,
@@ -2929,8 +2940,12 @@ export async function optimizeCityGlbBuffer(
       let indices = concatTypedArrays(Uint32Array, merged.indexChunks, merged.totalIndices);
 
       if (bucket.mode === 4 && !normals) {
+        const materialName =
+          bucket.material !== undefined && bucket.material !== null
+            ? gltf.materials?.[bucket.material]?.name
+            : undefined;
         const welded = weldPositions(positions, indices, {
-          minGridStep: 0.065,
+          minGridStep: getStaticWeldGridStep(materialName),
           colors,
           colorComponents: 4,
           uvs,

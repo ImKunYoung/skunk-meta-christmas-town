@@ -5,7 +5,7 @@ import {
   speakers as speakerDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
-import { isEnclosedLocation } from '../shared/navigation-shared.js';
+import { isEnclosedLocation, isGothicHallRegion } from '../shared/navigation-shared.js';
 import { safeDisconnect } from './audio-node.js';
 import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
 
@@ -314,6 +314,65 @@ const THEMES = {
     sparkle: [86, 0, 90, 0, 88, 0, 85, 0, 91, 0, 86, 0, 88, 90, 86, 0],
     shaker: [1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1],
   },
+
+  // 9. Gothic Castle Great Halls & Cathedrals: Solemn Pipe Organ & Ethereal Cathedral Choir (4/4, D Minor)
+  gothic_cathedral: {
+    bpm: 76,
+    meter: 4,
+    steps: 32,
+    leadVoice: 'organ',
+    padVoice: 'choir',
+    bass: [
+      38, 0, 0, 0, 38, 0, 0, 0, 41, 0, 0, 0, 41, 0, 0, 0, 46, 0, 0, 0, 43, 0, 0, 0, 45, 0, 0, 0, 38,
+      0, 0, 0,
+    ],
+    chords: [
+      [50, 57, 62, 65],
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      [53, 57, 60, 65],
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      [58, 62, 65, 70],
+      null,
+      null,
+      null,
+      [55, 58, 62, 67],
+      null,
+      null,
+      null,
+      [57, 61, 64, 69],
+      null,
+      null,
+      null,
+      [50, 57, 62, 65],
+      null,
+      null,
+      null,
+    ],
+    melody: [
+      62, 0, 65, 0, 69, 0, 0, 67, 65, 0, 64, 0, 62, 0, 0, 0, 70, 0, 69, 0, 67, 0, 65, 0, 64, 0, 61,
+      0, 62, 0, 0, 0,
+    ],
+    sparkle: [
+      74, 0, 0, 0, 81, 0, 0, 0, 77, 0, 0, 0, 76, 0, 0, 0, 82, 0, 0, 0, 79, 0, 0, 0, 76, 0, 0, 0, 74,
+      0, 0, 0,
+    ],
+    shaker: [
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0,
+    ],
+  },
 };
 
 // Consonant musical riffs for proximity NPC musicians (D Major / G Major blend cleanly with park BGM!)
@@ -354,6 +413,37 @@ function createParkReverbImpulse(ctx, duration = 1.65, decay = 2.6) {
       const white = Math.random() * 2 - 1;
       lp = lp * 0.72 + white * 0.28; // warm open-air plaza tail
       data[i] = lp * env * 0.42;
+    }
+  }
+  return buffer;
+}
+
+export function createCathedralReverbImpulse(ctx, duration = 3.8, decay = 1.85) {
+  const rate = ctx.sampleRate;
+  const length = Math.max(1, Math.floor(rate * duration));
+  const buffer = ctx.createBuffer(2, length, rate);
+  // Subtle vaulted stone early reflections (in seconds)
+  const earlyTaps = [0.023, 0.041, 0.067, 0.097];
+  const earlyGains = [0.24, 0.18, 0.14, 0.1];
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch);
+    let lp = 0;
+    let seed = (ch === 0 ? 0x51a7b3d1 : 0x9c3e27f5) >>> 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / length;
+      const env = (1 - t) ** decay;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const white = (seed / 0xffffffff) * 2 - 1;
+      // Progressive stone-vault high-frequency damping across the long tail
+      const damp = 0.68 + 0.24 * t;
+      lp = lp * damp + white * (1 - damp);
+      data[i] = lp * env * 0.56;
+    }
+    for (let k = 0; k < earlyTaps.length; k++) {
+      const tapIdx = Math.floor((earlyTaps[k] + ch * 0.004) * rate);
+      if (tapIdx > 0 && tapIdx < length) {
+        data[tapIdx] += earlyGains[k] * (ch === 0 ? 1 : -1);
+      }
     }
   }
   return buffer;
@@ -741,6 +831,9 @@ export function resolveEventTheme(effect) {
 export function resolveDistrictAmbientTheme(regionName = '', floor = 0) {
   const name = typeof regionName === 'string' ? regionName.trim().toLowerCase() : '';
   if (name) {
+    if (isGothicHallRegion(name)) {
+      return 'gothic_cathedral';
+    }
     if (
       name.includes('café') ||
       name.includes('cafe') ||
@@ -984,6 +1077,11 @@ export function createCocoAudio() {
   let alertBus = null;
   let bgmReverbSend = null;
   let sfxReverbSend = null;
+  let cathedralConvolver = null;
+  let bgmCathedralSend = null;
+  let sfxCathedralSend = null;
+  let cathedralMix = 0;
+  let targetCathedralMix = 0;
   let noiseBuffer = null;
   let muted = false;
   let voiceDucking = false;
@@ -1002,6 +1100,22 @@ export function createCocoAudio() {
     return 0.34 * musicVolume * duckGain;
   }
 
+  function targetParkBgmReverbGain(targetBgm = targetMusicGain()) {
+    return targetBgm * (1 - cathedralMix * 0.72);
+  }
+
+  function targetCathedralBgmReverbGain(targetBgm = targetMusicGain()) {
+    return targetBgm * cathedralMix * 0.85;
+  }
+
+  function targetParkSfxReverbGain() {
+    return 0.34 * sfxVolume * (1 - cathedralMix * 0.72);
+  }
+
+  function targetCathedralSfxReverbGain() {
+    return 0.55 * sfxVolume * cathedralMix;
+  }
+
   function applyEnsembleDuck(nextDuck, now) {
     const clamped = Math.max(ENSEMBLE_DUCK_MIN_GAIN, Math.min(1, nextDuck));
     if (Math.abs(clamped - ensembleDuckGain) < 1e-4) return;
@@ -1011,7 +1125,14 @@ export function createCocoAudio() {
       const targetBgm = targetMusicGain();
       const timeConstant = duckingDown ? ENSEMBLE_DUCK_ATTACK_SEC : ENSEMBLE_DUCK_RELEASE_SEC;
       bgmBus?.gain.setTargetAtTime(targetBgm, now, timeConstant);
-      bgmReverbSend?.gain.setTargetAtTime(targetBgm, now, timeConstant);
+      bgmReverbSend?.gain.setTargetAtTime(targetParkBgmReverbGain(targetBgm), now, timeConstant);
+      if (cathedralMix > 0) {
+        bgmCathedralSend?.gain.setTargetAtTime(
+          targetCathedralBgmReverbGain(targetBgm),
+          now,
+          timeConstant,
+        );
+      }
     }
   }
 
@@ -1262,10 +1383,10 @@ export function createCocoAudio() {
       convolver.buffer = createParkReverbImpulse(ctx);
       convolver.connect(master);
       bgmReverbSend = ctx.createGain();
-      bgmReverbSend.gain.value = initialBgm;
+      bgmReverbSend.gain.value = targetParkBgmReverbGain(initialBgm);
       bgmReverbSend.connect(convolver);
       sfxReverbSend = ctx.createGain();
-      sfxReverbSend.gain.value = 0.34 * sfxVolume;
+      sfxReverbSend.gain.value = targetParkSfxReverbGain();
       sfxReverbSend.connect(convolver);
 
       noiseBuffer = createNoiseBuffer(ctx, 1.2);
@@ -1282,11 +1403,48 @@ export function createCocoAudio() {
     }
   }
 
+  function ensureCathedralReverbBus() {
+    if (!ctx || !master || cathedralConvolver) return cathedralConvolver;
+    cathedralConvolver = ctx.createConvolver();
+    cathedralConvolver.buffer = createCathedralReverbImpulse(ctx);
+    cathedralConvolver.connect(master);
+    bgmCathedralSend = ctx.createGain();
+    bgmCathedralSend.gain.value = targetCathedralBgmReverbGain();
+    bgmCathedralSend.connect(cathedralConvolver);
+    sfxCathedralSend = ctx.createGain();
+    sfxCathedralSend.gain.value = targetCathedralSfxReverbGain();
+    sfxCathedralSend.connect(cathedralConvolver);
+    // Attach existing pooled & active reverb sends to the new cathedral bus
+    for (const lease of activeLeases) {
+      if (lease.connected && lease.send && !lease.cathedralConnected) {
+        const destSend = lease.bus === bgmBus ? bgmCathedralSend : sfxCathedralSend;
+        if (destSend) {
+          lease.send.connect(destSend);
+          lease.cathedralConnected = true;
+        }
+      }
+    }
+    for (const pool of freePools.values()) {
+      for (let i = 0; i < pool.length; i++) {
+        const lease = pool[i];
+        if (lease.connected && lease.send && !lease.cathedralConnected) {
+          const destSend = lease.bus === bgmBus ? bgmCathedralSend : sfxCathedralSend;
+          if (destSend) {
+            lease.send.connect(destSend);
+            lease.cathedralConnected = true;
+          }
+        }
+      }
+    }
+    return cathedralConvolver;
+  }
+
   function makePannedDest(bus, pan = 0, reverbAmt = 0.25) {
     if (!ctx) return null;
     reclaimStaleLeases(ctx.currentTime);
 
     const targetReverbSend = bus === bgmBus ? bgmReverbSend : sfxReverbSend;
+    const targetCathedralSend = bus === bgmBus ? bgmCathedralSend : sfxCathedralSend;
     const pool = freePools.get(bus);
     let lease = pool && pool.length > 0 ? pool.pop() : null;
     if (!lease) {
@@ -1297,6 +1455,7 @@ export function createCocoAudio() {
         panner,
         send,
         connected: false,
+        cathedralConnected: false,
         activeSources: 0,
         sealed: false,
         maxEndTime: 0,
@@ -1314,8 +1473,15 @@ export function createCocoAudio() {
       lease.panner.connect(bus);
       if (lease.send && targetReverbSend) {
         lease.panner.connect(lease.send).connect(targetReverbSend);
+        if (targetCathedralSend) {
+          lease.send.connect(targetCathedralSend);
+          lease.cathedralConnected = true;
+        }
       }
       lease.connected = true;
+    } else if (lease.send && targetCathedralSend && !lease.cathedralConnected) {
+      lease.send.connect(targetCathedralSend);
+      lease.cathedralConnected = true;
     }
 
     lease.activeSources = 0;
@@ -1645,11 +1811,83 @@ export function createCocoAudio() {
     src.start(time, Math.random() * 0.5, 0.09);
   }
 
+  function playPipeOrgan(freq, time, dur, vol, dest) {
+    if (!ctx || vol < 0.001) return;
+    // Layered 8' fundamental, 4' octave, and 2-2/3' nazard pipes through a warm Gothic lowpass
+    const o1 = ctx.createOscillator();
+    const o2 = ctx.createOscillator();
+    const o3 = ctx.createOscillator();
+    const g2 = ctx.createGain();
+    const g3 = ctx.createGain();
+    const lp = ctx.createBiquadFilter();
+    const gain = createGainEnvelope(time, vol, 0.065, dur, vol * 0.88, Math.max(0.09, dur * 0.82));
+
+    o1.type = 'sawtooth';
+    o2.type = 'triangle';
+    o3.type = 'sine';
+    o1.frequency.setValueAtTime(freq, time);
+    o2.frequency.setValueAtTime(freq * 2.0, time);
+    o3.frequency.setValueAtTime(freq * 3.0, time);
+    g2.gain.value = 0.42;
+    g3.gain.value = 0.16;
+
+    lp.type = 'lowpass';
+    lp.frequency.value = Math.min(2600, Math.max(720, freq * 4.5));
+    lp.Q.value = 0.9;
+
+    o1.connect(lp);
+    o2.connect(g2).connect(lp);
+    o3.connect(g3).connect(lp);
+    lp.connect(gain).connect(dest);
+    const endTime = time + dur + 0.08;
+    registerVoice(dest, [o1, o2, o3], [g2, g3, lp, gain], endTime);
+    o1.start(time);
+    o2.start(time);
+    o3.start(time);
+    o1.stop(endTime);
+    o2.stop(endTime);
+    o3.stop(endTime);
+  }
+
+  function playCathedralChoir(freq, time, dur, vol, dest) {
+    if (!ctx || vol < 0.001) return;
+    const o1 = ctx.createOscillator();
+    const o2 = ctx.createOscillator();
+    const f1 = ctx.createBiquadFilter();
+    const f2 = ctx.createBiquadFilter();
+    const gain = createGainEnvelope(time, vol, 0.18, dur, vol * 0.84, Math.max(0.2, dur * 0.72));
+    const endTime = time + dur + 0.1;
+
+    o1.type = 'sawtooth';
+    o2.type = 'triangle';
+    o1.frequency.setValueAtTime(freq * 0.9975, time);
+    o2.frequency.setValueAtTime(freq * 1.0025, time);
+
+    // Reverent "oo / ah" cathedral choir vowel formants
+    f1.type = 'bandpass';
+    f1.frequency.value = 540;
+    f1.Q.value = 2.6;
+    f2.type = 'bandpass';
+    f2.frequency.value = 1120;
+    f2.Q.value = 3.4;
+
+    o1.connect(f1).connect(gain);
+    o2.connect(f2).connect(gain);
+    gain.connect(dest);
+    registerVoice(dest, [o1, o2], [f1, f2, gain], endTime);
+    o1.start(time);
+    o2.start(time);
+    o1.stop(endTime);
+    o2.stop(endTime);
+  }
+
   function playVoiceByName(name, freq, time, dur, vol, dest) {
     if (name === 'trumpet') playTrumpet(freq, time, dur, vol * 0.72, dest);
     else if (name === 'celesta') playCelesta(freq, time, dur * 1.45, vol * 0.92, dest);
     else if (name === 'marimba') playMarimba(freq, time, dur * 0.95, vol * 1.05, dest);
     else if (name === 'accordion') playAccordion(freq, time, dur, vol * 0.62, dest);
+    else if (name === 'organ') playPipeOrgan(freq, time, dur * 1.65, vol * 0.78, dest);
+    else if (name === 'choir') playCathedralChoir(freq, time, dur * 2.0, vol * 0.72, dest);
   }
 
   function playAlebrijeVoice(name, freq, time, dur, vol, dest) {
@@ -1695,21 +1933,32 @@ export function createCocoAudio() {
     const g = st.gain;
     if (g < 0.015) return;
 
-    const dest = makePannedDest(bgmBus, st.pan, 0.35);
+    const isGothicOrgan = t.leadVoice === 'organ' || t.padVoice === 'choir';
+    const dest = makePannedDest(bgmBus, st.pan, isGothicOrgan ? 0.52 : 0.35);
     const bassNote = t.bass[idx];
     if (bassNote) {
-      playGuitarron(midi(bassNote), time, stepDur * 2.1, 0.24 * g, dest);
+      if (isGothicOrgan) {
+        playPipeOrgan(midi(bassNote), time, stepDur * 3.6, 0.2 * g, dest);
+      } else {
+        playGuitarron(midi(bassNote), time, stepDur * 2.1, 0.24 * g, dest);
+      }
     }
 
     const chord = t.chords[idx];
     if (chord) {
-      // Mexican acoustic vihuela/guitar gentle arpeggiated strum!
-      chord.forEach((n, ci) => {
-        playNylonGuitar(midi(n), time + ci * 0.018, stepDur * 1.85, 0.095 * g, dest);
-      });
-      // Soft carousel accordion pad on downbeats for amusement-park warmth
-      if (t.padVoice && idx % (t.meter * 2) === 0) {
-        playAccordion(midi(chord[0] - 12), time, stepDur * t.meter * 1.9, 0.055 * g, dest);
+      if (t.padVoice === 'choir') {
+        for (let ci = 0; ci < chord.length; ci++) {
+          playCathedralChoir(midi(chord[ci]), time + ci * 0.025, stepDur * 5.8, 0.068 * g, dest);
+        }
+      } else {
+        // Mexican acoustic vihuela/guitar gentle arpeggiated strum!
+        chord.forEach((n, ci) => {
+          playNylonGuitar(midi(n), time + ci * 0.018, stepDur * 1.85, 0.095 * g, dest);
+        });
+        // Soft carousel accordion pad on downbeats for amusement-park warmth
+        if (t.padVoice && idx % (t.meter * 2) === 0) {
+          playAccordion(midi(chord[0] - 12), time, stepDur * t.meter * 1.9, 0.055 * g, dest);
+        }
       }
     }
 
@@ -2255,10 +2504,12 @@ export function createCocoAudio() {
       const { topIdx0, topWeight0, topIdx1, topWeight1, totalW, presence, panSums } = speakerEval;
 
       const region = regionAt(lx, lnorth, lfloor);
-      const regionName = region?.[0] ?? '';
+      const regionName =
+        region?.[0] ?? (typeof listener.regionName === 'string' ? listener.regionName : '');
       if (regionName !== lastRegionName) {
         lastRegionName = regionName;
         listenerEnclosed = isEnclosedLocation({ regionName });
+        targetCathedralMix = isGothicHallRegion(regionName) ? 1 : 0;
       }
       const bedThemeKey = regionName ? resolveDistrictAmbientTheme(regionName, lfloor) : '';
       const bedIdx = bedThemeKey ? (THEME_INDEX[bedThemeKey] ?? -1) : -1;
@@ -2288,6 +2539,19 @@ export function createCocoAudio() {
 
     const musicAudible = !muted && musicVolume > 0;
     const smooth = 1 - Math.exp(-dt * 3.6);
+    if (cathedralMix !== targetCathedralMix) {
+      if (targetCathedralMix > 0) ensureCathedralReverbBus();
+      const reverbSmooth = 1 - Math.exp(-dt * 2.4);
+      cathedralMix += (targetCathedralMix - cathedralMix) * reverbSmooth;
+      if (Math.abs(cathedralMix - targetCathedralMix) < 1e-3) {
+        cathedralMix = targetCathedralMix;
+      }
+      const targetBgm = targetMusicGain();
+      bgmReverbSend?.gain.setTargetAtTime(targetParkBgmReverbGain(targetBgm), now, 0.08);
+      bgmCathedralSend?.gain.setTargetAtTime(targetCathedralBgmReverbGain(targetBgm), now, 0.08);
+      sfxReverbSend?.gain.setTargetAtTime(targetParkSfxReverbGain(), now, 0.08);
+      sfxCathedralSend?.gain.setTargetAtTime(targetCathedralSfxReverbGain(), now, 0.08);
+    }
     for (let i = 0; i < themeEntries.length; i++) {
       const st = themeEntries[i];
       st.gain += (st.targetGain - st.gain) * smooth;
@@ -2597,7 +2861,18 @@ export function createCocoAudio() {
     if (ctx) {
       const targetBgm = targetMusicGain();
       bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
-      bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
+      bgmReverbSend?.gain.setTargetAtTime(
+        targetParkBgmReverbGain(targetBgm),
+        ctx.currentTime,
+        0.05,
+      );
+      if (cathedralMix > 0) {
+        bgmCathedralSend?.gain.setTargetAtTime(
+          targetCathedralBgmReverbGain(targetBgm),
+          ctx.currentTime,
+          0.05,
+        );
+      }
     }
     notifyStateChange();
     return muted;
@@ -2608,7 +2883,18 @@ export function createCocoAudio() {
     if (ctx && !muted) {
       const targetBgm = targetMusicGain();
       bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
-      bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
+      bgmReverbSend?.gain.setTargetAtTime(
+        targetParkBgmReverbGain(targetBgm),
+        ctx.currentTime,
+        0.05,
+      );
+      if (cathedralMix > 0) {
+        bgmCathedralSend?.gain.setTargetAtTime(
+          targetCathedralBgmReverbGain(targetBgm),
+          ctx.currentTime,
+          0.05,
+        );
+      }
     }
     return musicVolume;
   }
@@ -2621,7 +2907,18 @@ export function createCocoAudio() {
       const targetBgm = targetMusicGain();
       const timeConstant = voiceDucking ? VOICE_DUCK_ATTACK_SEC : VOICE_DUCK_RELEASE_SEC;
       bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, timeConstant);
-      bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, timeConstant);
+      bgmReverbSend?.gain.setTargetAtTime(
+        targetParkBgmReverbGain(targetBgm),
+        ctx.currentTime,
+        timeConstant,
+      );
+      if (cathedralMix > 0) {
+        bgmCathedralSend?.gain.setTargetAtTime(
+          targetCathedralBgmReverbGain(targetBgm),
+          ctx.currentTime,
+          timeConstant,
+        );
+      }
     }
     return voiceDucking;
   }
@@ -2631,7 +2928,14 @@ export function createCocoAudio() {
     if (ctx) {
       sfxBus?.gain.setTargetAtTime(0.72 * sfxVolume, ctx.currentTime, 0.05);
       npcBus?.gain.setTargetAtTime(0.56 * sfxVolume, ctx.currentTime, 0.05);
-      sfxReverbSend?.gain.setTargetAtTime(0.34 * sfxVolume, ctx.currentTime, 0.05);
+      sfxReverbSend?.gain.setTargetAtTime(targetParkSfxReverbGain(), ctx.currentTime, 0.05);
+      if (cathedralMix > 0) {
+        sfxCathedralSend?.gain.setTargetAtTime(
+          targetCathedralSfxReverbGain(),
+          ctx.currentTime,
+          0.05,
+        );
+      }
     }
     if (sfxVolume <= 0) {
       applyEnsembleDuck(1, ctx?.currentTime ?? 0);
@@ -2669,6 +2973,18 @@ export function createCocoAudio() {
     listenerPoseValid = false;
     lastRegionName = null;
     listenerEnclosed = false;
+    targetCathedralMix = 0;
+    if (cathedralMix > 0) {
+      cathedralMix = 0;
+      if (ctx) {
+        const now = ctx.currentTime;
+        const targetBgm = targetMusicGain();
+        bgmReverbSend?.gain.setTargetAtTime(targetParkBgmReverbGain(targetBgm), now, 0.05);
+        bgmCathedralSend?.gain.setTargetAtTime(0, now, 0.05);
+        sfxReverbSend?.gain.setTargetAtTime(targetParkSfxReverbGain(), now, 0.05);
+        sfxCathedralSend?.gain.setTargetAtTime(0, now, 0.05);
+      }
+    }
     npcScanElapsed = 0;
     alebrijeScanElapsed = 0;
     if (
@@ -2731,6 +3047,9 @@ export function createCocoAudio() {
     },
     get activeTheme() {
       return activeThemeName;
+    },
+    get cathedralReverbMix() {
+      return cathedralMix;
     },
     get speakerCount() {
       return speakerDefs.length;

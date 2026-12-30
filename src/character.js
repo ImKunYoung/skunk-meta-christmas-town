@@ -110,7 +110,7 @@ const PACE_EPSILON = 0.001;
 export const NAMEPLATE_BASE_Y = 1.91;
 export const SIT_BODY_DROP = 0.155;
 export const SIT_LEG_PITCH = 1.42;
-export const SIT_KNEE_PITCH = -1.35;
+export const SIT_KNEE_PITCH = -1.38;
 export const SIT_ARM_PITCH = 0.42;
 
 // Transform slot indices per remote visitor
@@ -118,20 +118,20 @@ const SLOT_ROOT = 0;
 const SLOT_BODY = 1;
 const SLOT_LEG_L = 2;
 const SLOT_LEG_R = 3;
-const SLOT_SHIN_L = 4;
-const SLOT_SHIN_R = 5;
-const SLOT_ARM_L = 6;
-const SLOT_ARM_R = 7;
+const SLOT_ARM_L = 4;
+const SLOT_ARM_R = 5;
+const SLOT_SHIN_L = 6;
+const SLOT_SHIN_R = 7;
 
 const SLOT_BY_NAME = {
   root: SLOT_ROOT,
   body: SLOT_BODY,
   legL: SLOT_LEG_L,
   legR: SLOT_LEG_R,
-  shinL: SLOT_SHIN_L,
-  shinR: SLOT_SHIN_R,
   armL: SLOT_ARM_L,
   armR: SLOT_ARM_R,
+  shinL: SLOT_SHIN_L,
+  shinR: SLOT_SHIN_R,
 };
 
 function getVisitorAccessoryDescriptors(coatMaterial) {
@@ -183,7 +183,7 @@ function getVisitorAccessoryDescriptors(coatMaterial) {
   ];
 }
 
-// Build 26-piece remote visitor descriptor grouped into 12 (geometry, material) buckets
+// Build 24-piece remote visitor descriptor grouped into 12 (geometry, material) buckets
 function buildVisitorPieces(registerBucket) {
   const descriptors = [
     ...getCalaveraRigDescriptors(sharedCoatMat),
@@ -792,10 +792,10 @@ export function createCharacterSystem(scene, names, options = {}) {
     new Matrix4(), // SLOT_BODY
     new Matrix4(), // SLOT_LEG_L
     new Matrix4(), // SLOT_LEG_R
-    new Matrix4(), // SLOT_SHIN_L
-    new Matrix4(), // SLOT_SHIN_R
     new Matrix4(), // SLOT_ARM_L
     new Matrix4(), // SLOT_ARM_R
+    new Matrix4(), // SLOT_SHIN_L
+    new Matrix4(), // SLOT_SHIN_R
   ];
 
   function createActorRecord(player, { interactive }) {
@@ -1172,7 +1172,7 @@ export function createCharacterSystem(scene, names, options = {}) {
           for (let li = 0; li < 2; li++) {
             const side = li === 0 ? -1 : 1;
 
-            // Leg world matrix
+            // Leg (thigh) world matrix
             tmpLocalMat.makeRotationX(poseScratch.legX[li]);
             tmpLocalMat.setPosition(
               side * CALAVERA_LEG_PIVOT.x,
@@ -1182,7 +1182,7 @@ export function createCharacterSystem(scene, names, options = {}) {
             const legMat = slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R];
             legMat.multiplyMatrices(bodyMat, tmpLocalMat);
 
-            // Shin world matrix (knee child of leg)
+            // Shin (knee -> calf + shoe) world matrix
             tmpLocalMat.makeRotationX(poseScratch.kneeX[li]);
             tmpLocalMat.setPosition(
               CALAVERA_KNEE_PIVOT.x,
