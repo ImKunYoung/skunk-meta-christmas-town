@@ -353,6 +353,7 @@ export function addPiece(parent, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) {
 }
 
 export const CALAVERA_LEG_PIVOT = Object.freeze({ x: 0.106, y: 0.741, z: 0 });
+export const CALAVERA_KNEE_PIVOT = Object.freeze({ x: 0, y: -0.33, z: 0 });
 export const CALAVERA_ARM_PIVOT = Object.freeze({ x: 0.229, y: 1.227, z: 0 });
 
 export function getCalaveraRigDescriptors(coatMaterial, options = {}) {
@@ -419,20 +420,28 @@ export function getCalaveraRigDescriptors(coatMaterial, options = {}) {
 
   for (const side of [-1, 1]) {
     const legSlot = side < 0 ? 'legL' : 'legR';
+    const shinSlot = side < 0 ? 'shinL' : 'shinR';
     const armSlot = side < 0 ? 'armL' : 'armR';
     descriptors.push(
       {
         slot: legSlot,
         geo: boxGeo,
         mat: pants,
-        position: [0, -0.312, 0],
-        scale: [0.15, 0.627, 0.16],
+        position: [0, -0.175, 0],
+        scale: [0.15, 0.37, 0.16],
       },
       {
-        slot: legSlot,
+        slot: shinSlot,
+        geo: boxGeo,
+        mat: pants,
+        position: [0, -0.15, 0],
+        scale: [0.142, 0.36, 0.152],
+      },
+      {
+        slot: shinSlot,
         geo: boxGeo,
         mat: shoe,
-        position: [0, -0.682, -0.057],
+        position: [0, -0.36, -0.057],
         scale: [0.181, 0.102, 0.27],
       },
       {
@@ -466,13 +475,18 @@ export function buildCalaveraRig(coatMaterial, options = {}) {
     const leg = new Group();
     leg.position.set(side * CALAVERA_LEG_PIVOT.x, CALAVERA_LEG_PIVOT.y, CALAVERA_LEG_PIVOT.z);
 
+    const shin = new Group();
+    shin.position.set(CALAVERA_KNEE_PIVOT.x, CALAVERA_KNEE_PIVOT.y, CALAVERA_KNEE_PIVOT.z);
+    leg.add(shin);
+
     const arm = new Group();
     arm.position.set(side * CALAVERA_ARM_PIVOT.x, CALAVERA_ARM_PIVOT.y, CALAVERA_ARM_PIVOT.z);
     arm.rotation.z = side * 0.12;
 
     slotParents[side < 0 ? 'legL' : 'legR'] = leg;
+    slotParents[side < 0 ? 'shinL' : 'shinR'] = shin;
     slotParents[side < 0 ? 'armL' : 'armR'] = arm;
-    limbs.push([leg, arm, side]);
+    limbs.push([leg, arm, side, shin]);
   }
 
   for (const { slot, geo, mat, position, scale } of getCalaveraRigDescriptors(
