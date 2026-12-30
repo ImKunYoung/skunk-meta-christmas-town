@@ -4478,6 +4478,163 @@ test('unmuted BGM ducks smoothly near active ensembles, honors VOICE_DUCK_GAIN p
   });
 });
 
+test('suspend() restores ensemble-ducked BGM gains via applyEnsembleDuck and preserves muted and voiceDucking states', () => {
+  const clusters = buildClusteredEnsembleAgents();
+  const plazaCluster = clusters.find((c) => c.ensembleId === 'ensemble-npc-mariachi-1');
+  assert.ok(plazaCluster && plazaCluster.members.length === 4);
+
+  const nearPose = {
+    x: plazaCluster.centroid.x,
+    north: plazaCluster.centroid.north,
+    floor: plazaCluster.centroid.floor,
+    yaw: 0,
+  };
+  const farPose = {
+    x: plazaCluster.centroid.x + 100,
+    north: plazaCluster.centroid.north + 100,
+    floor: plazaCluster.centroid.floor,
+    yaw: 0,
+  };
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+
+    // 1. Calling suspend() before unlock() is a safe no-op
+    audio.suspend();
+    assert.equal(env.ctx, null, 'suspend() before unlock() must not create an AudioContext');
+
+    audio.unlock();
+    const bgmBus = env.gainNodes[1];
+    const bgmReverbSend = env.gainNodes[5];
+    assert.ok(Math.abs(bgmBus.gain.value - 0.34) < 1e-6);
+
+    // 2. Suspend near an ensemble -> restores bgmBus & bgmReverbSend to 0.34 and stays at 0.34 after unlock() away from ensembles
+    let t = 0.2;
+    env.advanceTo(t);
+    audio.update(0.1, nearPose, plazaCluster.members);
+    const duckedTarget = bgmBus.gain.value;
+    assert.ok(
+      duckedTarget < 0.34 && duckedTarget >= 0.34 * ENSEMBLE_DUCK_MIN_GAIN - 1e-6,
+      `expected bgmBus to duck below 0.34 near ensemble, got ${duckedTarget}`,
+    );
+    assert.ok(Math.abs(bgmReverbSend.gain.value - duckedTarget) < 1e-6);
+
+    audio.suspend();
+    assert.ok(
+      Math.abs(bgmBus.gain.value - 0.34) < 1e-6,
+      `expected suspend() to restore bgmBus gain to 0.34, got ${bgmBus.gain.value}`,
+    );
+    assert.ok(
+      Math.abs(bgmReverbSend.gain.value - 0.34) < 1e-6,
+      `expected suspend() to restore bgmReverbSend gain to 0.34, got ${bgmReverbSend.gain.value}`,
+    );
+    assert.equal(bgmBus.gain.targets.at(-1).constant, ENSEMBLE_DUCK_RELEASE_SEC);
+    assert.equal(bgmReverbSend.gain.targets.at(-1).constant, ENSEMBLE_DUCK_RELEASE_SEC);
+
+    audio.unlock();
+    for (let f = 0; f < 10; f++) {
+      t += 0.1;
+      env.advanceTo(t);
+      audio.update(0.1, farPose, plazaCluster.members);
+    }
+    assert.ok(
+      Math.abs(bgmBus.gain.value - 0.34) < 1e-6,
+      `expected bgmBus to remain at 0.34 after resume away from ensembles, got ${bgmBus.gain.value}`,
+    );
+    assert.ok(
+      Math.abs(bgmReverbSend.gain.value - 0.34) < 1e-6,
+      `expected bgmReverbSend to remain at 0.34 after resume away from ensembles, got ${bgmReverbSend.gain.value}`,
+    );
+
+    // Resuming near an ensemble re-ducks on the first update frame
+    t += 0.1;
+    env.advanceTo(t);
+    audio.update(0.1, nearPose, plazaCluster.members);
+    assert.ok(
+      bgmBus.gain.value < 0.34,
+      `expected bgmBus to re-duck when resuming near ensemble, got ${bgmBus.gain.value}`,
+    );
+    audio.suspend();
+    audio.unlock();
+    t += 0.1;
+    env.advanceTo(t);
+    audio.update(0.1, nearPose, plazaCluster.members);
+    assert.ok(
+      Math.abs(bgmBus.gain.value - duckedTarget) < 1e-6,
+      `expected immediate re-duck to ${duckedTarget} on first update near ensemble, got ${bgmBus.gain.value}`,
+    );
+
+    // 3. Muted state is preserved across suspend(), while ensembleDuckGain resets for later unmute away from ensembles
+    audio.setMuted(true);
+    assert.equal(bgmBus.gain.value, 0);
+    assert.equal(bgmReverbSend.gain.value, 0);
+    const mutedBgmTargets = bgmBus.gain.targets.length;
+    const mutedReverbTargets = bgmReverbSend.gain.targets.length;
+    audio.suspend();
+    assert.equal(bgmBus.gain.value, 0, 'suspend() while muted must preserve bgmBus silence');
+    assert.equal(
+      bgmReverbSend.gain.value,
+      0,
+      'suspend() while muted must preserve bgmReverbSend silence',
+    );
+    assert.equal(
+      bgmBus.gain.targets.length,
+      mutedBgmTargets,
+      'suspend() while muted must not schedule bgmBus gain updates',
+    );
+    assert.equal(
+      bgmReverbSend.gain.targets.length,
+      mutedReverbTargets,
+      'suspend() while muted must not schedule bgmReverbSend gain updates',
+    );
+    audio.unlock();
+    audio.setMuted(false);
+    assert.ok(
+      Math.abs(bgmBus.gain.value - 0.34) < 1e-6,
+      `expected unmuting after suspend() to restore 0.34, got ${bgmBus.gain.value}`,
+    );
+    assert.ok(Math.abs(bgmReverbSend.gain.value - 0.34) < 1e-6);
+
+    // 4. Active voice ducking is preserved across suspend(), while ensembleDuckGain resets for later voice release
+    t += 0.2;
+    env.advanceTo(t);
+    audio.update(0.1, nearPose, plazaCluster.members);
+    assert.ok(bgmBus.gain.value < 0.34);
+    audio.setVoiceDucking(true);
+    const voiceTarget = 0.34 * VOICE_DUCK_GAIN;
+    assert.ok(Math.abs(bgmBus.gain.value - voiceTarget) < 1e-6);
+    const voiceBgmTargets = bgmBus.gain.targets.length;
+    const voiceReverbTargets = bgmReverbSend.gain.targets.length;
+    audio.suspend();
+    assert.ok(
+      Math.abs(bgmBus.gain.value - voiceTarget) < 1e-6,
+      `suspend() during voice ducking must preserve VOICE_DUCK_GAIN (${voiceTarget}), got ${bgmBus.gain.value}`,
+    );
+    assert.ok(
+      Math.abs(bgmReverbSend.gain.value - voiceTarget) < 1e-6,
+      `suspend() during voice ducking must preserve bgmReverbSend VOICE_DUCK_GAIN (${voiceTarget}), got ${bgmReverbSend.gain.value}`,
+    );
+    assert.equal(
+      bgmBus.gain.targets.length,
+      voiceBgmTargets,
+      'suspend() during voice ducking must not override bgmBus gain',
+    );
+    assert.equal(
+      bgmReverbSend.gain.targets.length,
+      voiceReverbTargets,
+      'suspend() during voice ducking must not override bgmReverbSend gain',
+    );
+    audio.unlock();
+    audio.setVoiceDucking(false);
+    assert.ok(
+      Math.abs(bgmBus.gain.value - 0.34) < 1e-6,
+      `expected releasing voice ducking after suspend() to restore 0.34, got ${bgmBus.gain.value}`,
+    );
+    assert.ok(Math.abs(bgmReverbSend.gain.value - 0.34) < 1e-6);
+  });
+});
+
 test('guitarist holds each NPC_RIFFS.guitar chord riff for 8 consecutive ensemble steps', () => {
   const chord0PitchClasses = new Set([2, 6, 9]); // D, F#, A (D major riff [62,66,69,74,78,74,69,66])
   const chord1PitchClasses = new Set([7, 11, 2, 6]); // G, B, D, F# (G major riff [67,71,74,79,78,74,71,67])

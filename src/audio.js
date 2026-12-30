@@ -2662,7 +2662,7 @@ export function createCocoAudio() {
     npcTimers.clear();
     ensembleClocks.clear();
     alebrijeTimers.clear();
-    ensembleDuckGain = 1;
+    applyEnsembleDuck(1, ctx?.currentTime ?? 0);
     footstepDist = 0;
     activeSpeakerName = '';
     activeThemeName = '';
