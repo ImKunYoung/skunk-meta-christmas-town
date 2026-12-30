@@ -1,13 +1,63 @@
 """Core geometry primitives, Coco material palette, layout registry, and instanced archetypes."""
 import random
 from math import atan2, cos, pi, sin, sqrt
+from pathlib import Path
 
 import bpy
 
 SCENE = 'Coco · Ciudad de los Muertos'
 RNG = random.Random()
+PBR_TEXTURES_DIR = Path(__file__).resolve().parent.parent / 'public' / 'assets' / 'textures'
+PBR_UV_SCALE_METERS = 2.0
 
-# Rich Pixar Coco inspired palette: (hex_srgb, optional emission_strength, optional roughness)
+PBR_TEXTURE_SETS = ('plaster', 'masonry', 'paving', 'wood', 'metal', 'fabric')
+
+PALETTE_PBR_SET = {
+    'basalt': 'masonry',
+    'slate': 'masonry',
+    'stone': 'masonry',
+    'terracotta': 'masonry',
+    'navy': 'masonry',
+    'pave1': 'paving',
+    'pave2': 'paving',
+    'pave3': 'paving',
+    'pave4': 'paving',
+    'cobble-warm': 'paving',
+    'cobble-gold': 'paving',
+    'marble-w': 'paving',
+    'marble-b': 'paving',
+    'wood-floor': 'wood',
+    'wood-dark': 'wood',
+    'carpet': 'fabric',
+    'interior-wall': 'plaster',
+    'interior-warm': 'plaster',
+    'interior-teal': 'plaster',
+    'interior-rose': 'plaster',
+    'plaster': 'plaster',
+    'sand': 'plaster',
+    'rose': 'plaster',
+    'coral': 'plaster',
+    'pink': 'plaster',
+    'magenta': 'plaster',
+    'wine': 'plaster',
+    'indigo': 'plaster',
+    'blue': 'plaster',
+    'cyan': 'plaster',
+    'teal': 'plaster',
+    'jade': 'plaster',
+    'mint': 'plaster',
+    'ochre': 'plaster',
+    'lilac': 'plaster',
+    'ivory': 'plaster',
+    'bone': 'plaster',
+    'leaf': 'plaster',
+    'iron': 'metal',
+    'verdigris': 'metal',
+    'gold': 'metal',
+    'bronze': 'metal',
+}
+
+# Rich Pixar Coco inspired palette: (hex_srgb, optional emission_strength, optional roughness, optional metallic)
 PALETTE = {
     'basalt': (0x281f42,),
     'slate': (0x453864,),
@@ -44,10 +94,10 @@ PALETTE = {
     'ochre': (0xe37f38,),
     'lilac': (0xa36ed8,),
     'navy': (0x1c1638,),
-    'iron': (0x1f3346, 0.0, 0.48),
-    'verdigris': (0x2d6c78, 0.0, 0.55),
-    'gold': (0xf0a958, 0.24, 0.42),
-    'bronze': (0xa2594a, 0.0, 0.52),
+    'iron': (0x1f3346, 0.0, 0.48, 0.85),
+    'verdigris': (0x2d6c78, 0.0, 0.55, 0.75),
+    'gold': (0xf0a958, 0.24, 0.42, 0.95),
+    'bronze': (0xa2594a, 0.0, 0.52, 0.85),
     'ivory': (0xffe0b4,),
     'bone': (0xfff0cc,),
     'eye': (0x241836,),
@@ -148,18 +198,85 @@ def rgb(hex_color):
     return tuple(linear((hex_color >> n) & 255) for n in (16, 8, 0)) + (1.0,)
 
 
+def _load_pbr_image(set_name, channel, colorspace):
+    key = f'CocoPBR_{set_name}_{channel}'
+    existing = bpy.data.images.get(key)
+    if existing is not None:
+        return existing
+    img_path = PBR_TEXTURES_DIR / set_name / f'{channel}.webp'
+    if img_path.exists() and hasattr(bpy.data.images, 'load'):
+        img = bpy.data.images.load(str(img_path), check_existing=True)
+        img.name = key
+    else:
+        img = bpy.data.images.new(key, width=4, height=4)
+        img.filepath = str(img_path)
+    if hasattr(img, 'colorspace_settings') and img.colorspace_settings is not None:
+        img.colorspace_settings.name = colorspace
+    return img
+
+
+def _bind_pbr_texture_set(mat, shader, col, roughness, pbr_set, metallic=0.0):
+    tree = mat.node_tree
+    nodes = tree.nodes
+    links = tree.links
+
+    albedo_node = nodes.new('ShaderNodeTexImage')
+    albedo_node.image = _load_pbr_image(pbr_set, 'albedo', 'sRGB')
+    mix_node = nodes.new('ShaderNodeMix')
+    mix_node.data_type = 'RGBA'
+    mix_node.blend_type = 'MULTIPLY'
+    mix_node.inputs['Factor'].default_value = 1.0
+    mix_node.inputs['A'].default_value = col
+    links.new(albedo_node.outputs['Color'], mix_node.inputs['B'])
+    links.new(mix_node.outputs['Result'], shader.inputs['Base Color'])
+
+    normal_tex = nodes.new('ShaderNodeTexImage')
+    normal_tex.image = _load_pbr_image(pbr_set, 'normal', 'Non-Color')
+    normal_map = nodes.new('ShaderNodeNormalMap')
+    normal_map.inputs['Strength'].default_value = 0.75 if pbr_set in ('masonry', 'paving') else 0.55
+    links.new(normal_tex.outputs['Color'], normal_map.inputs['Color'])
+    links.new(normal_map.outputs['Normal'], shader.inputs['Normal'])
+
+    orm_tex = nodes.new('ShaderNodeTexImage')
+    orm_tex.image = _load_pbr_image(pbr_set, 'orm', 'Non-Color')
+    sep = nodes.new('ShaderNodeSeparateColor')
+    links.new(orm_tex.outputs['Color'], sep.inputs['Color'])
+
+    rough_mul = nodes.new('ShaderNodeMath')
+    rough_mul.operation = 'MULTIPLY'
+    rough_mul.inputs[1].default_value = roughness
+    links.new(sep.outputs['Green'], rough_mul.inputs[0])
+    links.new(rough_mul.outputs['Value'], shader.inputs['Roughness'])
+    if pbr_set == 'metal':
+        metal_mul = nodes.new('ShaderNodeMath')
+        metal_mul.operation = 'MULTIPLY'
+        metal_mul.inputs[1].default_value = metallic if metallic > 0.0 else 1.0
+        links.new(sep.outputs['Blue'], metal_mul.inputs[0])
+        links.new(metal_mul.outputs['Value'], shader.inputs['Metallic'])
+    else:
+        shader.inputs['Metallic'].default_value = metallic
+
+    # Expose shared PBR set identifier in glTF material.extras.pbrSet
+    mat['pbrSet'] = pbr_set
+
+
 def make_materials():
     materials = {}
     for name, spec in PALETTE.items():
         hex_color = spec[0]
         emission = spec[1] if len(spec) > 1 else 0.0
         roughness = spec[2] if len(spec) > 2 else 0.80
+        metallic = spec[3] if len(spec) > 3 else 0.0
         mat = bpy.data.materials.get('Coco | ' + name) or bpy.data.materials.new('Coco | ' + name)
         col = rgb(hex_color)
         mat.diffuse_color = col
         shader = next(node for node in mat.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
         shader.inputs['Base Color'].default_value = col
         shader.inputs['Roughness'].default_value = roughness
+        shader.inputs['Metallic'].default_value = metallic
+        pbr_set = PALETTE_PBR_SET.get(name)
+        if pbr_set is not None:
+            _bind_pbr_texture_set(mat, shader, col, roughness, pbr_set, metallic)
         if emission > 0:
             shader.inputs['Emission Color'].default_value = col
             shader.inputs['Emission Strength'].default_value = emission
@@ -467,7 +584,63 @@ class Mesh:
         ]
         self.quad_tube(points, shade)
 
-    def to_datablock(self, materials):
+    def _assign_box_projected_uvs(self, data, uv_scale=PBR_UV_SCALE_METERS, generate_ao_uv=True):
+        if not self.faces or not self.verts:
+            return
+        inv_scale = 1.0 / max(1e-4, float(uv_scale))
+        uv0_layer = data.uv_layers.new(name='UVMap')
+        uv0_data = uv0_layer.data
+        uv1_data = data.uv_layers.new(name='UVMap_AO').data if generate_ao_uv else None
+
+        xs = [v[0] for v in self.verts]
+        ys = [v[1] for v in self.verts]
+        zs = [v[2] for v in self.verts]
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        min_z, max_z = min(zs), max(zs)
+        span_x = max(1e-4, max_x - min_x)
+        span_y = max(1e-4, max_y - min_y)
+        span_z = max(1e-4, max_z - min_z)
+
+        loop_idx = 0
+        for face in self.faces:
+            n_verts = len(face)
+            if n_verts >= 3:
+                p0 = self.verts[face[0]]
+                p1 = self.verts[face[1]]
+                p2 = self.verts[face[2]]
+                ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+                bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+                nx = abs(ay * bz - az * by)
+                ny = abs(az * bx - ax * bz)
+                nz = abs(ax * by - ay * bx)
+            else:
+                nx, ny, nz = 0.0, 0.0, 1.0
+
+            if nz >= nx and nz >= ny:
+                axis = 2
+            elif nx >= ny:
+                axis = 0
+            else:
+                axis = 1
+
+            for vi in face:
+                vx, vy, vz = self.verts[vi]
+                if axis == 2:
+                    u0, v0 = vx * inv_scale, vy * inv_scale
+                    u1, v1 = (vx - min_x) / span_x, (vy - min_y) / span_y
+                elif axis == 0:
+                    u0, v0 = vy * inv_scale, vz * inv_scale
+                    u1, v1 = (vy - min_y) / span_y, (vz - min_z) / span_z
+                else:
+                    u0, v0 = vx * inv_scale, vz * inv_scale
+                    u1, v1 = (vx - min_x) / span_x, (vz - min_z) / span_z
+                uv0_data[loop_idx].uv = (u0, v0)
+                if uv1_data is not None:
+                    uv1_data[loop_idx].uv = (u1, v1)
+                loop_idx += 1
+
+    def to_datablock(self, materials, uv_scale=PBR_UV_SCALE_METERS, generate_ao_uv=True):
         data = bpy.data.meshes.new(self.name)
         data.from_pydata(self.verts, [], self.faces)
         if data.validate():
@@ -477,6 +650,7 @@ class Mesh:
             slots[shade] = len(data.materials)
             data.materials.append(materials[shade])
         data.polygons.foreach_set('material_index', [slots[s] for s in self.shades])
+        self._assign_box_projected_uvs(data, uv_scale=uv_scale, generate_ao_uv=generate_ao_uv)
         data.update()
         return data
 

@@ -197,7 +197,7 @@ test('applyMaterialTextureFiltering and applyObjectTextureFiltering traverse all
   assert.equal(singleTex.anisotropy, 4);
 });
 
-test('createPresentationScreens uses 1024x512 power-of-two canvas with 4/3 scaling, trilinear filtering, and live setAnisotropy', async () => {
+test('createPresentationScreens uses 1536x708 aspect-matched canvas without ctx.scale, trilinear filtering, and live setAnisotropy', async () => {
   const prevDoc = globalThis.document;
   const canvases = [];
   globalThis.document = {
@@ -219,12 +219,12 @@ test('createPresentationScreens uses 1024x512 power-of-two canvas with 4/3 scali
 
     assert.equal(canvases.length, 2);
     for (const canvas of canvases) {
-      assert.equal(canvas.width, 1024);
-      assert.equal(canvas.height, 512);
-      assert.deepEqual(canvas.scaleCalls, [[1024 / 768, 512 / 384]]);
+      assert.equal(canvas.width, 1536);
+      assert.equal(canvas.height, 708);
+      assert.deepEqual(canvas.scaleCalls, []);
       assert.ok(
-        canvas.drawCalls.some((c) => c[0] === 'fillRect' && c[3] === 768 && c[4] === 384),
-        'expected logical 768x384 slide coordinates to remain unchanged',
+        canvas.drawCalls.some((c) => c[0] === 'fillRect' && c[3] === 1536 && c[4] === 708),
+        'expected native 1536x708 slide coordinates',
       );
     }
 

@@ -25,7 +25,7 @@ function createResourcePool(createValue) {
     get(key, arg) {
       let value = pool.get(key);
       if (!value) {
-        value = createValue(arg);
+        value = createValue(arg, key);
         pool.set(key, value);
       }
       return value;
@@ -71,11 +71,26 @@ const SHARED_MATERIAL_PRESETS = {
   },
   'lantern-glow': {
     color: 0xffffff,
-    emissive: 0xffd27a,
+    emissive: 0xffffff,
     emissiveIntensity: 1.4,
     roughness: 0.25,
   },
 };
+
+const BATCHED_EMISSIVE_MATERIALS = new Set(['lantern-glow', 'trim']);
+
+function applyBatchedEmissiveColorShader(material) {
+  if (material.userData?.overlayBatchedEmissiveApplied) return material;
+  material.customProgramCacheKey = () => 'overlay-batched-emissive-vcolor';
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n#if defined( USE_BATCHING_COLOR ) || defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR )\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
+    );
+  };
+  material.userData = { ...material.userData, overlayBatchedEmissiveApplied: true };
+  return material;
+}
 
 const SHARED_GEOMETRY_FACTORIES = {
   pillar: () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8),
@@ -342,7 +357,43 @@ function buildStationStair(def, { geometries, materials }) {
   };
 }
 
-function buildTerraceBridge(def, { geometries, materials }) {
+function mergeIntervals(intervals) {
+  if (intervals.length <= 1) return intervals;
+  const sorted = intervals.slice().sort((a, b) => a[0] - b[0]);
+  const merged = [sorted[0].slice()];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = merged[merged.length - 1];
+    const curr = sorted[i];
+    if (curr[0] <= prev[1] + 1e-4) {
+      if (curr[1] > prev[1]) prev[1] = curr[1];
+    } else {
+      merged.push(curr.slice());
+    }
+  }
+  return merged;
+}
+
+function subtractIntervals(start, end, openings) {
+  if (openings.length === 0) return [[start, end]];
+  const merged = mergeIntervals(openings);
+  const segments = [];
+  let cursor = start;
+  for (const [o0, o1] of merged) {
+    const c0 = Math.max(start, o0);
+    const c1 = Math.min(end, o1);
+    if (c1 <= c0) continue;
+    if (c0 - cursor > 0.05) {
+      segments.push([cursor, c0]);
+    }
+    cursor = Math.max(cursor, c1);
+  }
+  if (end - cursor > 0.05) {
+    segments.push([cursor, end]);
+  }
+  return segments;
+}
+
+function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] }) {
   const x0 = Number.isFinite(def.x0) ? def.x0 : 0;
   const x1 = Number.isFinite(def.x1) ? def.x1 : x0 + 10;
   const n0 = Number.isFinite(def.n0) ? def.n0 : 0;
@@ -360,42 +411,137 @@ function buildTerraceBridge(def, { geometries, materials }) {
 
   const collector = createInstanceCollector(boxGeo);
 
-  const dx = Math.abs(x1 - x0);
-  const dn = Math.abs(n1 - n0);
-  const cx = (x0 + x1) * 0.5;
-  const cz = -(n0 + n1) * 0.5;
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const minN = Math.min(n0, n1);
+  const maxN = Math.max(n0, n1);
+  const dx = maxX - minX;
+  const dn = maxN - minN;
+  const cx = (minX + maxX) * 0.5;
+  const cz = -(minN + maxN) * 0.5;
   const alongX = dx >= dn;
   const span = alongX ? dx : dn;
   const width = alongX ? dn : dx;
+
+  // Detect same-floor abutting terrace-bridge spans for junction openings and collinear seams
+  const ABUT_EPS = 0.08;
+  const FLOOR_EPS = 0.05;
+  const MIN_OVERLAP = 0.1;
+  const openingsBySide = new Map([
+    [-1, []],
+    [1, []],
+  ]);
+  let suppressLowEndPosts = false;
+
+  for (const other of terraceBridges) {
+    if (!other || other === def || (def.id && other.id === def.id)) continue;
+    const otherFloor = Number.isFinite(other.floor) ? other.floor : 0;
+    if (Math.abs(otherFloor - floor) > FLOOR_EPS) continue;
+    const ox0 = Number.isFinite(other.x0) ? other.x0 : 0;
+    const ox1 = Number.isFinite(other.x1) ? other.x1 : ox0 + 10;
+    const on0 = Number.isFinite(other.n0) ? other.n0 : 0;
+    const on1 = Number.isFinite(other.n1) ? other.n1 : on0 + 2.1;
+    const oMinX = Math.min(ox0, ox1);
+    const oMaxX = Math.max(ox0, ox1);
+    const oMinN = Math.min(on0, on1);
+    const oMaxN = Math.max(on0, on1);
+    const oAlongX = oMaxX - oMinX >= oMaxN - oMinN;
+
+    if (oAlongX !== alongX) {
+      if (alongX) {
+        // Host runs along X: side = -1 is north edge (maxN), side = +1 is south edge (minN)
+        const ov0 = Math.max(minX, oMinX);
+        const ov1 = Math.min(maxX, oMaxX);
+        if (ov1 - ov0 > MIN_OVERLAP) {
+          if (Math.abs(oMinN - maxN) <= ABUT_EPS) {
+            openingsBySide.get(-1).push([ov0, ov1]);
+          }
+          if (Math.abs(oMaxN - minN) <= ABUT_EPS) {
+            openingsBySide.get(1).push([ov0, ov1]);
+          }
+        }
+      } else {
+        // Host runs along N: side = -1 is west edge (minX), side = +1 is east edge (maxX)
+        const ov0 = Math.max(minN, oMinN);
+        const ov1 = Math.min(maxN, oMaxN);
+        if (ov1 - ov0 > MIN_OVERLAP) {
+          if (Math.abs(oMaxX - minX) <= ABUT_EPS) {
+            openingsBySide.get(-1).push([ov0, ov1]);
+          }
+          if (Math.abs(oMinX - maxX) <= ABUT_EPS) {
+            openingsBySide.get(1).push([ov0, ov1]);
+          }
+        }
+      }
+    } else if (alongX) {
+      const transverseOverlap = Math.min(maxN, oMaxN) - Math.max(minN, oMinN);
+      if (transverseOverlap > MIN_OVERLAP && Math.abs(oMaxX - minX) <= ABUT_EPS) {
+        suppressLowEndPosts = true;
+      }
+    } else {
+      const transverseOverlap = Math.min(maxX, oMaxX) - Math.max(minX, oMinX);
+      if (transverseOverlap > MIN_OVERLAP && Math.abs(oMaxN - minN) <= ABUT_EPS) {
+        suppressLowEndPosts = true;
+      }
+    }
+  }
 
   // Main iron deck slab and gilded edge trim
   collector.pushBox([cx, floor - 0.14, cz], [dx, 0.28, dn], ironMat);
 
   const halfW = width * 0.5 - 0.06;
+  const spanMin = alongX ? minX : minN;
+  const spanMax = alongX ? maxX : maxN;
   for (const side of [-1, 1]) {
-    if (alongX) {
-      const rz = cz + side * halfW;
-      collector.pushBox([cx, floor - 0.02, rz], [span, 0.08, 0.12], trimMat, { color: accent });
-      collector.pushBox([cx, floor + 0.96, rz], [span, 0.08, 0.1], trimMat, { color: accent });
-      collector.pushBox([cx, floor + 0.5, rz], [span, 0.06, 0.06], ironMat);
-    } else {
-      const rx = cx + side * halfW;
-      collector.pushBox([rx, floor - 0.02, cz], [0.12, 0.08, span], trimMat, { color: accent });
-      collector.pushBox([rx, floor + 0.96, cz], [0.1, 0.08, span], trimMat, { color: accent });
-      collector.pushBox([rx, floor + 0.5, cz], [0.06, 0.06, span], ironMat);
+    const segments = subtractIntervals(spanMin, spanMax, openingsBySide.get(side));
+    for (const [s0, s1] of segments) {
+      const segLen = s1 - s0;
+      const segMid = (s0 + s1) * 0.5;
+      if (alongX) {
+        const rz = cz + side * halfW;
+        collector.pushBox([segMid, floor - 0.02, rz], [segLen, 0.08, 0.12], trimMat, {
+          color: accent,
+        });
+        collector.pushBox([segMid, floor + 0.96, rz], [segLen, 0.08, 0.1], trimMat, {
+          color: accent,
+        });
+        collector.pushBox([segMid, floor + 0.5, rz], [segLen, 0.06, 0.06], ironMat);
+      } else {
+        const rx = cx + side * halfW;
+        const segCz = -segMid;
+        collector.pushBox([rx, floor - 0.02, segCz], [0.12, 0.08, segLen], trimMat, {
+          color: accent,
+        });
+        collector.pushBox([rx, floor + 0.96, segCz], [0.1, 0.08, segLen], trimMat, {
+          color: accent,
+        });
+        collector.pushBox([rx, floor + 0.5, segCz], [0.06, 0.06, segLen], ironMat);
+      }
     }
   }
 
   // Railing posts & hanging lanterns along the bridge span
+  const POST_OPENING_MARGIN = 0.05;
   const postCount = Math.max(3, Math.min(10, Math.round(span / 4.5) + 1));
   const lanternStride = postCount > 6 ? 2 : 1;
   for (let i = 0; i < postCount; i++) {
     const t = i / (postCount - 1);
+    const coord = alongX ? x0 + t * (x1 - x0) : n0 + t * (n1 - n0);
+    if (suppressLowEndPosts && Math.abs(coord - spanMin) <= ABUT_EPS) continue;
     const hasLantern = i === 0 || i === postCount - 1 || i % lanternStride === 0;
     const lanternColor = i % 2 === 0 ? accent : secondary;
     for (const side of [-1, 1]) {
-      const px = alongX ? x0 + t * (x1 - x0) : cx + side * halfW;
-      const pz = alongX ? cz + side * halfW : -(n0 + t * (n1 - n0));
+      const sideOpenings = openingsBySide.get(side);
+      let inOpening = false;
+      for (const [o0, o1] of sideOpenings) {
+        if (coord >= o0 - POST_OPENING_MARGIN && coord <= o1 + POST_OPENING_MARGIN) {
+          inOpening = true;
+          break;
+        }
+      }
+      if (inOpening) continue;
+      const px = alongX ? coord : cx + side * halfW;
+      const pz = alongX ? cz + side * halfW : -coord;
       collector.pushBox([px, floor + 0.52, pz], [0.09, 1.04, 0.09], ironMat);
       if (hasLantern) {
         collector.push(lanternGeo, lanternMat, [px, floor + 1.24, pz], {
@@ -760,13 +906,20 @@ export function buildExpansionOverlays(
   registry = createExpansionOverlayRegistry(),
 ) {
   const geometries = createResourcePool((factory) => factory());
-  const materials = createResourcePool((options) => new THREE.MeshStandardMaterial(options));
+  const materials = createResourcePool((options, key) => {
+    const material = new THREE.MeshStandardMaterial(options);
+    if (BATCHED_EMISSIVE_MATERIALS.has(key)) {
+      applyBatchedEmissiveColorShader(material);
+    }
+    return material;
+  });
   const group = new THREE.Group();
   group.name = 'ExpansionOverlays';
   group.matrixAutoUpdate = false;
 
   const builtIds = new Set();
   const entries = [];
+  const terraceBridges = [];
   const buckets = new Map();
   const directMeshes = [];
   let drawCalls = 0;
@@ -830,12 +983,17 @@ export function buildExpansionOverlays(
     if (!Array.isArray(defs) || defs.length === 0) return entries.length;
     const dirtyBuckets = new Set();
     for (const def of defs) {
+      if (def?.kind === 'terrace-bridge' && !terraceBridges.includes(def)) {
+        terraceBridges.push(def);
+      }
+    }
+    for (const def of defs) {
       if (!def || typeof def !== 'object') continue;
       const id = def.id ?? `${def.kind ?? 'overlay'}-${entries.length}`;
       if (builtIds.has(id)) continue;
       const builder = registry.get(def.kind);
       if (!builder) continue;
-      const built = builder(def, { geometries, materials });
+      const built = builder(def, { geometries, materials, terraceBridges });
       if (!built) continue;
       const hasInstances = Array.isArray(built.instances);
       const hasMeshes = Array.isArray(built.meshes);
@@ -924,6 +1082,7 @@ export function buildExpansionOverlays(
       materials.dispose();
       builtIds.clear();
       entries.length = 0;
+      terraceBridges.length = 0;
       drawCalls = 0;
       totalInstances = 0;
     },

@@ -108,7 +108,7 @@ function deriveCasaHearth(def, out) {
   out.circles.push([x, north, 0.7475, floor, floor + 0.48]);
   // Two slender stone framing jambs: radius 0.18 * 0.68, height 3.6 * 0.4 at floor + 0.72.
   for (const sx of [-0.62, 0.62]) {
-    out.circles.push([x + sx * cosY, north + sx * sinY, 0.1224, floor, floor + 1.44]);
+    out.circles.push([x + sx * cosY, north - sx * sinY, 0.1224, floor, floor + 1.44]);
   }
 }
 

@@ -1730,6 +1730,283 @@ test('resolveSlidingStep handles unobstructed steps, X-before-N diagonal fallbac
   }
 });
 
+test('analytical normal sliding glides smoothly along rotated OBBs, circular obstacles, angled quads, and stops cleanly in concave corners', () => {
+  // 1. Rotated 45-degree OBB: pushing obliquely slides along the rotated face tangent
+  {
+    const c = Math.SQRT1_2;
+    const s = Math.SQRT1_2;
+    const nav = createNavigation({
+      walks: [['Arena', -20, 20, -20, 20, 0]],
+      quads: [],
+      obbs: [[0, 0, 4, 0.5, c, s, 0, 3]],
+    });
+    // +localN outward normal is (-s, c), tangent is (c, s)
+    const nx = -s;
+    const nn = c;
+    const tx = c;
+    const tn = s;
+    const dist = RUN_SPEED / 60;
+    let x = nx * (0.5 + 0.33 + 0.01);
+    let north = nn * (0.5 + 0.33 + 0.01);
+    let floor = 0;
+    // Push 45 deg into wall: (-nx + tx) / sqrt(2) = (1, 0) (pure world +X, where X/N fallback would stall!)
+    const dx = (-nx + tx) * Math.SQRT1_2;
+    const dn = (-nn + tn) * Math.SQRT1_2;
+    const angle = Math.atan2(dx, dn);
+    let movedTan = 0;
+    for (let step = 0; step < 15; step++) {
+      const res = nav.resolveSlidingStep(x, north, floor, angle, dist);
+      assert.ok(res, `step ${step} against 45-deg OBB must slide instead of stalling`);
+      assert.ok(res.moved <= dist + 1e-9, 'slid distance must stay within requested distance');
+      assert.notEqual(
+        nav.moveFloor(x, north, res.x, res.north, floor),
+        undefined,
+        'every slid step must pass single-segment moveFloor',
+      );
+      movedTan += (res.x - x) * tx + (res.north - north) * tn;
+      x = res.x;
+      north = res.north;
+      floor = res.floor;
+    }
+    const idealTan = dist * Math.SQRT1_2 * 15;
+    assert.ok(
+      movedTan / idealTan > 0.9,
+      `expected >90% tangential glide along 45-deg OBB, got ${((movedTan / idealTan) * 100).toFixed(1)}%`,
+    );
+  }
+
+  // 2. Circular obstacle: pushing obliquely glides around the pillar
+  {
+    const nav = createNavigation({
+      walks: [['Plaza', -10, 10, -10, 10, 0]],
+      quads: [],
+      circles: [[0, 0, 1.0, 0, 3]],
+    });
+    const dist = RUN_SPEED / 60;
+    // Start at 45-deg NE of pillar, just outside radius 1.0 + 0.33 = 1.33
+    let x = Math.SQRT1_2 * 1.34;
+    let north = Math.SQRT1_2 * 1.34;
+    let floor = 0;
+    // Push due South (angle = PI): hits circle obliquely on NE quadrant, should glide East (+X)
+    const angle = Math.PI;
+    const startX = x;
+    for (let step = 0; step < 10; step++) {
+      const res = nav.resolveSlidingStep(x, north, floor, angle, dist);
+      assert.ok(res, `step ${step} against circle must slide`);
+      assert.ok(res.moved <= dist + 1e-9);
+      assert.notEqual(nav.moveFloor(x, north, res.x, res.north, floor), undefined);
+      assert.ok(Math.hypot(res.x, res.north) >= 1.33 - 1e-6, 'must not penetrate circle');
+      x = res.x;
+      north = res.north;
+      floor = res.floor;
+    }
+    assert.ok(x > startX + 0.25, `expected lateral glide around circle, moved dx=${x - startX}`);
+  }
+
+  // 3. Angled quad boundary (with a seam to an adjacent quad): glides along outer angled edge
+  {
+    // Two 45-deg rotated ribbon quads joined seamlessly along their shared edge
+    const c = Math.SQRT1_2;
+    const s = Math.SQRT1_2;
+    const toWorld = (u, v) => [u * c - v * s, u * s + v * c];
+    const [a1x, a1y] = toWorld(0, -2);
+    const [b1x, b1y] = toWorld(0, 2);
+    const [c1x, c1y] = toWorld(5, 2);
+    const [d1x, d1y] = toWorld(5, -2);
+    const [c2x, c2y] = toWorld(10, 2);
+    const [d2x, d2y] = toWorld(10, -2);
+    const nav = createNavigation({
+      walks: [],
+      quads: [
+        ['RampA', a1x, a1y, b1x, b1y, c1x, c1y, d1x, d1y, 0, 0],
+        ['RampB', d1x, d1y, c1x, c1y, c2x, c2y, d2x, d2y, 0, 0],
+      ],
+    });
+    const dist = RUN_SPEED / 60;
+    // Start near the +v boundary (v = 2 - 0.33 - 0.01 = 1.66) right before the seam at u = 4.6
+    let [x, north] = toWorld(4.6, 1.66);
+    let floor = 0;
+    // Push 45 deg into +v boundary and forward (+u): world dir = (c - s, s + c)/sqrt(2) = (0, 1)
+    const dx = (c - s) * Math.SQRT1_2;
+    const dn = (s + c) * Math.SQRT1_2;
+    const angle = Math.atan2(dx, dn);
+    let movedU = 0;
+    for (let step = 0; step < 15; step++) {
+      const res = nav.resolveSlidingStep(x, north, floor, angle, dist);
+      assert.ok(res, `step ${step} along angled quad boundary must not stall across seam`);
+      assert.ok(res.moved <= dist + 1e-9);
+      assert.notEqual(nav.moveFloor(x, north, res.x, res.north, floor), undefined);
+      movedU += (res.x - x) * c + (res.north - north) * s;
+      x = res.x;
+      north = res.north;
+      floor = res.floor;
+    }
+    const idealU = dist * Math.SQRT1_2 * 15;
+    assert.ok(
+      movedU / idealU > 0.9,
+      `expected >90% tangential glide along angled quad seam, got ${((movedU / idealU) * 100).toFixed(1)}%`,
+    );
+  }
+
+  // 4. Concave corner between two rotated OBBs: stops cleanly without oscillating or tunneling
+  {
+    const c = Math.SQRT1_2;
+    const s = Math.SQRT1_2;
+    const nav = createNavigation({
+      walks: [['Court', -10, 10, -10, 10, 0]],
+      quads: [],
+      // Two perpendicular 45-deg walls forming a V-shaped concave corner opening toward South (-N)
+      obbs: [
+        [-1.5, 1.5, 3, 0.25, c, -s, 0, 3],
+        [1.5, 1.5, 3, 0.25, c, s, 0, 3],
+      ],
+    });
+    const dist = RUN_SPEED / 60;
+    let x = 0;
+    let north = -1.5;
+    let floor = 0;
+    let stopped = false;
+    for (let step = 0; step < 40; step++) {
+      const res = nav.resolveSlidingStep(x, north, floor, 0, dist);
+      if (!res) {
+        stopped = true;
+        break;
+      }
+      assert.ok(res.moved <= dist + 1e-9);
+      assert.notEqual(nav.moveFloor(x, north, res.x, res.north, floor), undefined);
+      assert.ok(res.north >= north - 1e-6, 'must not oscillate backwards in concave corner');
+      x = res.x;
+      north = res.north;
+      floor = res.floor;
+    }
+    assert.ok(stopped, 'player pushing straight into a concave V-corner must come to a clean stop');
+    assert.ok(north < 2.0, `must not tunnel past concave corner, north=${north}`);
+  }
+});
+
+test('60Hz and 120Hz oblique sliding benchmark achieves <5% combined stall rate, >=0.65 OBB tangential ratio, and 100% server moveFloor acceptance on district.json', () => {
+  const nav = createNavigation(district);
+  const rotatedObbs = (district.obbs ?? []).filter(
+    (o) => Math.abs(o[4]) > 0.05 && Math.abs(o[5]) > 0.05,
+  );
+  const quads = district.quads ?? [];
+
+  const runObbTrials = (hz, maxTrials) => {
+    const dist = RUN_SPEED / hz;
+    let trials = 0;
+    let stalls = 0;
+    let totalRatio = 0;
+    for (let i = 0; i < rotatedObbs.length && trials < maxTrials; i++) {
+      const [cx, cn, , hn, c, s, yLow, yHigh] = rotatedObbs[i];
+      const nx = -s;
+      const nn = c;
+      const tx = c;
+      const tn = s;
+      const offset = hn + 0.33 + 0.02;
+      const sx = cx + nx * offset;
+      const sn = cn + nn * offset;
+      const f = nav.floorAt(sx, sn, yLow);
+      if (f === undefined || f + 1.76 <= yLow || f + 0.18 >= yHigh) continue;
+      if (!nav.canStand(sx, sn, f)) continue;
+      const dx = (-nx + tx) * Math.SQRT1_2;
+      const dn = (-nn + tn) * Math.SQRT1_2;
+      if (nav.moveFloor(sx, sn, sx + dx * dist, sn + dn * dist, f) !== undefined) continue;
+      trials += 1;
+      const res = nav.resolveSlidingStep(sx, sn, f, Math.atan2(dx, dn), dist);
+      if (!res) {
+        stalls += 1;
+        continue;
+      }
+      assert.ok(res.moved <= dist + 1e-9, 'OBB slide must stay within requested distance');
+      assert.notEqual(
+        nav.moveFloor(sx, sn, res.x, res.north, f),
+        undefined,
+        'OBB slide must pass single-segment moveFloor',
+      );
+      const ratio = ((res.x - sx) * tx + (res.north - sn) * tn) / (dist * Math.SQRT1_2);
+      totalRatio += ratio;
+      if (ratio < 0.1) stalls += 1;
+    }
+    return { trials, stalls, avgRatio: totalRatio / trials };
+  };
+
+  const runQuadTrials = (hz, maxTrials) => {
+    const dist = RUN_SPEED / hz;
+    let trials = 0;
+    let stalls = 0;
+    for (let i = 0; i < quads.length && trials < maxTrials; i++) {
+      const q = quads[i];
+      const verts = [
+        [q[1], q[2]],
+        [q[3], q[4]],
+        [q[5], q[6]],
+        [q[7], q[8]],
+      ];
+      const h = (q[9] + (q[10] ?? q[9])) * 0.5;
+      for (let e = 0; e < 4 && trials < maxTrials; e++) {
+        const [ax, ay] = verts[e];
+        const [bx, by] = verts[(e + 1) % 4];
+        const ex = bx - ax;
+        const ey = by - ay;
+        const len = Math.hypot(ex, ey);
+        if (len < 1.0) continue;
+        const tx = ex / len;
+        const tn = ey / len;
+        if (Math.abs(tx) < 0.05 || Math.abs(tn) < 0.05) continue;
+        const cx = (q[1] + q[3] + q[5] + q[7]) * 0.25;
+        const cn = (q[2] + q[4] + q[6] + q[8]) * 0.25;
+        const mx = (ax + bx) * 0.5;
+        const mn = (ay + by) * 0.5;
+        let nx = -tn;
+        let nn = tx;
+        if ((cx - mx) * nx + (cn - mn) * nn < 0) {
+          nx = -nx;
+          nn = -nn;
+        }
+        const sx = mx + nx * 0.35;
+        const sn = mn + nn * 0.35;
+        const f = nav.floorAt(sx, sn, h);
+        if (f === undefined || !nav.canStand(sx, sn, f)) continue;
+        const dx = (-nx + tx) * Math.SQRT1_2;
+        const dn = (-nn + tn) * Math.SQRT1_2;
+        if (nav.moveFloor(sx, sn, sx + dx * dist, sn + dn * dist, f) !== undefined) continue;
+        trials += 1;
+        const res = nav.resolveSlidingStep(sx, sn, f, Math.atan2(dx, dn), dist);
+        if (!res) {
+          stalls += 1;
+          break;
+        }
+        assert.ok(res.moved <= dist + 1e-9, 'quad slide must stay within requested distance');
+        assert.notEqual(
+          nav.moveFloor(sx, sn, res.x, res.north, f),
+          undefined,
+          'quad slide must pass single-segment moveFloor',
+        );
+        const ratio = ((res.x - sx) * tx + (res.north - sn) * tn) / (dist * Math.SQRT1_2);
+        if (ratio < 0.1) stalls += 1;
+        break;
+      }
+    }
+    return { trials, stalls };
+  };
+
+  for (const hz of [60, 120]) {
+    const obbRes = runObbTrials(hz, 200);
+    const quadRes = runQuadTrials(hz, 200);
+    const totalTrials = obbRes.trials + quadRes.trials;
+    const combinedStallRate = (obbRes.stalls + quadRes.stalls) / totalTrials;
+    assert.equal(totalTrials, 400, `expected 400 benchmark trials at ${hz}Hz`);
+    assert.ok(
+      combinedStallRate < 0.05,
+      `${hz}Hz combined stall rate must be <5%, got ${(combinedStallRate * 100).toFixed(2)}%`,
+    );
+    assert.ok(
+      obbRes.avgRatio >= 0.65,
+      `${hz}Hz OBB average tangential ratio must be >=0.65, got ${obbRes.avgRatio.toFixed(3)}`,
+    );
+  }
+});
+
 test('resolveSlidingStep sub-steps large distances, caps sub-step count, clamps contacts via binary search, and stays within server MAX_CREDIT', () => {
   // 1. Sub-step count splits distances > 0.04m and caps pathological inputs at 32 sub-steps
   {
@@ -1905,16 +2182,38 @@ test('CSR spatial index matches brute-force reference for floor, footing, slidin
     const f = nav.floorAt(x, n, hint);
     if (f === undefined || !nav.canStand(x, n, f)) continue;
     for (const angle of slideAngles) {
-      const actual = nav.resolveSlidingStep(x, n, f, angle, 0.9);
+      // Standalone resolveSlidingStep with CSR moveFloor must match brute-force reference identically
+      const standaloneActual = resolveSlidingStep(x, n, f, angle, 0.9, nav.moveFloor);
       const expected = ref.resolveSlidingStep(x, n, f, angle, 0.9);
       if (expected === null) {
-        assert.equal(actual, null, `resolveSlidingStep should block at (${x}, ${n}, ${f})`);
+        assert.equal(
+          standaloneActual,
+          null,
+          `standalone resolveSlidingStep should block at (${x}, ${n}, ${f})`,
+        );
       } else {
-        assert.ok(actual, `resolveSlidingStep should succeed at (${x}, ${n}, ${f})`);
-        assert.ok(Math.abs(actual.x - expected.x) < 1e-9);
-        assert.ok(Math.abs(actual.north - expected.north) < 1e-9);
-        assert.ok(Math.abs(actual.floor - expected.floor) < 1e-9);
-        assert.ok(Math.abs(actual.moved - expected.moved) < 1e-9);
+        assert.ok(
+          standaloneActual,
+          `standalone resolveSlidingStep should succeed at (${x}, ${n}, ${f})`,
+        );
+        assert.ok(Math.abs(standaloneActual.x - expected.x) < 1e-9);
+        assert.ok(Math.abs(standaloneActual.north - expected.north) < 1e-9);
+        assert.ok(Math.abs(standaloneActual.floor - expected.floor) < 1e-9);
+        assert.ok(Math.abs(standaloneActual.moved - expected.moved) < 1e-9);
+      }
+
+      // Analytical CSR nav.resolveSlidingStep must always return a single-segment move accepted by brute-force moveFloor
+      const analytical = nav.resolveSlidingStep(x, n, f, angle, 0.9);
+      if (analytical !== null) {
+        assert.ok(
+          analytical.moved <= 0.9 + 1e-9,
+          `analytical moved ${analytical.moved} must not exceed distance 0.9`,
+        );
+        assert.notEqual(
+          ref.moveFloor(x, n, analytical.x, analytical.north, f),
+          undefined,
+          `brute-force ref.moveFloor must accept analytical slide at (${x}, ${n}, ${f})`,
+        );
       }
     }
   }
@@ -2606,7 +2905,7 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
       x0: -36.15,
       x1: -33.95,
       n0: 158.5,
-      n1: 200.6,
+      n1: 199.05,
       floor: 23.4,
     },
     {
@@ -2614,7 +2913,7 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
       region: 'West Hills · Terrace 6',
       x0: -36.15,
       x1: -33.95,
-      n0: 197.5,
+      n0: 199.05,
       n1: 239.6,
       floor: 23.4,
     },
@@ -2623,8 +2922,8 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
       region: 'East Hills · Terrace 6',
       x0: 41.85,
       x1: 44.05,
-      n0: 158.5,
-      n1: 200.6,
+      n0: 160.05,
+      n1: 199.05,
       floor: 23.4,
     },
     {
@@ -2632,7 +2931,7 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
       region: 'East Hills · Terrace 6',
       x0: 41.85,
       x1: 44.05,
-      n0: 197.5,
+      n0: 199.05,
       n1: 239.6,
       floor: 23.4,
     },
@@ -3113,7 +3412,7 @@ test('derived runtime colliders block all 124 solid overlay prop footprints and 
         solidProps.push({
           label: `${overlay.id} hearth jamb`,
           x: overlay.x + sx * cosY,
-          north: overlay.north + sx * sinY,
+          north: overlay.north - sx * sinY,
           floor: overlay.floor,
         });
       }
@@ -3362,5 +3661,42 @@ test('authored NPC validator fails immediately when a blocked waypoint or blocke
         msg.includes('npc-injected-shelf') && msg.includes('seg[0]') && msg.includes('moveFloor'),
     ),
     `expected blocked segment failure for npc-injected-shelf seg[0], got: ${blockedSegment.failures.join('; ')}`,
+  );
+});
+
+test('terrace-bridge overlays have zero 3D deck volume overlaps in shared/district.json', () => {
+  const bridges = district.overlays.filter((o) => o.kind === 'terrace-bridge');
+  assert.equal(bridges.length, 33, `expected 33 terrace-bridge overlays, got ${bridges.length}`);
+
+  const overlaps = [];
+  for (let i = 0; i < bridges.length; i++) {
+    const a = bridges[i];
+    const ax0 = Math.min(a.x0, a.x1);
+    const ax1 = Math.max(a.x0, a.x1);
+    const an0 = Math.min(a.n0, a.n1);
+    const an1 = Math.max(a.n0, a.n1);
+    const ay0 = a.floor - 0.28;
+    const ay1 = a.floor + 1.24;
+    for (let j = i + 1; j < bridges.length; j++) {
+      const b = bridges[j];
+      const bx0 = Math.min(b.x0, b.x1);
+      const bx1 = Math.max(b.x0, b.x1);
+      const bn0 = Math.min(b.n0, b.n1);
+      const bn1 = Math.max(b.n0, b.n1);
+      const by0 = b.floor - 0.28;
+      const by1 = b.floor + 1.24;
+      const ox = Math.max(0, Math.min(ax1, bx1) - Math.max(ax0, bx0));
+      const on = Math.max(0, Math.min(an1, bn1) - Math.max(an0, bn0));
+      const oy = Math.max(0, Math.min(ay1, by1) - Math.max(ay0, by0));
+      const vol = ox * on * oy;
+      if (vol > 1e-6) {
+        overlaps.push(`${a.id} <-> ${b.id} (${vol.toFixed(3)} m^3)`);
+      }
+    }
+  }
+  assert.deepEqual(
+    overlaps,
+    [],
+    `expected zero terrace-bridge 3D volume overlaps, found: ${overlaps.join(', ')}`,
   );
 });

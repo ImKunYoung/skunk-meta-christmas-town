@@ -9,11 +9,9 @@ import { buildMapGeometry } from '../src/map-geometry.js';
 import {
   applyRosterFilterState,
   applySinglePeerPresenceUpdate,
-  applySinglePeerQuietUpdate,
   countVoiceRangePeers,
   createChatScopeRenderState,
   createRosterFilterState,
-  resetRosterFilterState,
   syncChatScopeControls,
   syncRosterRowRange,
   syncRosterRowVoiceState,
@@ -192,10 +190,6 @@ test('empty-query applyRosterFilterState performs 0 districtOf, 0 localizeRegion
   runFilter('');
   assert.equal(stats.reads, 0);
   assert.equal(stats.writes, 0);
-
-  // Resetting state clears active flag cleanly.
-  resetRosterFilterState(state);
-  assert.equal(state.active, false);
 });
 
 test('syncRosterRowVoiceState performs at most 1 t() call and 4 DOM writes on speaking-only toggles', () => {
@@ -342,7 +336,7 @@ test('syncRosterRowRange skips redundant rangeBadge DOM writes when distance tie
   setLocale('en');
 });
 
-test('applySinglePeerPresenceUpdate and applySinglePeerQuietUpdate patch only the target row in O(1) and gate map sync on modal open', () => {
+test('applySinglePeerPresenceUpdate patches only the target row in O(1) and gates map sync on modal open', () => {
   const self = { id: 'self', name: 'Miguel', status: 'active', afk: false, quietMode: false };
   const others = new Map();
   const rosterRows = new Map([[self.id, { id: self.id }]]);
@@ -356,13 +350,11 @@ test('applySinglePeerPresenceUpdate and applySinglePeerQuietUpdate patch only th
   let mapSyncCalls = 0;
   let mapOpen = false;
   const presencePatched = [];
-  const voicePatched = [];
   const worldCalls = [];
 
   const world = {
     setLocalPresence: (p) => worldCalls.push(['localPresence', p.status, p.afk]),
     setPresence: (id, s) => worldCalls.push(['presence', id, s.status, s.afk]),
-    setQuietMode: (id, q) => worldCalls.push(['quiet', id, q]),
   };
   const districtMap = {
     isOpen: () => mapOpen,
@@ -412,48 +404,6 @@ test('applySinglePeerPresenceUpdate and applySinglePeerQuietUpdate patch only th
   ]);
   assert.equal(statusPickerCalls, 1);
   assert.equal(mapSyncCalls, 1);
-
-  // Remote quiet toggle with map closed: touches 1 row, 0 map syncs, invokes onPeerQuiet before row update
-  mapOpen = false;
-  const quietEvents = [];
-  applySinglePeerQuietUpdate({
-    id: 'p33',
-    enabled: true,
-    self,
-    others,
-    world,
-    rosterRows,
-    updateRosterRowVoice: (row, player) => {
-      quietEvents.push(['row', row.id, player.quietMode]);
-      voicePatched.push([row.id, player.quietMode]);
-    },
-    districtMap,
-    onPeerQuiet: (peerId, enabled) => quietEvents.push(['peerQuiet', peerId, enabled]),
-  });
-  assert.deepEqual(voicePatched, [['p33', true]]);
-  assert.deepEqual(quietEvents, [
-    ['peerQuiet', 'p33', true],
-    ['row', 'p33', true],
-  ]);
-  assert.equal(mapSyncCalls, 1);
-
-  // Remote quiet toggle with map open: touches 1 row, syncs open map
-  mapOpen = true;
-  applySinglePeerQuietUpdate({
-    id: 'p33',
-    enabled: false,
-    self,
-    others,
-    world,
-    rosterRows,
-    updateRosterRowVoice: (row, player) => voicePatched.push([row.id, player.quietMode]),
-    districtMap,
-  });
-  assert.deepEqual(voicePatched, [
-    ['p33', true],
-    ['p33', false],
-  ]);
-  assert.equal(mapSyncCalls, 2);
 });
 
 test('districtMap.syncVisitorBlock hides and restores a single peer pin in O(1) when modal is closed', () => {
@@ -833,17 +783,6 @@ test('reconciling existing roster rows updates voice, range, quiet, blocked, pre
       row.item.dataset.presence = player.afk ? 'afk' : player.status;
     },
   });
-  const quietUpdated = applySinglePeerQuietUpdate({
-    id: peer.id,
-    enabled: true,
-    self,
-    others: new Map([[peer.id, { ...reconnectedPeer, quietMode: false }]]),
-    world: null,
-    rosterRows,
-    updateRosterRowVoice: (row, player) => {
-      row.item.dataset.quiet = String(Boolean(player.quietMode));
-    },
-  });
 
   // Re-apply active search filter after in-place refresh
   const filtered = applyRosterFilterState({
@@ -863,8 +802,6 @@ test('reconciling existing roster rows updates voice, range, quiet, blocked, pre
   assert.equal(nextVoice.outOfRangeSpeaking, true);
   assert.equal(presenceUpdated, true);
   assert.equal(peerRow.item._rawDataset.presence, 'afk');
-  assert.equal(quietUpdated, true);
-  assert.equal(peerRow.item._rawDataset.quiet, 'true');
   assert.equal(filtered.count, 1);
   assert.equal(peerRow.item._rawHidden(), false);
 

@@ -18,13 +18,6 @@ export function createRosterFilterState() {
   };
 }
 
-export function resetRosterFilterState(state) {
-  state.active = false;
-  state.lastClearHidden = null;
-  state.lastEmptyHidden = null;
-  state.lastSoloHidden = null;
-}
-
 export function applyRosterFilterState({
   state,
   query,
@@ -119,6 +112,8 @@ export function syncRosterRowVoiceState({
   t,
   range = undefined,
   zones = undefined,
+  spotlightSpeakerIds = null,
+  isPeerModerator = null,
 }) {
   const micOn = Boolean(player.mic);
   const own = Boolean(self && self.id === player.id);
@@ -129,7 +124,11 @@ export function syncRosterRowVoiceState({
       ? range
       : own
         ? null
-        : computePeerVoiceRange(self, player, zones !== undefined ? { zones } : undefined);
+        : computePeerVoiceRange(self, player, {
+            ...(zones !== undefined ? { zones } : null),
+            spotlightSpeakerIds,
+            isPeerModerator,
+          });
   const inRange = own ? true : Boolean(resolvedRange?.inRange);
   const isSpotlight = Boolean(!own && !blocked && resolvedRange?.isSpotlight);
   const outOfRangeSpeaking = Boolean(
@@ -186,6 +185,8 @@ export function syncRosterRowRange({
   locale = '',
   range = undefined,
   zones = undefined,
+  spotlightSpeakerIds = null,
+  isPeerModerator = null,
 }) {
   const own = Boolean(self && self.id === player.id);
   const blocked = !own && Boolean(blockedPeers?.has?.(player.id));
@@ -194,7 +195,11 @@ export function syncRosterRowRange({
       ? range
       : own
         ? null
-        : computePeerVoiceRange(self, player, zones !== undefined ? { zones } : undefined);
+        : computePeerVoiceRange(self, player, {
+            ...(zones !== undefined ? { zones } : null),
+            spotlightSpeakerIds,
+            isPeerModerator,
+          });
   if (own) {
     if ('voiceRange' in row.item.dataset) {
       delete row.item.dataset.voiceRange;
@@ -208,10 +213,11 @@ export function syncRosterRowRange({
   if (!row.rangeBadge) return resolvedRange;
 
   const isSpotlight = Boolean(resolvedRange?.isSpotlight);
+  const spotlightSource = isSpotlight ? (resolvedRange?.spotlightSource ?? 'podium') : '';
   const cacheKey =
     blocked || !resolvedRange
       ? 'hidden'
-      : `${locale}|${resolvedRange.tier}|${isSpotlight ? 'spotlight' : ''}|${resolvedRange.tier === 'out' ? '' : resolvedRange.roundedMetres}`;
+      : `${locale}|${resolvedRange.tier}|${spotlightSource}|${resolvedRange.tier === 'out' ? '' : resolvedRange.roundedMetres}`;
   if (row._rangeBadgeKey === cacheKey) return resolvedRange;
   row._rangeBadgeKey = cacheKey;
 
@@ -225,9 +231,22 @@ export function syncRosterRowRange({
   if (row.rangeBadge.dataset.spotlight !== spotlightBadgeStr) {
     row.rangeBadge.dataset.spotlight = spotlightBadgeStr;
   }
+  if (spotlightSource) {
+    row.rangeBadge.dataset.spotlightSource = spotlightSource;
+  } else {
+    delete row.rangeBadge.dataset.spotlightSource;
+  }
   if (isSpotlight) {
-    row.rangeBadge.textContent = t('roster.spotlightBadge');
-    row.rangeBadge.setAttribute('aria-label', t('roster.spotlightAria'));
+    if (spotlightSource === 'megaphone') {
+      row.rangeBadge.textContent = t('roster.megaphoneBadge');
+      row.rangeBadge.setAttribute('aria-label', t('roster.megaphoneAria'));
+    } else if (spotlightSource === 'spotlight') {
+      row.rangeBadge.textContent = t('roster.guestSpotlightBadge');
+      row.rangeBadge.setAttribute('aria-label', t('roster.guestSpotlightAria'));
+    } else {
+      row.rangeBadge.textContent = t('roster.spotlightBadge');
+      row.rangeBadge.setAttribute('aria-label', t('roster.spotlightAria'));
+    }
   } else if (resolvedRange.tier === 'full') {
     row.rangeBadge.textContent = t('roster.inRangeFullBadge', {
       distance: resolvedRange.roundedMetres,
@@ -249,35 +268,4 @@ export function syncRosterRowRange({
     row.rangeBadge.setAttribute('aria-label', t('roster.outOfRangeAria'));
   }
   return resolvedRange;
-}
-
-export function applySinglePeerQuietUpdate({
-  id,
-  enabled,
-  self,
-  others,
-  world,
-  rosterRows,
-  updateRosterRowVoice,
-  districtMap = null,
-  onSelfQuiet = null,
-  onPeerQuiet = null,
-}) {
-  const nextQuiet = Boolean(enabled);
-  if (self && self.id === id) {
-    onSelfQuiet?.(nextQuiet);
-    return true;
-  }
-  const peer = others.get(id);
-  if (!peer) return false;
-  if (Boolean(peer.quietMode) === nextQuiet) return false;
-  peer.quietMode = nextQuiet;
-  world?.setQuietMode?.(id, nextQuiet);
-  onPeerQuiet?.(id, nextQuiet);
-  const row = rosterRows.get(id);
-  if (row) updateRosterRowVoice(row, peer);
-  if (districtMap?.isOpen?.()) {
-    districtMap.syncVisitors();
-  }
-  return true;
 }

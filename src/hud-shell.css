@@ -268,6 +268,20 @@
 .spotlight-zone-badge[hidden] {
   display: none;
 }
+.spotlight-zone-badge[data-mode="megaphone"],
+.spotlight-zone-badge[data-mode="spotlight"] {
+  background: #f59e0b;
+  border-color: #ffd166;
+  color: #241400;
+  box-shadow:
+    0 6px 20px #0b061fb0,
+    0 0 16px #f59e0b66;
+}
+.spotlight-zone-badge[data-mode="megaphone"] .spotlight-zone-dot,
+.spotlight-zone-badge[data-mode="spotlight"] .spotlight-zone-dot {
+  background: #241400;
+  box-shadow: none;
+}
 .spotlight-zone-dot {
   width: 8px;
   height: 8px;
@@ -529,6 +543,21 @@
   border-color: rgba(111, 238, 225, 0.55);
   background: rgba(16, 48, 52, 0.88);
   box-shadow: 0 0 12px rgba(90, 218, 206, 0.22);
+}
+.megaphone-toggle[hidden] {
+  display: none;
+}
+.megaphone-toggle[data-state="on"] {
+  background: #f59e0b;
+  border-color: #ffd166;
+  color: #241400;
+  font-weight: 700;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.45);
+}
+.megaphone-toggle[data-state="on"]:hover:not(:disabled) {
+  background: #fbbf24;
+  border-color: #ffe299;
+  color: #1f1100;
 }
 .online-dot {
   position: relative;

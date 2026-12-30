@@ -476,6 +476,7 @@ const NPC_AUDIO_MAX_DIST_SQ = NPC_AUDIO_MAX_DIST * NPC_AUDIO_MAX_DIST;
 export const NPC_ENSEMBLE_AUDIO_MAX_DIST = 20.0;
 export const NPC_ENSEMBLE_AUDIO_REF_DIST = 2.0;
 const NPC_ENSEMBLE_AUDIO_MAX_DIST_SQ = NPC_ENSEMBLE_AUDIO_MAX_DIST * NPC_ENSEMBLE_AUDIO_MAX_DIST;
+export const NPC_ENSEMBLE_MAX_FLOOR_DELTA = 1.5;
 export const NPC_ENSEMBLE_BEAT_INTERVAL_SEC = 0.45;
 const NPC_SOLO_MAX_SLOTS = 3;
 const NPC_ENSEMBLE_MAX_SLOTS = 4;
@@ -1883,7 +1884,29 @@ export function createCocoAudio() {
     }
   }
 
-  function updateNpcs(listener, agents, now) {
+  const agentRegionScratch = { regionName: '' };
+
+  function isEnsembleAgentEligible(a, lfloor, listenerEnclosed, listenerRegionName) {
+    if (!(Math.abs(a.floor - lfloor) < NPC_ENSEMBLE_MAX_FLOOR_DELTA)) return false;
+    let agentEnclosed;
+    let agentRegionName;
+    if (typeof a.enclosed === 'boolean') {
+      agentEnclosed = a.enclosed;
+      agentRegionName = typeof a.regionName === 'string' ? a.regionName : '';
+    } else {
+      agentRegionName =
+        typeof a.regionName === 'string'
+          ? a.regionName
+          : (regionAt(a.x, a.north, a.floor)?.[0] ?? '');
+      agentRegionScratch.regionName = agentRegionName;
+      agentEnclosed = isEnclosedLocation(agentRegionScratch);
+    }
+    if (agentEnclosed !== listenerEnclosed) return false;
+    if (listenerEnclosed && agentRegionName !== listenerRegionName) return false;
+    return true;
+  }
+
+  function updateNpcs(listener, agents, now, listenerEnclosed = false, listenerRegionName = '') {
     if (!agents?.length) {
       applyEnsembleDuck(1, now);
       return;
@@ -1899,6 +1922,7 @@ export function createCocoAudio() {
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (a.talkTimer > 0 || !a.ensembleId) continue;
+      if (!isEnsembleAgentEligible(a, lfloor, listenerEnclosed, listenerRegionName)) continue;
       const dx = a.x - lx;
       const dn = a.north - lnorth;
       const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
@@ -1929,6 +1953,7 @@ export function createCocoAudio() {
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i];
         if (a.talkTimer > 0 || a.ensembleId !== activeEnsembleId) continue;
+        if (!isEnsembleAgentEligible(a, lfloor, listenerEnclosed, listenerRegionName)) continue;
         const dx = a.x - lx;
         const dn = a.north - lnorth;
         const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
@@ -1981,6 +2006,12 @@ export function createCocoAudio() {
         if (a.talkTimer > 0) continue;
         if (activeEnsembleId && a.ensembleId === activeEnsembleId) continue;
         const isEnsemble = Boolean(a.ensembleId);
+        if (
+          isEnsemble &&
+          !isEnsembleAgentEligible(a, lfloor, listenerEnclosed, listenerRegionName)
+        ) {
+          continue;
+        }
         const dx = a.x - lx;
         const dn = a.north - lnorth;
         const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
@@ -2280,7 +2311,7 @@ export function createCocoAudio() {
       npcScanElapsed += stepDt;
       if (poseChanged || npcScanElapsed >= NPC_SCAN_CADENCE_SEC) {
         npcScanElapsed = 0;
-        updateNpcs(lastListenerPose, agents, now);
+        updateNpcs(lastListenerPose, agents, now, listenerEnclosed, lastRegionName ?? '');
       }
       if (alebrijes && typeof alebrijes.queryNearestAudioTarget === 'function') {
         alebrijeScanElapsed += stepDt;
@@ -2321,8 +2352,10 @@ export function createCocoAudio() {
     playNotes([783.99, 1046.5], 'celesta', 0.13, 0.95);
   }
 
-  function playNpcTalkChime(soundKind, pan = 0) {
+  function playNpcTalkChime(soundKind, pan = 0, gainScale = 1) {
     if (sfxVolume <= 0) return;
+    const scale = Number.isFinite(gainScale) ? Math.max(0, Math.min(1, gainScale)) : 1;
+    if (scale <= 0) return;
     const c = ensureContext();
     if (!c) return;
     const safePan = Number.isFinite(pan) ? pan : 0;
@@ -2333,31 +2366,31 @@ export function createCocoAudio() {
 
     try {
       if (kind === 'guitar') {
-        playNylonGuitar(midi(62), now, 0.72, 0.18, dest);
-        playNylonGuitar(midi(66), now + 0.055, 0.68, 0.16, dest);
-        playNylonGuitar(midi(69), now + 0.11, 0.64, 0.16, dest);
-        playNylonGuitar(midi(74), now + 0.165, 0.85, 0.19, dest);
+        playNylonGuitar(midi(62), now, 0.72, 0.18 * scale, dest);
+        playNylonGuitar(midi(66), now + 0.055, 0.68, 0.16 * scale, dest);
+        playNylonGuitar(midi(69), now + 0.11, 0.64, 0.16 * scale, dest);
+        playNylonGuitar(midi(74), now + 0.165, 0.85, 0.19 * scale, dest);
       } else if (kind === 'violin') {
-        playViolin(midi(69), now, 0.36, 0.15, dest);
-        playViolin(midi(73), now + 0.11, 0.42, 0.16, dest);
-        playViolin(midi(76), now + 0.22, 0.56, 0.17, dest);
+        playViolin(midi(69), now, 0.36, 0.15 * scale, dest);
+        playViolin(midi(73), now + 0.11, 0.42, 0.16 * scale, dest);
+        playViolin(midi(76), now + 0.22, 0.56, 0.17 * scale, dest);
       } else if (kind === 'trumpet') {
-        playTrumpet(midi(74), now, 0.24, 0.15, dest);
-        playTrumpet(midi(78), now + 0.1, 0.26, 0.15, dest);
-        playTrumpet(midi(81), now + 0.2, 0.48, 0.17, dest);
-        playTrumpet(midi(77), now + 0.21, 0.44, 0.09, dest);
+        playTrumpet(midi(74), now, 0.24, 0.15 * scale, dest);
+        playTrumpet(midi(78), now + 0.1, 0.26, 0.15 * scale, dest);
+        playTrumpet(midi(81), now + 0.2, 0.48, 0.17 * scale, dest);
+        playTrumpet(midi(77), now + 0.21, 0.44, 0.09 * scale, dest);
       } else if (kind === 'accordion') {
-        playAccordion(midi(62), now, 0.52, 0.14, dest);
-        playAccordion(midi(66), now + 0.04, 0.48, 0.12, dest);
-        playAccordion(midi(69), now + 0.08, 0.54, 0.13, dest);
+        playAccordion(midi(62), now, 0.52, 0.14 * scale, dest);
+        playAccordion(midi(66), now + 0.04, 0.48, 0.12 * scale, dest);
+        playAccordion(midi(69), now + 0.08, 0.54, 0.13 * scale, dest);
       } else if (kind === 'singer') {
-        playSingerVoice(midi(69), now, 0.44, 0.16, dest);
-        playSingerVoice(midi(74), now + 0.16, 0.58, 0.17, dest);
+        playSingerVoice(midi(69), now, 0.44, 0.16 * scale, dest);
+        playSingerVoice(midi(74), now + 0.16, 0.58, 0.17 * scale, dest);
       } else if (kind === 'maracas') {
-        playShaker(now, 0.16, dest, 5400);
-        playShaker(now + 0.09, 0.13, dest, 6400);
-        playCelesta(midi(86), now + 0.05, 0.42, 0.11, dest);
-        playCelesta(midi(90), now + 0.14, 0.48, 0.12, dest);
+        playShaker(now, 0.16 * scale, dest, 5400);
+        playShaker(now + 0.09, 0.13 * scale, dest, 6400);
+        playCelesta(midi(86), now + 0.05, 0.42, 0.11 * scale, dest);
+        playCelesta(midi(90), now + 0.14, 0.48, 0.12 * scale, dest);
       } else if (kind === 'coffee') {
         if (noiseBuffer) {
           const src = c.createBufferSource();
@@ -2367,36 +2400,36 @@ export function createCocoAudio() {
           bp.frequency.setValueAtTime(2600, now);
           bp.frequency.linearRampToValueAtTime(1800, now + 0.34);
           bp.Q.value = 1.8;
-          const g = createGainEnvelope(now, 0.085, 0.06, 0.36);
+          const g = createGainEnvelope(now, 0.085 * scale, 0.06, 0.36);
           src.connect(bp).connect(g).connect(dest);
           registerVoice(dest, [src], [bp, g], now + 0.4);
           src.start(now, Math.random() * 0.4, 0.4);
         }
-        playCelesta(2680, now + 0.06, 0.18, 0.11, dest);
-        playCelesta(3420, now + 0.14, 0.22, 0.09, dest);
+        playCelesta(2680, now + 0.06, 0.18, 0.11 * scale, dest);
+        playCelesta(3420, now + 0.14, 0.22, 0.09 * scale, dest);
       } else if (kind === 'conductor') {
-        playCelesta(midi(83), now, 0.62, 0.15, dest);
-        playCelesta(midi(88), now + 0.13, 0.78, 0.15, dest);
-        playAccordion(midi(74), now + 0.04, 0.42, 0.07, dest);
+        playCelesta(midi(83), now, 0.62, 0.15 * scale, dest);
+        playCelesta(midi(88), now + 0.13, 0.78, 0.15 * scale, dest);
+        playAccordion(midi(74), now + 0.04, 0.42, 0.07 * scale, dest);
       } else if (kind === 'market') {
-        playCelesta(midi(84), now, 0.24, 0.14, dest);
-        playCelesta(midi(91), now + 0.09, 0.48, 0.15, dest);
+        playCelesta(midi(84), now, 0.24, 0.14 * scale, dest);
+        playCelesta(midi(91), now + 0.09, 0.48, 0.15 * scale, dest);
       } else if (kind === 'crystal') {
-        playCelesta(midi(78), now, 0.85, 0.12, dest);
-        playCelesta(midi(85), now + 0.08, 0.92, 0.12, dest);
-        playCelesta(midi(90), now + 0.16, 1.05, 0.13, dest);
+        playCelesta(midi(78), now, 0.85, 0.12 * scale, dest);
+        playCelesta(midi(85), now + 0.08, 0.92, 0.12 * scale, dest);
+        playCelesta(midi(90), now + 0.16, 1.05, 0.13 * scale, dest);
       } else if (kind === 'lantern') {
-        playMarimba(midi(69), now, 0.42, 0.11, dest);
-        playCelesta(midi(76), now + 0.07, 0.68, 0.12, dest);
-        playCelesta(midi(81), now + 0.15, 0.78, 0.13, dest);
+        playMarimba(midi(69), now, 0.42, 0.11 * scale, dest);
+        playCelesta(midi(76), now + 0.07, 0.68, 0.12 * scale, dest);
+        playCelesta(midi(81), now + 0.15, 0.78, 0.13 * scale, dest);
       } else if (kind === 'coach') {
-        playShaker(now, 0.14, dest, 3400);
-        playCelesta(midi(86), now + 0.05, 0.22, 0.12, dest);
-        playCelesta(midi(91), now + 0.14, 0.34, 0.13, dest);
+        playShaker(now, 0.14 * scale, dest, 3400);
+        playCelesta(midi(86), now + 0.05, 0.22, 0.12 * scale, dest);
+        playCelesta(midi(91), now + 0.14, 0.34, 0.13 * scale, dest);
       } else {
-        playMarimba(midi(74), now, 0.32, 0.13, dest);
-        playMarimba(midi(78), now + 0.075, 0.34, 0.13, dest);
-        playMarimba(midi(81), now + 0.15, 0.42, 0.14, dest);
+        playMarimba(midi(74), now, 0.32, 0.13 * scale, dest);
+        playMarimba(midi(78), now + 0.075, 0.34, 0.13 * scale, dest);
+        playMarimba(midi(81), now + 0.15, 0.42, 0.14 * scale, dest);
       }
     } finally {
       finishPannedDest(dest);

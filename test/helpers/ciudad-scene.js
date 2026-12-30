@@ -13,19 +13,49 @@ export function reconstructCiudadScene() {
   const jsonLen = buf.readUInt32LE(12);
   const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
 
+  const pbrSetTextures = new Map();
+  function getPbrSetTextures(pbrSet) {
+    let bundle = pbrSetTextures.get(pbrSet);
+    if (!bundle) {
+      const map = new THREE.Texture();
+      map.name = `CocoPBR_${pbrSet}_albedo`;
+      map.colorSpace = THREE.SRGBColorSpace;
+      const normalMap = new THREE.Texture();
+      normalMap.name = `CocoPBR_${pbrSet}_normal`;
+      normalMap.colorSpace = THREE.NoColorSpace;
+      const ormMap = new THREE.Texture();
+      ormMap.name = `CocoPBR_${pbrSet}_orm`;
+      ormMap.colorSpace = THREE.NoColorSpace;
+      bundle = { map, normalMap, ormMap };
+      pbrSetTextures.set(pbrSet, bundle);
+    }
+    return bundle;
+  }
+
   const materials = (gltf.materials ?? []).map((matDef, i) => {
     const pbr = matDef.pbrMetallicRoughness ?? {};
     const baseColor = pbr.baseColorFactor ?? [1, 1, 1, 1];
     const emissiveFactor = matDef.emissiveFactor;
     const emissiveStrength = matDef.extensions?.KHR_materials_emissive_strength?.emissiveStrength;
+    const pbrSet = matDef.extras?.pbrSet;
+    const texBundle = typeof pbrSet === 'string' ? getPbrSetTextures(pbrSet) : null;
     const mat = new THREE.MeshStandardMaterial({
       name: matDef.name || `mat_${i}`,
       color: new THREE.Color().setRGB(baseColor[0], baseColor[1], baseColor[2]),
       roughness: pbr.roughnessFactor ?? 1,
-      metalness: pbr.metalnessFactor ?? 1,
+      metalness: pbr.metallicFactor ?? 1,
       side: matDef.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
       transparent: matDef.alphaMode === 'BLEND',
       alphaTest: matDef.alphaMode === 'MASK' ? (matDef.alphaCutoff ?? 0.5) : 0,
+      ...(texBundle
+        ? {
+            map: texBundle.map,
+            normalMap: texBundle.normalMap,
+            roughnessMap: texBundle.ormMap,
+            aoMap: texBundle.ormMap,
+            ...(pbrSet === 'metal' ? { metalnessMap: texBundle.ormMap } : {}),
+          }
+        : {}),
     });
     if (emissiveFactor) {
       mat.emissive.setRGB(emissiveFactor[0], emissiveFactor[1], emissiveFactor[2]);
@@ -58,6 +88,8 @@ export function reconstructCiudadScene() {
       const posAcc = gltf.accessors[prim.attributes.POSITION];
       const normAcc = gltf.accessors[prim.attributes.NORMAL];
       const colorAcc = gltf.accessors[prim.attributes.COLOR_0];
+      const uvAcc = gltf.accessors[prim.attributes.TEXCOORD_0];
+      const uv1Acc = gltf.accessors[prim.attributes.TEXCOORD_1];
       const idxAcc = gltf.accessors[prim.indices];
 
       const geo = new THREE.BufferGeometry();
@@ -90,6 +122,14 @@ export function reconstructCiudadScene() {
           'color',
           new THREE.BufferAttribute(colorArr, itemSize, Boolean(colorAcc.normalized)),
         );
+      }
+
+      if (uvAcc) {
+        geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvAcc.count * 2), 2));
+      }
+
+      if (uv1Acc) {
+        geo.setAttribute('uv1', new THREE.BufferAttribute(new Float32Array(uv1Acc.count * 2), 2));
       }
 
       if (idxAcc) {

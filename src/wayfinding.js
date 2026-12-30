@@ -4,6 +4,7 @@ import { setElementHidden } from './focus.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
 import { getLocale, t } from './i18n-core.js';
 import { formatMinimapWaypointLabel, lerpAngle } from './navigation-helpers.js';
+import { expSmoothingFactor } from './smoothing.js';
 
 export const WAYFINDING_PILL_HTML = `<div id="wayfinding-pill" class="wayfinding-pill plaque reflow-row" role="region" aria-label="Active waypoint status" data-i18n-aria-label="wayfinding.regionAria" hidden>
   <span class="wayfinding-dot" aria-hidden="true"></span>
@@ -1213,7 +1214,7 @@ export function createWayfindingController({
     const { x, north, floor } = self;
     const resolved = resolveSlidingStep(x, north, floor, step.angle, step.distance, moveFloor);
     if (resolved) {
-      const nextYaw = lerpAngle(getWorld().yaw, step.angle, Math.min(1, dt * 6));
+      const nextYaw = lerpAngle(getWorld().yaw, step.angle, expSmoothingFactor(dt, 6));
       onStepMoved({
         x: resolved.x,
         north: resolved.north,

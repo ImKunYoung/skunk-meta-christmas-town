@@ -9,6 +9,8 @@ import {
   applyReactionDelta,
   CHAT_REACTION_EMOJIS,
   CHAT_REACTION_RETENTION_LIMIT,
+  computeReactionAudio,
+  computeReactionPan,
   getNpcEmojiReactionProfile,
   isValidChatReactionEmoji,
   NPC_EMOJI_REACTION_PROFILES,
@@ -31,115 +33,11 @@ import {
 } from '../src/chat-format.js';
 import { restoreFocusBeforeHide } from '../src/focus.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
+import { createChatFakeDom } from './helpers/chat-fake-dom.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const hudShellCss = readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 const hudSessionJs = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
-
-function createFakeDom() {
-  class FakeNode {
-    constructor(nodeType, tagName = null) {
-      this.nodeType = nodeType;
-      this.tagName = tagName;
-      this.children = [];
-      this.parentNode = null;
-      this.dataset = {};
-      this.className = '';
-      this.attributes = {};
-      this.listeners = {};
-      this.hidden = false;
-      this.style = {
-        props: {},
-        setProperty(name, value) {
-          this.props[name] = value;
-        },
-      };
-      this.classList = {
-        add: (...cls) => {
-          const set = new Set(this.className.split(/\s+/).filter(Boolean));
-          for (const c of cls) set.add(c);
-          this.className = [...set].join(' ');
-        },
-        remove: (...cls) => {
-          const set = new Set(this.className.split(/\s+/).filter(Boolean));
-          for (const c of cls) set.delete(c);
-          this.className = [...set].join(' ');
-        },
-        contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
-      };
-      this.textContent = '';
-    }
-    set innerHTML(_val) {
-      throw new Error('innerHTML must never be used');
-    }
-    setAttribute(name, value) {
-      this.attributes[name] = String(value);
-    }
-    getAttribute(name) {
-      return this.attributes[name] ?? null;
-    }
-    removeAttribute(name) {
-      delete this.attributes[name];
-    }
-    addEventListener(type, fn) {
-      this.listeners[type] = fn;
-    }
-    remove() {
-      if (!this.parentNode) return;
-      const idx = this.parentNode.children.indexOf(this);
-      if (idx !== -1) this.parentNode.children.splice(idx, 1);
-      this.parentNode = null;
-    }
-    replaceChildren(...items) {
-      for (const child of this.children) child.parentNode = null;
-      this.children = [];
-      this.append(...items);
-    }
-    append(...items) {
-      for (const item of items) {
-        if (!item) continue;
-        if (item.nodeType === 11) {
-          for (const child of item.children) {
-            child.parentNode = this;
-            this.children.push(child);
-          }
-          item.children = [];
-          continue;
-        }
-        if (item.parentNode) item.remove();
-        item.parentNode = this;
-        this.children.push(item);
-      }
-    }
-    querySelectorAll(selector) {
-      const results = [];
-      const match = (node) => {
-        const classes = (node.className || '').split(/\s+/).filter(Boolean);
-        if (selector === '.chat-time[data-ts]') {
-          return classes.includes('chat-time') && node.dataset.ts !== undefined;
-        }
-        return classes.includes(selector.slice(1));
-      };
-      const walk = (node) => {
-        for (const child of node.children || []) {
-          if (match(child)) results.push(child);
-          walk(child);
-        }
-      };
-      walk(this);
-      return results;
-    }
-  }
-  return {
-    createDocumentFragment: () => new FakeNode(11, '#fragment'),
-    createElement: (tag) => new FakeNode(1, tag.toLowerCase()),
-    createTextNode: (value) => {
-      const node = new FakeNode(3, '#text');
-      node.text = String(value);
-      return node;
-    },
-  };
-}
 
 test('shared/chat-reactions.js allowlist matches every emoji in the chat picker and rejects custom strings', () => {
   const chatEmojiPopoverJs = readFileSync(
@@ -513,7 +411,7 @@ test('populateChatLine and syncChatLineReactions render accessible controls, omi
   const prevLocale = getLocale();
   try {
     setLocale('en');
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const chatLog = doc.createElement('ol');
     const line = doc.createElement('li');
     chatLog.append(line);
@@ -599,7 +497,7 @@ test('hud-session chat_react patches DOM in place and never increments unread, s
     return match[0];
   }
 
-  const doc = createFakeDom();
+  const doc = createChatFakeDom();
   const chatLog = doc.createElement('ol');
   Object.defineProperty(chatLog, 'childElementCount', { get: () => chatLog.children.length });
   Object.defineProperty(chatLog, 'scrollHeight', { get: () => 400 });
@@ -946,7 +844,7 @@ test('populateChatLine renders inline action row with .chat-react-trigger beside
   const prevLocale = getLocale();
   try {
     setLocale('en');
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const chatLog = doc.createElement('ol');
     const dmLine = doc.createElement('li');
     chatLog.append(dmLine);
@@ -1026,7 +924,7 @@ test('applyChatReactionPacket scrolls #chat-log to bottom when near bottom and p
     return match[0];
   }
 
-  const doc = createFakeDom();
+  const doc = createChatFakeDom();
   const chatLog = doc.createElement('ol');
   Object.defineProperty(chatLog, 'childElementCount', { get: () => chatLog.children.length });
   let fakeScrollHeight = 200;
@@ -1228,7 +1126,7 @@ test('reaction pills render singular ARIA copy and reactor-name tooltips with de
   const prevLocale = getLocale();
   try {
     setLocale('en');
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const chatLog = doc.createElement('ol');
     const line = doc.createElement('li');
     chatLog.append(line);
@@ -1363,7 +1261,7 @@ test('syncChatLineReactions reconciles pills in place, preserves focus, updates 
     setLocale('en');
 
     // Fake DOM supporting childNodes, insertBefore, contains, focus, and doc.activeElement
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     doc.activeElement = null;
     const rawCreateElement = doc.createElement;
     const rawCreateTextNode = doc.createTextNode;
@@ -1577,7 +1475,7 @@ test('closeOpenChatReactBars restores focus before hiding and preserves unrelate
   assert.ok(closeMatch, 'expected closeOpenChatReactBars() in src/chat-composer-popovers.js');
   assert.ok(hasOpenMatch, 'expected hasOpenChatReactBar() in src/chat-composer-popovers.js');
 
-  const doc = createFakeDom();
+  const doc = createChatFakeDom();
   doc.activeElement = null;
   function makeNode(tag) {
     const node = doc.createElement(tag);
@@ -1731,7 +1629,7 @@ test('syncChatLineReactions skips attribute writes on unchanged controls and avo
   const prevLocale = getLocale();
   try {
     setLocale('en');
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     let createElementCalls = 0;
     let createTextNodeCalls = 0;
     const rawCreateElement = doc.createElement;
@@ -1839,7 +1737,7 @@ test('applyChatReactionPacket and unchanged replayChatHistory skip getMentionNam
       return match[0];
     }
 
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     let createElementCalls = 0;
     let createTextNodeCalls = 0;
     const rawCreateElement = doc.createElement;
@@ -1967,7 +1865,7 @@ test('reaction updates defer scroll pinning to rAF with zero post-write scrollHe
   }
 
   function createReactionScrollHarness({ onSyncWrite = null } = {}) {
-    const doc = createFakeDom();
+    const doc = createChatFakeDom();
     const chatLog = doc.createElement('ol');
     Object.defineProperty(chatLog, 'childElementCount', { get: () => chatLog.children.length });
     Object.defineProperty(chatLog, 'firstElementChild', { get: () => chatLog.children[0] ?? null });
@@ -2318,4 +2216,87 @@ test('reaction updates defer scroll pinning to rAF with zero post-write scrollHe
     assert.equal(h.counters.scrollTopWrites, 0);
     assert.equal(h.getScrollTop(), 50);
   }
+});
+
+test('computeReactionAudio rejects stacked cross-floor pairs, attenuates smoothly on the same floor, and falls back to 2D when floor is omitted', () => {
+  // Real stacked district pairs with |delta floor| >= 3.0 m within 24 m horizontal range:
+  // 1) npc-hector (floor 0) under Estación Puerta Sur (floor 19.2)
+  assert.equal(
+    computeReactionAudio({ x: -1.4, north: 18.5, floor: 19.2 }, { x: 1.8, north: 8, floor: 0 }, 0),
+    null,
+    'npc-hector under Estación Puerta Sur must be culled',
+  );
+  // 2) npc-mariachi-1 (floor 0.9) under Lantern Balcony (floor 9.0)
+  assert.equal(
+    computeReactionAudio(
+      { x: -11.465, north: 67.1, floor: 9.0 },
+      { x: -4.5, north: 73.5, floor: 0.9 },
+      0,
+    ),
+    null,
+    'npc-mariachi-1 under Lantern Balcony must be culled',
+  );
+  // 3) npc-customs (floor 0) above Gate Stair (floor -3.6)
+  assert.equal(
+    computeReactionAudio(
+      { x: -14, north: 47.05, floor: -3.6 },
+      { x: -3.5, north: 45, floor: 0 },
+      0,
+    ),
+    null,
+    'npc-customs above Gate Stair must be culled',
+  );
+
+  // Exact threshold |delta floor| === 3.0 is rejected; 2.5 m is still audible with verticalWeight=2.0
+  assert.equal(
+    computeReactionAudio({ x: 0, north: 0, floor: 3.0 }, { x: 2, north: 0, floor: 0 }, 0),
+    null,
+  );
+  const nearStair = computeReactionAudio(
+    { x: 0, north: 0, floor: 2.5 },
+    { x: 2, north: 0, floor: 0 },
+    0,
+  );
+  assert.ok(nearStair, 'expected |delta floor| < 3.0 m to remain audible');
+  assert.ok(
+    nearStair.gainScale > 0 && nearStair.gainScale < 1,
+    `expected verticalWeight=2.0 to attenuate 2.5 m floor gap, got ${nearStair.gainScale}`,
+  );
+  assert.ok(Math.abs(nearStair.pan - 0.75) < 1e-6);
+
+  // Same-floor smooth power-law attenuation across 0..24 m
+  const at0 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 0, north: 0, floor: 0 }, 0);
+  const at4 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 4, north: 0, floor: 0 }, 0);
+  const at10 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 10, north: 0, floor: 0 }, 0);
+  const at14 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 14, north: 0, floor: 0 }, 0);
+  const at20 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 20, north: 0, floor: 0 }, 0);
+  const at24 = computeReactionAudio({ x: 0, north: 0, floor: 0 }, { x: 24, north: 0, floor: 0 }, 0);
+
+  assert.equal(at0.gainScale, 1);
+  assert.equal(at0.pan, 0);
+  assert.equal(at4.gainScale, 1);
+  assert.ok(at10.gainScale < at4.gainScale && at10.gainScale > at14.gainScale);
+  assert.ok(at14.gainScale > 0.15 && at14.gainScale < 0.35);
+  assert.ok(at20.gainScale >= 0.03 && at20.gainScale < at14.gainScale);
+  assert.equal(at24, null, '24 m remote emote must be silent');
+
+  // Safe 2D fallback when listener.floor or target.floor is omitted or non-finite
+  const noListenerFloor = computeReactionAudio(
+    { x: 0, north: 0 },
+    { x: 14, north: 0, floor: 9.0 },
+    0,
+  );
+  const noTargetFloor = computeReactionAudio(
+    { x: 0, north: 0, floor: 19.2 },
+    { x: 14, north: 0 },
+    0,
+  );
+  assert.ok(noListenerFloor && Math.abs(noListenerFloor.gainScale - at14.gainScale) < 1e-6);
+  assert.ok(noTargetFloor && Math.abs(noTargetFloor.gainScale - at14.gainScale) < 1e-6);
+
+  // Backward-compatible computeReactionPan remains unchanged
+  assert.ok(
+    Math.abs(computeReactionPan({ x: 0, north: 0 }, { x: 8, north: 0 }, 0, 24) - 0.75) < 1e-6,
+  );
+  assert.equal(computeReactionPan({ x: 0, north: 0 }, { x: 25, north: 0 }, 0, 24), null);
 });

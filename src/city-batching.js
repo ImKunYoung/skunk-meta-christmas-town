@@ -70,20 +70,30 @@ function normalizeStaticCityMaterialSide(material) {
   return material.side;
 }
 
-function hasMaterialTextures(material) {
+function hasUnsupportedBatchTextures(material) {
   return Boolean(
-    material.map ||
-      material.normalMap ||
-      material.roughnessMap ||
-      material.metalnessMap ||
-      material.emissiveMap ||
-      material.aoMap ||
+    material.emissiveMap ||
       material.lightMap ||
       material.alphaMap ||
       material.bumpMap ||
       material.displacementMap ||
       material.envMap,
   );
+}
+
+function getMaterialTextureSetKey(material) {
+  const mapId = material.map?.uuid ?? '-';
+  const normalId = material.normalMap?.uuid ?? '-';
+  const roughId = material.roughnessMap?.uuid ?? '-';
+  const metalId = material.metalnessMap?.uuid ?? '-';
+  const aoId = material.aoMap?.uuid ?? '-';
+  if (mapId === '-' && normalId === '-' && roughId === '-' && metalId === '-' && aoId === '-') {
+    return null;
+  }
+  const nsX = material.normalMap ? quantizePbrScalar(material.normalScale?.x ?? 1) : 0;
+  const nsY = material.normalMap ? quantizePbrScalar(material.normalScale?.y ?? 1) : 0;
+  const aoInt = material.aoMap ? quantizePbrScalar(material.aoMapIntensity ?? 1) : 0;
+  return `${mapId},${normalId},${roughId},${metalId},${aoId},${nsX},${nsY},${aoInt}`;
 }
 
 function hasCustomMaterialShader(material) {
@@ -101,14 +111,55 @@ const WHITE_COLOR = new THREE.Color(0xffffff);
 
 function applyEmissiveVColorShader(material) {
   if (material.userData?.emissiveVColorShaderApplied) return material;
-  material.customProgramCacheKey = () => 'city-batch-emissive-vcolor';
-  material.onBeforeCompile = (shader) => {
+  const prevBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey;
+  material.customProgramCacheKey = () => {
+    const base =
+      prevCacheKey && prevCacheKey !== THREE.Material.prototype.customProgramCacheKey
+        ? prevCacheKey.call(material)
+        : '';
+    return base ? `${base}|city-batch-emissive-vcolor` : 'city-batch-emissive-vcolor';
+  };
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevBeforeCompile && prevBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
+      prevBeforeCompile.call(material, shader, renderer);
+    }
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )\n  totalEmissiveRadiance *= vColor.rgb * vColor.a;\n#endif',
     );
   };
   material.userData = { ...material.userData, emissiveVColorShaderApplied: true };
+  return material;
+}
+
+function applyBatchMacroVariationShader(material) {
+  if (material.userData?.pbrMacroShaderApplied) return material;
+  const prevBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey;
+  material.customProgramCacheKey = () => {
+    const base =
+      prevCacheKey && prevCacheKey !== THREE.Material.prototype.customProgramCacheKey
+        ? prevCacheKey.call(material)
+        : '';
+    return base ? `${base}|city-pbr-macro` : 'city-pbr-macro';
+  };
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevBeforeCompile && prevBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
+      prevBeforeCompile.call(material, shader, renderer);
+    }
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+#ifdef USE_MAP
+  float cocoMacroA = sin(vMapUv.x * 0.43 + vMapUv.y * 0.29) * cos(vMapUv.x * 0.19 - vMapUv.y * 0.37);
+  float cocoMacroB = sin(vMapUv.x * 1.13 - vMapUv.y * 0.83) * 0.5;
+  float cocoMacroMod = 1.0 + clamp((cocoMacroA * 0.65 + cocoMacroB * 0.35) * 0.065, -0.075, 0.075);
+  diffuseColor.rgb *= cocoMacroMod;
+#endif`,
+    );
+  };
+  material.userData = { ...material.userData, pbrMacroShaderApplied: true };
   return material;
 }
 
@@ -152,7 +203,9 @@ function classifyStaticMaterial(material, materialCache) {
       (material.userData?.offlineVertexColor === true || isOfflineEmissiveVColor),
   );
   const hasExternalCustomShader =
-    hasCustomMaterialShader(material) && !material.userData?.emissiveVColorShaderApplied;
+    hasCustomMaterialShader(material) &&
+    !material.userData?.emissiveVColorShaderApplied &&
+    !material.userData?.pbrMacroShaderApplied;
 
   if (
     !material.isMeshStandardMaterial ||
@@ -165,7 +218,7 @@ function classifyStaticMaterial(material, materialCache) {
     material.depthTest !== true ||
     material.blending !== THREE.NormalBlending ||
     material.toneMapped !== true ||
-    hasMaterialTextures(material) ||
+    hasUnsupportedBatchTextures(material) ||
     hasExternalCustomShader
   ) {
     materialCache.set(material.uuid, fallback);
@@ -203,7 +256,8 @@ function classifyStaticMaterial(material, materialCache) {
     effectiveEmissiveIntensity = scale * emissiveIntensity;
   }
 
-  const key = [
+  const textureSetKey = getMaterialTextureSetKey(material);
+  const keyParts = [
     'pbr',
     `s:${side}`,
     `r:${quantizePbrScalar(material.roughness)}`,
@@ -214,7 +268,11 @@ function classifyStaticMaterial(material, materialCache) {
     `a:${quantizePbrScalar(material.alphaTest)}`,
     `e:${emissiveMode}`,
     `i:${emissiveMode === 'vcolor' ? 'vcolor' : '0'}`,
-  ].join('|');
+  ];
+  if (textureSetKey !== null) {
+    keyParts.push(`tex:${textureSetKey}`);
+  }
+  const key = keyParts.join('|');
 
   info = {
     mergeable: true,
@@ -222,6 +280,7 @@ function classifyStaticMaterial(material, materialCache) {
     side,
     emissiveMode,
     effectiveEmissiveIntensity,
+    hasTextures: textureSetKey !== null,
   };
   materialCache.set(material.uuid, info);
   return info;
@@ -231,8 +290,9 @@ function createMergedBatchMaterial(template, info) {
   const isEmissive = info.emissiveMode === 'vcolor';
   const sideTag = info.side === THREE.DoubleSide ? 'Double' : 'Front';
   const rTag = Math.round((template.roughness ?? 0) * 100);
+  const pbrTag = template.userData?.pbrSet ? `_${template.userData.pbrSet}` : '';
   const material = new THREE.MeshStandardMaterial({
-    name: `${isEmissive ? 'Merged_Emissive' : 'Merged_PBR'}_${sideTag}_r${rTag}`,
+    name: `${isEmissive ? 'Merged_Emissive' : 'Merged_PBR'}_${sideTag}_r${rTag}${pbrTag}`,
     color: 0xffffff,
     roughness: template.roughness,
     metalness: template.metalness,
@@ -241,12 +301,50 @@ function createMergedBatchMaterial(template, info) {
     side: info.side,
     transparent: false,
     alphaTest: 0,
+    ...(template.map ? { map: template.map } : {}),
+    ...(template.normalMap
+      ? {
+          normalMap: template.normalMap,
+          normalScale: template.normalScale?.clone?.() ?? new THREE.Vector2(1, 1),
+        }
+      : {}),
+    ...(template.roughnessMap ? { roughnessMap: template.roughnessMap } : {}),
+    ...(template.metalnessMap ? { metalnessMap: template.metalnessMap } : {}),
+    ...(template.aoMap
+      ? { aoMap: template.aoMap, aoMapIntensity: template.aoMapIntensity ?? 1 }
+      : {}),
     ...(isEmissive ? { emissive: 0xffffff, emissiveIntensity: 1 } : {}),
   });
+  material.userData = {
+    ...(template.userData?.pbrSet ? { pbrSet: template.userData.pbrSet } : {}),
+    mergedBatchMaterial: true,
+  };
+  if (template.userData?.pbrMacroShaderApplied) {
+    applyBatchMacroVariationShader(material);
+  }
   if (isEmissive) {
     applyEmissiveVColorShader(material);
   }
   return material;
+}
+
+export function disposeBatchedCity(root) {
+  if (!root) return;
+  const geometries = new Set();
+  const materials = new Set();
+  root.traverse((obj) => {
+    if (obj.isBatchedMesh) {
+      obj.dispose?.();
+    } else if (obj.isMesh && obj.geometry) {
+      geometries.add(obj.geometry);
+    }
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) materials.add(mat);
+    }
+  });
+  for (const geo of geometries) geo.dispose?.();
+  for (const mat of materials) mat.dispose?.();
 }
 
 function createInstancingBucketContext(

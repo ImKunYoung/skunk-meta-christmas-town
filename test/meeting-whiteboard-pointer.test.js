@@ -756,7 +756,7 @@ test('client runtime handles whiteboard drawing, downsampling, undo, clear, expo
   byId.get('meeting-board-export').click();
   assert.equal(doc.createdAnchors.length, 1);
   assert.equal(doc.createdAnchors[0].clicked, true);
-  assert.equal(doc.createdAnchors[0].download, 'meeting-board-meeting-consejo.png');
+  assert.equal(doc.createdAnchors[0].download, 'meeting-board-meeting-consejo-page-1.png');
   assert.match(doc.createdAnchors[0].href, /^data:image\/png/);
 
   // Undo sends immediately; Clear opens inline confirmation before sending

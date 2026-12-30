@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
   brotliCompressSync,
@@ -69,11 +69,34 @@ async function createFixtureServer(t) {
       Buffer.alloc(1024, 0x42),
     ]),
     'assets/ciudad.glb': Buffer.concat([Buffer.from('glTF'), Buffer.alloc(2048, 0x2a)]),
+    'assets/twilight-env.hdr': Buffer.concat([
+      Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 16 +X 32\n'),
+      Buffer.alloc(2048, 0x3b),
+    ]),
+    'assets/pdf.worker.min-CIqJB0yW.mjs': Buffer.from(
+      `export const worker = "${'pdfjs-worker '.repeat(120)}";\n`,
+    ),
+    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.js': Buffer.from(
+      `globalThis.SelfieSegmentation = function () { return "${'mediapipe '.repeat(80)}"; };\n`,
+    ),
+    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation_landscape.tflite': Buffer.concat([
+      Buffer.from('TFL3'),
+      Buffer.alloc(2048, 0x19),
+    ]),
+    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.binarypb': Buffer.concat([
+      Buffer.from('node { calculator: "SelfieSegmentation" }\n'),
+      Buffer.alloc(512, 0x0a),
+    ]),
+    'assets/selfie-segmentation/selfie_segmentation.js': Buffer.from(
+      `globalThis.SelfieSegmentation = function () { return "${'unhashed '.repeat(40)}"; };\n`,
+    ),
     'assets/tiny-AbCd1234.js': Buffer.from('1;'),
   };
 
   for (const [rel, content] of Object.entries(fixtures)) {
-    await writeFile(join(distDir, rel), content);
+    const fullPath = join(distDir, rel);
+    await mkdir(dirname(fullPath), { recursive: true });
+    await writeFile(fullPath, content);
   }
 
   await compressDist(distDir);
@@ -99,6 +122,11 @@ test('compressDist creates .br and .gz sidecars only when smaller than raw files
     'assets/district-client-34900999.json',
     'assets/draco_decoder-Z1_iN-Ht.wasm',
     'assets/ciudad.glb',
+    'assets/twilight-env.hdr',
+    'assets/pdf.worker.min-CIqJB0yW.mjs',
+    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.js',
+    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation_landscape.tflite',
+    'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.binarypb',
   ]) {
     assert.equal(await exists(join(distDir, `${rel}.br`)), true, `${rel}.br should exist`);
     assert.equal(await exists(join(distDir, `${rel}.gz`)), true, `${rel}.gz should exist`);
@@ -200,6 +228,21 @@ test('negotiates br, gzip, and identity with original Content-Type and Vary: Acc
       key: 'assets/ciudad.glb',
       type: /^model\/gltf-binary\b/,
     },
+    {
+      url: '/assets/pdf.worker.min-CIqJB0yW.mjs',
+      key: 'assets/pdf.worker.min-CIqJB0yW.mjs',
+      type: /^text\/javascript\b/,
+    },
+    {
+      url: '/assets/selfie-segmentation-a1b2c3d4/selfie_segmentation_landscape.tflite',
+      key: 'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation_landscape.tflite',
+      type: /^application\/octet-stream\b/,
+    },
+    {
+      url: '/assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.binarypb',
+      key: 'assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.binarypb',
+      type: /^application\/octet-stream\b/,
+    },
   ];
 
   for (const { url, key, type } of cases) {
@@ -258,6 +301,20 @@ test('emits immutable, no-cache, and short-lived Cache-Control headers per asset
     ['/assets/ciudad.glb?v=20261220-coco-wonderland', 'public, max-age=31536000, immutable'],
     ['/assets/ciudad.glb', 'no-cache'],
     ['/assets/ciudad.glb?v=', 'no-cache'],
+    ['/assets/pdf.worker.min-CIqJB0yW.mjs', 'public, max-age=31536000, immutable'],
+    [
+      '/assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.js',
+      'public, max-age=31536000, immutable',
+    ],
+    [
+      '/assets/selfie-segmentation-a1b2c3d4/selfie_segmentation_landscape.tflite',
+      'public, max-age=31536000, immutable',
+    ],
+    [
+      '/assets/selfie-segmentation-a1b2c3d4/selfie_segmentation.binarypb',
+      'public, max-age=31536000, immutable',
+    ],
+    ['/assets/selfie-segmentation/selfie_segmentation.js', 'public, max-age=3600'],
     ['/favicon.svg', 'public, max-age=3600'],
   ];
 

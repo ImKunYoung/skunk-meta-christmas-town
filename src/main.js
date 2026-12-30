@@ -323,8 +323,8 @@ function createLazyCocoAudio() {
     playPresenceAlert(kind) {
       return engine ? engine.playPresenceAlert(kind) : false;
     },
-    playNpcTalkChime(soundKind, pan = 0) {
-      return engine?.playNpcTalkChime(soundKind, pan);
+    playNpcTalkChime(soundKind, pan = 0, gainScale = 1) {
+      return engine?.playNpcTalkChime(soundKind, pan, gainScale);
     },
     playAlebrijeSwoop(pan = 0, archetype = null, gainScale = 1) {
       return engine?.playAlebrijeSwoop(pan, archetype, gainScale);

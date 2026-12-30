@@ -5,6 +5,11 @@ import {
   normalizePresenceStatus,
   normalizeStatusExpiresAt,
 } from '../shared/presence.js';
+import {
+  normalizeProfileBio,
+  normalizeProfileLinks,
+  normalizeProfileRole,
+} from '../shared/profile.js';
 import { SAVED_ROOM_STORAGE_KEYS } from './saved-rooms.js';
 
 export {
@@ -27,6 +32,9 @@ export const SESSION_PREFERENCE_STORAGE_KEYS = {
   statusText: 'coco.presenceStatusText',
   statusEmoji: 'coco.presenceStatusEmoji',
   statusExpiresAt: 'coco.presenceStatusExpiresAt',
+  profileRole: 'coco.profileRole',
+  profileBio: 'coco.profileBio',
+  profileLinks: 'coco.profileLinks',
   touchMode: 'coco.touchMode',
   recentRooms: SAVED_ROOM_STORAGE_KEYS.recentRooms,
   favoriteRooms: SAVED_ROOM_STORAGE_KEYS.favoriteRooms,
@@ -37,6 +45,9 @@ export const DEFAULT_PRESENCE_STATUS = 'active';
 export const DEFAULT_STATUS_TEXT = '';
 export const DEFAULT_STATUS_EMOJI = '';
 export const DEFAULT_STATUS_EXPIRES_AT = null;
+export const DEFAULT_PROFILE_ROLE = '';
+export const DEFAULT_PROFILE_BIO = '';
+export const DEFAULT_PROFILE_LINKS = Object.freeze([]);
 export const DEFAULT_TOUCH_MODE = 'joystick';
 
 export function parseSavedQuietMode(raw) {
@@ -55,6 +66,30 @@ export function parseSavedStatusEmoji(raw) {
   return normalizeCustomStatusEmoji(raw);
 }
 
+export function parseSavedProfileRole(raw) {
+  return normalizeProfileRole(raw);
+}
+
+export function parseSavedProfileBio(raw) {
+  return normalizeProfileBio(raw);
+}
+
+export function parseSavedProfileLinks(raw) {
+  if (Array.isArray(raw)) {
+    return normalizeProfileLinks(raw);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      return normalizeProfileLinks(JSON.parse(trimmed));
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 function parseRawStatusExpiresAt(raw) {
   if (typeof raw === 'number') {
     return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
@@ -68,12 +103,6 @@ function parseRawStatusExpiresAt(raw) {
   return null;
 }
 
-export function parseSavedStatusExpiresAt(raw, { now = Date.now() } = {}) {
-  const parsed = parseRawStatusExpiresAt(raw);
-  if (parsed === null) return DEFAULT_STATUS_EXPIRES_AT;
-  return normalizeStatusExpiresAt(parsed, { now });
-}
-
 export function parseSavedTouchMode(raw) {
   return raw === 'pad' ? 'pad' : DEFAULT_TOUCH_MODE;
 }
@@ -85,6 +114,9 @@ function defaultSessionPreferences() {
     statusText: DEFAULT_STATUS_TEXT,
     statusEmoji: DEFAULT_STATUS_EMOJI,
     statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
+    profileRole: DEFAULT_PROFILE_ROLE,
+    profileBio: DEFAULT_PROFILE_BIO,
+    profileLinks: [],
     touchMode: DEFAULT_TOUCH_MODE,
   };
 }
@@ -95,6 +127,9 @@ export function loadSessionPreferences(storage, { now = Date.now() } = {}) {
   let rawStatusText = null;
   let rawStatusEmoji = null;
   let rawStatusExpiresAt = null;
+  let rawProfileRole = null;
+  let rawProfileBio = null;
+  let rawProfileLinks = null;
   let rawTouchMode = null;
   try {
     rawQuietMode = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.quietMode) ?? null;
@@ -103,10 +138,16 @@ export function loadSessionPreferences(storage, { now = Date.now() } = {}) {
     rawStatusEmoji = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.statusEmoji) ?? null;
     rawStatusExpiresAt =
       storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.statusExpiresAt) ?? null;
+    rawProfileRole = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.profileRole) ?? null;
+    rawProfileBio = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.profileBio) ?? null;
+    rawProfileLinks = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.profileLinks) ?? null;
     rawTouchMode = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.touchMode) ?? null;
   } catch {
     return defaultSessionPreferences();
   }
+  const profileRole = parseSavedProfileRole(rawProfileRole);
+  const profileBio = parseSavedProfileBio(rawProfileBio);
+  const profileLinks = parseSavedProfileLinks(rawProfileLinks);
   const parsedExpiry = parseRawStatusExpiresAt(rawStatusExpiresAt);
   const expired = parsedExpiry !== null && isStatusExpired(parsedExpiry, { now });
   if (expired) {
@@ -116,6 +157,9 @@ export function loadSessionPreferences(storage, { now = Date.now() } = {}) {
       statusText: DEFAULT_STATUS_TEXT,
       statusEmoji: DEFAULT_STATUS_EMOJI,
       statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
+      profileRole,
+      profileBio,
+      profileLinks,
       touchMode: parseSavedTouchMode(rawTouchMode),
     };
   }
@@ -134,13 +178,26 @@ export function loadSessionPreferences(storage, { now = Date.now() } = {}) {
     statusText,
     statusEmoji,
     statusExpiresAt,
+    profileRole,
+    profileBio,
+    profileLinks,
     touchMode: parseSavedTouchMode(rawTouchMode),
   };
 }
 
 export function saveSessionPreferences(
   storage,
-  { quietMode, status, statusText, statusEmoji, statusExpiresAt, touchMode } = {},
+  {
+    quietMode,
+    status,
+    statusText,
+    statusEmoji,
+    statusExpiresAt,
+    profileRole,
+    profileBio,
+    profileLinks,
+    touchMode,
+  } = {},
   { now = Date.now() } = {},
 ) {
   try {
@@ -173,6 +230,24 @@ export function saveSessionPreferences(
       } else {
         storage?.setItem?.(SESSION_PREFERENCE_STORAGE_KEYS.statusExpiresAt, String(normalized));
       }
+    }
+    if (profileRole !== undefined) {
+      storage?.setItem?.(
+        SESSION_PREFERENCE_STORAGE_KEYS.profileRole,
+        normalizeProfileRole(profileRole),
+      );
+    }
+    if (profileBio !== undefined) {
+      storage?.setItem?.(
+        SESSION_PREFERENCE_STORAGE_KEYS.profileBio,
+        normalizeProfileBio(profileBio),
+      );
+    }
+    if (profileLinks !== undefined) {
+      storage?.setItem?.(
+        SESSION_PREFERENCE_STORAGE_KEYS.profileLinks,
+        JSON.stringify(normalizeProfileLinks(profileLinks)),
+      );
     }
     if (touchMode !== undefined) {
       storage?.setItem?.(SESSION_PREFERENCE_STORAGE_KEYS.touchMode, parseSavedTouchMode(touchMode));

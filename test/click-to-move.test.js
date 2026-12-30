@@ -13,11 +13,13 @@ import {
 } from '../shared/navigation.js';
 import { createNavigation } from '../shared/navigation-core.js';
 import {
+  APPROACH_SLOWDOWN_RADIUS,
   ARRIVAL_RADIUS,
   CLICK_MAX_DURATION_MS,
   CLICK_MAX_MOVE_PX,
   classifyCanvasPointerRelease,
   createClickToMoveController,
+  DEFAULT_PLAN_TIME_BUDGET_MS,
   DOUBLE_CLICK_MAX_PX,
   DOUBLE_CLICK_MS,
   isDoubleClickGround,
@@ -600,15 +602,12 @@ test('click-to-move routes around real plaza fountain in shared/district.json wi
   const self = { ...start };
   const planned = controller.setTarget(goal, { running: false, from: self });
   assert.ok(planned, 'Expected pathfinder to find a route around the fountain');
-  assert.ok(
-    controller.getWaypoints().length >= 2,
-    `Expected multi-waypoint detour around fountain, got ${controller.getWaypoints().length}`,
-  );
 
   let yaw = 0;
   let arrived = false;
   let stalled = false;
   let steps = 0;
+  let maxWaypoints = controller.getWaypoints().length;
   while (controller.isActive() && steps < 300) {
     steps += 1;
     controller.step({
@@ -628,8 +627,13 @@ test('click-to-move routes around real plaza fountain in shared/district.json wi
         stalled = true;
       },
     });
+    maxWaypoints = Math.max(maxWaypoints, controller.getWaypoints().length);
   }
 
+  assert.ok(
+    maxWaypoints >= 2,
+    `Expected multi-waypoint detour around fountain, got ${maxWaypoints}`,
+  );
   assert.equal(stalled, false, 'Avatar must not stall while routing around fountain');
   assert.equal(arrived, true, 'Avatar should arrive at destination behind fountain');
   assert.ok(Math.hypot(self.x - goal.x, self.north - goal.north) <= ARRIVAL_RADIUS + 0.02);
@@ -669,11 +673,11 @@ test('click-to-move routes around concave U-shaped obstacle and arrives cleanly'
 
   const planned = controller.setTarget(goal, { running: true, from: self });
   assert.ok(planned, 'Expected A* to route out of concave U-shaped pocket');
-  assert.ok(controller.getWaypoints().length >= 3);
 
   let arrived = false;
   let stalled = false;
   let yaw = 0;
+  let maxWaypoints = controller.getWaypoints().length;
   for (let i = 0; i < 400 && controller.isActive(); i++) {
     controller.step({
       dt: 0.05,
@@ -692,8 +696,13 @@ test('click-to-move routes around concave U-shaped obstacle and arrives cleanly'
         stalled = true;
       },
     });
+    maxWaypoints = Math.max(maxWaypoints, controller.getWaypoints().length);
   }
 
+  assert.ok(
+    maxWaypoints >= 3,
+    `Expected >= 3 waypoints around U-shaped obstacle, got ${maxWaypoints}`,
+  );
   assert.equal(stalled, false);
   assert.equal(arrived, true);
   assert.ok(Math.hypot(self.x - goal.x, self.north - goal.north) <= ARRIVAL_RADIUS + 0.02);
@@ -717,6 +726,7 @@ test('pathfinder rejects unreachable walled-off walkable surfaces and cancels ac
     moveFloor: nav.moveFloor,
     resolveSlidingStep: nav.resolveSlidingStep,
     getDistrictVersion: nav.getDistrictVersion,
+    planTimeBudgetMs: 50,
     walkSpeed: WALK_SPEED,
     runSpeed: RUN_SPEED,
     angleLerp: lerpAngle,
@@ -1529,16 +1539,14 @@ test('createClickToMoveController does not fire onArrived on 0.0m-XY stacked tar
 
   const plannedTarget = controller.setTarget(goal, { from: start, running: true });
   assert.ok(plannedTarget, 'Expected setTarget to plan stacked-floor route');
-  assert.ok(
-    controller.getWaypoints().length >= 2,
-    'Expected multi-waypoint stairwell route for stacked 0.0m-XY target',
-  );
 
   const self = { ...start };
   let yaw = 0;
   let arrivedAt = null;
   let stalled = false;
   let steps = 0;
+  let firstMoveChecked = false;
+  let maxWaypoints = controller.getWaypoints().length;
 
   while (controller.isActive() && steps < 400) {
     steps += 1;
@@ -1559,7 +1567,11 @@ test('createClickToMoveController does not fire onArrived on 0.0m-XY stacked tar
         stalled = true;
       },
     });
-    if (steps === 1) {
+    maxWaypoints = Math.max(maxWaypoints, controller.getWaypoints().length);
+    if (status === 'planning') {
+      assert.equal(arrivedAt, null, 'Must not arrive while cross-floor search is still planning');
+    } else if (!firstMoveChecked) {
+      firstMoveChecked = true;
       assert.equal(
         status,
         'moving',
@@ -1569,6 +1581,10 @@ test('createClickToMoveController does not fire onArrived on 0.0m-XY stacked tar
     }
   }
 
+  assert.ok(
+    maxWaypoints >= 2,
+    'Expected multi-waypoint stairwell route for stacked 0.0m-XY target',
+  );
   assert.equal(stalled, false, 'Avatar must climb switchback stairs without stalling');
   assert.ok(arrivedAt, 'Avatar must eventually arrive at upper stacked floor');
   assert.ok(
@@ -1678,4 +1694,351 @@ test('createClickToMoveController requires floor elevation match for intermediat
   });
   assert.equal(rightFloorFinal, 'arrived');
   assert.equal(arrived, true, 'Arrival must fire once both XY and floor match');
+});
+
+test('click-to-move slows smoothly inside APPROACH_SLOWDOWN_RADIUS and arrives without false stalls across frame rates', () => {
+  for (const dt of [0.05, 1 / 60, 1 / 120]) {
+    const controller = createClickToMoveController({
+      moveFloor,
+      resolveSlidingStep,
+      walkSpeed: WALK_SPEED,
+      runSpeed: RUN_SPEED,
+      angleLerp: lerpAngle,
+    });
+
+    const self = { x: 0, north: 0, floor: 0 };
+    const goal = { x: 0, north: 3, floor: 0 };
+    controller.setTarget(goal, { running: false });
+
+    const farSpeeds = [];
+    const approachSpeeds = [];
+    let arrived = false;
+    let stalled = false;
+    let blockedCount = 0;
+
+    for (let i = 0; i < 600 && controller.isActive(); i++) {
+      const remainingBefore = Math.hypot(goal.x - self.x, goal.north - self.north);
+      const status = controller.step({
+        dt,
+        self,
+        currentYaw: 0,
+        onStepMoved: ({ x, north, floor, moved }) => {
+          const stepSpeed = moved / dt;
+          if (remainingBefore > APPROACH_SLOWDOWN_RADIUS + 0.1) {
+            farSpeeds.push(stepSpeed);
+          } else if (remainingBefore < APPROACH_SLOWDOWN_RADIUS - 0.05) {
+            approachSpeeds.push(stepSpeed);
+          }
+          self.x = x;
+          self.north = north;
+          self.floor = floor;
+        },
+        onArrived: () => {
+          arrived = true;
+        },
+        onStalled: () => {
+          stalled = true;
+        },
+      });
+      if (status === 'blocked') blockedCount += 1;
+    }
+
+    assert.equal(arrived, true, `Expected arrival at dt=${dt}`);
+    assert.equal(stalled, false, `Must not false-stall at dt=${dt}`);
+    assert.equal(blockedCount, 0, `Must not register blocked frames during slowdown at dt=${dt}`);
+    assert.ok(
+      Math.hypot(self.x - goal.x, self.north - goal.north) <= ARRIVAL_RADIUS + 0.01,
+      `Expected stop within ARRIVAL_RADIUS at dt=${dt}`,
+    );
+    assert.ok(farSpeeds.length > 0 && approachSpeeds.length >= 2);
+    assert.ok(
+      approachSpeeds[approachSpeeds.length - 1] < farSpeeds[0] - 0.5,
+      `Expected approach speed (${approachSpeeds[approachSpeeds.length - 1]}) to slow below cruise (${farSpeeds[0]}) at dt=${dt}`,
+    );
+    // Speeds inside approach zone decrease monotonically.
+    for (let j = 1; j < approachSpeeds.length; j++) {
+      assert.ok(
+        approachSpeeds[j] <= approachSpeeds[j - 1] + 1e-6,
+        `Approach speed should decrease monotonically at dt=${dt}`,
+      );
+    }
+  }
+});
+
+test('click-to-move skips arrival easing when reducedMotion is active', () => {
+  const controller = createClickToMoveController({
+    moveFloor,
+    resolveSlidingStep,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    angleLerp: lerpAngle,
+  });
+
+  const self = { x: 0, north: 0, floor: 0 };
+  const goal = { x: 0, north: 0.9, floor: 0 }; // Starts inside APPROACH_SLOWDOWN_RADIUS (1.28m)
+  controller.setTarget(goal, { running: false });
+
+  let measuredSpeed = 0;
+  controller.step({
+    dt: 0.05,
+    self,
+    currentYaw: 0,
+    reducedMotion: true,
+    onStepMoved: ({ x, north, floor, moved }) => {
+      measuredSpeed = moved / 0.05;
+      self.x = x;
+      self.north = north;
+      self.floor = floor;
+    },
+  });
+
+  assert.ok(
+    Math.abs(measuredSpeed - WALK_SPEED) < 0.05,
+    `Expected constant WALK_SPEED under reducedMotion, got ${measuredSpeed}`,
+  );
+});
+
+test('createClickToMoveController time-slices pathfinding via createPathSearch().step(deadline) without stalling or drifting', () => {
+  assert.equal(DEFAULT_PLAN_TIME_BUDGET_MS, 2.5);
+
+  const scriptedPath = [
+    { x: 2, north: 0, floor: 0 },
+    { x: 4, north: 0, floor: 0 },
+  ];
+  let findPathCalls = 0;
+  let createSearchCalls = 0;
+  let stepCalls = 0;
+  const observedBudgets = [];
+
+  const controller = createClickToMoveController({
+    moveFloor: (_x0, _n0, _x1, _n1, f) => f,
+    resolveSlidingStep: (x, north, floor, angle, dist) => ({
+      x: x + Math.sin(angle) * dist,
+      north: north + Math.cos(angle) * dist,
+      floor,
+      moved: dist,
+    }),
+    pathfinder: {
+      findPath: () => {
+        findPathCalls += 1;
+        return scriptedPath;
+      },
+      createPathSearch: () => {
+        createSearchCalls += 1;
+        let remaining = 4;
+        return {
+          step: (deadlineMs) => {
+            stepCalls += 1;
+            assert.equal(
+              Number.isFinite(deadlineMs),
+              true,
+              'createPathSearch().step() must receive a finite frame deadline',
+            );
+            observedBudgets.push(deadlineMs - performance.now());
+            remaining -= 1;
+            if (remaining > 0) return { done: false, path: null };
+            return { done: true, path: scriptedPath.map((wp) => ({ ...wp })) };
+          },
+          cancel: () => {},
+        };
+      },
+    },
+    planTimeBudgetMs: 2.5,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+  });
+
+  const self = { x: 0, north: 0, floor: 0 };
+  const target = { x: 4, north: 0, floor: 0 };
+  const setResult = controller.setTarget(target, { from: self });
+  assert.ok(setResult, 'Unfinished search in setTarget should keep target active');
+  assert.equal(findPathCalls, 0, 'Must use createPathSearch instead of synchronous findPath');
+  assert.equal(createSearchCalls, 1);
+  assert.equal(stepCalls, 1, 'setTarget must execute one bounded initial slice');
+  assert.equal(controller.getWaypoints().length, 0);
+
+  // Next 2 frames remain in 'planning' even when elapsed dt exceeds STALL_TIMEOUT_MS.
+  let movedCount = 0;
+  let stalledCount = 0;
+  for (let i = 0; i < 2; i++) {
+    const status = controller.step({
+      dt: 0.3,
+      self,
+      currentYaw: 0,
+      onStepMoved: () => {
+        movedCount += 1;
+      },
+      onStalled: () => {
+        stalledCount += 1;
+      },
+    });
+    assert.equal(status, 'planning');
+  }
+  assert.equal(movedCount, 0, 'Avatar must remain stationary while search is in progress');
+  assert.equal(stalledCount, 0, 'Planning frames must not increment stalledMs or fire onStalled');
+
+  // 4th slice completes search and immediately begins moving along planned waypoints.
+  const resumeStatus = controller.step({
+    dt: 0.1,
+    self,
+    currentYaw: 0,
+    onStepMoved: (next) => {
+      movedCount += 1;
+      self.x = next.x;
+      self.north = next.north;
+      self.floor = next.floor;
+    },
+    onStalled: () => {
+      stalledCount += 1;
+    },
+  });
+  assert.equal(resumeStatus, 'moving');
+  assert.equal(movedCount, 1);
+  assert.equal(stalledCount, 0);
+  assert.equal(stepCalls, 4);
+  for (const b of observedBudgets) {
+    assert.ok(b <= 5 && b >= -2, `Expected ~2.5ms slice budget, got ${b.toFixed(2)}ms`);
+  }
+});
+
+test('createClickToMoveController clears state and fires onStalled when multi-frame search finishes with no path, and cancels stale searches on cancel() or new setTarget()', () => {
+  const handles = [];
+  const controller = createClickToMoveController({
+    moveFloor: (_x0, _n0, _x1, _n1, f) => f,
+    resolveSlidingStep: (x, north, floor, angle, dist) => ({
+      x: x + Math.sin(angle) * dist,
+      north: north + Math.cos(angle) * dist,
+      floor,
+      moved: dist,
+    }),
+    pathfinder: {
+      createPathSearch: (_from, goal) => {
+        let stepsLeft = 3;
+        const handle = {
+          goal,
+          canceled: false,
+          step: () => {
+            if (handle.canceled) return { done: true, path: null };
+            stepsLeft -= 1;
+            if (stepsLeft > 0) return { done: false, path: null };
+            if (goal.x < 0) return { done: true, path: null };
+            return { done: true, path: [{ x: goal.x, north: goal.north, floor: goal.floor }] };
+          },
+          cancel: () => {
+            handle.canceled = true;
+          },
+        };
+        handles.push(handle);
+        return handle;
+      },
+    },
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+  });
+
+  const self = { x: 0, north: 0, floor: 0 };
+
+  // 1. Multi-frame unreachable search fires onStalled once complete.
+  assert.ok(controller.setTarget({ x: -10, north: 0, floor: 0 }, { from: self }));
+  let stalledTarget = null;
+  assert.equal(
+    controller.step({
+      dt: 0.05,
+      self,
+      currentYaw: 0,
+      onStalled: (t) => {
+        stalledTarget = t;
+      },
+    }),
+    'planning',
+  );
+  assert.equal(stalledTarget, null);
+  assert.equal(
+    controller.step({
+      dt: 0.05,
+      self,
+      currentYaw: 0,
+      onStalled: (t) => {
+        stalledTarget = t;
+      },
+    }),
+    'stalled',
+  );
+  assert.ok(stalledTarget && stalledTarget.x === -10);
+  assert.equal(controller.isActive(), false);
+
+  // 2. cancel() mid-search cancels the active search handle immediately.
+  assert.ok(controller.setTarget({ x: -8, north: 0, floor: 0 }, { from: self }));
+  const cancelHandle = handles[handles.length - 1];
+  assert.equal(cancelHandle.canceled, false);
+  assert.equal(controller.cancel(), true);
+  assert.equal(cancelHandle.canceled, true);
+  assert.equal(controller.isActive(), false);
+
+  // 3. New setTarget() mid-search cancels the prior handle and prevents stale callbacks.
+  assert.ok(controller.setTarget({ x: -6, north: 0, floor: 0 }, { from: self }));
+  const staleHandle = handles[handles.length - 1];
+  assert.ok(controller.setTarget({ x: 6, north: 0, floor: 0 }, { from: self }));
+  assert.equal(
+    staleHandle.canceled,
+    true,
+    'Prior in-flight search must be canceled on new setTarget',
+  );
+  let staleCalls = 0;
+  let moved = false;
+  assert.equal(
+    controller.step({
+      dt: 0.05,
+      self,
+      currentYaw: 0,
+      onStalled: () => {
+        staleCalls += 1;
+      },
+    }),
+    'planning',
+  );
+  assert.equal(
+    controller.step({
+      dt: 0.05,
+      self,
+      currentYaw: 0,
+      onStepMoved: () => {
+        moved = true;
+      },
+      onStalled: () => {
+        staleCalls += 1;
+      },
+    }),
+    'moving',
+  );
+  assert.equal(staleCalls, 0);
+  assert.equal(moved, true);
+});
+
+test('createLocalPathfinder defaults to 2048 tiles and uses O(1) Map LRU eviction at capacity', () => {
+  const nav = createNavigation({
+    walks: [['plaza', -32, 32, -32, 32, 0]],
+    boxes: [[-1, 1, -1, 1, 0, 2.5]],
+    obbs: [],
+    circles: [],
+  });
+
+  const defaultPf = createLocalPathfinder({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: nav.moveFloor,
+    getDistrictVersion: nav.getDistrictVersion,
+  });
+  assert.equal(defaultPf.getCacheStats().maxTiles, 2048);
+
+  const boundedPf = createLocalPathfinder({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: nav.moveFloor,
+    getDistrictVersion: nav.getDistrictVersion,
+    maxTiles: 8,
+  });
+  const pathA = boundedPf.findPath({ x: -12, north: 0, floor: 0 }, { x: 12, north: 0, floor: 0 });
+  assert.ok(pathA && pathA.length >= 2);
+  assert.equal(boundedPf.getCacheStats().tileCount, 8);
 });

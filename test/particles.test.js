@@ -208,7 +208,7 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
         expectedCount: worldCounts.musicalNpcs * 4,
         expectedAttribute: 'attribute vec3 aSpark;',
         expectedSizeLine:
-          'gl_PointSize = (uSize * sparkSizeScale) * (uScale / max(0.001, -mvPosition.z));',
+          'gl_PointSize = clamp((uSize * sparkSizeScale) * (uScale / max(0.001, -mvPosition.z)), 0.0, uMaxPointSize);',
       },
       {
         name: 'alebrijeStardust',
@@ -223,7 +223,7 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
       points,
       expectedCount,
       expectedAttribute,
-      expectedSizeLine = 'gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));',
+      expectedSizeLine = 'gl_PointSize = clamp(uSize * (uScale / max(0.001, -mvPosition.z)), 0.0, uMaxPointSize);',
     } of systems) {
       assert.ok(points instanceof THREE.Points, `${name} must be a single THREE.Points draw call`);
       assert.equal(
@@ -241,9 +241,16 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
         'uTime' in mat.uniforms &&
           'uScale' in mat.uniforms &&
           'uSize' in mat.uniforms &&
+          'uMaxPointSize' in mat.uniforms &&
           'uOpacity' in mat.uniforms,
       );
-      assert.ok('fogColor' in mat.uniforms && 'fogDensity' in mat.uniforms);
+      assert.ok(mat.uniforms.uMaxPointSize.value > 0, `${name} must cap uMaxPointSize > 0`);
+      assert.ok(
+        'fogColor' in mat.uniforms &&
+          'fogDensity' in mat.uniforms &&
+          'fogNear' in mat.uniforms &&
+          'fogFar' in mat.uniforms,
+      );
       assert.ok(
         mat.vertexShader.includes(expectedAttribute),
         `${name} vertex shader needs ${expectedAttribute}`,
@@ -264,15 +271,39 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
       );
       assert.ok(
         mat.vertexShader.includes(expectedSizeLine),
-        `${name} vertex shader needs point size math`,
+        `${name} vertex shader needs clamped point size math`,
       );
       assert.ok(
-        mat.fragmentShader.includes('#include <colorspace_fragment>'),
-        `${name} fragment shader needs colorspace_fragment`,
+        mat.fragmentShader.includes('gl_PointCoord'),
+        `${name} fragment shader needs gl_PointCoord radial falloff`,
       );
       assert.ok(
-        mat.fragmentShader.includes('#include <fog_fragment>'),
-        `${name} fragment shader needs fog_fragment`,
+        mat.fragmentShader.includes('discard;'),
+        `${name} fragment shader should discard outside point radius`,
+      );
+      assert.match(
+        mat.fragmentShader,
+        /^[ \t]*#include <fog_pars_fragment>[ \t]*$/m,
+        `${name} fragment shader needs fog_pars_fragment on its own line`,
+      );
+      assert.ok(
+        mat.fragmentShader.includes('#ifdef USE_FOG') &&
+          mat.fragmentShader.includes('#ifdef FOG_EXP2') &&
+          mat.fragmentShader.includes('1.0 - fogFactor'),
+        `${name} fragment shader needs analytical additive fog attenuation`,
+      );
+      assert.ok(
+        !mat.fragmentShader.includes('#include <fog_fragment>'),
+        `${name} fragment shader must not use #include <fog_fragment> with AdditiveBlending`,
+      );
+      const fogIdx = mat.fragmentShader.indexOf('1.0 - fogFactor');
+      const toneIdx = mat.fragmentShader.indexOf('#include <tonemapping_fragment>');
+      const colorIdx = mat.fragmentShader.indexOf('#include <colorspace_fragment>');
+      assert.ok(toneIdx !== -1, `${name} fragment shader needs tonemapping_fragment`);
+      assert.ok(colorIdx !== -1, `${name} fragment shader needs colorspace_fragment`);
+      assert.ok(
+        fogIdx < toneIdx && toneIdx < colorIdx,
+        `${name} must apply fog attenuation before tonemapping_fragment and colorspace_fragment`,
       );
 
       // Verify HDR vertex color multipliers exceed UnrealBloomPass 1.20 threshold
@@ -295,6 +326,7 @@ test('buildParticleVertexShader emits shared uniforms, fog includes, projection 
   assert.ok(withoutCustomAttrs.includes('uniform float uTime;'));
   assert.ok(withoutCustomAttrs.includes('uniform float uSize;'));
   assert.ok(withoutCustomAttrs.includes('uniform float uScale;'));
+  assert.ok(withoutCustomAttrs.includes('uniform float uMaxPointSize;'));
   assert.ok(withoutCustomAttrs.includes('attribute vec3 color;'));
   assert.ok(withoutCustomAttrs.includes('varying vec3 vColor;'));
   assert.match(withoutCustomAttrs, /^[ \t]*#include <fog_pars_vertex>[ \t]*$/m);
@@ -304,7 +336,9 @@ test('buildParticleVertexShader emits shared uniforms, fog includes, projection 
   assert.ok(withoutCustomAttrs.includes('vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);'));
   assert.ok(withoutCustomAttrs.includes('gl_Position = projectionMatrix * mvPosition;'));
   assert.ok(
-    withoutCustomAttrs.includes('gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));'),
+    withoutCustomAttrs.includes(
+      'gl_PointSize = clamp(uSize * (uScale / max(0.001, -mvPosition.z)), 0.0, uMaxPointSize);',
+    ),
   );
   assert.ok(withoutCustomAttrs.includes('attribute vec3 color;\nvarying vec3 vColor;'));
 
@@ -369,15 +403,27 @@ test('createFireworks uses GPU ShaderMaterial with fog, additive blending, and H
   assert.equal(mat.uniforms.uSize.value, 1.25);
   assert.equal(mat.uniforms.uOpacity.value, 0.96);
   assert.ok('uScale' in mat.uniforms);
+  assert.ok('uMaxPointSize' in mat.uniforms && mat.uniforms.uMaxPointSize.value > 0);
   assert.ok('fogColor' in mat.uniforms && 'fogDensity' in mat.uniforms);
 
   assert.ok(mat.vertexShader.includes('attribute vec3 aVelocity;'));
   assert.ok(mat.vertexShader.includes('attribute vec2 aTiming;'));
   assert.ok(mat.vertexShader.includes('vColor = color * fade;'));
+  assert.ok(mat.vertexShader.includes('gl_PointSize = 0.0;'));
+  assert.ok(
+    mat.vertexShader.includes(
+      'gl_PointSize = clamp(uSize * (uScale / max(0.001, -mvPosition.z)), 0.0, uMaxPointSize);',
+    ),
+  );
   assert.match(mat.vertexShader, /^[ \t]*#include <fog_pars_vertex>[ \t]*$/m);
   assert.match(mat.vertexShader, /^[ \t]*#include <fog_vertex>[ \t]*$/m);
+  assert.ok(mat.fragmentShader.includes('gl_PointCoord'));
+  assert.ok(mat.fragmentShader.includes('discard;'));
+  assert.match(mat.fragmentShader, /^[ \t]*#include <fog_pars_fragment>[ \t]*$/m);
+  assert.ok(mat.fragmentShader.includes('1.0 - fogFactor'));
+  assert.ok(mat.fragmentShader.includes('#include <tonemapping_fragment>'));
   assert.ok(mat.fragmentShader.includes('#include <colorspace_fragment>'));
-  assert.ok(mat.fragmentShader.includes('#include <fog_fragment>'));
+  assert.ok(!mat.fragmentShader.includes('#include <fog_fragment>'));
 
   // Spawn a burst and verify HDR color channels exceed UnrealBloomPass 1.20 threshold
   fireworks.spawn(0, 30, -50, 'festive', 1.0);

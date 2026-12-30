@@ -1,5 +1,6 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
 import { copyTextToClipboard } from './diagnostics.js';
+import { setElementDisabled, setElementHidden } from './focus.js';
 import { mountTemplateNodes } from './hud-template-mount.js';
 import {
   CAPTION_LANGUAGE_AUTO,
@@ -153,6 +154,8 @@ export function createLiveCaptionsHudController({
   drawerCopyBtn = null,
   drawerDownloadBtn = null,
   drawerClearBtn = null,
+  drawerCloseBtn = null,
+  drawerLanguageSelect = null,
   drawerStatus = null,
   trayToggleBtn = null,
   trayToggleCount = null,
@@ -181,6 +184,7 @@ export function createLiveCaptionsHudController({
   copyText = null,
   downloadText = null,
   onAnnounce = null,
+  onRestoreFocus = null,
   doc = typeof document !== 'undefined' ? document : null,
 } = {}) {
   // Map<peerId, { id, text, isFinal, updatedAt, expiresAt, spotlightZoneId }>
@@ -228,12 +232,20 @@ export function createLiveCaptionsHudController({
     }, delay);
   }
 
-  function clearTrayRender() {
-    if (tray) tray.hidden = true;
+  function getDrawerFocusCandidates() {
+    return [drawerCloseBtn, drawerLanguageSelect, drawerList];
+  }
+
+  function getClosedFocusCandidates() {
+    return [pillBtn, trayToggleBtn, retryBtn, dismissBtn];
+  }
+
+  function clearTrayRender({ candidates = [], fallback = onRestoreFocus } = {}) {
+    setElementHidden(tray, true, { doc, candidates, fallback });
     if (list && lastRenderKey !== '') {
       list.replaceChildren();
     }
-    if (statusBar) statusBar.hidden = true;
+    setElementHidden(statusBar, true, { doc, candidates, fallback });
     lastRenderKey = '';
   }
 
@@ -272,20 +284,24 @@ export function createLiveCaptionsHudController({
     return '';
   }
 
-  function renderStatusBar() {
+  function renderStatusBar({ candidates = [], fallback = onRestoreFocus } = {}) {
     if (!statusBar) return false;
     const visible = Boolean(isEnabled()) && !isQuietMode() && hasActiveStatusNotice();
-    statusBar.hidden = !visible;
+    setElementHidden(statusBar, !visible, { doc, candidates, fallback });
     if (!visible) {
       if (statusBar.dataset) delete statusBar.dataset.state;
       if (statusText) statusText.textContent = '';
-      if (retryBtn) retryBtn.hidden = true;
+      setElementHidden(retryBtn, true, { doc, candidates, fallback });
       return false;
     }
     if (statusBar.dataset) statusBar.dataset.state = captureStatus.status;
     if (statusText) statusText.textContent = resolveCaptureStatusMessage(captureStatus);
     if (retryBtn) {
-      retryBtn.hidden = captureStatus.status === 'unsupported';
+      setElementHidden(retryBtn, captureStatus.status === 'unsupported', {
+        doc,
+        candidates: [dismissBtn, ...candidates],
+        fallback,
+      });
       retryBtn.textContent = t('captions.retry');
     }
     if (dismissBtn) {
@@ -347,7 +363,13 @@ export function createLiveCaptionsHudController({
     return range.isSpotlight ? range.peerSpotlightZone : null;
   }
 
-  function resolveSpotlightTag(spotlightZone) {
+  function resolveSpotlightTag(spotlightZone, spotlightMode = null) {
+    if (spotlightMode === 'megaphone') {
+      return t('activeSpeakers.megaphoneTag');
+    }
+    if (spotlightMode === 'spotlight') {
+      return t('activeSpeakers.guestSpotlightTag');
+    }
     if (!spotlightZone) return '';
     const venueName = String(localizeSpot(spotlightZone)?.name ?? '');
     return t('activeSpeakers.spotlightTag', { name: venueName });
@@ -393,8 +415,8 @@ export function createLiveCaptionsHudController({
 
     speaker.append(dot, nameEl);
 
-    if (spotlightZone) {
-      const tag = resolveSpotlightTag(spotlightZone);
+    const tag = resolveSpotlightTag(spotlightZone, entry.spotlightMode);
+    if (tag) {
       const stageEl = doc.createElement('span');
       stageEl.className = 'voice-caption-spotlight';
       stageEl.textContent = tag;
@@ -485,9 +507,10 @@ export function createLiveCaptionsHudController({
       pillCount.textContent = String(count);
       pillCount.hidden = !hasEntries;
     }
-    if (drawerCopyBtn) drawerCopyBtn.disabled = !hasEntries;
-    if (drawerDownloadBtn) drawerDownloadBtn.disabled = !hasEntries;
-    if (drawerClearBtn) drawerClearBtn.disabled = !hasEntries;
+    const drawerFocusCandidates = getDrawerFocusCandidates();
+    setElementDisabled(drawerCopyBtn, !hasEntries, { doc, candidates: drawerFocusCandidates });
+    setElementDisabled(drawerDownloadBtn, !hasEntries, { doc, candidates: drawerFocusCandidates });
+    setElementDisabled(drawerClearBtn, !hasEntries, { doc, candidates: drawerFocusCandidates });
   }
 
   function renderDrawer(visibleLiveItems, visibleTranscript) {
@@ -500,18 +523,42 @@ export function createLiveCaptionsHudController({
     }
 
     if (!captionsActive) {
-      if (drawer) drawer.hidden = true;
-      if (pillBtn) pillBtn.hidden = true;
+      setElementHidden(drawer, true, { doc, fallback: onRestoreFocus });
+      setElementHidden(pillBtn, true, { doc, fallback: onRestoreFocus });
       return;
     }
 
-    if (pillBtn) {
-      pillBtn.hidden = drawerOpen || visibleLiveItems.length > 0 || hasActiveStatusNotice();
+    const shouldShowDrawer = Boolean(drawer && drawerOpen);
+    const shouldShowPill = !drawerOpen && visibleLiveItems.length === 0 && !hasActiveStatusNotice();
+
+    // Unhide the destination surface before hiding the outgoing one so focus transfers cleanly.
+    if (shouldShowDrawer && drawer) {
+      drawer.hidden = false;
+    }
+    if (shouldShowPill && pillBtn) {
+      pillBtn.hidden = false;
+    }
+
+    if (pillBtn && !shouldShowPill) {
+      const pillCandidates = shouldShowDrawer
+        ? getDrawerFocusCandidates()
+        : [trayToggleBtn, retryBtn, dismissBtn];
+      setElementHidden(pillBtn, true, {
+        doc,
+        candidates: pillCandidates,
+        fallback: onRestoreFocus,
+      });
     }
 
     if (!drawer) return;
-    drawer.hidden = !drawerOpen;
-    if (!drawerOpen) return;
+    if (!shouldShowDrawer) {
+      setElementHidden(drawer, true, {
+        doc,
+        candidates: getClosedFocusCandidates(),
+        fallback: onRestoreFocus,
+      });
+      return;
+    }
 
     if (drawerEmpty) {
       drawerEmpty.hidden = visibleTranscript.length > 0;
@@ -585,9 +632,20 @@ export function createLiveCaptionsHudController({
 
   function renderTray(visibleItems) {
     if (!tray || !list || !doc) return;
-    const statusVisible = renderStatusBar();
-    if ((visibleItems.length === 0 && !statusVisible) || (drawer && drawerOpen)) {
-      clearTrayRender();
+    const captionsActive = Boolean(isEnabled()) && !isQuietMode();
+    const statusVisible = Boolean(statusBar) && captionsActive && hasActiveStatusNotice();
+    const willShowDrawer = Boolean(drawer && drawerOpen);
+    if ((visibleItems.length === 0 && !statusVisible) || willShowDrawer) {
+      let candidates = [];
+      if (willShowDrawer) {
+        drawer.hidden = false;
+        candidates = getDrawerFocusCandidates();
+      } else if (captionsActive && pillBtn) {
+        pillBtn.hidden = false;
+        candidates = [pillBtn];
+      }
+      clearTrayRender({ candidates });
+      renderStatusBar({ candidates });
       return;
     }
 
@@ -597,6 +655,7 @@ export function createLiveCaptionsHudController({
         list.replaceChildren();
         lastRenderKey = '';
       }
+      renderStatusBar({ candidates: [trayToggleBtn, retryBtn, dismissBtn] });
       return;
     }
 
@@ -608,11 +667,12 @@ export function createLiveCaptionsHudController({
       )
       .join('\n')}`;
 
-    if (renderKey === lastRenderKey) return;
-    lastRenderKey = renderKey;
-
-    const nodes = visibleItems.map((item) => buildCaptionLine(item));
-    list.replaceChildren(...nodes);
+    if (renderKey !== lastRenderKey) {
+      lastRenderKey = renderKey;
+      const nodes = visibleItems.map((item) => buildCaptionLine(item));
+      list.replaceChildren(...nodes);
+    }
+    renderStatusBar({ candidates: [trayToggleBtn, retryBtn, dismissBtn] });
   }
 
   function sync() {
@@ -683,6 +743,10 @@ export function createLiveCaptionsHudController({
       typeof packet.spotlightZoneId === 'string' && packet.spotlightZoneId
         ? packet.spotlightZoneId
         : null;
+    const spotlightMode =
+      packet.spotlightMode === 'megaphone' || packet.spotlightMode === 'spotlight'
+        ? packet.spotlightMode
+        : null;
 
     entries.set(packet.id, {
       id: packet.id,
@@ -691,11 +755,12 @@ export function createLiveCaptionsHudController({
       updatedAt: currentNow,
       expiresAt: currentNow + holdMs,
       spotlightZoneId,
+      spotlightMode,
     });
 
     if (isFinal) {
       const spotlightZone = resolveSpotlightZone(peer, spotlightZoneId);
-      const spotlightTag = resolveSpotlightTag(spotlightZone);
+      const spotlightTag = resolveSpotlightTag(spotlightZone, spotlightMode);
       transcript.push({
         id: packet.id,
         name: String(peer.name ?? ''),
@@ -839,6 +904,9 @@ export function createLiveCaptionsHudController({
     if (drawer) {
       drawer.setAttribute('aria-label', t('captions.transcriptRegionAria'));
     }
+    if (drawerList) {
+      drawerList.setAttribute('aria-label', t('captions.transcriptRegionAria'));
+    }
     lastRenderKey = '';
     lastTranscriptRenderKey = '';
     lastInterimRenderKey = '';
@@ -859,7 +927,7 @@ export function createLiveCaptionsHudController({
     cancelExpiryTimer();
     cancelStatusTimer();
     clearTrayRender();
-    if (drawer) drawer.hidden = true;
+    setElementHidden(drawer, true, { doc, fallback: onRestoreFocus });
     if (drawerList) drawerList.replaceChildren();
     if (drawerInterim) {
       drawerInterim.hidden = true;
@@ -873,7 +941,7 @@ export function createLiveCaptionsHudController({
       drawerStatus.hidden = true;
       drawerStatus.textContent = '';
     }
-    if (pillBtn) pillBtn.hidden = true;
+    setElementHidden(pillBtn, true, { doc, fallback: onRestoreFocus });
     if (liveRegion) liveRegion.textContent = '';
     syncTranscriptControls([]);
   }
@@ -950,7 +1018,7 @@ const VOICE_TRANSCRIPT_DRAWER_HTML = `<section id="voice-transcript-drawer" clas
   <p id="voice-transcript-status" class="voice-transcript-status" hidden></p>
   <div class="voice-transcript-body-wrap">
     <p id="voice-transcript-empty" class="voice-transcript-empty" data-i18n="captions.transcriptEmpty">Finalized captions from this session will appear here.</p>
-    <div id="voice-transcript-list" class="voice-transcript-list" tabindex="0" aria-label="Live voice captions transcript" data-i18n-aria-label="captions.transcriptRegionAria"></div>
+    <div id="voice-transcript-list" class="voice-transcript-list" role="log" aria-live="off" tabindex="0" aria-label="Live voice captions transcript" data-i18n-aria-label="captions.transcriptRegionAria"></div>
   </div>
   <div id="voice-transcript-interim" class="voice-transcript-interim" hidden></div>
 </section>
@@ -1017,6 +1085,7 @@ export function createLiveCaptionsSession({
   onCaptureError = null,
   onAnnounce = null,
   onReleaseFocus = null,
+  onRestoreFocus = null,
   onMountDrawer = null,
   t,
   getLocale,
@@ -1082,6 +1151,8 @@ export function createLiveCaptionsSession({
     drawerCopyBtn,
     drawerDownloadBtn,
     drawerClearBtn,
+    drawerCloseBtn,
+    drawerLanguageSelect,
     drawerStatus,
     trayToggleBtn,
     trayToggleCount,
@@ -1095,6 +1166,7 @@ export function createLiveCaptionsSession({
     isEnabled,
     getLanguage,
     onAnnounce,
+    onRestoreFocus,
     t,
     getLocale,
     localizeSpot,

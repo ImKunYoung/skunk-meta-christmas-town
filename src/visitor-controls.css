@@ -224,6 +224,16 @@
   font-weight: 600;
   cursor: pointer;
 }
+.roster-host-spotlight {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--control-border);
+  background: #221635e6;
+  color: var(--cream);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
 .roster-host-cohost,
 .roster-host-ban {
   padding: 3px 8px;
@@ -236,15 +246,28 @@
   cursor: pointer;
 }
 .roster-host-mute:hover:not(:disabled),
+.roster-host-spotlight:hover:not(:disabled),
 .roster-host-lower-hand:hover:not(:disabled),
 .roster-host-cohost:hover:not(:disabled) {
   border-color: #f6ba70a6;
   background: #2f1f48;
 }
 .roster-host-mute:disabled,
+.roster-host-spotlight:disabled,
 .roster-host-cohost:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+.roster-host-spotlight[data-spotlight="true"] {
+  border-color: #ffd166;
+  background: #f59e0b;
+  color: #241400;
+  font-weight: 700;
+}
+.roster-host-spotlight[data-spotlight="true"]:hover:not(:disabled) {
+  border-color: #ffe299;
+  background: #fbbf24;
+  color: #1f1100;
 }
 .roster-host-lower-hand[hidden],
 .roster-host-cohost[hidden],
@@ -399,6 +422,21 @@
   color: #221300;
   border-color: #ffe8c7;
 }
+.roster-invite-follow {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #67d8d4;
+  background: #261b39;
+  color: #85f5f1;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.roster-invite-follow:hover:not(:disabled) {
+  background: #1b3b44;
+  color: #eafffc;
+  border-color: #85f5f1;
+}
 .roster-jump {
   padding: 3px 8px;
   border-radius: 999px;
@@ -430,6 +468,7 @@
   border-color: #cbb8ff;
 }
 .roster-ring:disabled,
+.roster-invite-follow:disabled,
 .roster-jump:disabled,
 .roster-message:disabled {
   opacity: 0.42;

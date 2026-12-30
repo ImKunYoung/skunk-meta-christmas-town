@@ -1,0 +1,626 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../shared/voice.js';
+import { createActiveSpeakerHudController } from '../src/active-speaker-hud.js';
+import { setLocale, t } from '../src/i18n.js';
+import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
+import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
+import { createVisitorActionRows, syncVisitorHostActions } from '../src/visitor-card.js';
+import {
+  classifyRosterVoiceGroups,
+  computePeerVoiceRange,
+  countVisitorsInVoiceRange,
+  DEFAULT_PRIVATE_VOICE_ZONES,
+} from '../src/voice-range.js';
+import { createVoiceZoneShellController } from '../src/voice-zone-shell.js';
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+
+const HANGUL = /[가-힣]/;
+const SERVER_OPTIONS = {
+  maxConnectionsPerIp: 32,
+  maxPlayersPerIp: 32,
+  joinRateBurst: 64,
+  joinRateIntervalMs: 500,
+};
+
+const PRIVATE_ZONE = DEFAULT_PRIVATE_VOICE_ZONES[0];
+
+async function expectNoBinaryFrame(client, waitMs = 120) {
+  client.binaryFrames.length = 0;
+  await new Promise((r) => setTimeout(r, waitMs));
+  assert.equal(
+    client.binaryFrames.length,
+    0,
+    `Expected no binary voice frame, got ${client.binaryFrames.length}`,
+  );
+}
+
+function makeMockElement(tagName, id = '') {
+  const attrs = new Map();
+  const children = [];
+  const listeners = new Map();
+  const classes = new Set();
+  const styleProps = new Map();
+  const el = {
+    tagName: String(tagName).toUpperCase(),
+    id,
+    type: '',
+    className: '',
+    textContent: '',
+    title: '',
+    hidden: false,
+    disabled: false,
+    inert: false,
+    isConnected: true,
+    dataset: {},
+    children,
+    parent: null,
+    style: {
+      setProperty(k, v) {
+        styleProps.set(k, String(v));
+      },
+      getPropertyValue(k) {
+        return styleProps.get(k) ?? '';
+      },
+    },
+    classList: {
+      add: (...c) => {
+        for (const item of c) classes.add(item);
+      },
+      remove: (...c) => {
+        for (const item of c) classes.delete(item);
+      },
+      toggle: (c, force) => {
+        if (force === undefined) {
+          if (classes.has(c)) classes.delete(c);
+          else classes.add(c);
+        } else if (force) {
+          classes.add(c);
+        } else {
+          classes.delete(c);
+        }
+      },
+      contains: (c) => classes.has(c) || String(el.className).split(/\s+/).includes(c),
+    },
+    setAttribute(k, v) {
+      attrs.set(k, String(v));
+    },
+    getAttribute(k) {
+      return attrs.has(k) ? attrs.get(k) : null;
+    },
+    hasAttribute(k) {
+      return attrs.has(k);
+    },
+    removeAttribute(k) {
+      attrs.delete(k);
+    },
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n && typeof n === 'object') {
+          n.parent = el;
+          children.push(n);
+        }
+      }
+    },
+    replaceChildren(...nodes) {
+      children.length = 0;
+      el.append(...nodes);
+    },
+    contains(target) {
+      if (!target) return false;
+      if (target === el) return true;
+      return children.some((c) => typeof c?.contains === 'function' && c.contains(target));
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      const evt = { target: el, ...event };
+      for (const fn of [...(listeners.get(evt.type) ?? [])]) {
+        fn(evt);
+      }
+    },
+    click() {
+      el.dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
+    },
+    getBoundingClientRect() {
+      return { left: 100, top: 40, width: 120, height: 28, right: 220, bottom: 68 };
+    },
+  };
+  return el;
+}
+
+function makeMockDoc() {
+  return {
+    activeElement: null,
+    createElement(tag) {
+      return makeMockElement(tag);
+    },
+    createElementNS(_ns, tag) {
+      return makeMockElement(tag);
+    },
+  };
+}
+
+test('server: host megaphone and guest spotlight deliver room-wide voice and captions while preserving private zone isolation and listener autonomy', async (tCtx) => {
+  const srv = await startRoomServer(tCtx, SERVER_OPTIONS);
+
+  const host = await joinRoomClient(tCtx, srv.origin, 'Marisol', { roomId: 'townhall' });
+  const guest = await joinRoomClient(tCtx, srv.origin, 'Mateo', { roomId: 'townhall' });
+  const farListener = await joinRoomClient(tCtx, srv.origin, 'Elena', { roomId: 'townhall' });
+  const privateListener = await joinRoomClient(tCtx, srv.origin, 'Sofia', { roomId: 'townhall' });
+  const quietListener = await joinRoomClient(tCtx, srv.origin, 'Diego', { roomId: 'townhall' });
+
+  // Keep host & guest at arrival; teleport farListener and quietListener to guitar-bazaar (>12m away),
+  // and privateListener into a private meeting zone.
+  host.send({ type: 'mic', enabled: true });
+  guest.send({ type: 'mic', enabled: true });
+  farListener.send({ type: 'teleport', targetType: 'spot', spotId: 'guitar-bazaar' });
+  await farListener.nextPacket('teleport');
+  quietListener.send({ type: 'teleport', targetType: 'spot', spotId: 'guitar-bazaar' });
+  await quietListener.nextPacket('teleport');
+  quietListener.send({ type: 'quiet', quietMode: true });
+  privateListener.send({ type: 'teleport', targetType: 'spot', spotId: PRIVATE_ZONE.id });
+  await privateListener.nextPacket('teleport');
+  // Ensure privateListener is centered inside the private meeting zone.
+  privateListener.send({
+    type: 'move',
+    x: PRIVATE_ZONE.x,
+    north: PRIVATE_ZONE.north,
+    floor: PRIVATE_ZONE.floor ?? 0,
+    yaw: 0,
+  });
+  await new Promise((r) => setTimeout(r, 80));
+
+  // Before megaphone, host speaking at arrival does NOT reach farListener at guitar-bazaar.
+  const frame = Buffer.alloc(VOICE_SAMPLES, 0x55);
+  host.sendBinary(frame);
+  await expectNoBinaryFrame(farListener, 120);
+
+  // Host enables megaphone.
+  farListener.inbox.length = 0;
+  host.inbox.length = 0;
+  host.send({ type: 'set_megaphone', enabled: true });
+
+  const [farSettings, hostResult] = await Promise.all([
+    farListener.nextPacket((p) => p.type === 'room_settings'),
+    host.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'set_megaphone'),
+  ]);
+  assert.equal(hostResult.enabled, true);
+  assert.deepEqual(farSettings.roomSettings.spotlightSpeakerIds, [host.id]);
+
+  // Now host voice frame reaches farListener at full volume (255),
+  // but NOT privateListener (inside private zone) and NOT quietListener (quiet mode).
+  farListener.binaryFrames.length = 0;
+  privateListener.binaryFrames.length = 0;
+  quietListener.binaryFrames.length = 0;
+  host.sendBinary(frame);
+  const farFrame = await farListener.nextBinary();
+  assert.equal(farFrame.subarray(0, VOICE_ID_BYTES).toString('ascii'), host.id);
+  assert.equal(farFrame[VOICE_ID_BYTES], 255);
+  await expectNoBinaryFrame(privateListener, 100);
+  await expectNoBinaryFrame(quietListener, 100);
+
+  // Host caption reaches farListener with spotlightMode: 'megaphone'.
+  host.send({ type: 'voice_caption', text: 'Welcome everyone!', final: true, seq: 1 });
+  const farCaption = await farListener.nextPacket(
+    (p) => p.type === 'voice_caption' && p.id === host.id,
+  );
+  assert.equal(farCaption.spotlightMode, 'megaphone');
+  assert.equal(farCaption.text, 'Welcome everyone!');
+
+  // If megaphone host enters a private meeting zone, megaphone is suppressed for outside listeners
+  // and voice stays isolated to the private zone.
+  host.send({ type: 'teleport', targetType: 'spot', spotId: PRIVATE_ZONE.id });
+  await host.nextPacket('teleport');
+  host.send({
+    type: 'move',
+    x: PRIVATE_ZONE.x,
+    north: PRIVATE_ZONE.north,
+    floor: PRIVATE_ZONE.floor ?? 0,
+    yaw: 0,
+  });
+  await new Promise((r) => setTimeout(r, 80));
+
+  farListener.binaryFrames.length = 0;
+  privateListener.binaryFrames.length = 0;
+  host.sendBinary(frame);
+  const privFrame = await privateListener.nextBinary();
+  assert.equal(privFrame.subarray(0, VOICE_ID_BYTES).toString('ascii'), host.id);
+  assert.equal(privFrame[VOICE_ID_BYTES], 255);
+  await expectNoBinaryFrame(farListener, 120);
+
+  // Spotlight guest Mateo (still at arrival, >12m from farListener at guitar-bazaar).
+  farListener.inbox.length = 0;
+  guest.inbox.length = 0;
+  host.send({ type: 'set_spotlight', targetId: guest.id, enabled: true });
+  const [grantPkt, guestSettings] = await Promise.all([
+    guest.nextPacket((p) => p.type === 'host_moderation' && p.action === 'spotlight_granted'),
+    farListener.nextPacket(
+      (p) =>
+        p.type === 'room_settings' &&
+        Array.isArray(p.roomSettings?.spotlightSpeakerIds) &&
+        p.roomSettings.spotlightSpeakerIds.includes(guest.id),
+    ),
+  ]);
+  assert.equal(grantPkt.byName, 'Marisol');
+  assert.deepEqual(guestSettings.roomSettings.spotlightSpeakerIds, [host.id, guest.id]);
+
+  // Guest voice reaches farListener at volume 255 and guest caption has spotlightMode: 'spotlight'.
+  farListener.binaryFrames.length = 0;
+  guest.sendBinary(frame);
+  const guestFrame = await farListener.nextBinary();
+  assert.equal(guestFrame.subarray(0, VOICE_ID_BYTES).toString('ascii'), guest.id);
+  assert.equal(guestFrame[VOICE_ID_BYTES], 255);
+
+  guest.send({ type: 'voice_caption', text: 'Thanks for having me!', final: true, seq: 1 });
+  const guestCaption = await farListener.nextPacket(
+    (p) => p.type === 'voice_caption' && p.id === guest.id,
+  );
+  assert.equal(guestCaption.spotlightMode, 'spotlight');
+
+  // If farListener blocks guest, farListener no longer receives guest's spotlighted audio.
+  farListener.send({ type: 'block_peer', targetId: guest.id, blocked: true });
+  await new Promise((r) => setTimeout(r, 60));
+  farListener.binaryFrames.length = 0;
+  guest.sendBinary(frame);
+  await expectNoBinaryFrame(farListener, 120);
+
+  // Host ends guest spotlight -> guest receives spotlight_revoked.
+  guest.inbox.length = 0;
+  host.send({ type: 'set_spotlight', targetId: guest.id, enabled: false });
+  await guest.nextPacket((p) => p.type === 'host_moderation' && p.action === 'spotlight_revoked');
+});
+
+test('server: enforces moderator permissions, Main District restriction, 3-speaker limit, and lifecycle cleanup', async (tCtx) => {
+  const srv = await startRoomServer(tCtx, SERVER_OPTIONS);
+
+  // Main District ignores megaphone requests (no room_settings or moderation result).
+  const mainVisitor = await joinRoomClient(tCtx, srv.origin, 'MainGuest', { roomId: 'main' });
+  mainVisitor.inbox.length = 0;
+  mainVisitor.send({ type: 'set_megaphone', enabled: true });
+  await mainVisitor.expectNone(
+    (p) => p.type === 'room_settings' || p.type === 'host_moderation_result',
+  );
+
+  // Custom room with host + 4 guests.
+  const host = await joinRoomClient(tCtx, srv.origin, 'Host', { roomId: 'panel' });
+  const g1 = await joinRoomClient(tCtx, srv.origin, 'Guest1', { roomId: 'panel' });
+  const g2 = await joinRoomClient(tCtx, srv.origin, 'Guest2', { roomId: 'panel' });
+  const g3 = await joinRoomClient(tCtx, srv.origin, 'Guest3', { roomId: 'panel' });
+  const g4 = await joinRoomClient(tCtx, srv.origin, 'Guest4', { roomId: 'panel' });
+
+  // Non-moderator cannot enable megaphone.
+  g1.inbox.length = 0;
+  g1.send({ type: 'set_megaphone', enabled: true });
+  await g1.expectNone((p) => p.type === 'room_settings' || p.type === 'host_moderation_result');
+
+  // Promote g1 to co-host -> co-host can toggle own megaphone and spotlight g2.
+  g1.inbox.length = 0;
+  host.send({ type: 'set_cohost', targetId: g1.id, enabled: true });
+  await g1.nextPacket((p) => p.type === 'room_settings' && p.roomSettings?.isCoHost === true);
+
+  g1.inbox.length = 0;
+  g1.send({ type: 'set_megaphone', enabled: true });
+  const cohostMegaRes = await g1.nextPacket(
+    (p) => p.type === 'host_moderation_result' && p.action === 'set_megaphone',
+  );
+  assert.equal(cohostMegaRes.enabled, true);
+
+  // Co-host spotlights g2, host spotlights g3 -> 3 speakers active (g1, g2, g3).
+  host.inbox.length = 0;
+  g1.send({ type: 'set_spotlight', targetId: g2.id, enabled: true });
+  await host.nextPacket(
+    (p) =>
+      p.type === 'room_settings' &&
+      p.roomSettings?.spotlightSpeakerIds?.length === 2 &&
+      p.roomSettings.spotlightSpeakerIds.includes(g2.id),
+  );
+  host.send({ type: 'set_spotlight', targetId: g3.id, enabled: true });
+  await host.nextPacket(
+    (p) =>
+      p.type === 'room_settings' &&
+      p.roomSettings?.spotlightSpeakerIds?.length === 3 &&
+      p.roomSettings.spotlightSpeakerIds.includes(g3.id),
+  );
+
+  // 4th speaker (g4) hits the 3-speaker cap.
+  host.send({ type: 'set_spotlight', targetId: g4.id, enabled: true });
+  const limitResult = await host.nextPacket(
+    (p) => p.type === 'host_moderation_result' && p.action === 'set_spotlight_limit',
+  );
+  assert.equal(limitResult.maxSpotlightSpeakers, 3);
+
+  // Demoting co-host g1 clears g1's megaphone automatically.
+  host.inbox.length = 0;
+  host.send({ type: 'set_cohost', targetId: g1.id, enabled: false });
+  await host.nextPacket(
+    (p) =>
+      p.type === 'room_settings' &&
+      !p.roomSettings?.spotlightSpeakerIds?.includes(g1.id) &&
+      !p.roomSettings?.coHostIds?.includes(g1.id),
+  );
+
+  // Disconnecting spotlighted guest g3 clears g3 automatically.
+  host.inbox.length = 0;
+  await g3.close(true);
+  await host.nextPacket(
+    (p) => p.type === 'room_settings' && !p.roomSettings?.spotlightSpeakerIds?.includes(g3.id),
+  );
+
+  // Host enables own megaphone, then transfers host to g2 -> former host's megaphone is cleared.
+  host.inbox.length = 0;
+  host.send({ type: 'set_megaphone', enabled: true });
+  await host.nextPacket(
+    (p) => p.type === 'room_settings' && p.roomSettings?.spotlightSpeakerIds?.includes(host.id),
+  );
+  g2.inbox.length = 0;
+  host.send({ type: 'transfer_host', targetId: g2.id });
+  await g2.nextPacket(
+    (p) =>
+      p.type === 'room_settings' &&
+      p.roomSettings?.isHost === true &&
+      !p.roomSettings?.spotlightSpeakerIds?.includes(host.id),
+  );
+});
+
+test('client: voice-range computes megaphone and guest spotlight while isolating private zones', () => {
+  const self = { id: 'host-1', x: 0, north: 0, floor: 0 };
+  const farGuest = { id: 'guest-1', x: 60, north: 0, floor: 0 };
+  const privGuest = {
+    id: 'priv-1',
+    x: PRIVATE_ZONE.x,
+    north: PRIVATE_ZONE.north,
+    floor: PRIVATE_ZONE.floor ?? 0,
+  };
+  const spotlightSpeakerIds = ['host-1', 'guest-1'];
+  const isPeerModerator = (id) => id === 'host-1';
+
+  const farRange = computePeerVoiceRange(self, farGuest, {
+    spotlightSpeakerIds,
+    isPeerModerator,
+  });
+  assert.equal(farRange.tier, 'full');
+  assert.equal(farRange.isSpotlight, true);
+  assert.equal(farRange.spotlightSource, 'spotlight');
+
+  const hostRangeFromFar = computePeerVoiceRange(farGuest, self, {
+    spotlightSpeakerIds,
+    isPeerModerator,
+  });
+  assert.equal(hostRangeFromFar.tier, 'full');
+  assert.equal(hostRangeFromFar.isSpotlight, true);
+  assert.equal(hostRangeFromFar.spotlightSource, 'megaphone');
+
+  const privRange = computePeerVoiceRange(self, privGuest, {
+    spotlightSpeakerIds,
+    isPeerModerator,
+  });
+  assert.equal(privRange.tier, 'out');
+  assert.equal(privRange.isSpotlight, false);
+
+  const others = new Map([
+    [farGuest.id, farGuest],
+    [privGuest.id, privGuest],
+  ]);
+  assert.equal(countVisitorsInVoiceRange(self, others, { spotlightSpeakerIds }), 1);
+
+  const groups = classifyRosterVoiceGroups(self, [farGuest, privGuest], {
+    spotlightSpeakerIds,
+    isPeerModerator,
+  });
+  assert.equal(groups.inRange.length, 1);
+  assert.equal(groups.inRange[0].player.id, farGuest.id);
+  assert.equal(groups.outOfRange.length, 1);
+  assert.equal(groups.outOfRange[0].player.id, privGuest.id);
+});
+
+test('client: voice-zone-shell displays megaphone/spotlight badge and hides it inside private zones', () => {
+  setLocale('en');
+  let mode = 'megaphone';
+  const badgeEl = makeMockElement('div', 'private-zone-badge');
+  const labelEl = makeMockElement('span', 'private-zone-label');
+  const spotlightBadgeEl = makeMockElement('div', 'spotlight-zone-badge');
+  const spotlightLabelEl = makeMockElement('span', 'spotlight-zone-label');
+
+  const ctrl = createVoiceZoneShellController({
+    badgeEl,
+    labelEl,
+    spotlightBadgeEl,
+    spotlightLabelEl,
+    t,
+    localizeSpot: (s) => s,
+    getSelfBroadcastMode: () => mode,
+  });
+
+  ctrl.render();
+  assert.equal(spotlightBadgeEl.hidden, false);
+  assert.equal(spotlightBadgeEl.dataset.mode, 'megaphone');
+  assert.equal(spotlightLabelEl.textContent, t('voice.megaphoneActiveBadge'));
+
+  mode = 'spotlight';
+  ctrl.render();
+  assert.equal(spotlightBadgeEl.hidden, false);
+  assert.equal(spotlightBadgeEl.dataset.mode, 'spotlight');
+  assert.equal(spotlightLabelEl.textContent, t('voice.spotlightActiveBadge'));
+
+  // Entering a private zone hides the spotlight/megaphone badge.
+  ctrl.sync({
+    x: PRIVATE_ZONE.x,
+    north: PRIVATE_ZONE.north,
+    floor: PRIVATE_ZONE.floor ?? 0,
+  });
+  assert.equal(badgeEl.hidden, false);
+  assert.equal(spotlightBadgeEl.hidden, true);
+});
+
+test('client: active-speaker-hud renders Megaphone and Spotlight tags and passes chip element on click', () => {
+  setLocale('en');
+  const doc = makeMockDoc();
+  const pill = makeMockElement('div', 'active-speaker-pill');
+  const self = { id: 'listener-1', name: 'Elena', x: 50, north: 0, floor: 0, speaking: false };
+  const host = {
+    id: 'host-1',
+    name: 'Marisol',
+    x: 0,
+    north: 0,
+    floor: 0,
+    mic: true,
+    speaking: true,
+  };
+  const guest = {
+    id: 'guest-1',
+    name: 'Mateo',
+    x: 1,
+    north: 0,
+    floor: 0,
+    mic: true,
+    speaking: true,
+  };
+  const others = new Map([
+    [host.id, host],
+    [guest.id, guest],
+  ]);
+  const clicked = [];
+
+  const hud = createActiveSpeakerHudController({
+    pill,
+    getSelf: () => self,
+    others,
+    getVoice: () => ({ isPeerMuted: () => false }),
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    isVoiceMuted: () => false,
+    getSpotlightSpeakerIds: () => ['host-1', 'guest-1'],
+    isPeerModerator: (id) => id === 'host-1',
+    onLocateVisitor: (id, chipEl) => clicked.push({ id, chipEl }),
+    onOpenRoster: () => {},
+    t,
+    getLocale: () => 'en',
+    localizeSpot: (s) => s,
+    doc,
+  });
+
+  hud.sync({ force: true });
+  assert.equal(pill.hidden, false);
+  assert.equal(pill.children.length, 2);
+
+  const hostChip = pill.children.find((c) => c.dataset.peerId === 'host-1');
+  const guestChip = pill.children.find((c) => c.dataset.peerId === 'guest-1');
+  assert.ok(hostChip);
+  assert.ok(guestChip);
+  assert.equal(hostChip.dataset.spotlightSource, 'megaphone');
+  assert.equal(guestChip.dataset.spotlightSource, 'spotlight');
+  assert.equal(hostChip.children[3].textContent, 'Megaphone');
+  assert.equal(guestChip.children[3].textContent, 'Spotlight');
+
+  guestChip.click();
+  assert.equal(clicked.length, 1);
+  assert.equal(clicked[0].id, 'guest-1');
+  assert.equal(clicked[0].chipEl, guestChip);
+});
+
+test('client: visitor-card syncVisitorHostActions toggles Spotlight Speaker / End Spotlight and enforces limit', () => {
+  setLocale('en');
+  const doc = makeMockDoc();
+  const rows = createVisitorActionRows(doc, {
+    t,
+    createVoiceIcon: () => makeMockElement('svg'),
+  });
+  const peer = { id: 'guest-1', name: 'Mateo', speaking: false, handRaised: false };
+
+  syncVisitorHostActions(rows, peer, {
+    isHost: true,
+    isModerator: true,
+    targetIsHost: false,
+    targetIsCoHost: false,
+    targetIsSpotlight: false,
+    spotlightCount: 1,
+    maxSpotlightSpeakers: 3,
+    t,
+  });
+
+  assert.equal(rows.hostActionsRow.hidden, false);
+  assert.equal(rows.hostSpotlightButton.hidden, false);
+  assert.equal(rows.hostSpotlightButton.textContent, 'Spotlight Speaker');
+  assert.equal(rows.hostSpotlightButton.getAttribute('aria-pressed'), 'false');
+  assert.equal(rows.hostSpotlightButton.disabled, false);
+
+  // Active spotlight state shows End Spotlight and aria-pressed="true".
+  syncVisitorHostActions(rows, peer, {
+    isHost: true,
+    isModerator: true,
+    targetIsHost: false,
+    targetIsCoHost: false,
+    targetIsSpotlight: true,
+    spotlightCount: 3,
+    maxSpotlightSpeakers: 3,
+    t,
+  });
+  assert.equal(rows.hostSpotlightButton.textContent, 'End Spotlight');
+  assert.equal(rows.hostSpotlightButton.getAttribute('aria-pressed'), 'true');
+  assert.equal(rows.hostSpotlightButton.dataset.spotlight, 'true');
+  assert.equal(rows.hostSpotlightButton.disabled, false);
+
+  // When 3 other speakers are spotlighted, Spotlight Speaker is disabled with limit tooltip.
+  syncVisitorHostActions(rows, peer, {
+    isHost: true,
+    isModerator: true,
+    targetIsHost: false,
+    targetIsCoHost: false,
+    targetIsSpotlight: false,
+    spotlightCount: 3,
+    maxSpotlightSpeakers: 3,
+    t,
+  });
+  assert.equal(rows.hostSpotlightButton.disabled, true);
+  assert.ok(rows.hostSpotlightButton.title.includes('3'));
+});
+
+test('i18n: all megaphone and speaker spotlight keys have English and Korean translations', () => {
+  const keys = [
+    'hud.megaphone',
+    'hud.megaphoneAria',
+    'room.hostMegaphoneToggle',
+    'activeSpeakers.megaphoneTag',
+    'activeSpeakers.guestSpotlightTag',
+    'voice.megaphoneActiveBadge',
+    'voice.spotlightActiveBadge',
+    'voice.rangeHintMegaphone',
+    'voice.rangeHintGuestSpotlight',
+    'voice.micOnMegaphoneCount',
+    'voice.micOnGuestSpotlightCount',
+    'voice.pttStandbyMegaphoneCount',
+    'voice.pttStandbyGuestSpotlightCount',
+    'voice.pttStandbyTouchMegaphoneCount',
+    'voice.pttStandbyTouchGuestSpotlightCount',
+    'roster.megaphoneBadge',
+    'roster.megaphoneAria',
+    'roster.guestSpotlightBadge',
+    'roster.guestSpotlightAria',
+    'moderation.spotlightSpeaker',
+    'moderation.spotlightSpeakerAria',
+    'moderation.endSpotlight',
+    'moderation.endSpotlightAria',
+    'moderation.spotlightLimitReached',
+    'moderation.spotlightLimitToast',
+    'moderation.megaphoneEnabledToast',
+    'moderation.megaphoneDisabledToast',
+    'moderation.hostSpotlightedPeer',
+    'moderation.hostEndedSpotlightPeer',
+    'moderation.spotlightGrantedTitle',
+    'moderation.spotlightGrantedDetail',
+    'moderation.spotlightRevokedTitle',
+    'moderation.spotlightRevokedDetail',
+  ];
+  for (const key of keys) {
+    assert.equal(typeof MESSAGES_EN_HUD[key], 'string', `Missing EN key: ${key}`);
+    assert.ok(MESSAGES_EN_HUD[key].length > 0, `Empty EN key: ${key}`);
+    assert.equal(typeof MESSAGES_KO_HUD[key], 'string', `Missing KO key: ${key}`);
+    assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `KO key should contain Hangul: ${key}`);
+  }
+});

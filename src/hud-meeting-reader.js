@@ -385,6 +385,13 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button id="meeting-board-clear-cancel" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardClearCancel">Cancel</button>
       </div>
     </div>
+    <div id="meeting-board-pages-bar" class="meeting-board-pages-bar reflow-row">
+      <div id="meeting-board-pages-tabs" class="meeting-board-pages-tabs" role="tablist" aria-label="Whiteboard pages" data-i18n-aria-label="meeting.boardPagesAria"></div>
+      <div class="meeting-board-pages-meta">
+        <span id="meeting-board-pages-count" class="meeting-board-pages-count">1 / 6 pages</span>
+        <button id="meeting-board-page-add" type="button" class="meeting-board-page-add-btn target-min reflow-btn" data-i18n="meeting.boardPageAdd" aria-label="Add whiteboard page" data-i18n-aria-label="meeting.boardPageAddAria">+ Page</button>
+      </div>
+    </div>
     <div id="meeting-board-stage" class="meeting-board-stage">
       <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria" aria-describedby="meeting-board-hint"></canvas>
       <div id="meeting-board-items-layer" class="meeting-board-items-layer" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
@@ -402,7 +409,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </div>
     <div class="meeting-board-footer reflow-row">
       <p id="meeting-board-status" class="meeting-board-status" role="status" aria-live="polite" aria-atomic="true" data-state="synced">Shared board · Empty · Synced</p>
-      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Arrows to move · Space/Enter to draw · Space + drag to pan</span>
+      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Arrows to move · Space/Enter to draw · Space + drag to pan · Scroll to zoom</span>
     </div>
   </div>
 </div>`;

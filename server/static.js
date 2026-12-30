@@ -4,6 +4,7 @@ import express from 'express';
 
 const DIRECT_SIDECAR_RE = /\.(?:br|gz)$/i;
 const HASHED_ASSET_RE = /^\/assets\/.+-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/i;
+const HASHED_DIR_ASSET_RE = /^\/assets\/[^/]+-[0-9a-f]{8,}\/.+$/i;
 
 function indexSidecars(distDir) {
   const index = new Map();
@@ -75,7 +76,7 @@ function cacheControlFor(originalPath, hasVersionQuery) {
   if (originalPath === '/assets/ciudad.glb') {
     return hasVersionQuery ? 'public, max-age=31536000, immutable' : 'no-cache';
   }
-  if (HASHED_ASSET_RE.test(originalPath)) {
+  if (HASHED_ASSET_RE.test(originalPath) || HASHED_DIR_ASSET_RE.test(originalPath)) {
     return 'public, max-age=31536000, immutable';
   }
   return 'public, max-age=3600';

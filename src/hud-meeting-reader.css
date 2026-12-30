@@ -1640,6 +1640,156 @@
   border-color: #fabc45;
   color: #ffffff;
 }
+.meeting-board-pages-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: rgba(17, 21, 35, 0.85);
+  border: 1px solid #44e2cd2e;
+  min-width: 0;
+}
+.meeting-board-pages-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.meeting-board-pages-tabs::-webkit-scrollbar {
+  display: none;
+}
+.meeting-board-page-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 180px;
+  border-radius: 999px;
+  background: #1c1e33;
+  border: 1px solid var(--control-border);
+  padding: 1px 4px;
+}
+.meeting-board-page-pill[data-active="true"] {
+  background: #102e33;
+  border-color: #44e2cd;
+  box-shadow: 0 0 8px #2dd4bf24;
+}
+.meeting-board-page-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--target-min);
+  padding: 2px 7px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #c8d3e8;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+  cursor: pointer;
+}
+.meeting-board-page-tab[aria-selected="true"] {
+  color: #8bf7e8;
+  font-weight: 700;
+}
+.meeting-board-page-tab:hover {
+  color: #ffffff;
+}
+.meeting-board-page-rename-input {
+  min-width: 72px;
+  max-width: 132px;
+  min-height: 22px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid #57f1db;
+  background: #0a0e1a;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  outline: none;
+}
+.meeting-board-page-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  min-height: 20px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #9fb8b4;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.meeting-board-page-action-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+.meeting-board-page-delete-btn:hover:not(:disabled) {
+  background: #4b1d2f;
+  color: #ffb4ab;
+}
+.meeting-board-page-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.meeting-board-pages-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.meeting-board-pages-count {
+  color: #a9bdb8;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.meeting-board-page-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #1c1e33;
+  border: 1px solid var(--control-border);
+  color: #e0e0fe;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.meeting-board-page-add-btn:hover:not(:disabled) {
+  background: #26283e;
+  border-color: #44e2cd;
+  color: #ffffff;
+}
+.meeting-board-page-add-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .meeting-board-stage {
   position: relative;
   flex: 0 0 auto;
@@ -1774,7 +1924,86 @@
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  overflow: hidden;
+  overflow: visible;
+  transform-origin: 0 0;
+}
+.meeting-board-zoom-pill {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(15, 19, 34, 0.94);
+  border: 1px solid #44e2cd55;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.meeting-board-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #d6e4f0;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.meeting-board-zoom-btn:hover:not(:disabled) {
+  background: rgba(68, 226, 205, 0.16);
+  color: #ffffff;
+}
+.meeting-board-zoom-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.meeting-board-zoom-level {
+  min-width: 38px;
+  padding: 0 4px;
+  text-align: center;
+  color: #edf2ff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.meeting-board-zoom-divider {
+  width: 1px;
+  height: 12px;
+  background: rgba(133, 148, 144, 0.45);
+  margin: 0 2px;
+}
+.meeting-board-zoom-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #57f1db;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.meeting-board-zoom-reset-btn:hover:not(:disabled) {
+  background: rgba(45, 212, 191, 0.18);
+  color: #b2fff3;
+}
+.meeting-board-zoom-reset-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .meeting-board-arrows-svg {
   position: absolute;

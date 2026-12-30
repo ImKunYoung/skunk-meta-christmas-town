@@ -12,7 +12,10 @@ export const TOUCH_TAP_MAX_DURATION_MS = 320;
 export const TOUCH_DOUBLE_TAP_MS = 400;
 export const TOUCH_DOUBLE_TAP_MAX_PX = 28;
 export const ARRIVAL_RADIUS = 0.28;
+export const APPROACH_SLOWDOWN_RADIUS = ARRIVAL_RADIUS + 1.0;
+export const MIN_APPROACH_SPEED = 0.9;
 export const STALL_TIMEOUT_MS = 400;
+export const DEFAULT_PLAN_TIME_BUDGET_MS = 2.5;
 
 const MAX_PICK_DISTANCE = 48;
 const YAW_LERP_RATE = 10;
@@ -188,8 +191,11 @@ export function createClickToMoveController({
   walkSpeed,
   runSpeed,
   arrivalRadius = ARRIVAL_RADIUS,
+  approachSlowdownRadius = APPROACH_SLOWDOWN_RADIUS,
+  minApproachSpeed = MIN_APPROACH_SPEED,
   waypointRadius = Math.max(ARRIVAL_RADIUS, 0.34),
   stallTimeoutMs = STALL_TIMEOUT_MS,
+  planTimeBudgetMs = DEFAULT_PLAN_TIME_BUDGET_MS,
   yawLerpRate = YAW_LERP_RATE,
   angleLerp = lerpAngle,
 } = {}) {
@@ -204,6 +210,10 @@ export function createClickToMoveController({
           ...(pathfindingOptions ?? {}),
         })
       : null);
+  const planTimeBudget =
+    Number.isFinite(planTimeBudgetMs) && planTimeBudgetMs > 0
+      ? planTimeBudgetMs
+      : DEFAULT_PLAN_TIME_BUDGET_MS;
 
   let target = null;
   let waypoints = [];
@@ -211,14 +221,37 @@ export function createClickToMoveController({
   let needsPlan = false;
   let replanned = false;
   let stalledMs = 0;
+  let activeSearch = null;
+
+  function cancelActiveSearch() {
+    if (activeSearch) {
+      activeSearch.cancel?.();
+      activeSearch = null;
+    }
+  }
 
   function clearState() {
+    cancelActiveSearch();
     target = null;
     waypoints = [];
     waypointIndex = 0;
     needsPlan = false;
     replanned = false;
     stalledMs = 0;
+  }
+
+  function beginPlan(from, goal) {
+    cancelActiveSearch();
+    if (typeof activePathfinder.createPathSearch === 'function') {
+      const search = activePathfinder.createPathSearch(from, goal);
+      const res = search.step(performance.now() + planTimeBudget);
+      if (!res.done) {
+        activeSearch = search;
+        return { done: false, path: null };
+      }
+      return { done: true, path: res.path };
+    }
+    return { done: true, path: activePathfinder.findPath(from, goal) };
   }
 
   function setTarget(nextTarget, { running = false, from = null } = {}) {
@@ -231,6 +264,7 @@ export function createClickToMoveController({
       clearState();
       return null;
     }
+    cancelActiveSearch();
     const candidate = {
       x: nextTarget.x,
       north: nextTarget.north,
@@ -239,13 +273,22 @@ export function createClickToMoveController({
     };
 
     if (activePathfinder && from && Number.isFinite(from.x) && Number.isFinite(from.north)) {
-      const planned = activePathfinder.findPath(from, candidate);
-      if (!planned || planned.length === 0) {
-        clearState();
-        return null;
+      const plan = beginPlan(from, candidate);
+      if (plan.done) {
+        if (!plan.path || plan.path.length === 0) {
+          clearState();
+          return null;
+        }
+        target = candidate;
+        waypoints = plan.path;
+        waypointIndex = 0;
+        needsPlan = false;
+        replanned = false;
+        stalledMs = 0;
+        return { ...target };
       }
       target = candidate;
-      waypoints = planned;
+      waypoints = [];
       waypointIndex = 0;
       needsPlan = false;
       replanned = false;
@@ -263,7 +306,7 @@ export function createClickToMoveController({
   }
 
   function cancel() {
-    if (!target) return false;
+    if (!target && !activeSearch) return false;
     clearState();
     return true;
   }
@@ -299,19 +342,42 @@ export function createClickToMoveController({
     }
   }
 
-  function step({ dt, self, currentYaw, canTurn = true, onStepMoved, onArrived, onStalled }) {
+  function step({
+    dt,
+    self,
+    currentYaw,
+    canTurn = true,
+    reducedMotion = false,
+    onStepMoved,
+    onArrived,
+    onStalled,
+  }) {
     if (!target || !self || !dt || dt <= 0) return 'idle';
 
-    if (needsPlan && activePathfinder) {
-      needsPlan = false;
-      const planned = activePathfinder.findPath(self, target);
-      if (!planned || planned.length === 0) {
+    if (activeSearch) {
+      const res = activeSearch.step(performance.now() + planTimeBudget);
+      if (!res.done) return 'planning';
+      activeSearch = null;
+      if (!res.path || res.path.length === 0) {
         const unreachableTarget = { ...target };
         clearState();
         onStalled?.(unreachableTarget);
         return 'stalled';
       }
-      waypoints = planned;
+      waypoints = res.path;
+      waypointIndex = 0;
+      stalledMs = 0;
+    } else if (needsPlan && activePathfinder) {
+      needsPlan = false;
+      const plan = beginPlan(self, target);
+      if (!plan.done) return 'planning';
+      if (!plan.path || plan.path.length === 0) {
+        const unreachableTarget = { ...target };
+        clearState();
+        onStalled?.(unreachableTarget);
+        return 'stalled';
+      }
+      waypoints = plan.path;
       waypointIndex = 0;
     }
 
@@ -339,7 +405,24 @@ export function createClickToMoveController({
     }
 
     const desiredAngle = Math.atan2(dx, dn);
-    const speed = target.running ? runSpeed : walkSpeed;
+    const baseSpeed = target.running ? runSpeed : walkSpeed;
+    let speed = baseSpeed;
+    if (
+      !reducedMotion &&
+      isFinalWaypoint &&
+      remaining < approachSlowdownRadius &&
+      approachSlowdownRadius > arrivalRadius
+    ) {
+      const floorSpeed = Math.min(
+        baseSpeed,
+        Math.max(minApproachSpeed, (STALL_PROGRESS_EPS * 1.5) / dt),
+      );
+      const t = Math.max(
+        0,
+        Math.min(1, (remaining - arrivalRadius) / (approachSlowdownRadius - arrivalRadius)),
+      );
+      speed = floorSpeed + (baseSpeed - floorSpeed) * t;
+    }
     const stepDistance = Math.min(dt * speed, remaining);
     const resolved = resolveSlidingStep(
       self.x,
@@ -361,9 +444,13 @@ export function createClickToMoveController({
       if (stalledMs >= stallTimeoutMs) {
         if (!replanned && activePathfinder) {
           replanned = true;
-          const replan = activePathfinder.findPath(self, target);
-          if (replan && replan.length > 0) {
-            waypoints = replan;
+          const plan = beginPlan(self, target);
+          if (!plan.done) {
+            stalledMs = 0;
+            return 'planning';
+          }
+          if (plan.path && plan.path.length > 0) {
+            waypoints = plan.path;
             waypointIndex = 0;
             stalledMs = 0;
             return 'blocked';

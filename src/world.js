@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DRACO_GLTF_CONFIG, DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -25,21 +26,24 @@ import {
   stepCameraZoom,
 } from './camera-settings.js';
 import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
-import { readWebglRendererInfo } from './diagnostics.js';
+import { isSoftwareWebglRenderer, readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 import { beginNameplateFrame, flushNameplateFrame } from './nameplate.js';
 import {
+  ADDITIVE_FOG_FRAGMENT_GLSL,
   createFireworks,
   createFountainSparkles,
   createSkyLanterns,
   createWonderlandFireflies,
 } from './particles.js';
+import { expSmoothingFactor } from './smoothing.js';
 import {
   applyObjectTextureFiltering,
   clampAnisotropy,
   getRendererMaxAnisotropy,
 } from './texture-filtering.js';
+import { createTwilightEnvironmentController } from './twilight-env.js';
 import {
   shouldShowVoiceRangeHalo,
   VOICE_HALO_INNER_RADIUS,
@@ -560,34 +564,46 @@ export function createLazyCharacterController(scene, names, options = {}) {
   };
 }
 
-export function preloadCity() {
+export function preloadCity({ renderer = null, basisPath = '/assets/basis/' } = {}) {
   const draco = new DRACOLoader()
     .setDecoderPath(DRACO_GLTF_CONFIG)
     .setWorkerLimit(getDracoWorkerLimit())
     .preload();
+  const ktx2 = new KTX2Loader().setTranscoderPath(basisPath).setWorkerLimit(getDracoWorkerLimit());
+  if (renderer) {
+    ktx2.detectSupport(renderer);
+  }
   let progressListener = null;
   let lastProgress = { stage: 'download', loaded: 0, total: GLB_BYTES, ratio: 0 };
   const emit = (update) => {
     lastProgress = update;
     progressListener?.(update);
   };
-  const promise = new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL, (event) => {
-    const total = event.lengthComputable && event.total > 0 ? event.total : GLB_BYTES;
-    const loaded = Math.min(total, event.loaded ?? 0);
-    const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
-    emit({ stage: 'download', loaded, total, ratio });
-  });
+  const promise = new GLTFLoader()
+    .setDRACOLoader(draco)
+    .setKTX2Loader(ktx2)
+    .loadAsync(GLB_URL, (event) => {
+      const total = event.lengthComputable && event.total > 0 ? event.total : GLB_BYTES;
+      const loaded = Math.min(total, event.loaded ?? 0);
+      const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
+      emit({ stage: 'download', loaded, total, ratio });
+    });
   promise.catch(() => {});
+  const disposeLoaders = () => {
+    draco.dispose();
+    ktx2.dispose();
+  };
   return {
     draco,
+    ktx2,
     promise,
     setProgressListener(cb) {
       progressListener = cb;
       if (cb && lastProgress) cb(lastProgress);
     },
     dispose() {
-      draco.dispose();
-      promise.finally(() => draco.dispose()).catch(() => {});
+      disposeLoaders();
+      promise.finally(disposeLoaders).catch(() => {});
     },
   };
 }
@@ -756,6 +772,7 @@ export function firmament() {
     depthTest: true,
     depthWrite: false,
     depthFunc: THREE.LessEqualDepth,
+    toneMapped: true,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
   mesh.renderOrder = 1000;
@@ -1004,8 +1021,9 @@ export function driftingPetals() {
   geo.setAttribute('position', new THREE.BufferAttribute(points, 3));
   geo.setAttribute('seed', new THREE.BufferAttribute(seeds, 1));
   const material = new THREE.ShaderMaterial({
-    uniforms: { elapsed: { value: 0 } },
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { elapsed: { value: 0 } }]),
     vertexShader: `uniform float elapsed; attribute float seed; varying float tint, opacity;
+#include <fog_pars_vertex>
       void main() {
         vec3 p = position;
         p.x += sin(elapsed*.73+seed*32.4)*.45;
@@ -1019,17 +1037,23 @@ export function driftingPetals() {
           opacity = .36+sin(elapsed*.91+seed*27.)*.18;
         }
         tint = seed;
-        vec4 view = modelViewMatrix * vec4(p,1.);
-        gl_Position = projectionMatrix * view;
-        gl_PointSize = clamp(120. * (.52 + seed*.72) / -view.z, 1.2, 10.);
+        vec4 mvPosition = modelViewMatrix * vec4(p,1.);
+        gl_Position = projectionMatrix * mvPosition;
+        gl_PointSize = clamp(120. * (.52 + seed*.72) / max(0.001, -mvPosition.z), 1.2, 10.);
+        #include <fog_vertex>
       }`,
-    fragmentShader: `varying float tint, opacity; void main() {
-      float l = length(gl_PointCoord-.5);
-      vec3 col = mix(vec3(1.,.26,.02), vec3(1.,.82,.32), tint);
-      gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }`,
+    fragmentShader: `varying float tint, opacity;
+#include <fog_pars_fragment>
+void main() {
+float l = length(gl_PointCoord-.5);
+if (l > 0.5) discard;
+vec3 col = mix(vec3(1.,.26,.02), vec3(1.,.82,.32), tint);
+${ADDITIVE_FOG_FRAGMENT_GLSL}
+gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`,
+    fog: true,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -1044,11 +1068,31 @@ export const RENDERER_OPTIONS = Object.freeze({
   powerPreference: 'high-performance',
 });
 
+export const BLOOM_CONFIG = Object.freeze({
+  strength: 0.095,
+  radius: 0.16,
+  threshold: 1.6,
+  smoothWidth: 0.32,
+  // Attenuate wide Gaussian mips (mips 3-5) to counteract Three.js 3.0 * bloomStrength
+  // compositing so emissive windows/arches emit crisp local halos without a full-frame haze.
+  mipWeights: Object.freeze([1.0, 0.55, 0.18, 0.06, 0.015]),
+});
+
 export function createPostProcessing(renderer, scene, camera) {
   const post = new EffectComposer(renderer);
   const renderPass = new RenderPass(scene, camera);
-  // High threshold (1.20) ensures ONLY glowing fairy lights, candles, neon trim & windows bloom crisply!
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.2);
+  // Calibrated threshold, soft knee, and wide-mip attenuation keep halos tight around
+  // glowing lamps, candles, neon trim, and windows without washing out painted facades.
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(1, 1),
+    BLOOM_CONFIG.strength,
+    BLOOM_CONFIG.radius,
+    BLOOM_CONFIG.threshold,
+  );
+  bloomPass.highPassUniforms.smoothWidth.value = BLOOM_CONFIG.smoothWidth;
+  for (let i = 0; i < BLOOM_CONFIG.mipWeights.length && i < bloomPass.bloomTintColors.length; i++) {
+    bloomPass.bloomTintColors[i].setScalar(BLOOM_CONFIG.mipWeights[i]);
+  }
   const setBloomSize = bloomPass.setSize.bind(bloomPass);
   // Prevent EffectComposer.setSize() from scaling bloom targets by pixelRatio;
   // setSize() below sizes bloom explicitly in CSS pixels.
@@ -1113,11 +1157,15 @@ export function createWorld(canvas, names, initialGraphics) {
   }
   applyPixelRatio();
   const maxAnisotropy = getRendererMaxAnisotropy(renderer);
-  let effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, maxAnisotropy);
+  const softwareRenderer = isSoftwareWebglRenderer(readWebglRendererInfo(renderer.getContext?.()));
+  const effectiveMaxAnisotropy = softwareRenderer ? 1 : maxAnisotropy;
+  let effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, effectiveMaxAnisotropy);
   const surfaceTextureTargets = new Set();
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   let cityStats = { batches: 0, nodes: 0 };
+  let cityRoot = null;
+  let cityPbr = null;
   canvas.__renderInfo = () => ({
     calls: renderer.info.render.calls,
     triangles: renderer.info.render.triangles,
@@ -1132,6 +1180,7 @@ export function createWorld(canvas, names, initialGraphics) {
   });
 
   const scene = new THREE.Scene();
+  scene.environmentIntensity = graphics.environmentIntensity;
   // Rich deep Pixar Coco violet twilight mist tuned for 4x city depth (500m+ visibility!)
   scene.fog = new THREE.FogExp2('#251858', 0.0024);
 
@@ -1293,10 +1342,10 @@ export function createWorld(canvas, names, initialGraphics) {
   applyParticleDensity();
 
   function applyTextureFiltering() {
-    effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, maxAnisotropy);
+    effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, effectiveMaxAnisotropy);
     screens.setAnisotropy(effectiveAnisotropy);
     for (const target of surfaceTextureTargets) {
-      applyObjectTextureFiltering(target, effectiveAnisotropy, maxAnisotropy);
+      applyObjectTextureFiltering(target, effectiveAnisotropy, effectiveMaxAnisotropy);
     }
   }
 
@@ -1431,7 +1480,6 @@ export function createWorld(canvas, names, initialGraphics) {
   );
   let postProcessing = null;
   let disposed = false;
-  let cityRoot = null;
   const characters = createLazyCharacterController(scene, names, {
     getCameraMode: () => cameraMode,
     focusFallback: () => canvas.focus({ preventScroll: true }),
@@ -1440,6 +1488,12 @@ export function createWorld(canvas, names, initialGraphics) {
   let height = 1;
   const canvasBounds = createCanvasBoundsCache(canvas);
   let contextLost = false;
+  const twilightEnv = createTwilightEnvironmentController({
+    renderer,
+    scene,
+    isContextLost: () => contextLost,
+  });
+  twilightEnv.load();
   let yaw = 0;
   let pitch = START_PITCH;
   let lookSensitivity = DEFAULT_LOOK_SENSITIVITY;
@@ -1566,6 +1620,7 @@ export function createWorld(canvas, names, initialGraphics) {
     contextLost = false;
     applyPixelRatio();
     resize();
+    twilightEnv.reload();
     try {
       renderer.compile(scene, camera);
     } catch {
@@ -1644,9 +1699,11 @@ export function createWorld(canvas, names, initialGraphics) {
             ? undefined
             : graphics.bloom;
       graphics = resolveGraphicsSettings({ preset: nextPreset, bloom: nextBloom });
+      scene.environmentIntensity = graphics.environmentIntensity;
       applyPixelRatio();
       applyParticleDensity();
       applyTextureFiltering();
+      cityPbr?.setMaxAnisotropy(effectiveAnisotropy);
       if (camera.far !== graphics.drawDistance) {
         camera.far = graphics.drawDistance;
         camera.updateProjectionMatrix();
@@ -1898,21 +1955,30 @@ export function createWorld(canvas, names, initialGraphics) {
       npcSystem?.refreshLocale();
       characters.refreshLocale();
     },
-    async load(pendingCity = preloadCity(), onProgress) {
-      const { draco, promise, setProgressListener } = pendingCity;
+    async load(pendingCity = preloadCity({ renderer }), onProgress) {
+      const { draco, ktx2, promise, setProgressListener } = pendingCity;
+      ktx2?.detectSupport?.(renderer);
       const cityBatchingPromise = import('./city-batching.js');
+      const cityPbrPromise = import('./city-pbr.js');
       const report = (update) => onProgress?.(update);
       try {
         setProgressListener?.(report);
-        const [{ scene: city }, { optimizeInstancingAsync }] = await Promise.all([
-          promise,
-          cityBatchingPromise,
-        ]);
+        const [{ scene: city }, { optimizeInstancingAsync }, { createCityPbrManager }] =
+          await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
         setProgressListener?.(null);
         if (disposed) {
           disposeObjectSubtree(city);
           return;
         }
+        report({ stage: 'optimize', ratio: 0.9 });
+        cityPbr?.dispose();
+        cityPbr = createCityPbrManager({
+          renderer,
+          maxAnisotropy: effectiveAnisotropy,
+          ktx2Loader: ktx2 ?? null,
+          softwareRenderer,
+        });
+        await cityPbr.applyToScene(city);
         report({ stage: 'optimize', ratio: 0.92 });
         await nextPaint();
         if (disposed) {
@@ -1930,7 +1996,7 @@ export function createWorld(canvas, names, initialGraphics) {
         }
         freezeStaticMatrices(city);
         surfaceTextureTargets.add(city);
-        applyObjectTextureFiltering(city, effectiveAnisotropy, maxAnisotropy);
+        applyObjectTextureFiltering(city, effectiveAnisotropy, effectiveMaxAnisotropy);
         let batches = 0;
         let nodes = 0;
         city.traverse((obj) => {
@@ -1953,6 +2019,7 @@ export function createWorld(canvas, names, initialGraphics) {
       } finally {
         setProgressListener?.(null);
         draco.dispose();
+        ktx2?.dispose?.();
       }
     },
     setMood(mood) {
@@ -2088,6 +2155,11 @@ export function createWorld(canvas, names, initialGraphics) {
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
 
+      cityPbr?.dispose();
+      cityPbr = null;
+
+      twilightEnv.dispose();
+
       scene.remove(sky);
       sky.material.uniforms.noiseLut?.value?.dispose?.();
       sky.geometry.dispose();
@@ -2209,7 +2281,7 @@ export function createWorld(canvas, names, initialGraphics) {
         screens.setViewer(player);
         const { x, north, floor } = player;
         const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
-        eyeHeight += (goalEye - eyeHeight) * Math.min(1, dt * 7);
+        eyeHeight += (goalEye - eyeHeight) * expSmoothingFactor(dt, 7);
         const eye = floor + eyeHeight;
         const targetBlend = cameraMode === 'third-person' ? 1 : 0;
         cameraBlend += (targetBlend - cameraBlend) * (1 - Math.exp(-dt * 9));
@@ -2307,7 +2379,7 @@ export function createWorld(canvas, names, initialGraphics) {
           accentLight.position.copy(accentGoal);
           hadPlayer = true;
         } else {
-          accentLight.position.lerp(accentGoal, Math.min(1, dt * 3));
+          accentLight.position.lerp(accentGoal, expSmoothingFactor(dt, 3));
         }
       } else {
         hadPlayer = false;
@@ -2327,8 +2399,9 @@ export function createWorld(canvas, names, initialGraphics) {
       const moodColor =
         targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
       const moodDensity = targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0024;
-      scene.fog.color.lerp(moodColor, Math.min(1, dt * 3.5));
-      scene.fog.density += (moodDensity - scene.fog.density) * Math.min(1, dt * 3.5);
+      const fogStep = expSmoothingFactor(dt, 3.5);
+      scene.fog.color.lerp(moodColor, fogStep);
+      scene.fog.density += (moodDensity - scene.fog.density) * fogStep;
       syncCameraMatrix();
 
       sky.position.copy(camera.position);
@@ -2340,7 +2413,16 @@ export function createWorld(canvas, names, initialGraphics) {
       fireflies.update(ambientTime);
       beginNameplateFrame();
       try {
-        npcSystem?.update(ambientTime, ambientDt, camera, width, height, player, dt);
+        npcSystem?.update(
+          ambientTime,
+          ambientDt,
+          camera,
+          width,
+          height,
+          player,
+          dt,
+          characters.getActors(),
+        );
         const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
         localAvatarUpdate.sitting = sitting;
         characters.animateLocal(

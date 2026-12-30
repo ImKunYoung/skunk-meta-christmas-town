@@ -29,6 +29,7 @@ import {
   applySinglePeerPresenceUpdate,
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  resolvePresenceAutoMute,
   syncPresenceBadge,
   syncPresenceSummary,
 } from '../src/presence.js';
@@ -726,5 +727,225 @@ test('hud-room-switcher renders #status-auto-clear selector with duration option
       new RegExp(`<option value="${duration.id}"[^>]*data-i18n="${duration.labelKey}"`),
       `expected option for ${duration.id}`,
     );
+  }
+});
+
+test('resolvePresenceAutoMute handles idle AFK, hidden-tab AFK, manual Away, Coffee break, PTT, Quiet Mode, and return', () => {
+  // Idle AFK with open mic on -> mute open mic with afk reason
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: 'active',
+      nextAfk: true,
+      micMode: 'toggle',
+      micState: 'on',
+      transmitting: true,
+      quietMode: false,
+    }),
+    { releasePtt: true, muteOpenMic: true, reason: 'afk' },
+  );
+
+  // Pending open mic capture or transmitting flag also triggers auto-mute
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: 'active',
+      nextAfk: true,
+      micMode: 'toggle',
+      micState: 'pending',
+      transmitting: false,
+      quietMode: false,
+    }),
+    { releasePtt: true, muteOpenMic: true, reason: 'afk' },
+  );
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: 'away',
+      nextAfk: false,
+      micMode: 'toggle',
+      micState: 'off',
+      transmitting: true,
+      quietMode: false,
+    }),
+    { releasePtt: true, muteOpenMic: true, reason: 'away' },
+  );
+
+  // Manual Away and Coffee break preset (status: 'away') mute open mic with away reason
+  const coffeePreset = CUSTOM_STATUS_PRESETS.find((preset) => preset.id === 'coffee');
+  assert.equal(coffeePreset?.status, 'away');
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: coffeePreset.status,
+      nextAfk: false,
+      micMode: 'toggle',
+      micState: 'on',
+      transmitting: true,
+      quietMode: false,
+    }),
+    { releasePtt: true, muteOpenMic: true, reason: 'away' },
+  );
+
+  // Busy status leaves open mic untouched
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: 'busy',
+      nextAfk: false,
+      micMode: 'toggle',
+      micState: 'on',
+      transmitting: true,
+      quietMode: false,
+    }),
+    { releasePtt: false, muteOpenMic: false, reason: null },
+  );
+
+  // Already off mic or Quiet Mode skips open-mic mute/toast while still releasing PTT holds
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: 'away',
+      nextAfk: false,
+      micMode: 'toggle',
+      micState: 'off',
+      transmitting: false,
+      quietMode: false,
+    }),
+    { releasePtt: true, muteOpenMic: false, reason: null },
+  );
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: 'away',
+      nextAfk: false,
+      micMode: 'toggle',
+      micState: 'on',
+      transmitting: true,
+      quietMode: true,
+    }),
+    { releasePtt: true, muteOpenMic: false, reason: null },
+  );
+
+  // PTT mode releases active hold on AFK/Away without triggering open-mic toast
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: 'away',
+      nextAfk: false,
+      micMode: 'ptt',
+      micState: 'standby',
+      transmitting: false,
+      quietMode: false,
+    }),
+    { releasePtt: true, muteOpenMic: false, reason: null },
+  );
+
+  // Returning from AFK or Away does not auto-unmute or re-trigger mute
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: true,
+      nextStatus: 'active',
+      nextAfk: false,
+      micMode: 'toggle',
+      micState: 'off',
+      transmitting: false,
+      quietMode: false,
+    }),
+    { releasePtt: false, muteOpenMic: false, reason: null },
+  );
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'away',
+      prevAfk: false,
+      nextStatus: 'active',
+      nextAfk: false,
+      micMode: 'toggle',
+      micState: 'off',
+      transmitting: false,
+      quietMode: false,
+    }),
+    { releasePtt: false, muteOpenMic: false, reason: null },
+  );
+
+  // End-to-end with createAfkTracker (both idle and hidden-tab AFK) keeps mic muted on return
+  const clock = createFakeClock();
+  let hidden = false;
+  let micState = 'on';
+  const status = 'active';
+  let afk = false;
+  const mutedReasons = [];
+  const tracker = createAfkTracker({
+    idleMs: IDLE_AFK_MS,
+    hiddenMs: HIDDEN_AFK_MS,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    now: clock.now,
+    isHidden: () => hidden,
+    onAfkChange(nextAfk) {
+      const plan = resolvePresenceAutoMute({
+        prevStatus: status,
+        prevAfk: afk,
+        nextStatus: status,
+        nextAfk,
+        micMode: 'toggle',
+        micState,
+        transmitting: micState === 'on',
+        quietMode: false,
+      });
+      afk = nextAfk;
+      if (plan.muteOpenMic) {
+        micState = 'off';
+        mutedReasons.push(plan.reason);
+      }
+    },
+  });
+
+  tracker.start();
+  clock.advance(IDLE_AFK_MS);
+  assert.equal(afk, true);
+  assert.equal(micState, 'off');
+  assert.deepEqual(mutedReasons, ['afk']);
+
+  // Return from idle AFK keeps mic muted
+  tracker.recordActivity();
+  assert.equal(afk, false);
+  assert.equal(micState, 'off');
+
+  // Re-enable mic manually, then hide tab for HIDDEN_AFK_MS
+  micState = 'on';
+  hidden = true;
+  tracker.handleVisibilityChange(true);
+  clock.advance(HIDDEN_AFK_MS);
+  assert.equal(afk, true);
+  assert.equal(micState, 'off');
+  assert.deepEqual(mutedReasons, ['afk', 'afk']);
+
+  // Returning to visible tab and interacting keeps mic muted
+  hidden = false;
+  tracker.handleVisibilityChange(false);
+  tracker.recordActivity();
+  assert.equal(afk, false);
+  assert.equal(micState, 'off');
+  tracker.stop();
+
+  // Verify English and Korean toast copy keys exist
+  for (const key of [
+    'presence.autoMuteAwayTitle',
+    'presence.autoMuteAwayDetail',
+    'presence.autoMuteAfkTitle',
+    'presence.autoMuteAfkDetail',
+  ]) {
+    assert.ok(t(key, null, 'en').length > 0, `missing en key ${key}`);
+    assert.ok(t(key, null, 'ko').length > 0, `missing ko key ${key}`);
   }
 });

@@ -13,6 +13,7 @@ import {
 import { populateChatLine } from '../src/chat-format.js';
 import { createChatLogLiveRegionController } from '../src/hud-session.js';
 import { MESSAGES } from '../src/i18n.js';
+import { createChatFakeDom } from './helpers/chat-fake-dom.js';
 
 const hudShellJs = fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
 const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
@@ -70,71 +71,6 @@ function createMockTabButton(id) {
       for (const fn of listeners.get(type) ?? []) {
         fn(event);
       }
-    },
-  };
-}
-
-function createFakeDom() {
-  class FakeNode {
-    constructor(nodeType, tagName = null) {
-      this.nodeType = nodeType;
-      this.tagName = tagName;
-      this.children = [];
-      this.parentNode = null;
-      this.dataset = {};
-      this.className = '';
-      this.attributes = {};
-      this.listeners = {};
-      this.style = {
-        props: {},
-        setProperty(name, value) {
-          this.props[name] = value;
-        },
-      };
-      this.classList = {
-        add: (...cls) => {
-          const set = new Set(this.className.split(/\s+/).filter(Boolean));
-          for (const c of cls) set.add(c);
-          this.className = [...set].join(' ');
-        },
-      };
-      this.textContent = '';
-    }
-    set innerHTML(_val) {
-      throw new Error('innerHTML must never be used');
-    }
-    setAttribute(name, value) {
-      this.attributes[name] = String(value);
-    }
-    addEventListener(type, fn) {
-      this.listeners[type] = fn;
-    }
-    remove() {
-      if (!this.parentNode) return;
-      const idx = this.parentNode.children.indexOf(this);
-      if (idx !== -1) this.parentNode.children.splice(idx, 1);
-      this.parentNode = null;
-    }
-    replaceChildren(...items) {
-      for (const child of this.children) child.parentNode = null;
-      this.children = [];
-      this.append(...items);
-    }
-    append(...items) {
-      for (const item of items) {
-        if (item.parentNode) item.remove();
-        item.parentNode = this;
-        this.children.push(item);
-      }
-    }
-  }
-  return {
-    createDocumentFragment: () => new FakeNode(11, '#fragment'),
-    createElement: (tag) => new FakeNode(1, tag.toLowerCase()),
-    createTextNode: (value) => {
-      const node = new FakeNode(3, '#text');
-      node.text = String(value);
-      return node;
     },
   };
 }
@@ -379,7 +315,7 @@ test('createChatTabsController supports click, ArrowLeft/ArrowRight/Home/End nav
 });
 
 test('populateChatLine carries full audience metadata including `to` on outgoing DMs without innerHTML', () => {
-  const doc = createFakeDom();
+  const doc = createChatFakeDom();
   const line = doc.createElement('li');
   populateChatLine(
     line,

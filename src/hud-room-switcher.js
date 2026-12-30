@@ -8,6 +8,11 @@ import {
   normalizeStatusExpiresAt,
   resolveEffectivePresence,
 } from '../shared/presence.js';
+import {
+  normalizeProfileLinkUrl,
+  normalizeVisitorProfile,
+  PROFILE_BIO_MAX,
+} from '../shared/profile.js';
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
 import { formatCooldownClock } from './cooldown-clock.js';
 import { setFieldErrorState } from './field-error.js';
@@ -204,6 +209,93 @@ export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-p
         </div>
       </div>
     </div>
+    <details id="profile-editor" class="profile-editor">
+      <summary class="profile-editor-summary target-min">
+        <span class="profile-editor-title" data-i18n="profile.sectionTitle">Your profile</span>
+        <svg class="profile-editor-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+      </summary>
+      <form id="profile-editor-form" class="profile-editor-form" novalidate>
+        <div class="profile-field">
+          <label class="profile-field-label" for="profile-role-input" data-i18n="profile.roleLabel">Role / title</label>
+          <input
+            id="profile-role-input"
+            type="text"
+            class="profile-text-input"
+            maxlength="48"
+            placeholder="e.g. Frontend Engineer"
+            data-i18n-placeholder="profile.rolePlaceholder"
+            autocomplete="off"
+          />
+        </div>
+        <div class="profile-field">
+          <div class="profile-field-head">
+            <label class="profile-field-label" for="profile-bio-input" data-i18n="profile.bioLabel">Bio</label>
+            <span id="profile-bio-counter" class="profile-bio-counter">0 / 140</span>
+          </div>
+          <textarea
+            id="profile-bio-input"
+            class="profile-textarea"
+            maxlength="140"
+            rows="2"
+            placeholder="Share what you’re working on…"
+            data-i18n-placeholder="profile.bioPlaceholder"
+          ></textarea>
+        </div>
+        <div class="profile-field">
+          <span class="profile-field-label" data-i18n="profile.linksLabel">Links (up to 2)</span>
+          <div class="profile-link-row">
+            <input
+              id="profile-link-label-0"
+              type="text"
+              class="profile-text-input profile-link-label-input"
+              maxlength="24"
+              placeholder="Label"
+              data-i18n-placeholder="profile.linkLabelPlaceholder"
+              aria-label="Link 1 label"
+              autocomplete="off"
+            />
+            <input
+              id="profile-link-url-0"
+              type="url"
+              class="profile-text-input profile-link-url-input"
+              maxlength="200"
+              placeholder="https://..."
+              data-i18n-placeholder="profile.linkUrlPlaceholder"
+              aria-label="Link 1 HTTPS URL"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <div class="profile-link-row">
+            <input
+              id="profile-link-label-1"
+              type="text"
+              class="profile-text-input profile-link-label-input"
+              maxlength="24"
+              placeholder="Label"
+              data-i18n-placeholder="profile.linkLabelPlaceholder"
+              aria-label="Link 2 label"
+              autocomplete="off"
+            />
+            <input
+              id="profile-link-url-1"
+              type="url"
+              class="profile-text-input profile-link-url-input"
+              maxlength="200"
+              placeholder="https://..."
+              data-i18n-placeholder="profile.linkUrlPlaceholder"
+              aria-label="Link 2 HTTPS URL"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+        </div>
+        <p id="profile-editor-error" class="profile-editor-error" hidden></p>
+        <div class="profile-editor-actions">
+          <button id="profile-save-btn" type="submit" class="profile-save-btn target-min" data-i18n="profile.saveButton">Save profile</button>
+        </div>
+      </form>
+    </details>
     <div id="roster" role="region" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></div>
     <p id="roster-empty" class="roster-empty" data-i18n="roster.noMatches" hidden>No visitors match your search.</p>
     <div id="roster-solo-empty" class="roster-solo-empty" hidden>
@@ -284,6 +376,7 @@ export const HOST_MODERATION_CONTROLS_HTML = `
 <div id="hud-room-host-moderation-section" class="hud-room-host-moderation-section">
   <div id="hud-room-host-moderation-label" class="room-list-label eyebrow" data-i18n="room.hostModerationLabel">Host moderation</div>
   <div class="hud-room-host-moderation">
+    <button id="hud-room-megaphone-toggle" type="button" class="hud-room-toggle-btn hud-room-megaphone-toggle" aria-pressed="false" data-i18n="room.hostMegaphoneToggle">Megaphone</button>
     <button id="hud-room-gather-all" type="button" class="hud-room-secondary-btn hud-room-gather-btn" data-i18n="room.hostGatherAll">Gather everyone here</button>
     <button id="hud-room-mute-all" type="button" class="hud-room-secondary-btn" data-i18n="room.hostMuteAll">Mute all</button>
     <button id="hud-room-lower-all-hands" type="button" class="hud-room-secondary-btn" data-i18n="room.hostLowerAllHands">Lower all hands</button>
@@ -366,6 +459,7 @@ export function createHudRoomSwitcherController({
   onFetchRoomOccupancy = null,
   onUpdateRoomSettings = null,
   onGatherAll = null,
+  onSetMegaphone = null,
   onMuteAll = null,
   onLowerAllHands = null,
   onRemoveCoHost = null,
@@ -435,6 +529,7 @@ export function createHudRoomSwitcherController({
     hostControlsEl.insertAdjacentHTML('beforeend', HOST_MODERATION_CONTROLS_HTML);
   }
   const hostModerationLabelEl = byIdEl('hud-room-host-moderation-label');
+  const megaphoneToggleEl = byIdEl('hud-room-megaphone-toggle');
   const gatherAllEl = byIdEl('hud-room-gather-all');
   const gatherStatusEl = byIdEl('hud-room-gather-status');
   const muteAllEl = byIdEl('hud-room-mute-all');
@@ -1073,7 +1168,9 @@ export function createHudRoomSwitcherController({
         connection.close();
         return;
       }
+      const { selfProfile } = getState();
       const joinPayload = { type: 'join', name: sessionName };
+      if (selfProfile) joinPayload.profile = normalizeVisitorProfile(selfProfile);
       if (unlisted) joinPayload.unlisted = true;
       if (passcode) joinPayload.passcode = passcode;
       if (topic) joinPayload.topic = topic;
@@ -1399,6 +1496,18 @@ export function createHudRoomSwitcherController({
     if (hostModerationLabelEl) {
       hostModerationLabelEl.textContent = t('room.hostModerationLabel');
     }
+    const state = getState?.() ?? {};
+    const selfId = state.selfId ?? null;
+    const spotlightSpeakerIds = Array.isArray(roomSettings?.spotlightSpeakerIds)
+      ? roomSettings.spotlightSpeakerIds
+      : [];
+    const isMegaphoneActive = Boolean(selfId && spotlightSpeakerIds.includes(selfId));
+    if (megaphoneToggleEl) {
+      megaphoneToggleEl.textContent = t('room.hostMegaphoneToggle');
+      megaphoneToggleEl.setAttribute('aria-pressed', String(isMegaphoneActive));
+      megaphoneToggleEl.classList.toggle('is-active', isMegaphoneActive);
+      megaphoneToggleEl.dataset.state = isMegaphoneActive ? 'on' : 'off';
+    }
     if (gatherAllEl) {
       gatherAllEl.textContent = t('room.hostGatherAll');
     }
@@ -1423,7 +1532,6 @@ export function createHudRoomSwitcherController({
       chatPauseToggleEl.setAttribute('aria-pressed', String(isChatPaused));
       chatPauseToggleEl.classList.toggle('is-active', isChatPaused);
     }
-    const state = getState?.() ?? {};
     renderCoHostsAndBans(roomSettings, {
       isPrimaryHost,
       sessionName: state.sessionName ?? '',
@@ -1671,6 +1779,16 @@ export function createHudRoomSwitcherController({
     onGatherAll?.();
   });
 
+  megaphoneToggleEl?.addEventListener('click', () => {
+    const state = getState?.();
+    const selfId = state?.selfId ?? null;
+    const activeIds = Array.isArray(state?.roomSettings?.spotlightSpeakerIds)
+      ? state.roomSettings.spotlightSpeakerIds
+      : [];
+    const active = Boolean(selfId && activeIds.includes(selfId));
+    onSetMegaphone?.(!active);
+  });
+
   muteAllEl?.addEventListener('click', () => {
     onMuteAll?.();
   });
@@ -1791,6 +1909,7 @@ export function createHudRoomModerationController(bridge) {
   const {
     doc = typeof document !== 'undefined' ? document : null,
     maxCoHosts = 5,
+    maxSpotlightSpeakers = 3,
     hudStack,
     spotlightZoneBadge,
     activeSpeakerPill,
@@ -1833,6 +1952,7 @@ export function createHudRoomModerationController(bridge) {
     refreshVisibleChatControls,
     renderPinnedMessagesBar,
     refreshHostModerationUI,
+    onSpotlightSpeakersChanged = null,
   } = bridge;
 
   let roomModerationBanner = null;
@@ -1972,6 +2092,14 @@ export function createHudRoomModerationController(bridge) {
 
   function requestHostMutePeer(targetId) {
     if (targetId) sendModPacket({ type: 'mute_peer', targetId });
+  }
+
+  function requestHostSetMegaphone(enabled) {
+    sendModPacket({ type: 'set_megaphone', enabled: Boolean(enabled) });
+  }
+
+  function requestHostSetSpotlight(targetId, enabled) {
+    if (targetId) sendModPacket({ type: 'set_spotlight', targetId, enabled: Boolean(enabled) });
   }
 
   function requestHostMuteAll() {
@@ -2146,6 +2274,13 @@ export function createHudRoomModerationController(bridge) {
       prev.isCoHost !== Boolean(roomSettings.isCoHost) ||
       prev.hostId !== (roomSettings.hostId ?? null) ||
       prev.coHostKey !== roomSettings.coHostIds.join(',');
+    const spotlightKey = Array.isArray(roomSettings.spotlightSpeakerIds)
+      ? roomSettings.spotlightSpeakerIds.join(',')
+      : '';
+    const spotlightChanged = (prev.spotlightKey ?? '') !== spotlightKey;
+    if (roleChanged || spotlightChanged) {
+      onSpotlightSpeakersChanged?.();
+    }
     if (roleChanged) {
       refreshVisibleChatControls();
       renderPinnedMessagesBar();
@@ -2236,6 +2371,24 @@ export function createHudRoomModerationController(bridge) {
             dedupeKey: 'host-cohost-status',
             forceRepeat: true,
           });
+        } else if (packet.action === 'spotlight_granted' || packet.action === 'spotlight_revoked') {
+          const granted = packet.action === 'spotlight_granted';
+          const title = t(
+            granted ? 'moderation.spotlightGrantedTitle' : 'moderation.spotlightRevokedTitle',
+          );
+          const detail = t(
+            granted ? 'moderation.spotlightGrantedDetail' : 'moderation.spotlightRevokedDetail',
+            { name: packet.byName || '' },
+          );
+          showToast(title, detail, {
+            iconId: 'icon-megaphone',
+            key: `host-${packet.action}`,
+            scope: 'room',
+          });
+          announcer.announcePolite(`${title}. ${detail}`, {
+            dedupeKey: 'host-spotlight-status',
+            forceRepeat: true,
+          });
         }
         break;
       }
@@ -2297,6 +2450,21 @@ export function createHudRoomModerationController(bridge) {
         } else if (packet.action === 'set_cohost_limit') {
           message = t('moderation.coHostLimitToast', {
             max: packet.maxCoHosts || maxCoHosts,
+          });
+        } else if (packet.action === 'set_megaphone') {
+          message = t(
+            packet.enabled
+              ? 'moderation.megaphoneEnabledToast'
+              : 'moderation.megaphoneDisabledToast',
+          );
+        } else if (packet.action === 'set_spotlight') {
+          message = t(
+            packet.enabled ? 'moderation.hostSpotlightedPeer' : 'moderation.hostEndedSpotlightPeer',
+            { name: packet.targetName || '' },
+          );
+        } else if (packet.action === 'set_spotlight_limit') {
+          message = t('moderation.spotlightLimitToast', {
+            max: packet.maxSpotlightSpeakers || maxSpotlightSpeakers,
           });
         } else if (packet.action === 'ban_peer') {
           message = t('moderation.hostBannedPeer', { name: packet.targetName || '' });
@@ -2430,6 +2598,8 @@ export function createHudRoomModerationController(bridge) {
     resetRoomModerationUI,
     sendKnockDecision,
     requestHostMutePeer,
+    requestHostSetMegaphone,
+    requestHostSetSpotlight,
     requestHostMuteAll,
     requestHostGatherAll,
     requestHostLowerHand,
@@ -2464,7 +2634,9 @@ export function createHudRoomPopoverController(bridge) {
     clearInput,
     markLocalActivity,
     sendPresenceStatus,
+    sendProfileUpdate = null,
     announcePresenceStatus,
+    announceProfileSaved = null,
     getSelf,
     getQuietMode,
     getStatusDuration = () => 'none',
@@ -2503,6 +2675,28 @@ export function createHudRoomPopoverController(bridge) {
     : [];
   const statusAutoClear = get('status-auto-clear');
   const statusExpiryHint = get('status-expiry-hint');
+  const profileEditor = get('profile-editor');
+  const profileEditorForm = get('profile-editor-form');
+  const profileRoleInput = get('profile-role-input');
+  const profileBioInput = get('profile-bio-input');
+  const profileBioCounter = get('profile-bio-counter');
+  const profileLinkLabel0 = get('profile-link-label-0');
+  const profileLinkUrl0 = get('profile-link-url-0');
+  const profileLinkLabel1 = get('profile-link-label-1');
+  const profileLinkUrl1 = get('profile-link-url-1');
+  const profileEditorError = get('profile-editor-error');
+  const profileLinkRows = [
+    { labelInput: profileLinkLabel0, urlInput: profileLinkUrl0 },
+    { labelInput: profileLinkLabel1, urlInput: profileLinkUrl1 },
+  ];
+  const profileInputs = [
+    profileRoleInput,
+    profileBioInput,
+    profileLinkLabel0,
+    profileLinkUrl0,
+    profileLinkLabel1,
+    profileLinkUrl1,
+  ].filter(Boolean);
   const voiceRangeHint = get('voice-range-hint');
   const quietRosterHint = get('quiet-roster-hint');
   const connectionQuality = get('connection-quality');
@@ -2675,6 +2869,97 @@ export function createHudRoomPopoverController(bridge) {
     }
   });
 
+  function updateProfileBioCounter() {
+    if (!profileBioCounter || !profileBioInput) return;
+    profileBioCounter.textContent = `${profileBioInput.value.length} / ${PROFILE_BIO_MAX}`;
+  }
+
+  function clearProfileError() {
+    if (profileEditorError) {
+      profileEditorError.textContent = '';
+      profileEditorError.hidden = true;
+    }
+    for (const { urlInput } of profileLinkRows) {
+      if (urlInput) {
+        setFieldErrorState(urlInput, false, { errorId: profileEditorError?.id });
+      }
+    }
+  }
+
+  function syncProfileLinkAriaLabels() {
+    for (let i = 0; i < profileLinkRows.length; i += 1) {
+      const { labelInput, urlInput } = profileLinkRows[i];
+      if (labelInput) {
+        labelInput.setAttribute('aria-label', t('profile.linkLabelAria', { index: i + 1 }));
+      }
+      if (urlInput) {
+        urlInput.setAttribute('aria-label', t('profile.linkUrlAria', { index: i + 1 }));
+      }
+    }
+  }
+  syncProfileLinkAriaLabels();
+
+  for (const input of profileInputs) {
+    input.addEventListener('focus', () => {
+      clearInput();
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onDismissCustomStatusFocus(input, {
+          doc,
+          candidates: [profileEditor?.querySelector('summary'), presenceSummary],
+          fallback: focusWorld,
+        });
+      }
+    });
+  }
+  profileBioInput?.addEventListener('input', () => {
+    markLocalActivity();
+    updateProfileBioCounter();
+  });
+  for (const { urlInput } of profileLinkRows) {
+    urlInput?.addEventListener('input', () => {
+      markLocalActivity();
+      clearProfileError();
+    });
+  }
+  profileEditorForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const self = getSelf();
+    if (!self) return;
+    markLocalActivity();
+    clearProfileError();
+    const rawLinks = [];
+    for (const { labelInput, urlInput } of profileLinkRows) {
+      const rawUrl = urlInput?.value.trim() ?? '';
+      const rawLabel = labelInput?.value.trim() ?? '';
+      if (!rawUrl) continue;
+      const normalizedUrl = normalizeProfileLinkUrl(rawUrl);
+      if (!normalizedUrl) {
+        if (profileEditorError) {
+          profileEditorError.textContent = t('profile.invalidLinkUrl');
+          profileEditorError.hidden = false;
+        }
+        if (urlInput) {
+          setFieldErrorState(urlInput, true, { errorId: profileEditorError?.id });
+          urlInput.focus();
+        }
+        return;
+      }
+      rawLinks.push({ label: rawLabel, url: normalizedUrl });
+    }
+    const nextProfile = normalizeVisitorProfile({
+      role: profileRoleInput?.value ?? '',
+      bio: profileBioInput?.value ?? '',
+      links: rawLinks,
+    });
+    sendProfileUpdate?.(nextProfile);
+    updateProfileEditorControls(nextProfile, { force: true });
+    announceProfileSaved?.();
+  });
+
   const rosterUi = createHudRosterUiController({
     ...rosterBridge,
     doc,
@@ -2762,6 +3047,33 @@ export function createHudRoomPopoverController(bridge) {
     }
   }
 
+  function updateProfileEditorControls(rawProfile, { force = false } = {}) {
+    syncProfileLinkAriaLabels();
+    if (
+      !force &&
+      profileEditorForm &&
+      doc?.activeElement &&
+      profileEditorForm.contains(doc.activeElement)
+    ) {
+      return;
+    }
+    const profile = normalizeVisitorProfile(rawProfile);
+    if (profileRoleInput && profileRoleInput.value !== profile.role) {
+      profileRoleInput.value = profile.role;
+    }
+    if (profileBioInput && profileBioInput.value !== profile.bio) {
+      profileBioInput.value = profile.bio;
+    }
+    updateProfileBioCounter();
+    for (let i = 0; i < profileLinkRows.length; i += 1) {
+      const { labelInput, urlInput } = profileLinkRows[i];
+      const link = profile.links[i] ?? null;
+      if (labelInput) labelInput.value = link ? link.label : '';
+      if (urlInput) urlInput.value = link ? link.url : '';
+    }
+    clearProfileError();
+  }
+
   function updatePresenceDndNotice() {
     if (!quietRosterHint) return;
     const quietOn = Boolean(getQuietMode());
@@ -2820,6 +3132,7 @@ export function createHudRoomPopoverController(bridge) {
     },
     clearCustomStatusDebounce,
     updateStatusPickerControls,
+    updateProfileEditorControls,
     updatePresenceDndNotice,
     renderConnectionQuality,
   };

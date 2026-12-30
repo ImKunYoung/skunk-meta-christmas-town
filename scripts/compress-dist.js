@@ -10,14 +10,18 @@ const gzipAsync = promisify(gzip);
 const COMPRESSIBLE_EXTENSIONS = new Set([
   '.html',
   '.js',
+  '.mjs',
   '.css',
   '.svg',
   '.json',
   '.wasm',
   '.glb',
   '.bin',
+  '.hdr',
+  '.tflite',
+  '.binarypb',
 ]);
-const TEXT_EXTENSIONS = new Set(['.html', '.js', '.css', '.svg', '.json']);
+const TEXT_EXTENSIONS = new Set(['.html', '.js', '.mjs', '.css', '.svg', '.json']);
 
 async function collectFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });

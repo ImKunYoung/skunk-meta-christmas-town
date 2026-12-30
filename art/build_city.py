@@ -107,8 +107,8 @@ def _add_overlay_preview_proxy(preview_col, overlay, materials):
         y = overlay.get('north', 0.0)
         z = overlay.get('floor', 0.0)
         yaw = overlay.get('yaw', 0.0)
-        mesh.box(x, y, z + 0.24, 1.5, 1.5, 0.48, 'stone', angle=yaw)
-        mesh.box(x, y, z + 0.96, 1.4, 0.4, 1.44, 'amber', angle=yaw)
+        mesh.box(x, y, z + 0.24, 1.5, 1.5, 0.48, 'stone', angle=-yaw)
+        mesh.box(x, y, z + 0.96, 1.4, 0.4, 1.44, 'amber', angle=-yaw)
     elif kind == 'station-stair':
         x0, x1 = overlay.get('x0', 0.0), overlay.get('x1', 1.0)
         n0, n1 = overlay.get('n0', 0.0), overlay.get('n1', 1.0)
@@ -393,8 +393,10 @@ def export(layout, root=ROOT, skip_optimize=None):
             use_active_scene=True,
             export_cameras=False,
             export_lights=False,
-            export_texcoords=False,
-            export_tangents=False,
+            export_texcoords=True,
+            export_normals=True,
+            export_tangents=True,
+            export_extras=True,
             export_animations=False,
             export_draco_mesh_compression_enable=True,
             export_draco_mesh_compression_level=5,

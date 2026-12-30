@@ -31,6 +31,7 @@ import {
   NPC_ENSEMBLE_AUDIO_MAX_DIST,
   NPC_ENSEMBLE_AUDIO_REF_DIST,
   NPC_ENSEMBLE_BEAT_INTERVAL_SEC,
+  NPC_ENSEMBLE_MAX_FLOOR_DELTA,
   npcAttenuation,
   resolveDistrictAmbientTheme,
   resolveEventTheme,
@@ -2199,6 +2200,115 @@ test('playNpcTalkChime synthesizes all 13 NPC sound kinds and releases pooled pa
     );
     // Pooled panner reuse: sequential chimes should reuse a single panner
     assert.equal(panners.length, 1, 'sequential talk chimes must reuse the pooled sfx panner');
+  });
+});
+
+test('playNpcTalkChime scales peak gains across all 13 sound kinds, clamps edge gainScale inputs, and skips allocation at zero gain', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  const allKinds = [
+    'guitar',
+    'violin',
+    'trumpet',
+    'accordion',
+    'singer',
+    'maracas',
+    'coffee',
+    'conductor',
+    'market',
+    'crystal',
+    'lantern',
+    'coach',
+    'meeting',
+  ];
+
+  withMockWindow(({ nodes, panners, scheduled, pannerUsageEvents, advanceTo }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const extractPeakGains = (addedNodes) =>
+      addedNodes
+        .filter((n) => n.kind === 'GainNode')
+        .flatMap((n) =>
+          n.gain.events.filter((e) => e.method === 'linearRampToValueAtTime').map((e) => e.value),
+        );
+
+    let time = 0;
+
+    // Zero and negative gainScale return early before allocating nodes or pooled panners
+    const nodesBeforeZero = nodes.length;
+    const schedBeforeZero = scheduled.length;
+    const panBeforeZero = pannerUsageEvents.length;
+    for (const kind of ['guitar', 'maracas', 'coffee', 'coach']) {
+      audio.playNpcTalkChime(kind, 0.25, 0);
+      audio.playNpcTalkChime(kind, -0.25, -0.5);
+    }
+    assert.equal(nodes.length, nodesBeforeZero, 'zero/negative gainScale must allocate zero nodes');
+    assert.equal(
+      scheduled.length,
+      schedBeforeZero,
+      'zero/negative gainScale must schedule zero sources',
+    );
+    assert.equal(
+      pannerUsageEvents.length,
+      panBeforeZero,
+      'zero/negative gainScale must not acquire panners',
+    );
+    assert.equal(panners.length, 0, 'zero/negative gainScale must not allocate pooled panners');
+
+    // Verify proportional peak gain scaling across all 13 sound kinds
+    for (const kind of allKinds) {
+      const fullStart = nodes.length;
+      audio.playNpcTalkChime(kind, 0.25, 1);
+      const fullPeaks = extractPeakGains(nodes.slice(fullStart));
+      assert.ok(fullPeaks.length > 0, `expected gain envelopes for ${kind}`);
+      time += 2.5;
+      advanceTo(time, { fireEnded: true });
+
+      const scaledStart = nodes.length;
+      audio.playNpcTalkChime(kind, 0.25, 0.4);
+      const scaledPeaks = extractPeakGains(nodes.slice(scaledStart));
+      assert.equal(scaledPeaks.length, fullPeaks.length, `same envelope count for ${kind}`);
+      for (let i = 0; i < fullPeaks.length; i++) {
+        assert.ok(
+          Math.abs(scaledPeaks[i] - fullPeaks[i] * 0.4) < 1e-6,
+          `${kind} peak[${i}] expected ${fullPeaks[i] * 0.4}, got ${scaledPeaks[i]}`,
+        );
+      }
+      time += 2.5;
+      advanceTo(time, { fireEnded: true });
+    }
+
+    // Clamping (>1 -> 1) and non-finite fallback (NaN, +/-Infinity, undefined -> 1)
+    const refStart = nodes.length;
+    audio.playNpcTalkChime('coffee', 0.1, 1);
+    const refPeaks = extractPeakGains(nodes.slice(refStart));
+    time += 2.5;
+    advanceTo(time, { fireEnded: true });
+
+    for (const edgeScale of [
+      2.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      undefined,
+    ]) {
+      const start = nodes.length;
+      audio.playNpcTalkChime('coffee', 0.1, edgeScale);
+      const peaks = extractPeakGains(nodes.slice(start));
+      assert.equal(peaks.length, refPeaks.length);
+      for (let i = 0; i < refPeaks.length; i++) {
+        assert.ok(Number.isFinite(peaks[i]), `peak[${i}] must be finite for ${edgeScale}`);
+        assert.ok(
+          Math.abs(peaks[i] - refPeaks[i]) < 1e-6,
+          `edge gainScale=${edgeScale} must resolve to 1`,
+        );
+      }
+      time += 2.5;
+      advanceTo(time, { fireEnded: true });
+    }
+
+    // Sequential chimes across all 13 kinds + edge cases must reuse a single pooled panner
+    assert.equal(panners.length, 1, 'sequential chimes must reuse a single pooled panner');
   });
 });
 
@@ -4592,5 +4702,199 @@ test('audio.update suppresses alebrije flyby audio in caves, tunnels, gyms, and 
         `expected flyby audio events at outdoor location ${loc.id}`,
       );
     }
+  });
+});
+
+test('ensemble audio isolates across enclosures, distinct indoor rooms, and >= 1.5m floor deltas while releasing BGM ducking', () => {
+  assert.equal(NPC_ENSEMBLE_MAX_FLOOR_DELTA, 1.5);
+  const clusters = buildClusteredEnsembleAgents();
+  const plazaCluster = clusters.find((c) => c.ensembleId === 'ensemble-npc-mariachi-1');
+  const palacioCluster = clusters.find((c) => c.ensembleId === 'ensemble-npc-palacio-host');
+  assert.ok(plazaCluster && palacioCluster);
+
+  const annotateSpace = (members) =>
+    members.map((m) => {
+      const regionName = regionAt(m.x, m.north, m.floor)?.[0] ?? '';
+      return { ...m, regionName, enclosed: isEnclosedLocation({ regionName }) };
+    });
+
+  const plazaMembers = annotateSpace(plazaCluster.members);
+  const palacioMembers = annotateSpace(palacioCluster.members);
+  const allEnsembleMembers = [...plazaMembers, ...palacioMembers];
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ gainNodes, advanceTo, trackStartedSources }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    const bgmBus = gainNodes[1];
+    const fullBgmGain = 0.34;
+
+    const heard = [];
+    const unsub = audio.onNpcPhrase((agent, kind, gain) => {
+      heard.push({ id: agent.def.id, ensembleId: agent.ensembleId, kind, gain });
+    });
+
+    const latestBgmTarget = () =>
+      bgmBus.gain.targets.length > 0
+        ? bgmBus.gain.targets[bgmBus.gain.targets.length - 1].target
+        : bgmBus.gain.value;
+
+    let t = 1.0;
+
+    // 1. Outdoor Plaza of Memories -> outdoor mariachi ensemble plays and ducks BGM
+    heard.length = 0;
+    advanceTo(t);
+    audio.update(0.1, { x: 0, north: 72, floor: 0.9, yaw: 0 }, allEnsembleMembers);
+    trackStartedSources();
+    assert.ok(
+      heard.some((e) => e.ensembleId === 'ensemble-npc-mariachi-1'),
+      'expected outdoor mariachi ensemble to play in Plaza of Memories',
+    );
+    assert.ok(
+      latestBgmTarget() < fullBgmGain - 0.02,
+      `expected BGM to duck in Plaza of Memories, got target=${latestBgmTarget()}`,
+    );
+
+    // 2. Move into enclosed Lantern Street Shop (Papel Picado Atelier) -> mariachi silenced and BGM returns to 1.0
+    const atelierSpot = district.spots.find((s) => s.name === 'Papel Picado Atelier');
+    assert.ok(atelierSpot, 'expected Papel Picado Atelier spot');
+    assert.equal(
+      regionAt(atelierSpot.x, atelierSpot.north, atelierSpot.floor)?.[0],
+      'Lantern Street Shop',
+    );
+    heard.length = 0;
+    t += 1.0;
+    advanceTo(t, { fireEnded: true });
+    audio.update(
+      0.1,
+      { x: atelierSpot.x, north: atelierSpot.north, floor: atelierSpot.floor, yaw: 0 },
+      allEnsembleMembers,
+    );
+    trackStartedSources();
+    assert.equal(
+      heard.length,
+      0,
+      `expected outdoor mariachi to be silent inside Lantern Street Shop, got ${JSON.stringify(heard)}`,
+    );
+    assert.ok(
+      Math.abs(latestBgmTarget() - fullBgmGain) < 1e-6,
+      `expected BGM gain to restore to ${fullBgmGain} inside Lantern Street Shop, got ${latestBgmTarget()}`,
+    );
+
+    // 3. Standing inside Palacio de los Recuerdos -> indoor palacio ensemble plays and ducks BGM
+    heard.length = 0;
+    t += 1.0;
+    advanceTo(t, { fireEnded: true });
+    audio.update(0.1, { x: 0, north: 104.5, floor: 2.7, yaw: 0 }, allEnsembleMembers);
+    trackStartedSources();
+    assert.ok(
+      heard.some((e) => e.ensembleId === 'ensemble-npc-palacio-host'),
+      'expected indoor palacio ensemble to play inside Palacio de los Recuerdos',
+    );
+    assert.ok(
+      latestBgmTarget() < fullBgmGain - 0.02,
+      `expected BGM to duck inside Palacio de los Recuerdos, got ${latestBgmTarget()}`,
+    );
+
+    // 4. Move outdoors to Belfry Court (4.3m away on same floor) -> indoor palacio ensemble silenced and BGM un-ducked
+    assert.equal(regionAt(0, 100.2, 2.7)?.[0], 'Belfry Court');
+    heard.length = 0;
+    t += 1.0;
+    advanceTo(t, { fireEnded: true });
+    audio.update(0.1, { x: 0, north: 100.2, floor: 2.7, yaw: 0 }, allEnsembleMembers);
+    trackStartedSources();
+    assert.equal(
+      heard.length,
+      0,
+      `expected indoor palacio ensemble to be silent in outdoor Belfry Court, got ${JSON.stringify(heard)}`,
+    );
+    assert.ok(
+      Math.abs(latestBgmTarget() - fullBgmGain) < 1e-6,
+      `expected BGM un-ducked (${fullBgmGain}) in Belfry Court, got ${latestBgmTarget()}`,
+    );
+
+    // 5. Indoor-room-to-indoor-room isolation: Belfry Court Casa vs Palacio de los Recuerdos (same floor, ~7m apart)
+    const palacioHostOnly = palacioMembers.filter((m) => m.id === 'npc-palacio-host');
+    assert.equal(palacioHostOnly[0].regionName, 'Palacio de los Recuerdos');
+    assert.equal(regionAt(-10, 103.5, 2.7)?.[0], 'Belfry Court Casa');
+    heard.length = 0;
+    t += 1.0;
+    advanceTo(t, { fireEnded: true });
+    audio.update(0.1, { x: -10, north: 103.5, floor: 2.7, yaw: 0 }, palacioHostOnly);
+    trackStartedSources();
+    assert.equal(
+      heard.length,
+      0,
+      'expected indoor ensemble in Palacio de los Recuerdos to stay silent inside Belfry Court Casa',
+    );
+    assert.ok(Math.abs(latestBgmTarget() - fullBgmGain) < 1e-6);
+
+    // 6. Cross-floor isolation: >= 1.5m above or below an active same-enclosure ensemble stays silent & un-ducked
+    const flatEnsemble = [
+      {
+        id: 'syn-floor-1',
+        def: { id: 'syn-floor-1', sound: 'guitar', prop: 'guitar' },
+        x: 999,
+        north: 999,
+        floor: 5.0,
+        talkTimer: 0,
+        ensembleId: 'ensemble-syn-floor',
+        ensembleCentroid: { x: 999, north: 999, floor: 5.0 },
+        regionName: '',
+        enclosed: false,
+      },
+      {
+        id: 'syn-floor-2',
+        def: { id: 'syn-floor-2', sound: 'violin', prop: 'violin' },
+        x: 1001,
+        north: 999,
+        floor: 5.0,
+        talkTimer: 0,
+        ensembleId: 'ensemble-syn-floor',
+        ensembleCentroid: { x: 999, north: 999, floor: 5.0 },
+        regionName: '',
+        enclosed: false,
+      },
+    ];
+
+    for (const listenerFloor of [6.5, 3.5]) {
+      heard.length = 0;
+      t += 1.0;
+      advanceTo(t, { fireEnded: true });
+      audio.update(0.1, { x: 999, north: 999, floor: listenerFloor, yaw: 0 }, flatEnsemble);
+      trackStartedSources();
+      assert.equal(
+        heard.length,
+        0,
+        `expected ensemble at floor=5.0 to be silent at listenerFloor=${listenerFloor}`,
+      );
+      assert.ok(
+        Math.abs(latestBgmTarget() - fullBgmGain) < 1e-6,
+        `expected BGM un-ducked at listenerFloor=${listenerFloor}, got ${latestBgmTarget()}`,
+      );
+    }
+
+    // Within floor band (< 1.5m) -> audible and ducks BGM
+    heard.length = 0;
+    t += 1.0;
+    advanceTo(t, { fireEnded: true });
+    audio.update(0.1, { x: 999, north: 999, floor: 6.4, yaw: 0 }, flatEnsemble);
+    trackStartedSources();
+    assert.equal(heard.length, 2, 'expected both ensemble members audible at 1.4m floor delta');
+    assert.ok(
+      latestBgmTarget() < fullBgmGain - 0.02,
+      `expected BGM to duck at 1.4m floor delta, got ${latestBgmTarget()}`,
+    );
+
+    // 7. Upper Lantern Balcony above Plaza of Memories -> silent and un-ducked
+    heard.length = 0;
+    t += 1.0;
+    advanceTo(t, { fireEnded: true });
+    audio.update(0.1, { x: 0, north: 58, floor: 9.0, yaw: 0 }, allEnsembleMembers);
+    trackStartedSources();
+    assert.equal(heard.length, 0, 'expected Plaza of Memories ensemble silent on Lantern Balcony');
+    assert.ok(Math.abs(latestBgmTarget() - fullBgmGain) < 1e-6);
+
+    unsub();
   });
 });
