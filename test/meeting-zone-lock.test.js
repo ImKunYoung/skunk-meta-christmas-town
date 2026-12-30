@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { MEETING_SCREEN_MAX_VIEWERS } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
 import {
   getPrivateVoiceZones,
@@ -903,4 +904,128 @@ test('createPrivateMeetingRuntime renders visitor knock notes, inline decline ch
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('locked zone excludes unadmitted peers inside radius from screen-share viewerIds, start, and stop broadcasts while preserving admitted, host-moderator, and post-admit delivery', async (t) => {
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    meetingScreenControlBurst: 32,
+    meetingScreenControlIntervalMs: 0,
+  });
+  const roomId = 'screen-lock-room';
+  const host = await joinPeer(t, srv.origin, 'RoomHost', OUTSIDE_SPOT_ID, roomId);
+  const presenter = await joinPeer(t, srv.origin, 'Presenter', 'meeting-consejo', roomId);
+  const admitted = await joinPeer(t, srv.origin, 'Admitted', 'meeting-consejo', roomId);
+  const outsider = await joinPeer(t, srv.origin, 'Outsider', OUTSIDE_SPOT_ID, roomId);
+
+  // Presenter locks meeting-consejo; outsider then teleports physically inside the locked radius.
+  presenter.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await presenter.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await admitted.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await outsider.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+
+  await teleportToSpot(outsider.client, 'meeting-consejo');
+
+  // 1. Start screen share: admitted peer is enrolled & receives start; outsider is excluded & receives nothing.
+  presenter.client.send({ type: 'meeting_screen', spotId: 'meeting-consejo', action: 'start' });
+  const startForPresenter = await presenter.client.nextPacket(
+    (p) => p.type === 'meeting_screen' && p.action === 'start',
+  );
+  assert.ok(startForPresenter.viewerIds.includes(admitted.id));
+  assert.equal(startForPresenter.viewerIds.includes(outsider.id), false);
+
+  const startForAdmitted = await admitted.client.nextPacket(
+    (p) => p.type === 'meeting_screen' && p.action === 'start',
+  );
+  assert.equal(startForAdmitted.screen?.presenterId, presenter.id);
+  await outsider.client.expectNone((p) => p.type === 'meeting_screen', 120);
+
+  // 2. Presenter stops screen share: admitted & presenter receive stop; outsider receives nothing.
+  presenter.client.send({ type: 'meeting_screen', spotId: 'meeting-consejo', action: 'stop' });
+  const stopForPresenter = await presenter.client.nextPacket(
+    (p) => p.type === 'meeting_screen' && p.action === 'stop',
+  );
+  const stopForAdmitted = await admitted.client.nextPacket(
+    (p) => p.type === 'meeting_screen' && p.action === 'stop',
+  );
+  assert.equal(stopForPresenter.reason, 'stopped');
+  assert.equal(stopForAdmitted.reason, 'stopped');
+  await outsider.client.expectNone((p) => p.type === 'meeting_screen', 120);
+
+  // 3. Room host outside the locked zone force-stops the share: host, presenter, and admitted receive stop; outsider does not.
+  presenter.client.send({ type: 'meeting_screen', spotId: 'meeting-consejo', action: 'start' });
+  await presenter.client.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'start');
+  await admitted.client.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'start');
+
+  host.client.send({ type: 'meeting_screen', spotId: 'meeting-consejo', action: 'stop' });
+  const stopForHost = await host.client.nextPacket(
+    (p) => p.type === 'meeting_screen' && p.action === 'stop',
+  );
+  const hostStopForAdmitted = await admitted.client.nextPacket(
+    (p) => p.type === 'meeting_screen' && p.action === 'stop',
+  );
+  await presenter.client.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'stop');
+  assert.equal(stopForHost.reason, 'host_stopped');
+  assert.equal(hostStopForAdmitted.reason, 'host_stopped');
+  await outsider.client.expectNone((p) => p.type === 'meeting_screen', 120);
+
+  // 4. Once admitted via knock approval during an active share, outsider receives start and subsequent stop.
+  presenter.client.send({ type: 'meeting_screen', spotId: 'meeting-consejo', action: 'start' });
+  await presenter.client.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'start');
+  await admitted.client.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'start');
+
+  outsider.client.send({ type: 'meeting_zone_knock', spotId: 'meeting-consejo', action: 'knock' });
+  const knockReq = await presenter.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+  );
+  presenter.client.send({
+    type: 'meeting_zone_knock',
+    spotId: 'meeting-consejo',
+    action: 'admit',
+    knockId: knockReq.knockId,
+  });
+
+  const startAfterAdmit = await outsider.client.nextPacket(
+    (p) => p.type === 'meeting_screen' && p.action === 'start',
+  );
+  assert.equal(startAfterAdmit.screen?.presenterId, presenter.id);
+
+  presenter.client.send({ type: 'meeting_screen', spotId: 'meeting-consejo', action: 'stop' });
+  const stopAfterAdmit = await outsider.client.nextPacket(
+    (p) => p.type === 'meeting_screen' && p.action === 'stop',
+  );
+  assert.equal(stopAfterAdmit.reason, 'stopped');
+});
+
+test('locked zone suppresses viewer_limit, start, and stop notifications for unadmitted peers when viewer cap is full', async (t) => {
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    meetingScreenControlBurst: 32,
+    meetingScreenControlIntervalMs: 0,
+  });
+  const roomId = 'screen-lock-limit-room';
+  const presenter = await joinPeer(t, srv.origin, 'Presenter', 'meeting-consejo', roomId);
+  const viewers = [];
+  for (let i = 0; i < MEETING_SCREEN_MAX_VIEWERS; i += 1) {
+    viewers.push(await joinPeer(t, srv.origin, `Viewer${i}`, 'meeting-consejo', roomId));
+  }
+  const outsider = await joinPeer(t, srv.origin, 'Outsider', OUTSIDE_SPOT_ID, roomId);
+
+  presenter.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await presenter.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await outsider.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+
+  await teleportToSpot(outsider.client, 'meeting-consejo');
+
+  presenter.client.send({ type: 'meeting_screen', spotId: 'meeting-consejo', action: 'start' });
+  const startForPresenter = await presenter.client.nextPacket(
+    (p) => p.type === 'meeting_screen' && p.action === 'start',
+  );
+  assert.equal(startForPresenter.viewerIds.length, MEETING_SCREEN_MAX_VIEWERS);
+  assert.equal(startForPresenter.viewerIds.includes(outsider.id), false);
+  await outsider.client.expectNone((p) => p.type === 'meeting_screen', 120);
+
+  presenter.client.send({ type: 'meeting_screen', spotId: 'meeting-consejo', action: 'stop' });
+  await presenter.client.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'stop');
+  await outsider.client.expectNone((p) => p.type === 'meeting_screen', 120);
 });

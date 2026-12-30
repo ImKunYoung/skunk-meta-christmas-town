@@ -2531,7 +2531,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (targetSocket.readyState !== WebSocket.OPEN) continue;
         const targetId = targetPeer.player.id;
         const inSpot = Boolean(
-          spot && !targetPeer.riding && meetingSpotDistance(targetPeer.player, spot) !== null,
+          spot &&
+            !targetPeer.riding &&
+            meetingSpotDistance(targetPeer.player, spot) !== null &&
+            isPeerAdmittedToMeetingSpot(spotId, targetId),
         );
         if (
           inSpot ||
