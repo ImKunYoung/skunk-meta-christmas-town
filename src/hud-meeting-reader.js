@@ -392,6 +392,13 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button id="meeting-board-page-add" type="button" class="meeting-board-page-add-btn target-min reflow-btn" data-i18n="meeting.boardPageAdd" aria-label="Add whiteboard page" data-i18n-aria-label="meeting.boardPageAddAria">+ Page</button>
       </div>
     </div>
+    <div id="meeting-board-page-delete-confirm" class="meeting-board-clear-confirm meeting-board-page-delete-confirm reflow-row" role="group" aria-label="Confirm page deletion" data-i18n-aria-label="meeting.boardPageDeleteBarAria" hidden>
+      <span id="meeting-board-page-delete-confirm-label" class="meeting-board-clear-confirm-label meeting-board-page-delete-confirm-label">Delete page and its drawings for everyone?</span>
+      <div class="meeting-board-clear-confirm-actions meeting-board-page-delete-confirm-actions reflow-row">
+        <button id="meeting-board-page-delete-confirm-btn" type="button" class="meeting-tool-btn meeting-tool-btn-danger target-min reflow-btn" data-i18n="meeting.boardPageDeleteConfirm">Confirm delete</button>
+        <button id="meeting-board-page-delete-cancel" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardPageDeleteCancel">Cancel</button>
+      </div>
+    </div>
     <div id="meeting-board-stage" class="meeting-board-stage">
       <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria" aria-describedby="meeting-board-hint"></canvas>
       <div id="meeting-board-items-layer" class="meeting-board-items-layer" role="group" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>

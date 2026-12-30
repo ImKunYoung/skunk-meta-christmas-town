@@ -91,6 +91,14 @@ const BOARD_CONFIRM_IDS = [
   'meeting-board-clear-confirm',
   'meeting-board-clear-confirm-btn',
   'meeting-board-clear-cancel',
+  'meeting-board-pages-bar',
+  'meeting-board-pages-tabs',
+  'meeting-board-pages-count',
+  'meeting-board-page-add',
+  'meeting-board-page-delete-confirm',
+  'meeting-board-page-delete-confirm-label',
+  'meeting-board-page-delete-confirm-btn',
+  'meeting-board-page-delete-cancel',
 ];
 
 const BOARD_ITEMS_IDS = [
@@ -129,6 +137,7 @@ const PRESETS = {
       'meeting-board-body',
       'meeting-slide-pointer-overlay',
       'meeting-board-clear-confirm',
+      'meeting-board-page-delete-confirm',
     ],
   },
   'whiteboard-items': {
@@ -153,7 +162,7 @@ const PRESETS = {
     withBoardCanvas: true,
     includeCompositeOp: false,
     wireConfirmWrap: true,
-    hiddenIds: ['meeting-board-clear-confirm'],
+    hiddenIds: ['meeting-board-clear-confirm', 'meeting-board-page-delete-confirm'],
   },
   'polls-timer': {
     ids: [...SLIDE_IDS, ...TIMER_IDS, ...POLL_IDS, ...NOTES_IDS],
@@ -507,6 +516,14 @@ export function createFakeMeetingDom(options = {}) {
     const cancelBtn = byId.get('meeting-board-clear-cancel');
     if (confirmWrap && confirmBtn) confirmWrap.appendChild(confirmBtn);
     if (confirmWrap && cancelBtn) confirmWrap.appendChild(cancelBtn);
+
+    const pageDeleteWrap = byId.get('meeting-board-page-delete-confirm');
+    const pageDeleteLabel = byId.get('meeting-board-page-delete-confirm-label');
+    const pageDeleteConfirmBtn = byId.get('meeting-board-page-delete-confirm-btn');
+    const pageDeleteCancelBtn = byId.get('meeting-board-page-delete-cancel');
+    if (pageDeleteWrap && pageDeleteLabel) pageDeleteWrap.appendChild(pageDeleteLabel);
+    if (pageDeleteWrap && pageDeleteConfirmBtn) pageDeleteWrap.appendChild(pageDeleteConfirmBtn);
+    if (pageDeleteWrap && pageDeleteCancelBtn) pageDeleteWrap.appendChild(pageDeleteCancelBtn);
   }
 
   let optionInputs = null;

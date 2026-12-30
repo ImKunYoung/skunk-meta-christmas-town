@@ -1701,13 +1701,13 @@
 .meeting-board-page-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex: 0 0 auto;
-  max-width: 180px;
+  max-width: 220px;
   border-radius: 999px;
   background: #1c1e33;
   border: 1px solid var(--control-border);
-  padding: 1px 4px;
+  padding: 2px 6px;
 }
 .meeting-board-page-pill[data-active="true"] {
   background: #102e33;
@@ -1758,10 +1758,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  min-height: 20px;
-  width: 20px;
-  height: 20px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  width: var(--target-min);
+  height: var(--target-min);
   padding: 0;
   border: none;
   border-radius: 999px;
@@ -1779,6 +1779,10 @@
 .meeting-board-page-delete-btn:hover:not(:disabled) {
   background: #4b1d2f;
   color: #ffb4ab;
+}
+.meeting-board-page-delete-btn[aria-expanded="true"]:not(:disabled) {
+  background: #4b1d35;
+  color: #ffffff;
 }
 .meeting-board-page-action-btn:disabled {
   opacity: 0.4;
@@ -3058,6 +3062,8 @@ html[lang="ko"] .meeting-slide-reader {
   .meeting-board-colors,
   .meeting-board-actions,
   .meeting-board-clear-confirm-actions,
+  .meeting-board-page-delete-confirm-actions,
+  .meeting-board-page-pill,
   .meeting-screen-actions,
   .meeting-screen-primary-actions,
   .meeting-screen-audio-controls,
