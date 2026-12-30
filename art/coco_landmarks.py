@@ -23,6 +23,7 @@ from coco_geom import (
     bunting,
     candle,
     cobbles,
+    column_plinth,
     cypress,
     deck,
     deck_rails,
@@ -37,6 +38,7 @@ from coco_geom import (
     petal,
     place_bench,
     place_bistro_seat,
+    place_corbel,
     place_enterable_house,
     place_gazebo_bench,
     rail,
@@ -331,7 +333,9 @@ def market_stall(mesh, x, y, z, cloth):
     mesh.box(x, y - 0.67, z + 0.39, 2.10, 0.09, 0.55, cloth)
     for s in (-1, 1):
         for a in (-1, 1):
-            mesh.box(x + s * 1.16, y + a * 0.68, z + 1.14, 0.10, 0.10, 2.28, 'bronze')
+            px, py = x + s * 1.16, y + a * 0.68
+            mesh.box(px, py, z + 1.14, 0.10, 0.10, 2.28, 'bronze')
+            column_plinth(mesh, px, py, z, 0.10, 0.10, shade='basalt', trim='bronze', height=0.22)
     for i in range(8):
         a = x + (i - 4) * 0.36
         b = a + 0.365
@@ -351,7 +355,7 @@ def market_stall(mesh, x, y, z, cloth):
 def lantern_balcony(mesh, inst_col, archetypes, s):
     name, low, high = 'Lantern Balcony', 2.7, 9.0
     for x0, x1, y0, y1 in ((9.9, 13.03, 54.8, 79.4), (9.9, 23.8, 79.4, 83.5), (9.9, 13.03, 83.5, 92)):
-        deck(mesh, name, *mirrored(s, x0, x1), y0, y1, high)
+        deck(mesh, name, *mirrored(s, x0, x1), y0, y1, high, beams=True)
     stairway(mesh, name, *mirrored(s, 21, 23.8), 83.5, 96, high, low, 'y')
     for x in (21, 23.8):
         rail(mesh, s * x, 83.5, s * x, 96, high, low, 'peach')
@@ -365,10 +369,15 @@ def lantern_balcony(mesh, inst_col, archetypes, s):
                               angle=-s * pi / 2, variant=(i + (3 if s > 0 else 0)),
                               name_prefix='Balcony', room_label='Lantern Balcony Casa')
     # Solid architectural stone foundation slabs + rear pilasters supporting all Balcony houses (zero floating!)
-    slab(mesh, *mirrored(s, 13.03, 17.55), 54.8, 79.4, high, pave=False)
-    slab(mesh, *mirrored(s, 13.03, 17.55), 85.8, 91.5, high, pave=False)
+    slab(mesh, *mirrored(s, 13.03, 17.55), 54.8, 79.4, high, pave=False, beams=True)
+    slab(mesh, *mirrored(s, 13.03, 17.55), 85.8, 91.5, high, pave=False, beams=True)
     for py in (55.4, 67.0, 78.8, 86.2, 91.0):
         mesh.box(s * 17.2, py, (0.9 + high - 0.52) * 0.5, 0.52, 0.52, high - 0.52 - 0.9, 'basalt')
+        column_plinth(mesh, s * 17.2, py, 0.9, 0.52, 0.52, shade='basalt', trim='bronze', height=0.38)
+        mesh.box(s * 17.2, py, high - 0.52 - 0.12, 0.72, 0.72, 0.24, 'bronze')
+        place_corbel(mesh, s * 16.94, py, high - 0.52, angle=-s * pi / 2, width=1.2, depth=2.0, height=1.05)
+    for py in (55.4, 61.2, 67.0, 72.8, 78.8, 86.2, 91.0):
+        place_corbel(mesh, s * 13.03, py, high - 0.52, angle=-s * pi / 2, width=1.2, depth=2.4, height=1.05)
     # Cozy overlook bench at the north alcove of each Lantern Balcony
     place_bench(inst_col, mesh.layout, archetypes, f'balcony-n-{"e" if s > 0 else "w"}',
                 'Lantern Balcony Overlook Bench', s * 11.45, 91.0, high, 0.0, 'Sit & Overlook Plaza')
@@ -452,7 +461,7 @@ def district(mesh, collection, inst_col, materials, archetypes):
             flowers(mesh, s * (6.45 + 1.02 * i), 91.45, 0.95, 0.31, 22)
 
     # Connect West & East Lantern Balconies with a magical glowing Sky-Bridge right over Lantern Street!
-    deck(mesh, 'Lantern Balcony', -10.0, 10.0, 54.8, 58.2, 9.0, pave=True)
+    deck(mesh, 'Lantern Balcony', -10.0, 10.0, 54.8, 58.2, 9.0, pave=True, beams=True)
     if mesh.inst_col is not None and mesh.archetypes is not None:
         truss_bays = 5
         bay_len = 19.2 / truss_bays
@@ -575,8 +584,8 @@ def gallery_balcony(mesh, inst_col, archetypes, s, base):
     rail(mesh, s * outer, south, s * outer, north, base)
     rail(mesh, s * (x + FLIGHT_WIDTH), north, s * outer, north, base)
     switchbacks(mesh, name, s, x, north, 9, base, 8.1, 1)
-    deck(mesh, name, *mirrored(s, 25.5, x), south, north, high)
-    deck(mesh, name, *mirrored(s, 25.5, 29.2), north, 136.2, high)
+    deck(mesh, name, *mirrored(s, 25.5, x), south, north, high, beams=True)
+    deck(mesh, name, *mirrored(s, 25.5, 29.2), north, 136.2, high, beams=True)
     for x0, y0, x1, y1 in ((25.5, south, x, south), (25.5, south, 25.5, 136.2),
                            (25.5, 136.2, 29.2, 136.2), (29.2, north, x, north)):
         rail(mesh, s * x0, y0, s * x1, y1, high, lamp_color='peach')
@@ -584,10 +593,15 @@ def gallery_balcony(mesh, inst_col, archetypes, s, base):
                           angle=-s * pi / 2, wide=True, variant=0 if s > 0 else 1,
                           name_prefix='GalleryHigh', room_label='Gallery Balcony Casa')
     # Supporting stone foundation slab + rear columns grounding GalleryHigh cleanly to the Gallery deck!
-    slab(mesh, *mirrored(s, 29.2, 34.6), 129.6, 136.2, high, pave=False)
+    slab(mesh, *mirrored(s, 29.2, 34.6), 129.6, 136.2, high, pave=False, beams=True)
     for py in (130.0, 135.8):
         mesh.box(s * 34.25, py, (base + high - 0.52) * 0.5, 0.52, 0.52, high - 0.52 - base, 'basalt')
         mesh.layout.block(s * 34.25, py, base, 0.52, 0.52, high - 0.52 - base)
+        column_plinth(mesh, s * 34.25, py, base, 0.52, 0.52, shade='basalt', trim='bronze', height=0.38)
+        mesh.box(s * 34.25, py, high - 0.52 - 0.12, 0.72, 0.72, 0.24, 'bronze')
+        place_corbel(mesh, s * 33.99, py, high - 0.52, angle=-s * pi / 2, width=1.2, depth=2.0, height=1.05)
+    for py in (126.4, 130.0, 133.0, 135.8):
+        place_corbel(mesh, s * 29.2, py, high - 0.52, angle=-s * pi / 2, width=1.2, depth=2.2, height=1.05)
 
 
 def upper_district(mesh, collection, inst_col, materials, archetypes):
@@ -876,13 +890,25 @@ def grand_central_station(
         for side in (-1, 1):
             col_x = cx + side * (hw - 0.6)
             mesh.box(col_x, ry, z + vault_h / 2, 0.65, 0.65, vault_h, 'iron')
+            column_plinth(mesh, col_x, ry, z, 0.65, 0.65, shade='basalt', trim='bronze', height=0.48)
             mesh.box(col_x, ry, z + vault_h, 0.85, 0.85, 0.35, 'gold')
             mesh.layout.block(col_x, ry, z, 0.65, 0.65, vault_h)
+            # Instanced support corbels anchoring cantilevered side galleries to each vault column
+            for gz in (z + 4.4, z + 8.4):
+                place_corbel(mesh, cx + side * (hw - 0.92), ry, gz - 0.12,
+                             angle=-side * pi / 2, width=1.4, depth=2.0, height=1.5)
             # Multi-level ornate side galleries / balconies inside the station (Images 5, 7!)
             if i < 8:
+                rail_x = cx + side * (hw - 3.0)
                 for gz in (z + 4.4, z + 8.4):
                     mesh.box(cx + side * (hw - 1.8), ry + 2.75, gz - 0.12, 2.4, 5.4, 0.24, 'iron')
-                    mesh.box(cx + side * (hw - 3.0), ry + 2.75, gz + 0.47, 0.12, 5.4, 0.94, 'bronze')
+                    # Open bronze top/bottom/mid rails with vertical balusters
+                    mesh.box(rail_x, ry + 2.75, gz + 0.04, 0.12, 5.4, 0.10, 'bronze')
+                    mesh.box(rail_x, ry + 2.75, gz + 0.42, 0.08, 5.4, 0.08, 'iron')
+                    mesh.box(rail_x, ry + 2.75, gz + 0.80, 0.12, 5.4, 0.10, 'bronze')
+                    for bi in range(5):
+                        by = ry + 0.55 + bi * 1.075
+                        mesh.box(rail_x, by, gz + 0.42, 0.09, 0.09, 0.78, 'bronze')
                     mesh.box(cx + side * (hw - 2.9), ry + 2.75, gz + 1.02, 0.14, 5.4, 0.10, 'amber')
         # Vaulted iron arch ribs overhead
         arch(mesh, frame(cx, ry, 0), 0, z + vault_h, hw - 0.6, 10.5, 0.45, 0.52, 'iron', segs=14)
@@ -932,6 +958,7 @@ def grand_central_station(
     ]
     for lx, ly in station_lamp_coords:
         mesh.drum(lx, ly, z + 2.0, 0.16, 0.16, 4.0, 'iron', 8, 0.7)
+        column_plinth(mesh, lx, ly, z, 0.32, 0.32, shade='basalt', trim='bronze', height=0.32, round_base=True, sides=8)
         mesh.box(lx, ly, z + 3.9, 1.35, 0.14, 0.14, 'bronze')
         for gx in (-0.55, 0.0, 0.55):
             mesh.gem(lx + gx, ly, z + 4.25, 0.28, 0.28, 0.28, 'cream', 8, 4)
@@ -1006,6 +1033,8 @@ def supermarket(mesh, collection, inst_col, materials, archetypes, spot_id, labe
         mesh.box(*pt(side * 5.2, -d / 2 - 0.04, z + 1.8), 4.6, 0.12, 2.2, 'glass-aqua', angle)
     # Festive striped awning & glowing neon roofline + SUPERMERCADO marquee!
     mesh.box(*pt(0, -d / 2 - 0.75, z + 3.15), w - 0.6, 1.5, 0.18, 'coral', angle)
+    for cu in (-7.8, -4.6, -2.0, 2.0, 4.6, 7.8):
+        place_corbel(mesh, *pt(cu, -d / 2, z + 3.06), angle=angle, width=0.9, depth=1.35, height=0.85)
     mesh.box(*pt(0, -d / 2 - 0.18, z + h + 0.35), w + 0.5, 0.45, 0.85, 'basalt', angle)
     mesh.box(*pt(0, -d / 2 - 0.42, z + h + 0.82), w + 0.6, 0.12, 0.14, 'neon-gold', angle)
     mesh.box(*pt(0, -d / 2 - 0.42, z + h - 0.12), w + 0.6, 0.12, 0.14, 'fuchsia', angle)
@@ -1161,6 +1190,8 @@ def bespoke_cafe(mesh, collection, inst_col, materials, archetypes, spot_id, lab
         mesh.box(*pt(side * 2.8, -d / 2 - 0.04, z + 1.7), 1.9, 0.10, 1.8, 'amber', angle)
     # Festive striped awning & fairy-light roof
     mesh.box(*pt(0, -d / 2 - 0.85, z + 2.85), w - 0.4, 1.7, 0.14, 'ochre', angle)
+    for cu in (-4.1, -1.5, 1.5, 4.1):
+        place_corbel(mesh, *pt(cu, -d / 2, z + 2.78), angle=angle, width=0.85, depth=1.50, height=0.75)
     mesh.box(*pt(0, 0, z + h + 0.15), w + 0.5, d + 0.5, 0.30, 'wine', angle)
     mesh.box(*pt(0, -d / 2 - 0.28, z + h + 0.18), w + 0.6, 0.10, 0.12, 'neon-gold', angle)
     mesh.box(*pt(0, d / 2 + 0.28, z + h + 0.18), w + 0.6, 0.10, 0.12, 'fuchsia', angle)
@@ -1257,6 +1288,7 @@ def candlelit_panteon(mesh, collection, inst_col, materials, archetypes, cx=0.0,
     for side in (-1, 1):
         for col_u in (2.2, 4.6):
             mesh.drum(mx + side * col_u, my - md / 2 - 0.25, mz + 3.1, 0.38, 0.38, 6.2, 'ivory', 8)
+            column_plinth(mesh, mx + side * col_u, my - md / 2 - 0.25, mz, 0.76, 0.76, shade='stone', trim='gold', height=0.52)
             mesh.layout.circles.append((mx + side * col_u, my - md / 2 - 0.25, 0.38, mz, mz + 6.2))
             mesh.box(mx + side * 3.4, my - md / 2 - 0.08, mz + 2.2, 1.1, 0.18, 1.7, 'amber')
             mesh.box(mx + side * 3.4, my - md / 2 - 0.08, mz + 4.8, 1.1, 0.18, 1.5, 'amber')

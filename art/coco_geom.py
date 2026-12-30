@@ -724,6 +724,68 @@ def fairy_strip(mesh, x0, y0, z0, x1, y1, z1, color='fuchsia', spacing=0.95, bul
         mesh.box(x, y, z, bulb_r * 2, bulb_r * 2, bulb_r * 2, color)
 
 
+def column_plinth(mesh, x, y, z, w, d=None, angle=0.0, shade='basalt', trim='bronze',
+                  height=0.28, collar=True, round_base=False, sides=8):
+    """Grounded stepped column/pier base plinth with optimizer-safe >=0.07m dimensions."""
+    d = w if d is None else d
+    step = max(0.08, min(0.22, min(w, d) * 0.25))
+    h_base = max(0.12, height * 0.65)
+    h_col = max(0.08, height - h_base)
+    if round_base:
+        mesh.drum(x, y, z + h_base * 0.5, w * 0.5 + step, d * 0.5 + step, h_base, shade, sides)
+        if collar:
+            mesh.drum(x, y, z + h_base + h_col * 0.5,
+                      w * 0.5 + step * 0.5, d * 0.5 + step * 0.5, h_col, trim, sides)
+    else:
+        mesh.box(x, y, z + h_base * 0.5, w + 2.0 * step, d + 2.0 * step, h_base, shade, angle)
+        if collar:
+            mesh.box(x, y, z + h_base + h_col * 0.5, w + step, d + step, h_col, trim, angle)
+
+
+def _add_corbel_parts(mesh, x, y, z, angle=0.0, width=1.0, depth=1.0, height=1.0,
+                      body='iron', accent='bronze'):
+    """Architectural knee-brace corbel bracket with top bearing flange, wall backplate, and sloped brace.
+    Local origin (0,0,0) is the top-back wall junction; projects along local -Y by `depth` and drops -Z by `height`.
+    """
+    pt = frame(x, y, angle)
+    w_flange = max(0.14, 0.24 * width)
+    w_brace = max(0.10, 0.18 * width)
+    flange_h = max(0.09, 0.18 * height)
+    back_t = max(0.09, 0.18 * depth)
+    # Top horizontal bearing flange
+    mesh.box(*pt(0.0, -depth * 0.5, z - flange_h * 0.5), w_flange, depth, flange_h, accent, angle)
+    # Vertical wall backplate
+    mesh.box(*pt(0.0, -back_t * 0.5, z - height * 0.5), w_flange, back_t, height, body, angle)
+    # Diagonal knee brace prism connecting lower backplate up to outer flange
+    y_back = -back_t * 0.85
+    y_tip = -depth * 0.92
+    z_bot = z - height * 0.94
+    z_top = z - flange_h * 0.85
+    brace_t = max(0.10, min(depth, height) * 0.20)
+    hw = w_brace * 0.5
+    lo = [
+        pt(-hw, y_back, z_bot),
+        pt(hw, y_back, z_bot),
+        pt(hw, y_tip, z_top - brace_t),
+        pt(-hw, y_tip, z_top - brace_t),
+    ]
+    hi = [
+        pt(-hw, y_back, z_bot + brace_t),
+        pt(hw, y_back, z_bot + brace_t),
+        pt(hw, y_tip, z_top),
+        pt(-hw, y_tip, z_top),
+    ]
+    mesh.prism(lo, hi, body)
+
+
+def place_corbel(mesh, x, y, z, angle=0.0, width=1.0, depth=1.0, height=1.0):
+    """Spawns an instanced corbel bracket (or falls back to inline geometry when uninstanced)."""
+    if mesh.inst_col is not None and mesh.archetypes is not None:
+        mesh.spawn(mesh.archetypes.corbel, 'cb', (x, y, z), angle, (width, depth, height))
+        return
+    _add_corbel_parts(mesh, x, y, z, angle, width, depth, height)
+
+
 def aqueduct(mesh, x, y, end_x, end_y, deck, base, width, spans, theme, glow_trim=None):
     length = sqrt((end_x - x) ** 2 + (end_y - y) ** 2)
     if length < 0.2:
@@ -765,15 +827,36 @@ def aqueduct(mesh, x, y, end_x, end_y, deck, base, width, spans, theme, glow_tri
 
 
 _RAIL_RUN_SPACING = 1.8
+_RAIL_BALUSTERS_PER_SPAN = 2
+
+
+def _add_rail_post_parts(mesh, x, y, z, angle=0.0, lamp_color=None, capped=False, collar=True):
+    """Grounded stepped plinth + iron rail stanchion + optional glowing lamp cap (all dims >= 0.07m)."""
+    if collar:
+        mesh.box(x, y, z + 0.05, 0.27, 0.27, 0.10, 'basalt', angle)
+        mesh.box(x, y, z + 0.14, 0.21, 0.21, 0.08, 'bronze', angle)
+    else:
+        mesh.box(x, y, z + 0.07, 0.27, 0.27, 0.14, 'basalt', angle)
+    mesh.box(x, y, z + 0.48, 0.13, 0.13, 0.96, 'iron', angle)
+    if capped and lamp_color:
+        mesh.box(x, y, z + 1.03, 0.14, 0.14, 0.14, lamp_color, angle)
+
+
+def _add_rail_balusters(mesh, p0, p1, angle, count=_RAIL_BALUSTERS_PER_SPAN):
+    """Evenly spaced intermediate iron balusters (>= 0.08m square) between two post bases."""
+    for b_i in range(1, count + 1):
+        t = b_i / (count + 1)
+        bx = p0[0] + (p1[0] - p0[0]) * t
+        by = p0[1] + (p1[1] - p0[1]) * t
+        bz = p0[2] + (p1[2] - p0[2]) * t
+        mesh.box(bx, by, bz + 0.44, 0.08, 0.08, 0.88, 'iron', angle)
 
 
 def _spawn_rail_post(mesh, x, y, z, angle, lamp_color, capped):
     if capped and lamp_color in mesh.archetypes.rail_post_capped:
         mesh.spawn(mesh.archetypes.rail_post_capped[lamp_color], 'rc', (x, y, z), angle)
     else:
-        mesh.box(x, y, z + 0.48, 0.13, 0.13, 0.96, 'iron', angle)
-        if capped:
-            mesh.box(x, y, z + 1.03, 0.14, 0.14, 0.14, lamp_color, angle)
+        _add_rail_post_parts(mesh, x, y, z, angle, lamp_color, capped, collar=False)
 
 
 def rail(mesh, x, y, end_x, end_y, z, end_z=None, lamp_color='aqua', sparse=False):
@@ -785,58 +868,81 @@ def rail(mesh, x, y, end_x, end_y, z, end_z=None, lamp_color='aqua', sparse=Fals
     end_z = z if end_z is None else end_z
     rails = [(0.93, 0.11, 'bronze'), (0.56, 0.07, 'verdigris')]
     if not sparse:
-        rails.append((0.22, 0.05, 'iron'))
+        rails.append((0.22, 0.07, 'iron'))
     for height, w, shade in rails:
         floor = [(0, z + height - w / 2), (dist, end_z + height - w / 2)]
         top = [(0, z + height + w / 2), (dist, end_z + height + w / 2)]
         mesh.strip(point, floor, top, w, shade)
     step = 2.4 if sparse else 1.75
     count = max(1, round(dist / step))
+    posts = [point((k / count) * dist, 0, z * (1 - k / count) + end_z * (k / count)) for k in range(count + 1)]
     use_inst = mesh.inst_col is not None and mesh.archetypes is not None
     if use_inst:
+        dz = end_z - z
+        if (
+            sparse
+            and lamp_color == 'peach'
+            and abs(dist - HILL_RUN) < 0.05
+            and abs(abs(dz) - HILL_RISE * 0.5) < 0.05
+        ):
+            db = mesh.archetypes.rail_stair_up if dz > 0 else mesh.archetypes.rail_stair_down
+            mesh.spawn(db, 'rs', (x, y, z), angle)
+            return
         actual_step = dist / count
         sx = actual_step / _RAIL_RUN_SPACING
         can_batch = (
-            abs(end_z - z) < 1e-4
+            abs(dz) < 1e-4
             and lamp_color in mesh.archetypes.rail_post_runs[4]
             and 0.65 <= sx <= 1.6
         )
-        n_posts = count + 1
+        n_posts = len(posts)
         i = 0
         while i < n_posts:
             rem = n_posts - i
-            t = i / count
-            a, b, h = point(t * dist, 0, z * (1 - t) + end_z * t)
+            a, b, h = posts[i]
+            batched_n = 0
             if can_batch and i % 2 == 0:
                 if rem >= 8:
                     mesh.spawn(mesh.archetypes.rail_post_runs[8][lamp_color], 'r8', (a, b, h), angle, (sx, 1.0, 1.0))
-                    i += 8
-                    continue
-                if rem == 5:
+                    batched_n = 8
+                elif rem == 5:
                     mesh.spawn(mesh.archetypes.rail_post_runs[5][lamp_color], 'r5', (a, b, h), angle, (sx, 1.0, 1.0))
-                    i += 5
-                    continue
-                if rem >= 4:
+                    batched_n = 5
+                elif rem >= 4:
                     mesh.spawn(mesh.archetypes.rail_post_runs[4][lamp_color], 'r4', (a, b, h), angle, (sx, 1.0, 1.0))
-                    i += 4
-                    continue
-                if rem == 3:
+                    batched_n = 4
+                elif rem == 3:
                     mesh.spawn(mesh.archetypes.rail_post_runs[3][lamp_color], 'r3', (a, b, h), angle, (sx, 1.0, 1.0))
-                    i += 3
-                    continue
-                if rem >= 2:
+                    batched_n = 3
+                elif rem >= 2:
                     mesh.spawn(mesh.archetypes.rail_post_runs[2][lamp_color], 'r2', (a, b, h), angle, (sx, 1.0, 1.0))
-                    i += 2
-                    continue
-            _spawn_rail_post(mesh, a, b, h, angle, lamp_color, i % 2 == 0)
+                    batched_n = 2
+            if batched_n:
+                if not sparse and i + batched_n < n_posts:
+                    _add_rail_balusters(
+                        mesh, posts[i + batched_n - 1], posts[i + batched_n], angle,
+                        count=1,
+                    )
+                i += batched_n
+                continue
+            if abs(dz) >= 1e-4:
+                _add_rail_post_parts(mesh, a, b, h, angle, lamp_color, i % 2 == 0, collar=False)
+            else:
+                _spawn_rail_post(mesh, a, b, h, angle, lamp_color, i % 2 == 0)
+            if not sparse and i + 1 < n_posts:
+                _add_rail_balusters(
+                    mesh, posts[i], posts[i + 1], angle,
+                    count=1,
+                )
             i += 1
         return
-    for i in range(count + 1):
-        t = i / count
-        a, b, h = point(t * dist, 0, z * (1 - t) + end_z * t)
-        mesh.box(a, b, h + 0.48, 0.13, 0.13, 0.96, 'iron', angle)
-        if i % 2 == 0:
-            mesh.box(a, b, h + 1.03, 0.14, 0.14, 0.14, lamp_color, angle)
+    for i, (a, b, h) in enumerate(posts):
+        _add_rail_post_parts(mesh, a, b, h, angle, lamp_color, i % 2 == 0)
+        if i + 1 < len(posts):
+            _add_rail_balusters(
+                mesh, posts[i], posts[i + 1], angle,
+                count=1 if sparse else _RAIL_BALUSTERS_PER_SPAN,
+            )
 
 
 def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
@@ -884,7 +990,7 @@ def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
 
     bars = [(0.93, 0.11, 'bronze'), (0.56, 0.07, 'verdigris')]
     if not sparse:
-        bars.append((0.22, 0.05, 'iron'))
+        bars.append((0.22, 0.07, 'iron'))
 
     for height, w, shade in bars:
         hw = w * 0.5
@@ -951,27 +1057,34 @@ def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
     k = 0
     while k < len(posts):
         px, py, pz, ang, is_sloped = posts[k]
+        batched_n = 0
         if use_inst and k % 2 == 0:
-            for run_len, tag in ((8, 'r8'), (5, 'r5'), (4, 'r4'), (3, 'r3'), (2, 'r2')):
-                sx = _can_batch_poly(k, run_len)
-                if sx is not None:
-                    mesh.spawn(mesh.archetypes.rail_post_runs[run_len][lamp_color], tag, (px, py, pz), ang, (sx, 1.0, 1.0))
-                    k += run_len
+            for run_n, tag in ((8, 'r8'), (5, 'r5'), (4, 'r4'), (3, 'r3'), (2, 'r2')):
+                sx_run = _can_batch_poly(k, run_n)
+                if sx_run is not None:
+                    mesh.spawn(
+                        mesh.archetypes.rail_post_runs[run_n][lamp_color],
+                        tag,
+                        (px, py, pz),
+                        ang,
+                        (sx_run, 1.0, 1.0),
+                    )
+                    batched_n = run_n
                     break
-            else:
-                if is_sloped:
-                    _spawn_rail_post(mesh, px, py, pz, ang, lamp_color, True)
-                else:
-                    mesh.box(px, py, pz + 0.48, 0.13, 0.13, 0.96, 'iron', ang)
-                    mesh.box(px, py, pz + 1.03, 0.14, 0.14, 0.14, lamp_color, ang)
-                k += 1
+        if batched_n:
+            if not sparse and k + batched_n < len(posts):
+                _add_rail_balusters(
+                    mesh, posts[k + batched_n - 1], posts[k + batched_n], posts[k + batched_n - 1][3],
+                    count=1,
+                )
+            k += batched_n
             continue
-        if is_sloped and mesh.inst_col is not None and mesh.archetypes is not None:
-            _spawn_rail_post(mesh, px, py, pz, ang, lamp_color, k % 2 == 0)
-        else:
-            mesh.box(px, py, pz + 0.48, 0.13, 0.13, 0.96, 'iron', ang)
-            if k % 2 == 0:
-                mesh.box(px, py, pz + 1.03, 0.14, 0.14, 0.14, lamp_color, ang)
+        _add_rail_post_parts(mesh, px, py, pz, ang, lamp_color, k % 2 == 0, collar=False)
+        if not sparse and k + 1 < len(posts):
+            _add_rail_balusters(
+                mesh, posts[k], posts[k + 1], ang,
+                count=1,
+            )
         k += 1
 
 
@@ -1308,15 +1421,37 @@ def mirrored(side, x0, x1):
     return (x0, x1) if side > 0 else (-x1, -x0)
 
 
-def slab(mesh, x0, x1, y0, y1, h, pave=False):
-    mesh.box((x0 + x1) / 2, (y0 + y1) / 2, h - 0.26, x1 - x0, y1 - y0, 0.52, 'basalt')
-    if pave and min(x1 - x0, y1 - y0) > 0.2:
+def slab(mesh, x0, x1, y0, y1, h, pave=False, fascia=True, beams=False):
+    w, d = x1 - x0, y1 - y0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    mesh.box(cx, cy, h - 0.26, w, d, 0.52, 'basalt')
+    if fascia and w >= 0.4 and d >= 0.4:
+        # Perimeter bronze fascia cornice (>= 0.08m projection, 0.14m tall, cleanly below walkable top h)
+        mesh.box(cx, cy, h - 0.10, w + 0.16, d + 0.16, 0.14, 'bronze')
+    if beams and w >= 1.5 and d >= 1.5:
+        # Optional underside structural iron trim girders below the 0.52m slab
+        b_h, b_w, b_z = 0.24, 0.22, h - 0.64
+        if w >= d:
+            mesh.box(cx, y0 + 0.22, b_z, w - 0.2, b_w, b_h, 'iron')
+            mesh.box(cx, y1 - 0.22, b_z, w - 0.2, b_w, b_h, 'iron')
+            n_ribs = max(2, round(w / 6.0) + 1)
+            for i in range(n_ribs):
+                rx = x0 + 0.25 + (w - 0.5) * (i / (n_ribs - 1))
+                mesh.box(rx, cy, b_z, b_w, d - 0.3, b_h, 'iron')
+        else:
+            mesh.box(x0 + 0.22, cy, b_z, b_w, d - 0.2, b_h, 'iron')
+            mesh.box(x1 - 0.22, cy, b_z, b_w, d - 0.2, b_h, 'iron')
+            n_ribs = max(2, round(d / 6.0) + 1)
+            for i in range(n_ribs):
+                ry = y0 + 0.25 + (d - 0.5) * (i / (n_ribs - 1))
+                mesh.box(cx, ry, b_z, w - 0.3, b_w, b_h, 'iron')
+    if pave and min(w, d) > 0.2:
         paving(mesh, x0, x1, y0, y1, h, 2.2)
 
 
-def deck(mesh, name, x0, x1, y0, y1, h, pave=True):
+def deck(mesh, name, x0, x1, y0, y1, h, pave=True, fascia=True, beams=False):
     mesh.layout.walks.append((name, x0, x1, y0, y1, h))
-    slab(mesh, x0, x1, y0, y1, h, pave)
+    slab(mesh, x0, x1, y0, y1, h, pave, fascia=fascia, beams=beams)
 
 
 def stairway(mesh, name, x0, x1, y0, y1, h0, h1, axis):
@@ -1336,24 +1471,35 @@ def switchbacks(mesh, name, side, x0, y0, run, base, rise, levels):
     north = y0 + run
     x1 = x0 + SWITCH_WIDTH
     a, b = x0 + FLIGHT_WIDTH, x1 - FLIGHT_WIDTH
+    use_sb_inst = (
+        mesh.inst_col is not None
+        and mesh.archetypes is not None
+        and side == 1
+        and abs(run - HILL_RUN) < 0.05
+        and abs(rise - HILL_RISE) < 0.05
+    )
     for level in range(levels + 1):
         h = base + level * rise
         if level:
-            deck(mesh, name, *mirrored(side, x0, x1), y0 - LANDING, y0, h, pave=False)
-            rail(mesh, side * x0, y0 - LANDING, side * x1, y0 - LANDING, h, lamp_color='peach', sparse=True)
-            rail(mesh, side * x1, y0 - LANDING, side * x1, y0, h, sparse=True)
+            deck(mesh, name, *mirrored(side, x0, x1), y0 - LANDING, y0, h, pave=False, fascia=False)
+            if not use_sb_inst:
+                rail(mesh, side * x0, y0 - LANDING, side * x1, y0 - LANDING, h, lamp_color='peach', sparse=True)
+                rail(mesh, side * x1, y0 - LANDING, side * x1, y0, h, sparse=True)
         if level == levels:
             rail(mesh, side * x0, y0, side * b, y0, h, sparse=True)
             break
         mid = h + rise / 2
         stairway(mesh, name, *mirrored(side, x0, a), y0, north, h, mid, 'y')
         stairway(mesh, name, *mirrored(side, b, x1), y0, north, h + rise, mid, 'y')
-        deck(mesh, name, *mirrored(side, x0, x1), north, north + LANDING, mid, pave=False)
-        for x, south_height in ((x0, h), (a, h), (b, h + rise), (x1, h + rise)):
-            rail(mesh, side * x, y0, side * x, north, south_height, mid, 'peach', sparse=True)
-        for x in (x0, x1):
-            rail(mesh, side * x, north, side * x, north + LANDING, mid, sparse=True)
-        rail(mesh, side * x0, north + LANDING, side * x1, north + LANDING, mid, sparse=True)
+        deck(mesh, name, *mirrored(side, x0, x1), north, north + LANDING, mid, pave=False, fascia=False)
+        if use_sb_inst:
+            mesh.spawn(mesh.archetypes.rail_switchback_stairs, 'rsb', (x0, y0, h), 0.0)
+        else:
+            for x, south_height in ((x0, h), (a, h), (b, h + rise), (x1, h + rise)):
+                rail(mesh, side * x, y0, side * x, north, south_height, mid, 'peach', sparse=True)
+            for x in (x0, x1):
+                rail(mesh, side * x, north, side * x, north + LANDING, mid, sparse=True)
+            rail(mesh, side * x0, north + LANDING, side * x1, north + LANDING, mid, sparse=True)
 
 
 def candle(mesh, x, y, z, height, width):
@@ -1616,9 +1762,7 @@ def build_lantern_datablock(materials, color='amber'):
 def build_rail_post_datablock(materials, lamp_color=None):
     tag = f'Capped_{lamp_color}' if lamp_color else 'Plain'
     m = Mesh(f'Archetype | RailPost_{tag}')
-    m.box(0, 0, 0.48, 0.13, 0.13, 0.96, 'iron')
-    if lamp_color:
-        m.box(0, 0, 1.03, 0.14, 0.14, 0.14, lamp_color)
+    _add_rail_post_parts(m, 0, 0, 0, 0.0, lamp_color, capped=bool(lamp_color))
     return m.to_datablock(materials)
 
 
@@ -1626,9 +1770,47 @@ def build_rail_post_run_datablock(materials, count, lamp_color, spacing=_RAIL_RU
     m = Mesh(f'Archetype | RailRun{count}_{lamp_color}')
     for k in range(count):
         u = k * spacing
-        m.box(u, 0, 0.48, 0.13, 0.13, 0.96, 'iron')
-        if k % 2 == 0:
-            m.box(u, 0, 1.03, 0.14, 0.14, 0.14, lamp_color)
+        _add_rail_post_parts(m, u, 0, 0, 0.0, lamp_color, capped=(k % 2 == 0))
+        if k + 1 < count:
+            _add_rail_balusters(m, (u, 0.0, 0.0), ((k + 1) * spacing, 0.0, 0.0), 0.0)
+    return m.to_datablock(materials)
+
+
+def build_rail_stair_run_datablock(materials, lamp_color, rise, run=HILL_RUN):
+    tag = 'Up' if rise >= 0 else 'Down'
+    m = Mesh(f'Archetype | RailRunStair{tag}_{lamp_color}')
+    count = max(1, round(run / 2.4))
+    pts = [((k / count) * run, 0.0, (k / count) * rise) for k in range(count + 1)]
+    for k, (u, v, h) in enumerate(pts):
+        _add_rail_post_parts(m, u, v, h, 0.0, lamp_color, capped=(k % 2 == 0))
+        if k + 1 < len(pts):
+            _add_rail_balusters(m, pts[k], pts[k + 1], 0.0, count=1)
+    return m.to_datablock(materials)
+
+
+def build_rail_switchback_stairs_datablock(materials, lamp_color='peach', rise=HILL_RISE, run=HILL_RUN):
+    """Combined 4 sloped stair rails + 3 north landing rails + 2 upper south landing rails for one hillside tier."""
+    m = Mesh(f'Archetype | RailRunSwitchback_{lamp_color}')
+    mid = rise * 0.5
+    for lx, z0 in ((0.0, 0.0), (FLIGHT_WIDTH, 0.0), (SWITCH_WIDTH - FLIGHT_WIDTH, rise), (SWITCH_WIDTH, rise)):
+        rail(m, lx, 0.0, lx, run, z0, mid, lamp_color, sparse=True)
+    for lx in (0.0, SWITCH_WIDTH):
+        rail(m, lx, run, lx, run + LANDING, mid, sparse=True)
+    rail(m, 0.0, run + LANDING, SWITCH_WIDTH, run + LANDING, mid, sparse=True)
+    rail(m, 0.0, -LANDING, SWITCH_WIDTH, -LANDING, rise, lamp_color='peach', sparse=True)
+    rail(m, SWITCH_WIDTH, -LANDING, SWITCH_WIDTH, 0.0, rise, sparse=True)
+    return m.to_datablock(materials)
+
+
+def build_baluster_datablock(materials):
+    m = Mesh('Archetype | Baluster')
+    m.box(0.0, 0.0, 0.44, 0.08, 0.08, 0.88, 'iron')
+    return m.to_datablock(materials)
+
+
+def build_corbel_datablock(materials, body='iron', accent='bronze'):
+    m = Mesh('Archetype | Corbel')
+    _add_corbel_parts(m, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, body=body, accent=accent)
     return m.to_datablock(materials)
 
 
@@ -1774,7 +1956,9 @@ def _add_market_stall_parts(mesh, x, y, z, cloth):
     mesh.box(x, y - 0.67, z + 0.39, 2.10, 0.09, 0.55, cloth)
     for s in (-1, 1):
         for a in (-1, 1):
-            mesh.box(x + s * 1.16, y + a * 0.68, z + 1.14, 0.10, 0.10, 2.28, 'bronze')
+            px, py = x + s * 1.16, y + a * 0.68
+            mesh.box(px, py, z + 1.14, 0.10, 0.10, 2.28, 'bronze')
+            column_plinth(mesh, px, py, z, 0.10, 0.10, shade='basalt', trim='bronze', height=0.22)
     for i in range(8):
         a = x + (i - 4) * 0.36
         b = a + 0.365
@@ -1934,8 +2118,22 @@ def build_enterable_house_archetype(materials, spec):
                 m.box(u, -d / 2 - 0.05, tz + 1.52, 0.72, 0.12, 1.16, wcol)
                 m.box(u, -d / 2 - 0.08, tz + 0.90, 0.88, 0.22, 0.09, trim)
             if st == 1:
-                m.box(0, -d / 2 - 0.42, tz + 0.08, w * 0.64, 0.86, 0.16, trim)
-                m.box(0, -d / 2 - 0.82, tz + 0.56, w * 0.64, 0.07, 0.82, 'iron')
+                bw = w * 0.64
+                m.box(0, -d / 2 - 0.42, tz + 0.08, bw, 0.86, 0.16, trim)
+                # Underside support corbels under cantilevered Juliet balcony
+                for cx_c in (-bw * 0.40, 0.0, bw * 0.40):
+                    _add_corbel_parts(m, cx_c, -d / 2, tz, angle=0.0, width=0.85, depth=0.78, height=0.68)
+                # Open wrought-iron balcony railing (bottom rail, top rail, side returns & balusters)
+                m.box(0, -d / 2 - 0.82, tz + 0.20, bw, 0.08, 0.08, 'iron')
+                m.box(0, -d / 2 - 0.82, tz + 0.90, bw, 0.09, 0.08, 'iron')
+                for b_side in (-1, 1):
+                    sx_r = b_side * (bw * 0.5 - 0.04)
+                    m.box(sx_r, -d / 2 - 0.44, tz + 0.90, 0.08, 0.80, 0.08, 'iron')
+                    m.box(sx_r, -d / 2 - 0.42, tz + 0.55, 0.08, 0.08, 0.72, 'iron')
+                n_bal = 7
+                for bi in range(n_bal):
+                    bx_r = -bw * 0.5 + 0.06 + (bw - 0.12) * (bi / (n_bal - 1))
+                    m.box(bx_r, -d / 2 - 0.82, tz + 0.55, 0.08, 0.08, 0.72, 'iron')
                 m.box(0, -d / 2 - 0.84, tz + 0.98, w * 0.66, 0.09, 0.08, fairy)
             # Side & back windows
             for side in (-1, 1):
@@ -2152,11 +2350,17 @@ class Archetypes:
         self.lamps = {c: build_street_lamp_datablock(materials, c) for c in ('amber', 'aqua', 'peach', 'fuchsia')}
         self.lanterns = {c: build_lantern_datablock(materials, c) for c in ('amber', 'aqua', 'peach')}
         rail_colors = ('aqua', 'amber', 'peach', 'fuchsia', 'neon-gold')
+        self.rail_post_plain = build_rail_post_datablock(materials, None)
         self.rail_post_capped = {c: build_rail_post_datablock(materials, c) for c in rail_colors}
         self.rail_post_runs = {
             n: {c: build_rail_post_run_datablock(materials, n, c) for c in rail_colors}
             for n in (2, 3, 4, 5, 8)
         }
+        self.rail_stair_up = build_rail_stair_run_datablock(materials, 'peach', HILL_RISE * 0.5)
+        self.rail_stair_down = build_rail_stair_run_datablock(materials, 'peach', -HILL_RISE * 0.5)
+        self.rail_switchback_stairs = build_rail_switchback_stairs_datablock(materials)
+        self.baluster = build_baluster_datablock(materials)
+        self.corbel = build_corbel_datablock(materials)
         self.bridge_truss = build_bridge_truss_datablock(materials)
         self.bridge_bracket = build_bridge_bracket_datablock(materials)
         self.arch_columns = {

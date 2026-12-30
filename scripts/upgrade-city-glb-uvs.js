@@ -192,7 +192,10 @@ async function main() {
   ]);
 
   for (const mat of gltf.materials ?? []) {
-    if (mat.extras && 'pbrSet' in mat.extras) {
+    const set = MATERIAL_PBR_SET[mat.name];
+    if (set) {
+      mat.extras = { ...(mat.extras ?? {}), pbrSet: set };
+    } else if (mat.extras?.pbrSet && !['metal', 'wood', 'fabric'].includes(mat.extras.pbrSet)) {
       delete mat.extras.pbrSet;
       if (Object.keys(mat.extras).length === 0) delete mat.extras;
     }
