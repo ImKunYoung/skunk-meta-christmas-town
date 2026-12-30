@@ -12,6 +12,7 @@ import {
 import {
   analyzePng,
   computeBloomSkyDrift,
+  computePngRoiColorDrift,
   DEFAULT_PHOTOMETRIC_BUDGETS,
   diffMetricReports,
   evaluateSuiteBudgets,
@@ -20,6 +21,8 @@ import {
 } from '../helpers/photometrics.js';
 
 export const VIEWPORT = Object.freeze({ width: 1280, height: 800 });
+export const UI_OVERLAY_WAYPOINT_QUERY = 'Palacio';
+export const UI_OVERLAY_ROI = Object.freeze({ x: 634, y: 168, width: 12, height: 40 });
 const TIMEOUT_MS = 90_000;
 const FOG_SETTLE_MS = 900;
 const SETTLE_FRAMES = 4;
@@ -30,14 +33,50 @@ export const LIGHTING_VIEWS = Object.freeze([
     category: 'landmark',
     query: '?spot=plaza-ofrenda',
     bloom: true,
+    preset: 'high',
     checkSkyBanding: true,
     bloomTogglePair: 'landmark-plaza-bloom-off',
+    uiBloomPair: Object.freeze({
+      onView: 'landmark-plaza-ui-bloom-on',
+      offView: 'landmark-plaza-ui-bloom-off',
+    }),
+    lowPresetPair: 'landmark-plaza-low-preset',
   }),
   Object.freeze({
     name: 'landmark-plaza-bloom-off',
     category: 'landmark',
     query: '?spot=plaza-ofrenda',
     bloom: false,
+    preset: 'high',
+    checkSkyBanding: true,
+    pairedFrom: 'landmark-plaza-bloom-on',
+  }),
+  Object.freeze({
+    name: 'landmark-plaza-ui-bloom-on',
+    category: 'landmark',
+    query: '?spot=plaza-ofrenda',
+    bloom: true,
+    preset: 'high',
+    uiOverlay: 'waypoint-beacon',
+    checkSkyBanding: true,
+    pairedFrom: 'landmark-plaza-bloom-on',
+  }),
+  Object.freeze({
+    name: 'landmark-plaza-ui-bloom-off',
+    category: 'landmark',
+    query: '?spot=plaza-ofrenda',
+    bloom: false,
+    preset: 'high',
+    uiOverlay: 'waypoint-beacon',
+    checkSkyBanding: true,
+    pairedFrom: 'landmark-plaza-bloom-on',
+  }),
+  Object.freeze({
+    name: 'landmark-plaza-low-preset',
+    category: 'landmark',
+    query: '?spot=plaza-ofrenda',
+    bloom: false,
+    preset: 'low',
     checkSkyBanding: true,
     pairedFrom: 'landmark-plaza-bloom-on',
   }),
@@ -147,15 +186,21 @@ async function waitForSceneStability(page, settleMs = FOG_SETTLE_MS) {
 
 async function navigateAndJoinView(page, origin, view, { waitForAssets = false } = {}) {
   await page.evaluate(
-    ([bloomKey, bloomValue]) => {
+    ([presetKey, presetValue, bloomKey, bloomValue]) => {
       try {
+        window.localStorage.setItem(presetKey, presetValue);
         window.localStorage.setItem(bloomKey, bloomValue);
         window.localStorage.setItem('coco.onboardingDone', '1');
       } catch {
         // Ignore unavailable storage.
       }
     },
-    [GRAPHICS_STORAGE_KEYS.bloom, String(view.bloom)],
+    [
+      GRAPHICS_STORAGE_KEYS.preset,
+      view.preset ?? 'high',
+      GRAPHICS_STORAGE_KEYS.bloom,
+      String(view.bloom),
+    ],
   );
 
   const url = `${origin}/${view.query}`;
@@ -209,20 +254,119 @@ async function toggleBloomInSettings(page, enabled) {
   await waitForSceneStability(page, 300);
 }
 
-async function captureLosslessPng(page, outDir, view) {
+async function setGraphicsPresetInSettings(page, preset) {
+  await page.evaluate(() => {
+    const details = document.querySelector('#audio-settings');
+    if (!details) throw new Error('#audio-settings not found');
+    details.open = true;
+  });
+  await page.waitForFunction(() => Boolean(document.querySelector('#graphics-preset')), null, {
+    timeout: 30_000,
+    polling: 100,
+  });
+  await waitForAnimationFrames(page, 2);
+  await page.evaluate((nextPreset) => {
+    const select = document.querySelector('#graphics-preset');
+    if (!select) throw new Error('#graphics-preset select not found');
+    select.value = nextPreset;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const details = document.querySelector('#audio-settings');
+    if (details) details.open = false;
+  }, preset);
+  await page.waitForFunction(
+    ([key, expected]) => window.localStorage.getItem(key) === expected,
+    [GRAPHICS_STORAGE_KEYS.preset, preset],
+    { timeout: 30_000, polling: 100 },
+  );
+  await waitForSceneStability(page, 300);
+}
+
+async function activateWaypointBeaconOverlay(page, searchQuery = UI_OVERLAY_WAYPOINT_QUERY) {
+  await page.evaluate(() => {
+    const btn = document.querySelector(
+      '#map-toggle, #route-map-toggle, [aria-controls="district-map-modal"]',
+    );
+    if (!btn) throw new Error('District map toggle button not found');
+    btn.click();
+  });
+  await page.waitForFunction(
+    () => {
+      const modal = document.querySelector('#district-map-modal');
+      return Boolean(modal && !modal.hidden && document.querySelector('#map-detail-waypoint'));
+    },
+    null,
+    { timeout: 30_000, polling: 100 },
+  );
+  await page.evaluate((query) => {
+    const search = document.querySelector('#map-search');
+    if (search) {
+      search.value = query;
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }, searchQuery);
+  await waitForAnimationFrames(page, 2);
+  await page.evaluate((query) => {
+    const needle = query.toLowerCase();
+    const item = [...document.querySelectorAll('#district-map-modal button')].find((btn) =>
+      (btn.textContent || '').toLowerCase().includes(needle),
+    );
+    if (!item) throw new Error(`District map landmark matching "${query}" not found`);
+    item.click();
+  }, searchQuery);
+  await waitForAnimationFrames(page, 2);
+  await page.evaluate(() => {
+    const waypointBtn = document.querySelector('#map-detail-waypoint');
+    if (!waypointBtn) throw new Error('#map-detail-waypoint button not found');
+    waypointBtn.click();
+    document.querySelector('#district-map-close')?.click();
+  });
+  await page.waitForFunction(
+    () => {
+      const pill = document.querySelector('#wayfinding-pill');
+      const modal = document.querySelector('#district-map-modal');
+      return Boolean(pill && !pill.hidden && (!modal || modal.hidden));
+    },
+    null,
+    { timeout: 30_000, polling: 100 },
+  );
+  await waitForSceneStability(page, 200);
+}
+
+async function clearWaypointBeaconOverlay(page) {
+  await page.evaluate(() => {
+    const clearBtn = document.querySelector('#wayfinding-action');
+    if (clearBtn) clearBtn.click();
+  });
+  await page.waitForFunction(
+    () => {
+      const pill = document.querySelector('#wayfinding-pill');
+      return !pill || pill.hidden;
+    },
+    null,
+    { timeout: 30_000, polling: 100 },
+  );
+  await waitForAnimationFrames(page, SETTLE_FRAMES);
+}
+
+async function captureLosslessPng(page, outDir, view, { returnBytes = false } = {}) {
   const fileName = `${view.name}.png`;
   const filePath = joinPath(outDir, fileName);
   const pngBytes = await page.screenshot({ type: 'png' });
   await writeFile(filePath, pngBytes);
   const metrics = analyzePng(pngBytes);
-  return {
+  const entry = {
     file: fileName,
     category: view.category,
     query: view.query,
     bloom: view.bloom,
+    preset: view.preset ?? 'high',
     checkSkyBanding: view.checkSkyBanding,
     metrics,
   };
+  if (view.uiOverlay) {
+    entry.uiOverlay = view.uiOverlay;
+  }
+  return returnBytes ? { entry, pngBytes } : entry;
 }
 
 async function readBaselineMetrics(baselineDir) {
@@ -244,7 +388,16 @@ async function readBaselineMetrics(baselineDir) {
   }
 }
 
-async function captureViewBatch(browser, origin, batch, viewByName, outDir, views, errors) {
+async function captureViewBatch(
+  browser,
+  origin,
+  batch,
+  viewByName,
+  outDir,
+  views,
+  uiPngBytes,
+  errors,
+) {
   const context = await browser.newContext({
     viewport: VIEWPORT,
     deviceScaleFactor: 1,
@@ -252,8 +405,11 @@ async function captureViewBatch(browser, origin, batch, viewByName, outDir, view
   const page = await context.newPage();
   page.setDefaultTimeout(60_000);
   await page.addInitScript(
-    ([bloomKey]) => {
+    ([presetKey, bloomKey]) => {
       try {
+        if (window.localStorage.getItem(presetKey) === null) {
+          window.localStorage.setItem(presetKey, 'high');
+        }
         if (window.localStorage.getItem(bloomKey) === null) {
           window.localStorage.setItem(bloomKey, 'true');
         }
@@ -262,7 +418,7 @@ async function captureViewBatch(browser, origin, batch, viewByName, outDir, view
         // Ignore unavailable storage.
       }
     },
-    [GRAPHICS_STORAGE_KEYS.bloom],
+    [GRAPHICS_STORAGE_KEYS.preset, GRAPHICS_STORAGE_KEYS.bloom],
   );
   let activeViewName = 'init';
   page.on('pageerror', (error) => errors.push(`[${activeViewName}] pageerror: ${error.message}`));
@@ -302,15 +458,108 @@ async function captureViewBatch(browser, origin, batch, viewByName, outDir, view
       views[view.name] = await captureLosslessPng(page, outDir, view);
       console.log(`  captured ${view.name} (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`);
 
+      let currentBloom = view.bloom;
+      let bloomOffPngBytes = null;
       if (view.bloomTogglePair) {
         const pairedView = viewByName.get(view.bloomTogglePair);
         activeViewName = pairedView.name;
         const pairStartedAt = Date.now();
         await toggleBloomInSettings(page, pairedView.bloom);
-        views[pairedView.name] = await captureLosslessPng(page, outDir, pairedView);
+        currentBloom = pairedView.bloom;
+        const pairCapture = await captureLosslessPng(page, outDir, pairedView, {
+          returnBytes: Boolean(view.uiBloomPair),
+        });
+        if (view.uiBloomPair) {
+          views[pairedView.name] = pairCapture.entry;
+          bloomOffPngBytes = pairCapture.pngBytes;
+        } else {
+          views[pairedView.name] = pairCapture;
+        }
         console.log(
           `  captured ${pairedView.name} (${((Date.now() - pairStartedAt) / 1000).toFixed(1)}s)`,
         );
+      }
+
+      if (view.uiBloomPair) {
+        const uiOffView = viewByName.get(view.uiBloomPair.offView);
+        const uiOnView = viewByName.get(view.uiBloomPair.onView);
+        try {
+          if (currentBloom !== false) {
+            await toggleBloomInSettings(page, false);
+            currentBloom = false;
+          }
+          activeViewName = uiOffView.name;
+          const uiOffStartedAt = Date.now();
+          await activateWaypointBeaconOverlay(page, UI_OVERLAY_WAYPOINT_QUERY);
+          const offCapture = await captureLosslessPng(page, outDir, uiOffView, {
+            returnBytes: true,
+          });
+          if (bloomOffPngBytes) {
+            const visibilityDelta = computePngRoiColorDrift(
+              offCapture.pngBytes,
+              bloomOffPngBytes,
+              UI_OVERLAY_ROI,
+            );
+            if (visibilityDelta.maxChannelDrift < 0.05) {
+              throw new Error(
+                `3D UI waypoint beacon overlay was not visible in ROI ${JSON.stringify(UI_OVERLAY_ROI)} (maxChannelDrift=${visibilityDelta.maxChannelDrift})`,
+              );
+            }
+          }
+          views[uiOffView.name] = offCapture.entry;
+          uiPngBytes.off = offCapture.pngBytes;
+          console.log(
+            `  captured ${uiOffView.name} (${((Date.now() - uiOffStartedAt) / 1000).toFixed(1)}s)`,
+          );
+
+          activeViewName = uiOnView.name;
+          const uiOnStartedAt = Date.now();
+          await toggleBloomInSettings(page, true);
+          currentBloom = true;
+          const onCapture = await captureLosslessPng(page, outDir, uiOnView, {
+            returnBytes: true,
+          });
+          views[uiOnView.name] = onCapture.entry;
+          uiPngBytes.on = onCapture.pngBytes;
+          console.log(
+            `  captured ${uiOnView.name} (${((Date.now() - uiOnStartedAt) / 1000).toFixed(1)}s)`,
+          );
+        } finally {
+          await clearWaypointBeaconOverlay(page);
+        }
+      }
+
+      if (view.lowPresetPair) {
+        const lowPresetView = viewByName.get(view.lowPresetPair);
+        activeViewName = lowPresetView.name;
+        const lowStartedAt = Date.now();
+        try {
+          await setGraphicsPresetInSettings(page, lowPresetView.preset ?? 'low');
+          const activePreset = await page.evaluate(
+            (key) => window.localStorage.getItem(key),
+            GRAPHICS_STORAGE_KEYS.preset,
+          );
+          if (activePreset !== 'low') {
+            throw new Error(
+              `Expected ${GRAPHICS_STORAGE_KEYS.preset} to equal "low", got "${activePreset}"`,
+            );
+          }
+          views[lowPresetView.name] = await captureLosslessPng(page, outDir, lowPresetView);
+          console.log(
+            `  captured ${lowPresetView.name} (${((Date.now() - lowStartedAt) / 1000).toFixed(1)}s)`,
+          );
+        } finally {
+          await setGraphicsPresetInSettings(page, 'high');
+        }
+        const restoredPreset = await page.evaluate(
+          (key) => window.localStorage.getItem(key),
+          GRAPHICS_STORAGE_KEYS.preset,
+        );
+        if (restoredPreset !== 'high') {
+          throw new Error(
+            `Expected ${GRAPHICS_STORAGE_KEYS.preset} to be restored to "high", got "${restoredPreset}"`,
+          );
+        }
       }
     }
   } finally {
@@ -328,6 +577,7 @@ export async function runLightingCapture(options = {}) {
   const server = await startCityServer(0);
   const browser = await launchBrowser({ noSandbox: true });
   const unorderedViews = {};
+  const uiPngBytes = { on: null, off: null };
 
   try {
     const viewByName = new Map(LIGHTING_VIEWS.map((view) => [view.name, view]));
@@ -339,6 +589,7 @@ export async function runLightingCapture(options = {}) {
       viewByName,
       outDir,
       unorderedViews,
+      uiPngBytes,
       errors,
     );
   } finally {
@@ -364,12 +615,24 @@ export async function runLightingCapture(options = {}) {
         }
       : null;
 
+  const uiBloomPair =
+    uiPngBytes.on && uiPngBytes.off
+      ? {
+          onView: 'landmark-plaza-ui-bloom-on',
+          offView: 'landmark-plaza-ui-bloom-off',
+          overlay: 'waypoint-beacon',
+          roi: UI_OVERLAY_ROI,
+          drift: computePngRoiColorDrift(uiPngBytes.on, uiPngBytes.off, UI_OVERLAY_ROI),
+        }
+      : null;
+
   const report = {
     capturedAt: new Date().toISOString(),
     viewport: { ...VIEWPORT, deviceScaleFactor: 1 },
     budgets: DEFAULT_PHOTOMETRIC_BUDGETS,
     views,
     bloomPair,
+    uiBloomPair,
     errors,
   };
 
