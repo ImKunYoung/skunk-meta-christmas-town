@@ -181,3 +181,46 @@ test('driftingPetals enables analytical additive fog attenuation and preserves p
     'driftingPetals must attenuate linear radiance by (1.0 - fogFactor) before tonemapping and colorspace',
   );
 });
+
+test('firmament sky dome enables dithering after colorspace_fragment while preserving Early-Z and 4-lookup noiseLut', () => {
+  const sky = firmament();
+  const { material } = sky;
+
+  assert.equal(material.dithering, true, 'firmament ShaderMaterial must set dithering: true');
+  assert.equal(sky.renderOrder, 1000);
+  assert.equal(material.depthTest, true);
+  assert.equal(material.depthWrite, false);
+  assert.equal(material.depthFunc, THREE.LessEqualDepth);
+  assert.match(material.vertexShader, /gl_Position\s*=\s*pos\.xyww\s*;/);
+
+  const fs = material.fragmentShader;
+  const commonIdx = fs.indexOf('#include <common>');
+  const parsIdx = fs.indexOf('#include <dithering_pars_fragment>');
+  const colorIdx = fs.indexOf('#include <colorspace_fragment>');
+  const ditherIdx = fs.indexOf('#include <dithering_fragment>');
+
+  assert.ok(commonIdx !== -1, 'firmament fragmentShader must include #include <common>');
+  assert.ok(
+    parsIdx !== -1,
+    'firmament fragmentShader must include #include <dithering_pars_fragment>',
+  );
+  assert.ok(
+    ditherIdx !== -1,
+    'firmament fragmentShader must include #include <dithering_fragment>',
+  );
+  assert.ok(
+    commonIdx < parsIdx,
+    'firmament fragmentShader must include <common> before <dithering_pars_fragment>',
+  );
+  assert.ok(
+    colorIdx !== -1 && colorIdx < ditherIdx,
+    'firmament fragmentShader must apply <dithering_fragment> after <colorspace_fragment>',
+  );
+
+  const lutLookups = fs.match(/texture2D\s*\(\s*noiseLut\b/g) ?? [];
+  assert.equal(
+    lutLookups.length,
+    4,
+    `expected 4 noiseLut texture2D lookups, got ${lutLookups.length}`,
+  );
+});

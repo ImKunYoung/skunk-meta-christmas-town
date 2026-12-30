@@ -344,3 +344,93 @@ test('firmament sky dome enables ACESFilmic tone mapping for bloom-on and bloom-
     'createWorld must keep THREE.ACESFilmicToneMapping for direct and OutputPass parity',
   );
 });
+
+test('createPostProcessing injects inline IGN dithering into OutputPass after sRGBTransferOETF with zero extra passes or targets', () => {
+  const renderer = createMockRenderer(1.4);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.085, 1400);
+
+  const { post, renderPass, bloomPass, outputPass, setSize } = createPostProcessing(
+    renderer,
+    scene,
+    camera,
+  );
+  setSize(1920, 1080);
+
+  // Zero extra passes or render targets
+  assert.equal(post.passes.length, 3);
+  assert.deepEqual(post.passes, [renderPass, bloomPass, outputPass]);
+  const allTargets = [
+    post.renderTarget1,
+    post.renderTarget2,
+    bloomPass.renderTargetBright,
+    ...bloomPass.renderTargetsHorizontal,
+    ...bloomPass.renderTargetsVertical,
+  ];
+  assert.equal(allTargets.length, 13);
+
+  const fs = outputPass.material.fragmentShader;
+  assert.match(
+    fs,
+    /float\s+ignDither\s*\(\s*vec2\s+p\s*\)/,
+    'OutputPass fragmentShader must define self-contained ignDither(vec2 p)',
+  );
+  assert.ok(
+    !fs.includes('#include <dithering_pars_fragment>') &&
+      !fs.includes('#include <dithering_fragment>'),
+    'OutputPass RawShaderMaterial must not rely on Three.js dithering chunks or defines',
+  );
+  assert.equal(
+    outputPass.material.defines?.DITHERING,
+    undefined,
+    'OutputPass must not rely on material.defines.DITHERING (reset on tone-mapping updates)',
+  );
+
+  const srgbIdx = fs.indexOf('sRGBTransferOETF');
+  const ditherApplyMatch = fs.match(
+    /gl_FragColor\.rgb\s*=\s*clamp\(\s*gl_FragColor\.rgb\s*\+\s*\(\s*ignDither\(\s*gl_FragCoord\.xy\s*\)\s*-\s*0\.5\s*\)\s*\/\s*255\.0\s*,\s*0\.0\s*,\s*1\.0\s*\)\s*;/,
+  );
+  assert.ok(srgbIdx !== -1, 'OutputPass fragmentShader must retain sRGBTransferOETF');
+  assert.ok(
+    ditherApplyMatch,
+    'OutputPass fragmentShader must apply clamped +-0.5/255.0 IGN dithering',
+  );
+  assert.ok(
+    ditherApplyMatch.index > srgbIdx,
+    'OutputPass IGN dithering must execute after sRGBTransferOETF',
+  );
+  const srgbEndifIdx = fs.indexOf('#endif', srgbIdx);
+  assert.ok(
+    srgbEndifIdx !== -1 && ditherApplyMatch.index > srgbEndifIdx,
+    'OutputPass IGN dithering must execute after the #ifdef SRGB_TRANSFER block closes',
+  );
+});
+
+test('createMergedBatchMaterial and createWorld enable direct-path dithering on opaque fogged city materials', async () => {
+  const { optimizeInstancingAsync } = await import('../src/city-batching.js');
+  const root = new THREE.Group();
+  const matA = new THREE.MeshStandardMaterial({ color: 0x334455, roughness: 0.7, metalness: 0.1 });
+  const matB = new THREE.MeshStandardMaterial({ color: 0x664477, roughness: 0.7, metalness: 0.1 });
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  root.add(new THREE.Mesh(geo, matA), new THREE.Mesh(geo, matB));
+
+  await optimizeInstancingAsync(root);
+  const mergedMaterials = [];
+  root.traverse((obj) => {
+    if (obj.isMesh && obj.material?.userData?.mergedBatchMaterial) {
+      mergedMaterials.push(obj.material);
+    }
+  });
+  assert.ok(mergedMaterials.length > 0, 'expected at least one merged batch material');
+  for (const mat of mergedMaterials) {
+    assert.equal(mat.dithering, true, 'merged batch material must enable dithering');
+  }
+
+  const worldSource = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const compileIdx = worldSource.indexOf('renderer.compile(scene, camera);');
+  const syncIdx = worldSource.lastIndexOf('syncDirectDithering();', compileIdx);
+  assert.ok(
+    syncIdx !== -1 && compileIdx !== -1 && syncIdx < compileIdx,
+    'createWorld must sync direct-path dithering on city materials before renderer.compile',
+  );
+});

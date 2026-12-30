@@ -690,89 +690,74 @@ export function firmament() {
       vec4 pos = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       gl_Position = pos.xyww;
     }`,
-    fragmentShader: `
-      uniform float elapsed;
-      uniform sampler2D noiseLut;
-      uniform vec3 zenith, midSky, horizon, horizonGlow, nadir, auroraA, auroraB, lunar;
-      varying vec3 sky;
-
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.13, 311.7))) * 43758.5453123); }
-
-      void main() {
-        vec3 d = normalize(sky);
-        float h = d.y;
-        float az = atan(d.x, -d.z);
-        vec2 uv = vec2(az, h);
-        float azNorm = az * 0.15915494;
-
-        // Layered Pixar Coco twilight gradient
-        vec3 col = mix(horizon, midSky, smoothstep(-0.04, 0.28, h));
-        col = mix(col, zenith, smoothstep(0.24, 0.78, h));
-        col = mix(col, nadir, smoothstep(0.02, 0.42, -h));
-
-        // Dreamy warm magenta-orchid city bounce glow hugging the horizon mist
-        float hBand = exp(-abs(h - 0.04) * 7.5);
-        float glowVar = 0.65 + 0.35 * sin(az * 2.0 + 0.6);
-        col += horizonGlow * hBand * 0.34 * glowVar;
-
-        // Animated luminous Coco nebula clouds catching magenta & lavender city light
-        float cloudA = texture2D(noiseLut, vec2(azNorm * 3.0 + elapsed * 0.001, h * 0.9375)).r;
-        float cloudB = texture2D(noiseLut, vec2(azNorm * 5.0 - elapsed * 0.0015, h * 1.75 + 0.525)).r;
-        float cloudMask = smoothstep(0.38, 0.82, cloudA * 0.65 + cloudB * 0.35);
-        vec3 cloudCol = mix(vec3(0.78, 0.44, 0.92), vec3(1.0, 0.62, 0.76), smoothstep(0.0, 0.3, 0.3 - h));
-        col = mix(col, cloudCol, cloudMask * exp(-abs(h - 0.18) * 3.8) * 0.40);
-
-        // Subtle shimmering fantasy aurora ribbons high across the violet dome
-        if (h > 0.12) {
-          float aurNoise = texture2D(noiseLut, vec2(azNorm * 2.0, elapsed * 0.00625)).r;
-          float wave = sin(az * 3.0 + elapsed * 0.14 + aurNoise * 2.8);
-          float aur = exp(-abs(h - (0.38 + wave * 0.09)) * 16.0) * smoothstep(0.12, 0.36, h);
-          vec3 aurCol = mix(auroraA, auroraB, 0.5 + 0.5 * sin(az * 2.2 - elapsed * 0.18));
-          col += aurCol * aur * 0.24;
-        }
-
-        // Diagonal Milky Way stardust veil
-        if (h > 0.05) {
-          float mwDist = abs(d.x * 0.55 + d.y * 0.75 - d.z * 0.35 - 0.35);
-          float mwNoise = texture2D(noiseLut, vec2(azNorm * 6.0, h * 1.5)).r;
-          float mw = exp(-mwDist * 5.2) * smoothstep(0.05, 0.38, h) * mwNoise;
-          col += vec3(0.45, 0.38, 0.85) * mw * 0.22;
-        }
-
-        // Multi-scale twinkling colorful stars
-        if (h > 0.02) {
-          for (int layer = 0; layer < 2; layer++) {
-            float scale = layer == 0 ? 190.0 : 340.0;
-            vec2 cell = uv * vec2(scale, scale * 1.15);
-            vec2 id = floor(cell);
-            float rnd = hash(id + float(layer) * 19.3);
-            vec2 off = vec2(hash(id + 3.1), hash(id + 7.4)) - 0.5;
-            float dist = length(fract(cell) - 0.5 - off * 0.62);
-            float twinkle = 0.65 + 0.35 * sin(elapsed * (1.8 + rnd * 3.5) + rnd * 62.8);
-            float star = (1.0 - smoothstep(0.02, 0.16, dist)) * step(layer == 0 ? 0.968 : 0.982, rnd);
-            vec3 sCol = mix(vec3(1.0, 0.88, 0.68), mix(vec3(0.68, 0.92, 1.0), vec3(1.0, 0.70, 0.95), fract(rnd * 17.3)), fract(rnd * 31.7));
-            col += sCol * star * twinkle * smoothstep(0.02, 0.28, h) * (layer == 0 ? 1.05 : 0.72);
-          }
-        }
-
-        // Luminous pearlescent Full Moon with warm golden-violet corona halo
-        vec3 moonDir = normalize(vec3(0.32, 0.36, -1.0));
-        float mDist = length(d - moonDir);
-        float disc = 1.0 - smoothstep(0.024, 0.027, mDist);
-        float halo = 0.30 * exp(-mDist * 14.0) + 0.14 * exp(-mDist * 4.5);
-        col += lunar * (disc * 1.15 + halo);
-
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
+    fragmentShader: `uniform float elapsed;
+uniform sampler2D noiseLut;
+uniform vec3 zenith, midSky, horizon, horizonGlow, nadir, auroraA, auroraB, lunar;
+varying vec3 sky;
+#include <common>
+#include <dithering_pars_fragment>
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.13, 311.7))) * 43758.5453123); }
+void main() {
+vec3 d = normalize(sky);
+float h = d.y;
+float az = atan(d.x, -d.z);
+vec2 uv = vec2(az, h);
+float azNorm = az * 0.15915494;
+vec3 col = mix(horizon, midSky, smoothstep(-0.04, 0.28, h));
+col = mix(col, zenith, smoothstep(0.24, 0.78, h));
+col = mix(col, nadir, smoothstep(0.02, 0.42, -h));
+float hBand = exp(-abs(h - 0.04) * 7.5);
+float glowVar = 0.65 + 0.35 * sin(az * 2.0 + 0.6);
+col += horizonGlow * hBand * 0.34 * glowVar;
+float cloudA = texture2D(noiseLut, vec2(azNorm * 3.0 + elapsed * 0.001, h * 0.9375)).r;
+float cloudB = texture2D(noiseLut, vec2(azNorm * 5.0 - elapsed * 0.0015, h * 1.75 + 0.525)).r;
+float cloudMask = smoothstep(0.38, 0.82, cloudA * 0.65 + cloudB * 0.35);
+vec3 cloudCol = mix(vec3(0.78, 0.44, 0.92), vec3(1.0, 0.62, 0.76), smoothstep(0.0, 0.3, 0.3 - h));
+col = mix(col, cloudCol, cloudMask * exp(-abs(h - 0.18) * 3.8) * 0.40);
+if (h > 0.12) {
+float aurNoise = texture2D(noiseLut, vec2(azNorm * 2.0, elapsed * 0.00625)).r;
+float wave = sin(az * 3.0 + elapsed * 0.14 + aurNoise * 2.8);
+float aur = exp(-abs(h - (0.38 + wave * 0.09)) * 16.0) * smoothstep(0.12, 0.36, h);
+vec3 aurCol = mix(auroraA, auroraB, 0.5 + 0.5 * sin(az * 2.2 - elapsed * 0.18));
+col += aurCol * aur * 0.24;
+}
+if (h > 0.05) {
+float mwDist = abs(d.x * 0.55 + d.y * 0.75 - d.z * 0.35 - 0.35);
+float mwNoise = texture2D(noiseLut, vec2(azNorm * 6.0, h * 1.5)).r;
+float mw = exp(-mwDist * 5.2) * smoothstep(0.05, 0.38, h) * mwNoise;
+col += vec3(0.45, 0.38, 0.85) * mw * 0.22;
+}
+if (h > 0.02) {
+for (int layer = 0; layer < 2; layer++) {
+float scale = layer == 0 ? 190.0 : 340.0;
+vec2 cell = uv * vec2(scale, scale * 1.15);
+vec2 id = floor(cell);
+float rnd = hash(id + float(layer) * 19.3);
+vec2 off = vec2(hash(id + 3.1), hash(id + 7.4)) - 0.5;
+float dist = length(fract(cell) - 0.5 - off * 0.62);
+float twinkle = 0.65 + 0.35 * sin(elapsed * (1.8 + rnd * 3.5) + rnd * 62.8);
+float star = (1.0 - smoothstep(0.02, 0.16, dist)) * step(layer == 0 ? 0.968 : 0.982, rnd);
+vec3 sCol = mix(vec3(1.0, 0.88, 0.68), mix(vec3(0.68, 0.92, 1.0), vec3(1.0, 0.70, 0.95), fract(rnd * 17.3)), fract(rnd * 31.7));
+col += sCol * star * twinkle * smoothstep(0.02, 0.28, h) * (layer == 0 ? 1.05 : 0.72);
+}
+}
+vec3 moonDir = normalize(vec3(0.32, 0.36, -1.0));
+float mDist = length(d - moonDir);
+float disc = 1.0 - smoothstep(0.024, 0.027, mDist);
+float halo = 0.30 * exp(-mDist * 14.0) + 0.14 * exp(-mDist * 4.5);
+col += lunar * (disc * 1.15 + halo);
+gl_FragColor = vec4(col, 1.0);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+#include <dithering_fragment>
+}`,
     side: THREE.BackSide,
     transparent: false,
     depthTest: true,
     depthWrite: false,
     depthFunc: THREE.LessEqualDepth,
     toneMapped: true,
+    dithering: true,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
   mesh.renderOrder = 1000;
@@ -1078,6 +1063,25 @@ export const BLOOM_CONFIG = Object.freeze({
   mipWeights: Object.freeze([1.0, 0.55, 0.18, 0.06, 0.015]),
 });
 
+const OUTPUT_PASS_IGN_FN =
+  'float ignDither( vec2 p ) { return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056, 0.00583715 ) ) ) ); }';
+const OUTPUT_PASS_IGN_APPLY =
+  'gl_FragColor.rgb = clamp( gl_FragColor.rgb + ( ignDither( gl_FragCoord.xy ) - 0.5 ) / 255.0, 0.0, 1.0 );';
+
+function patchOutputPassDithering(outputPass) {
+  const fs = outputPass.material.fragmentShader;
+  const withFn = fs.replace(/void\s+main\s*\(\s*\)\s*\{/, `${OUTPUT_PASS_IGN_FN}\n\t\t$&`);
+  const patched = withFn.replace(
+    /(gl_FragColor\s*=\s*sRGBTransferOETF\s*\(\s*gl_FragColor\s*\)\s*;\s*#endif)/,
+    `$1\n\t\t\t${OUTPUT_PASS_IGN_APPLY}`,
+  );
+  if (patched !== fs && patched !== withFn) {
+    outputPass.material.fragmentShader = patched;
+    outputPass.material.needsUpdate = true;
+  }
+  return outputPass;
+}
+
 export function createPostProcessing(renderer, scene, camera) {
   const post = new EffectComposer(renderer);
   const renderPass = new RenderPass(scene, camera);
@@ -1097,7 +1101,7 @@ export function createPostProcessing(renderer, scene, camera) {
   // Prevent EffectComposer.setSize() from scaling bloom targets by pixelRatio;
   // setSize() below sizes bloom explicitly in CSS pixels.
   bloomPass.setSize = () => {};
-  const outputPass = new OutputPass();
+  const outputPass = patchOutputPassDithering(new OutputPass());
 
   post.addPass(renderPass);
   post.addPass(bloomPass);
@@ -1204,6 +1208,17 @@ export function createWorld(canvas, names, initialGraphics) {
   scene.add(accentLight);
 
   const sky = firmament();
+  const directDitherMaterials = new Set([sky.material]);
+  function syncDirectDithering() {
+    const enabled = !graphics.bloom;
+    for (const mat of directDitherMaterials) {
+      if (mat.dithering !== enabled) {
+        mat.dithering = enabled;
+        mat.needsUpdate = true;
+      }
+    }
+  }
+  syncDirectDithering();
   const petals = driftingPetals();
   const lanterns = createSkyLanterns();
   const fireworks = createFireworks();
@@ -1711,6 +1726,7 @@ export function createWorld(canvas, names, initialGraphics) {
       if (!graphics.bloom) {
         disposePostProcessing();
       }
+      syncDirectDithering();
       resize();
       return { ...graphics };
     },
@@ -1999,10 +2015,23 @@ export function createWorld(canvas, names, initialGraphics) {
         applyObjectTextureFiltering(city, effectiveAnisotropy, effectiveMaxAnisotropy);
         let batches = 0;
         let nodes = 0;
+        const collectDirectDither = (mat) => {
+          if (mat && !mat.transparent && mat.fog !== false && 'dithering' in mat) {
+            directDitherMaterials.add(mat);
+          }
+        };
         city.traverse((obj) => {
           nodes++;
           if (obj.isMesh && obj.visible) batches++;
+          if (obj.isMesh && obj.material) {
+            if (Array.isArray(obj.material)) {
+              for (const mat of obj.material) collectDirectDither(mat);
+            } else {
+              collectDirectDither(obj.material);
+            }
+          }
         });
+        syncDirectDithering();
         cityStats = { batches, nodes };
         cityRoot = city;
         scene.add(city);
@@ -2207,6 +2236,7 @@ export function createWorld(canvas, names, initialGraphics) {
         cityRoot = null;
         cityStats = { batches: 0, nodes: 0 };
       }
+      directDitherMaterials.clear();
 
       renderer.dispose();
     },
