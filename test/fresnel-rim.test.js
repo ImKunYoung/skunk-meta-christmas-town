@@ -82,7 +82,7 @@ test('shared calavera, visitor, NPC, and alebrije materials all carry determinis
   const alebrijeKey = buildFresnelRimCacheKey(FRESNEL_RIM_PRESETS.alebrije);
 
   for (const mat of [boneMat, cheekMat, pantsMat, eyeMat, shoeMat]) {
-    assert.equal(mat.customProgramCacheKey(), charKey);
+    assert.equal(mat.customProgramCacheKey(), `coco-atmospheric-fog-v1|${charKey}`);
     const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
     mat.onBeforeCompile(shader, null);
     assert.match(shader.fragmentShader, /cocoRimRadiance/);
@@ -182,7 +182,7 @@ test('shared calavera, visitor, NPC, and alebrije materials all carry determinis
         alebrijeMats++;
         assert.equal(
           obj.material.customProgramCacheKey(),
-          `alebrije-emissive-vcolor|${alebrijeKey}`,
+          `alebrije-emissive-vcolor|coco-atmospheric-fog-v1|${alebrijeKey}`,
         );
         const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
         obj.material.onBeforeCompile(shader, null);

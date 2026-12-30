@@ -11,6 +11,7 @@ import {
   SRGBColorSpace,
   UnsignedByteType,
 } from 'three';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 
 const TEX_SIZE = 64;
 
@@ -247,15 +248,17 @@ function buildContactShadowTexture() {
 let cachedTextures = null;
 
 export const contactShadowGeo = new CircleGeometry(0.36, 20);
-export const contactShadowMat = new MeshBasicMaterial({
-  color: 0x0c0714,
-  transparent: true,
-  opacity: 0.52,
-  depthWrite: false,
-  polygonOffset: true,
-  polygonOffsetFactor: -1,
-  polygonOffsetUnits: -1,
-});
+export const contactShadowMat = applyAtmosphericFogShader(
+  new MeshBasicMaterial({
+    color: 0x0c0714,
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  }),
+);
 
 export function getCharacterPbrTextures() {
   if (!cachedTextures) {

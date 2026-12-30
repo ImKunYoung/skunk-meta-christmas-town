@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { benches as districtBenches } from '../shared/navigation.js';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
 
@@ -911,7 +912,7 @@ export function buildExpansionOverlays(
     if (BATCHED_EMISSIVE_MATERIALS.has(key)) {
       applyBatchedEmissiveColorShader(material);
     }
-    return material;
+    return applyAtmosphericFogShader(material);
   });
   const group = new THREE.Group();
   group.name = 'ExpansionOverlays';
@@ -1167,14 +1168,16 @@ export function createRuntimeBenches(scene, defs = districtBenches) {
   const runtimeDefs = (defs ?? []).filter((b) => b?.runtime);
   if (runtimeDefs.length === 0) return null;
   const geo = buildRuntimeBenchGeometry();
-  const mat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.62,
-    metalness: 0.14,
-    roughnessMap: woodPbr.roughnessMap,
-    bumpMap: woodPbr.bumpMap,
-    bumpScale: 0.022,
-  });
+  const mat = applyAtmosphericFogShader(
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.62,
+      metalness: 0.14,
+      roughnessMap: woodPbr.roughnessMap,
+      bumpMap: woodPbr.bumpMap,
+      bumpScale: 0.022,
+    }),
+  );
   const mesh = new THREE.InstancedMesh(geo, mat, runtimeDefs.length);
   mesh.name = 'runtime-hillside-benches';
   mesh.frustumCulled = true;

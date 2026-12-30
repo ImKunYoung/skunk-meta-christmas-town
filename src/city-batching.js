@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
 import { applyFresnelRimToObject, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 
@@ -330,6 +331,7 @@ function createMergedBatchMaterial(template, info) {
   if (isEmissive) {
     applyEmissiveVColorShader(material);
   }
+  applyAtmosphericFogShader(material);
   return material;
 }
 
@@ -598,6 +600,7 @@ function buildMaterialBatch(bucket, root, state) {
   } = state;
   const { cellTag, list, bounds, mergedMaterial, isEmissiveMerged } = bucket;
   const material = mergedMaterial ?? list[0].material;
+  applyAtmosphericFogShader(material);
   const baseName = material.name ? `Coco_Batch_${material.name}` : 'Coco_Batch';
 
   const batch = buildStaticBatchedMesh({
@@ -890,6 +893,23 @@ export function applyAltitudeFogShader(material, { altitudeFogStrengthUniform } 
       prevBeforeCompile.call(material, shader, renderer);
     }
     shader.uniforms.uAltitudeFogStrength = uniform;
+    // When the atmospheric height-fog hook already replaced #include <fog_fragment>, fold
+    // the altitude attenuation into its effective density instead of replacing the chunk again.
+    if (
+      shader.fragmentShader.includes('uFogDensity') &&
+      !shader.fragmentShader.includes('#include <fog_fragment>')
+    ) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          'uniform float uFogDensity;',
+          'uniform float uFogDensity;\n  uniform float uAltitudeFogStrength;',
+        )
+        .replace(
+          'float fogEffectiveDensity = uFogDensity * mix( 0.55, 1.0, fogHeightWeight );',
+          `float cocoHeightT = smoothstep( ${baseY}, ${topY}, vFogWorldY );\n  float cocoDensityScale = mix( 1.0, ${minScale}, cocoHeightT * uAltitudeFogStrength );\n  float fogEffectiveDensity = uFogDensity * mix( 0.55, 1.0, fogHeightWeight ) * cocoDensityScale;`,
+        );
+      return;
+    }
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <fog_pars_vertex>',

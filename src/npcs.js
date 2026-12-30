@@ -12,6 +12,7 @@ import {
   npcs as npcDefs,
 } from '../shared/navigation.js';
 import { isEnclosedLocation } from '../shared/navigation-shared.js';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import {
   boneMat,
   boxGeo,
@@ -54,7 +55,10 @@ const {
 } = getCharacterPbrTextures();
 
 const stdMat = (opts) =>
-  applyFresnelRimShader(new THREE.MeshStandardMaterial(opts), FRESNEL_RIM_PRESETS.character);
+  applyFresnelRimShader(
+    applyAtmosphericFogShader(new THREE.MeshStandardMaterial(opts)),
+    FRESNEL_RIM_PRESETS.character,
+  );
 const emMat = (color, emissive, emissiveIntensity, roughness, metalness = 0, extra = {}) =>
   stdMat({ color, emissive, emissiveIntensity, roughness, metalness, ...extra });
 

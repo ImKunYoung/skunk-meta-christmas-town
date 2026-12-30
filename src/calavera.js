@@ -14,6 +14,7 @@ import {
   SphereGeometry,
   Vector3,
 } from 'three';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { hideNameplate, positionNameplate } from './nameplate.js';
@@ -29,53 +30,63 @@ export const torsoGeo = new CylinderGeometry(0.235, 0.168, 0.53, 8);
 const { bone: bonePbr, fabric: fabricPbr, leather: leatherPbr } = getCharacterPbrTextures();
 
 export const boneMat = applyFresnelRimShader(
-  new MeshStandardMaterial({
-    color: 0xffe8c8,
-    roughness: 0.84,
-    map: bonePbr.map,
-    roughnessMap: bonePbr.roughnessMap,
-    bumpMap: bonePbr.bumpMap,
-    bumpScale: 0.015,
-  }),
+  applyAtmosphericFogShader(
+    new MeshStandardMaterial({
+      color: 0xffe8c8,
+      roughness: 0.84,
+      map: bonePbr.map,
+      roughnessMap: bonePbr.roughnessMap,
+      bumpMap: bonePbr.bumpMap,
+      bumpScale: 0.015,
+    }),
+  ),
   FRESNEL_RIM_PRESETS.character,
 );
 export const cheekMat = applyFresnelRimShader(
-  new MeshStandardMaterial({
-    color: 0xcb8d58,
-    roughness: 0.76,
-    roughnessMap: bonePbr.roughnessMap,
-    bumpMap: bonePbr.bumpMap,
-    bumpScale: 0.012,
-  }),
+  applyAtmosphericFogShader(
+    new MeshStandardMaterial({
+      color: 0xcb8d58,
+      roughness: 0.76,
+      roughnessMap: bonePbr.roughnessMap,
+      bumpMap: bonePbr.bumpMap,
+      bumpScale: 0.012,
+    }),
+  ),
   FRESNEL_RIM_PRESETS.character,
 );
 export const pantsMat = applyFresnelRimShader(
-  new MeshStandardMaterial({
-    color: 0x29223d,
-    roughness: 0.81,
-    map: fabricPbr.map,
-    roughnessMap: fabricPbr.roughnessMap,
-    bumpMap: fabricPbr.bumpMap,
-    bumpScale: 0.018,
-  }),
+  applyAtmosphericFogShader(
+    new MeshStandardMaterial({
+      color: 0x29223d,
+      roughness: 0.81,
+      map: fabricPbr.map,
+      roughnessMap: fabricPbr.roughnessMap,
+      bumpMap: fabricPbr.bumpMap,
+      bumpScale: 0.018,
+    }),
+  ),
   FRESNEL_RIM_PRESETS.character,
 );
 export const eyeMat = applyFresnelRimShader(
-  new MeshStandardMaterial({
-    color: 0x24162c,
-    roughness: 0.9,
-    roughnessMap: bonePbr.roughnessMap,
-  }),
+  applyAtmosphericFogShader(
+    new MeshStandardMaterial({
+      color: 0x24162c,
+      roughness: 0.9,
+      roughnessMap: bonePbr.roughnessMap,
+    }),
+  ),
   FRESNEL_RIM_PRESETS.character,
 );
 export const shoeMat = applyFresnelRimShader(
-  new MeshStandardMaterial({
-    color: 0x1b1828,
-    roughness: 0.77,
-    roughnessMap: leatherPbr.roughnessMap,
-    bumpMap: leatherPbr.bumpMap,
-    bumpScale: 0.016,
-  }),
+  applyAtmosphericFogShader(
+    new MeshStandardMaterial({
+      color: 0x1b1828,
+      roughness: 0.77,
+      roughnessMap: leatherPbr.roughnessMap,
+      bumpMap: leatherPbr.bumpMap,
+      bumpScale: 0.016,
+    }),
+  ),
   FRESNEL_RIM_PRESETS.character,
 );
 

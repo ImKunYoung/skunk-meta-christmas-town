@@ -11,6 +11,7 @@ import {
   normalizePresenceStatus,
   resolveEffectivePresence,
 } from '../shared/presence.js';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import {
   addPiece,
   boneMat,
@@ -45,22 +46,26 @@ import { syncHostBadge, syncRoleBadge } from './presence.js';
 import { applyVoiceDataset, createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
-const ringTone = new MeshStandardMaterial({
-  color: 0xffc378,
-  emissive: 0xe19e6e,
-  emissiveIntensity: 0.5,
-});
+const ringTone = applyAtmosphericFogShader(
+  new MeshStandardMaterial({
+    color: 0xffc378,
+    emissive: 0xe19e6e,
+    emissiveIntensity: 0.5,
+  }),
+);
 const { fabric: fabricPbr } = getCharacterPbrTextures();
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
 const sharedCoatMat = applyFresnelRimShader(
-  new MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.81,
-    map: fabricPbr.map,
-    roughnessMap: fabricPbr.roughnessMap,
-    bumpMap: fabricPbr.bumpMap,
-    bumpScale: 0.018,
-  }),
+  applyAtmosphericFogShader(
+    new MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.81,
+      map: fabricPbr.map,
+      roughnessMap: fabricPbr.roughnessMap,
+      bumpMap: fabricPbr.bumpMap,
+      bumpScale: 0.018,
+    }),
+  ),
   FRESNEL_RIM_PRESETS.character,
 );
 
@@ -1289,14 +1294,16 @@ export function createCharacterSystem(scene, names, options = {}) {
 
 export function createCharacter(scene, names, player) {
   const coat = applyFresnelRimShader(
-    new MeshStandardMaterial({
-      color: player.color,
-      roughness: 0.81,
-      map: fabricPbr.map,
-      roughnessMap: fabricPbr.roughnessMap,
-      bumpMap: fabricPbr.bumpMap,
-      bumpScale: 0.018,
-    }),
+    applyAtmosphericFogShader(
+      new MeshStandardMaterial({
+        color: player.color,
+        roughness: 0.81,
+        map: fabricPbr.map,
+        roughnessMap: fabricPbr.roughnessMap,
+        bumpMap: fabricPbr.bumpMap,
+        bumpScale: 0.018,
+      }),
+    ),
     FRESNEL_RIM_PRESETS.character,
   );
   const { root, body, limbs } = buildCalaveraRig(coat);
