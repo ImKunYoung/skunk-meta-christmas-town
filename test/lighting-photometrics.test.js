@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { parseCliArgs } from './browser/lighting-capture.js';
+import {
+  LIGHTING_VIEWS,
+  parseCliArgs,
+  UI_OVERLAY_ROI,
+  UI_OVERLAY_WAYPOINT_QUERY,
+  VIEWPORT,
+} from './browser/lighting-capture.js';
 import {
   analyzePng,
   analyzeRgba,
   computeBloomSkyDrift,
+  computePngRoiColorDrift,
+  computeRoiColorDrift,
   DEFAULT_PHOTOMETRIC_BUDGETS,
+  DEFAULT_UI_ROI_COLOR_DRIFT_BUDGET,
   decodePng,
   diffMetricReports,
   evaluateSuiteBudgets,
@@ -333,4 +342,171 @@ test('parseCliArgs parses --out, --baseline, and --no-assert flags', () => {
 
   assert.throws(() => parseCliArgs(['--out']), /Missing directory argument/);
   assert.throws(() => parseCliArgs(['--unknown']), /Unknown CLI argument/);
+});
+
+test('computeRoiColorDrift and computePngRoiColorDrift isolate ROI changes and validate bounds', () => {
+  const width = 20;
+  const height = 20;
+  const roi = { x: 4, y: 6, width: 8, height: 6 };
+
+  // Pixels outside ROI differ drastically, while pixels inside ROI are identical -> 0 drift.
+  const onRgba = makeSolidRgba(width, height, 20, 20, 20);
+  const offRgba = makeSolidRgba(width, height, 240, 240, 240);
+  for (let y = roi.y; y < roi.y + roi.height; y += 1) {
+    for (let x = roi.x; x < roi.x + roi.width; x += 1) {
+      setPixel(onRgba, width, x, y, 255, 198, 64);
+      setPixel(offRgba, width, x, y, 255, 198, 64);
+    }
+  }
+
+  const zeroDrift = computeRoiColorDrift(onRgba, offRgba, width, height, roi);
+  assert.equal(zeroDrift.pixelCount, 48);
+  assert.equal(zeroDrift.meanChannelDrift, 0);
+  assert.equal(zeroDrift.maxChannelDrift, 0);
+  assert.equal(zeroDrift.meanLuminanceDelta, 0);
+  assert.deepEqual(zeroDrift.meanRgbOn, { r: 255, g: 198, b: 64 });
+  assert.deepEqual(zeroDrift.meanRgbOff, { r: 255, g: 198, b: 64 });
+
+  // Shift every pixel inside ROI by (+0, +51, +0) -> 51 / 255 = 0.2 max, 0.2 / 3 mean.
+  for (let y = roi.y; y < roi.y + roi.height; y += 1) {
+    for (let x = roi.x; x < roi.x + roi.width; x += 1) {
+      setPixel(onRgba, width, x, y, 255, 249, 64);
+    }
+  }
+  const shiftedDrift = computeRoiColorDrift(onRgba, offRgba, width, height, roi);
+  assert.ok(Math.abs(shiftedDrift.maxChannelDrift - 0.2) < 1e-6);
+  assert.ok(Math.abs(shiftedDrift.meanChannelDrift - 0.2 / 3) < 1e-5);
+  assert.ok(shiftedDrift.meanLuminanceDelta > 30);
+
+  // PNG wrapper produces identical result.
+  const onPng = encodeSyntheticPng(onRgba, width, height);
+  const offPng = encodeSyntheticPng(offRgba, width, height);
+  assert.deepEqual(computePngRoiColorDrift(onPng, offPng, roi), shiftedDrift);
+
+  // Invalid ROI bounds and mismatched PNG dimensions throw.
+  assert.throws(
+    () =>
+      computeRoiColorDrift(onRgba, offRgba, width, height, { x: 15, y: 0, width: 10, height: 5 }),
+    /Invalid ROI bounds/,
+  );
+  assert.throws(
+    () => computeRoiColorDrift(onRgba, offRgba, width, height, { x: 0, y: 0, width: 0, height: 5 }),
+    /Invalid ROI bounds/,
+  );
+  const smallPng = encodeSyntheticPng(makeSolidRgba(10, 10, 0, 0, 0), 10, 10);
+  assert.throws(
+    () => computePngRoiColorDrift(onPng, smallPng, { x: 0, y: 0, width: 4, height: 4 }),
+    /PNG dimensions mismatch/,
+  );
+});
+
+test('evaluateSuiteBudgets enforces uiBloomPair ROI color-drift budget without altering DEFAULT_PHOTOMETRIC_BUDGETS', () => {
+  // Guardrail: DEFAULT_PHOTOMETRIC_BUDGETS keys remain unchanged for baseline compatibility.
+  assert.deepEqual(Object.keys(DEFAULT_PHOTOMETRIC_BUDGETS).sort(), [
+    'maxBloomSkyDrift',
+    'maxClippedHighlightRate',
+    'maxCrushedBlackRate',
+    'maxSkyHorizontalRunLength',
+    'maxSkyVerticalRunLength',
+    'minDarkSkyPixelRate',
+  ]);
+
+  const width = 20;
+  const height = 20;
+  const roi = { x: 4, y: 4, width: 10, height: 10 };
+  const baseRgba = makeSolidRgba(width, height, 110, 110, 110);
+  const baseMetrics = analyzeRgba(baseRgba, width, height);
+
+  // Large color bleed inside ROI (+30 on all channels -> ~11.76% > 5% default budget)
+  const driftedRgba = makeSolidRgba(width, height, 110, 110, 110);
+  for (let y = roi.y; y < roi.y + roi.height; y += 1) {
+    for (let x = roi.x; x < roi.x + roi.width; x += 1) {
+      setPixel(driftedRgba, width, x, y, 140, 140, 140);
+    }
+  }
+  const highDrift = computeRoiColorDrift(driftedRgba, baseRgba, width, height, roi);
+  assert.ok(highDrift.meanChannelDrift >= DEFAULT_UI_ROI_COLOR_DRIFT_BUDGET);
+
+  const failReport = {
+    views: {
+      'landmark-plaza-ui-bloom-on': { metrics: baseMetrics, checkSkyBanding: false },
+      'landmark-plaza-ui-bloom-off': { metrics: baseMetrics, checkSkyBanding: false },
+    },
+    uiBloomPair: {
+      onView: 'landmark-plaza-ui-bloom-on',
+      offView: 'landmark-plaza-ui-bloom-off',
+      overlay: 'ground-ring-hover',
+      roi,
+      drift: highDrift,
+    },
+  };
+  const failEval = evaluateSuiteBudgets(failReport);
+  assert.equal(failEval.passed, false);
+  assert.equal(failEval.violations.length, 1);
+  assert.equal(failEval.violations[0].metric, 'uiRoiColorDrift');
+
+  // Tight ROI shift (+3 on R only -> ~0.39% < 5% default budget) passes.
+  const tightRgba = makeSolidRgba(width, height, 110, 110, 110);
+  for (let y = roi.y; y < roi.y + roi.height; y += 1) {
+    for (let x = roi.x; x < roi.x + roi.width; x += 1) {
+      setPixel(tightRgba, width, x, y, 113, 110, 110);
+    }
+  }
+  const lowDrift = computeRoiColorDrift(tightRgba, baseRgba, width, height, roi);
+  assert.ok(lowDrift.meanChannelDrift < DEFAULT_UI_ROI_COLOR_DRIFT_BUDGET);
+
+  const passReport = {
+    ...failReport,
+    uiBloomPair: { ...failReport.uiBloomPair, drift: lowDrift },
+  };
+  const passEval = evaluateSuiteBudgets(passReport);
+  assert.equal(passEval.passed, true);
+
+  // Custom stricter override fails the lowDrift case.
+  const strictEval = evaluateSuiteBudgets(passReport, { maxUiRoiColorDrift: 0.001 });
+  assert.equal(strictEval.passed, false);
+  assert.equal(strictEval.violations[0].metric, 'uiRoiColorDrift');
+
+  // Summary and diff include ui-roi-color-drift lines.
+  const summary = formatMetricSummary(passReport, passEval);
+  assert.match(summary, /ui-roi-color-drift/);
+
+  const diff = diffMetricReports(passReport, failReport);
+  assert.ok(diff.uiRoiColorDrift);
+  assert.ok(diff.uiRoiColorDrift.deltaMeanChannelDrift < 0);
+  assert.match(formatMetricDiff(diff), /ui-roi-color-drift:/);
+});
+
+test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-preset toggles in place', () => {
+  const names = LIGHTING_VIEWS.map((view) => view.name);
+  for (const existingName of [
+    'landmark-plaza-bloom-on',
+    'landmark-plaza-bloom-off',
+    'landmark-starlight-summit',
+    'landmark-marigold-tunnel',
+    'alley-lower-city',
+    'corridor-casa-reloj-hearth',
+    'corridor-cenote-cave',
+  ]) {
+    assert.ok(names.includes(existingName), `missing baseline view ${existingName}`);
+  }
+
+  // Only the 6 original primary views trigger full-page navigations.
+  const primaryViews = LIGHTING_VIEWS.filter((view) => !view.pairedFrom);
+  assert.equal(primaryViews.length, 6);
+
+  const uiOn = LIGHTING_VIEWS.find((view) => view.name === 'landmark-plaza-ui-bloom-on');
+  const uiOff = LIGHTING_VIEWS.find((view) => view.name === 'landmark-plaza-ui-bloom-off');
+  const lowPreset = LIGHTING_VIEWS.find((view) => view.name === 'landmark-plaza-low-preset');
+  assert.equal(uiOn?.pairedFrom, 'landmark-plaza-bloom-on');
+  assert.equal(uiOff?.pairedFrom, 'landmark-plaza-bloom-on');
+  assert.equal(lowPreset?.pairedFrom, 'landmark-plaza-bloom-on');
+  assert.equal(lowPreset?.preset, 'low');
+  assert.equal(lowPreset?.checkSkyBanding, true);
+
+  assert.ok(UI_OVERLAY_WAYPOINT_QUERY.length > 0);
+  assert.ok(UI_OVERLAY_ROI.x >= 0 && UI_OVERLAY_ROI.y >= 0);
+  assert.ok(UI_OVERLAY_ROI.width > 0 && UI_OVERLAY_ROI.height > 0);
+  assert.ok(UI_OVERLAY_ROI.x + UI_OVERLAY_ROI.width <= VIEWPORT.width);
+  assert.ok(UI_OVERLAY_ROI.y + UI_OVERLAY_ROI.height <= VIEWPORT.height);
 });

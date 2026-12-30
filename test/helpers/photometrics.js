@@ -15,6 +15,8 @@ export const DEFAULT_PHOTOMETRIC_BUDGETS = Object.freeze({
   minDarkSkyPixelRate: 0.05,
 });
 
+export const DEFAULT_UI_ROI_COLOR_DRIFT_BUDGET = 0.08; // < 8% mean RGB channel drift
+
 export function rec709Luminance(r, g, b) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
@@ -346,6 +348,118 @@ export function computeBloomSkyDrift(bloomOnMetrics, bloomOffMetrics) {
   };
 }
 
+export function computeRoiColorDrift(bloomOnRgba, bloomOffRgba, width, height, roi) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    throw new Error(`Invalid image dimensions: ${width}x${height}`);
+  }
+  const expectedBytes = width * height * 4;
+  if (!bloomOnRgba || bloomOnRgba.length < expectedBytes) {
+    throw new Error(
+      `Bloom ON RGBA buffer too short: expected at least ${expectedBytes} bytes, got ${bloomOnRgba?.length ?? 0}`,
+    );
+  }
+  if (!bloomOffRgba || bloomOffRgba.length < expectedBytes) {
+    throw new Error(
+      `Bloom OFF RGBA buffer too short: expected at least ${expectedBytes} bytes, got ${bloomOffRgba?.length ?? 0}`,
+    );
+  }
+  if (
+    !roi ||
+    !Number.isInteger(roi.x) ||
+    !Number.isInteger(roi.y) ||
+    !Number.isInteger(roi.width) ||
+    !Number.isInteger(roi.height) ||
+    roi.x < 0 ||
+    roi.y < 0 ||
+    roi.width <= 0 ||
+    roi.height <= 0 ||
+    roi.x + roi.width > width ||
+    roi.y + roi.height > height
+  ) {
+    throw new Error(
+      `Invalid ROI bounds for ${width}x${height} image: ${JSON.stringify(roi ?? null)}`,
+    );
+  }
+
+  let channelDeltaSum = 0;
+  let maxChannelDrift = 0;
+  let onRSum = 0;
+  let onGSum = 0;
+  let onBSum = 0;
+  let offRSum = 0;
+  let offGSum = 0;
+  let offBSum = 0;
+  let onLumaSum = 0;
+  let offLumaSum = 0;
+
+  const xEnd = roi.x + roi.width;
+  const yEnd = roi.y + roi.height;
+  for (let py = roi.y; py < yEnd; py += 1) {
+    for (let px = roi.x; px < xEnd; px += 1) {
+      const off = (py * width + px) * 4;
+      const onR = bloomOnRgba[off];
+      const onG = bloomOnRgba[off + 1];
+      const onB = bloomOnRgba[off + 2];
+      const offR = bloomOffRgba[off];
+      const offG = bloomOffRgba[off + 1];
+      const offB = bloomOffRgba[off + 2];
+
+      onRSum += onR;
+      onGSum += onG;
+      onBSum += onB;
+      offRSum += offR;
+      offGSum += offG;
+      offBSum += offB;
+      onLumaSum += rec709Luminance(onR, onG, onB);
+      offLumaSum += rec709Luminance(offR, offG, offB);
+
+      const dr = Math.abs(onR - offR) / 255;
+      const dg = Math.abs(onG - offG) / 255;
+      const db = Math.abs(onB - offB) / 255;
+      channelDeltaSum += (dr + dg + db) / 3;
+      const pixelMax = Math.max(dr, dg, db);
+      if (pixelMax > maxChannelDrift) {
+        maxChannelDrift = pixelMax;
+      }
+    }
+  }
+
+  const pixelCount = roi.width * roi.height;
+  const meanLuminanceOn = onLumaSum / pixelCount;
+  const meanLuminanceOff = offLumaSum / pixelCount;
+
+  return {
+    roi: { x: roi.x, y: roi.y, width: roi.width, height: roi.height },
+    pixelCount,
+    meanChannelDrift: roundTo(channelDeltaSum / pixelCount, 6),
+    maxChannelDrift: roundTo(maxChannelDrift, 6),
+    meanLuminanceOn: roundTo(meanLuminanceOn, 3),
+    meanLuminanceOff: roundTo(meanLuminanceOff, 3),
+    meanLuminanceDelta: roundTo(meanLuminanceOn - meanLuminanceOff, 3),
+    meanRgbOn: {
+      r: roundTo(onRSum / pixelCount, 2),
+      g: roundTo(onGSum / pixelCount, 2),
+      b: roundTo(onBSum / pixelCount, 2),
+    },
+    meanRgbOff: {
+      r: roundTo(offRSum / pixelCount, 2),
+      g: roundTo(offGSum / pixelCount, 2),
+      b: roundTo(offBSum / pixelCount, 2),
+    },
+  };
+}
+
+export function computePngRoiColorDrift(bloomOnPngBytes, bloomOffPngBytes, roi) {
+  const on = decodePng(bloomOnPngBytes);
+  const off = decodePng(bloomOffPngBytes);
+  if (on.width !== off.width || on.height !== off.height) {
+    throw new Error(
+      `PNG dimensions mismatch for ROI drift: ${on.width}x${on.height} vs ${off.width}x${off.height}`,
+    );
+  }
+  return computeRoiColorDrift(on.data, off.data, on.width, on.height, roi);
+}
+
 function formatPct(rate) {
   return `${(rate * 100).toFixed(2)}%`;
 }
@@ -435,6 +549,20 @@ export function evaluateSuiteBudgets(report, budgets = DEFAULT_PHOTOMETRIC_BUDGE
     }
   }
 
+  if (report?.uiBloomPair?.drift) {
+    const maxUiRoiColorDrift = budgets?.maxUiRoiColorDrift ?? DEFAULT_UI_ROI_COLOR_DRIFT_BUDGET;
+    const drift = report.uiBloomPair.drift;
+    if (drift.meanChannelDrift >= maxUiRoiColorDrift) {
+      violations.push({
+        view: `${report.uiBloomPair.onView ?? 'ui-bloom-on'} vs ${report.uiBloomPair.offView ?? 'ui-bloom-off'}`,
+        metric: 'uiRoiColorDrift',
+        actual: drift.meanChannelDrift,
+        limit: maxUiRoiColorDrift,
+        message: `3D UI ROI color drift ${formatPct(drift.meanChannelDrift)} exceeds budget < ${formatPct(maxUiRoiColorDrift)}`,
+      });
+    }
+  }
+
   return {
     passed: violations.length === 0,
     violations,
@@ -490,9 +618,23 @@ export function diffMetricReports(currentReport, baselineReport) {
     };
   }
 
+  let uiRoiColorDrift = null;
+  if (currentReport?.uiBloomPair?.drift && baselineReport?.uiBloomPair?.drift) {
+    uiRoiColorDrift = {
+      currentMeanChannelDrift: currentReport.uiBloomPair.drift.meanChannelDrift,
+      baselineMeanChannelDrift: baselineReport.uiBloomPair.drift.meanChannelDrift,
+      deltaMeanChannelDrift: roundTo(
+        currentReport.uiBloomPair.drift.meanChannelDrift -
+          baselineReport.uiBloomPair.drift.meanChannelDrift,
+        6,
+      ),
+    };
+  }
+
   return {
     views,
     bloomSkyDrift,
+    uiRoiColorDrift,
     missingInBaseline,
     missingInCurrent,
   };
@@ -521,6 +663,13 @@ export function formatMetricSummary(report, evaluation) {
       `  bloom-sky-drift (${report.bloomPair.onView} vs ${report.bloomPair.offView}): ${formatSigned(d.signedRatio * 100, 2, '%')}${detail}`,
     );
   }
+  if (report?.uiBloomPair?.drift) {
+    const d = report.uiBloomPair.drift;
+    const roiDetail = d.roi ? `, roi=${d.roi.x},${d.roi.y} ${d.roi.width}x${d.roi.height}` : '';
+    lines.push(
+      `  ui-roi-color-drift (${report.uiBloomPair.onView} vs ${report.uiBloomPair.offView}): ${formatPct(d.meanChannelDrift)} (max=${formatPct(d.maxChannelDrift)}${roiDetail})`,
+    );
+  }
   if (evaluation) {
     if (evaluation.passed) {
       lines.push('Budgets: PASS');
@@ -545,6 +694,12 @@ export function formatMetricDiff(diff) {
     const d = diff.bloomSkyDrift;
     lines.push(
       `  bloom-sky-drift: ${formatPct(d.baselineAbsRatio)} -> ${formatPct(d.currentAbsRatio)} (${formatSigned(d.deltaAbsRatio * 100, 2, 'pp')})`,
+    );
+  }
+  if (diff?.uiRoiColorDrift) {
+    const d = diff.uiRoiColorDrift;
+    lines.push(
+      `  ui-roi-color-drift: ${formatPct(d.baselineMeanChannelDrift)} -> ${formatPct(d.currentMeanChannelDrift)} (${formatSigned(d.deltaMeanChannelDrift * 100, 2, 'pp')})`,
     );
   }
   if (diff?.missingInBaseline?.length > 0) {
