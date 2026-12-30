@@ -5633,3 +5633,86 @@ test('ensemble clustering enforces enclosure/room boundaries and caches musical 
     synSys.dispose();
   });
 });
+
+test('every trolley station and casa-hearth overlay has local NPC coverage and musical count stays below SPARK_PULSE_GROUP_COUNT', () => {
+  const TRANSIT_REACT_DIST_SQ = 20 * 20;
+  const CELEBRATION_REACT_DIST_SQ = 18 * 18;
+  const REACT_FLOOR_TOL = 1.8;
+  const HEARTH_HOST_MAX_DIST = 2.5;
+  const HEARTH_FLOOR_TOL = 0.5;
+  const SPARK_PULSE_GROUP_COUNT = 48;
+  const MUSICAL_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'singer']);
+
+  const stations = district.transit?.trolley?.stations ?? [];
+  assert.ok(stations.length >= 10, `expected at least 10 trolley stations, got ${stations.length}`);
+
+  for (const station of stations) {
+    const [sx, sn, sf] = station.platform;
+    const reactingNpcs = district.npcs.filter((npc) =>
+      npc.path.some(([nx, nn, nf]) => {
+        const dx = nx - sx;
+        const dn = nn - sn;
+        return Math.abs(nf - sf) <= REACT_FLOOR_TOL && dx * dx + dn * dn <= TRANSIT_REACT_DIST_SQ;
+      }),
+    );
+    assert.ok(
+      reactingNpcs.length >= 1,
+      `trolley station "${station.id}" at (${sx}, ${sn}, floor=${sf}) has no NPC within 20m horizontally and ${REACT_FLOOR_TOL}m vertically`,
+    );
+  }
+
+  const spotById = new Map(district.spots.map((s) => [s.id, s]));
+  const hearthOverlays = district.overlays.filter((ov) => ov.kind === 'casa-hearth');
+  assert.ok(
+    hearthOverlays.length >= 13,
+    `expected at least 13 casa-hearth overlays, got ${hearthOverlays.length}`,
+  );
+
+  for (const ov of hearthOverlays) {
+    const spot = spotById.get(ov.discovery?.id);
+    assert.ok(spot, `casa-hearth overlay "${ov.id}" is missing matching discovery spot`);
+    const stationaryHosts = district.npcs.filter((npc) => {
+      const isStationary = npc.path.length === 1 || (npc.speed ?? 0) <= 0.05;
+      if (!isStationary) return false;
+      const [nx, nn, nf] = npc.path[0];
+      return (
+        Math.abs(nf - spot.floor) <= HEARTH_FLOOR_TOL &&
+        Math.hypot(nx - spot.x, nn - spot.north) <= HEARTH_HOST_MAX_DIST
+      );
+    });
+    assert.ok(
+      stationaryHosts.length >= 1,
+      `casa-hearth overlay "${ov.id}" (spot "${spot.id}" at ${spot.x}, ${spot.north}, floor=${spot.floor}) has no stationary host within ${HEARTH_HOST_MAX_DIST}m on the same floor`,
+    );
+  }
+
+  const hearthEvents = district.events.filter(
+    (evt) => evt.id.startsWith('evt-casa-') && evt.id.endsWith('-hearth'),
+  );
+  assert.ok(
+    hearthEvents.length >= 10,
+    `expected casa-hearth celebration events, got ${hearthEvents.length}`,
+  );
+  for (const evt of hearthEvents) {
+    const reactingNpcs = district.npcs.filter((npc) =>
+      npc.path.some(([nx, nn, nf]) => {
+        const dx = nx - evt.x;
+        const dn = nn - evt.north;
+        return (
+          Math.abs(nf - evt.floor) <= REACT_FLOOR_TOL &&
+          dx * dx + dn * dn <= CELEBRATION_REACT_DIST_SQ
+        );
+      }),
+    );
+    assert.ok(
+      reactingNpcs.length >= 1,
+      `hearth event "${evt.id}" at (${evt.x}, ${evt.north}, floor=${evt.floor}) has no NPC within 18m celebration radius`,
+    );
+  }
+
+  const musicalCount = district.npcs.filter((npc) => MUSICAL_SOUNDS.has(npc.sound)).length;
+  assert.ok(
+    musicalCount < SPARK_PULSE_GROUP_COUNT,
+    `musical NPC count (${musicalCount}) must stay strictly below SPARK_PULSE_GROUP_COUNT (${SPARK_PULSE_GROUP_COUNT})`,
+  );
+});

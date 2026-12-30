@@ -304,6 +304,24 @@ export const NPC_KO = {
   'npc-station-ciudad-baja': {
     role: '아래 도시역 역무원',
   },
+  'npc-station-mirador-velas': {
+    role: '촛불 전망역 역무원',
+  },
+  'npc-station-terrazas-oeste': {
+    role: '서쪽 테라스역 역무원',
+  },
+  'npc-casa-w2-hearth': {
+    role: '서쪽 2층 화롯방 안주인',
+  },
+  'npc-casa-e2-hearth': {
+    role: '동쪽 2층 화롯방 지킴이',
+  },
+  'npc-casa-alebrijes-hearth': {
+    role: '알레브리헤 길 화로 사랑방 안주인',
+  },
+  'npc-casa-panteon-hearth': {
+    role: '판테온 길 화로 성소 지킴이',
+  },
 };
 
 export const EVENT_KO_TITLE = {
