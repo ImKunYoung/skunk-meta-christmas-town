@@ -1,0 +1,421 @@
+import * as THREE from 'three';
+import { parseGraphicsPreset } from './graphics.js';
+
+export const CITY_TRIPLANAR_LUT_SIZE = 256;
+export const CITY_TRIPLANAR_CACHE_KEY = 'city-triplanar-lut-v1';
+
+export const CITY_TRIPLANAR_QUALITY = Object.freeze({
+  low: Object.freeze({
+    detailStrength: 0.55,
+    normalStrength: 0.16,
+    microFadeStart: 12.0,
+    microFadeEnd: 48.0,
+    macroFadeStart: 60.0,
+    macroFadeEnd: 240.0,
+    anisotropy: 2,
+  }),
+  medium: Object.freeze({
+    detailStrength: 0.8,
+    normalStrength: 0.28,
+    microFadeStart: 16.0,
+    microFadeEnd: 72.0,
+    macroFadeStart: 85.0,
+    macroFadeEnd: 340.0,
+    anisotropy: 4,
+  }),
+  high: Object.freeze({
+    detailStrength: 1.0,
+    normalStrength: 0.38,
+    microFadeStart: 20.0,
+    microFadeEnd: 95.0,
+    macroFadeStart: 110.0,
+    macroFadeEnd: 460.0,
+    anisotropy: 8,
+  }),
+});
+
+export const SHARED_CITY_TRIPLANAR_UNIFORMS = Object.freeze({
+  uTriDetailStrength: { value: CITY_TRIPLANAR_QUALITY.high.detailStrength },
+  uTriNormalStrength: { value: CITY_TRIPLANAR_QUALITY.high.normalStrength },
+  uTriMicroFade: {
+    value: new THREE.Vector2(
+      CITY_TRIPLANAR_QUALITY.high.microFadeStart,
+      CITY_TRIPLANAR_QUALITY.high.microFadeEnd,
+    ),
+  },
+  uTriMacroFade: {
+    value: new THREE.Vector2(
+      CITY_TRIPLANAR_QUALITY.high.macroFadeStart,
+      CITY_TRIPLANAR_QUALITY.high.macroFadeEnd,
+    ),
+  },
+});
+
+let cachedTriplanarLuts = null;
+
+function hash2PeriodicFast(ix, iy, period, seed) {
+  const x = ((ix % period) + period) % period;
+  const y = ((iy % period) + period) % period;
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+function buildPeriodicNoiseGrid(period, seed) {
+  const grid = new Float32Array(period * period);
+  for (let y = 0; y < period; y++) {
+    const row = y * period;
+    for (let x = 0; x < period; x++) {
+      grid[row + x] = hash2PeriodicFast(x, y, period, seed);
+    }
+  }
+  return grid;
+}
+
+function buildPeriodicOctaveTable(size, period) {
+  const mask = period - 1;
+  const i0 = new Uint16Array(size);
+  const i1 = new Uint16Array(size);
+  const s = new Float32Array(size);
+  const scale = period / size;
+  for (let i = 0; i < size; i++) {
+    const p = (i + 0.5) * scale;
+    const idx = p | 0;
+    const f = p - idx;
+    i0[i] = idx & mask;
+    i1[i] = (idx + 1) & mask;
+    s[i] = f * f * (3 - 2 * f);
+  }
+  return { period, i0, i1, s };
+}
+
+function samplePeriodicOctave(grid, table, x, y) {
+  const row0 = table.i0[y] * table.period;
+  const row1 = table.i1[y] * table.period;
+  const x0 = table.i0[x];
+  const x1 = table.i1[x];
+  const sx = table.s[x];
+  const sy = table.s[y];
+  const a = grid[row0 + x0];
+  const b = grid[row0 + x1];
+  const c = grid[row1 + x0];
+  const d = grid[row1 + x1];
+  const ab = a + (b - a) * sx;
+  const cd = c + (d - c) * sx;
+  return ab + (cd - ab) * sy;
+}
+
+function periodicPaverPattern(u, v, period, fineNoise) {
+  const row = Math.floor(v * period);
+  const uShifted = u * period + (row & 1) * 0.5 + (fineNoise - 0.5) * 0.08;
+  const vShifted = v * period + (fineNoise - 0.5) * 0.06;
+  const fu = uShifted - Math.floor(uShifted);
+  const fv = vShifted - Math.floor(vShifted);
+  const edgeU = Math.min(fu, 1 - fu);
+  const edgeV = Math.min(fv, 1 - fv);
+  const edge = Math.min(edgeU, edgeV);
+  const mortar = Math.min(1, Math.max(0, (edge - 0.03) / 0.07));
+  const mortarSmooth = mortar * mortar * (3 - 2 * mortar);
+  const cellTint = hash2PeriodicFast(Math.floor(uShifted), row, period, 91);
+  return 0.25 + 0.75 * mortarSmooth * (0.78 + 0.22 * cellTint);
+}
+
+function configureTriplanarLut(texture, name) {
+  texture.name = name;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.anisotropy = CITY_TRIPLANAR_QUALITY.medium.anisotropy;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function buildCityTriplanarLuts(size = CITY_TRIPLANAR_LUT_SIZE) {
+  const texelCount = size * size;
+  const noiseData = new Uint8Array(texelCount * 4);
+  const normalData = new Uint8Array(texelCount * 4);
+  const heightField = new Float32Array(texelCount);
+
+  const t4 = buildPeriodicOctaveTable(size, 4);
+  const t8 = buildPeriodicOctaveTable(size, 8);
+  const t16 = buildPeriodicOctaveTable(size, 16);
+  const t32 = buildPeriodicOctaveTable(size, 32);
+  const t64 = buildPeriodicOctaveTable(size, 64);
+
+  const fG0 = buildPeriodicNoiseGrid(8, 11);
+  const fG1 = buildPeriodicNoiseGrid(16, 12);
+  const fG2 = buildPeriodicNoiseGrid(32, 13);
+  const fG3 = buildPeriodicNoiseGrid(64, 14);
+  const mG0 = buildPeriodicNoiseGrid(4, 47);
+  const mG1 = buildPeriodicNoiseGrid(8, 48);
+  const mG2 = buildPeriodicNoiseGrid(16, 49);
+
+  const fineNorm = 1 / 0.9375;
+  const macroNorm = 1 / 0.875;
+
+  for (let y = 0; y < size; y++) {
+    const v = (y + 0.5) / size;
+    const rowOffset = y * size;
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size;
+      const idx = rowOffset + x;
+      const fine =
+        (0.5 * samplePeriodicOctave(fG0, t8, x, y) +
+          0.25 * samplePeriodicOctave(fG1, t16, x, y) +
+          0.125 * samplePeriodicOctave(fG2, t32, x, y) +
+          0.0625 * samplePeriodicOctave(fG3, t64, x, y)) *
+        fineNorm;
+      const macro =
+        (0.5 * samplePeriodicOctave(mG0, t4, x, y) +
+          0.25 * samplePeriodicOctave(mG1, t8, x, y) +
+          0.125 * samplePeriodicOctave(mG2, t16, x, y)) *
+        macroNorm;
+      const paver = periodicPaverPattern(u, v, 8, fine);
+      const roughness = Math.min(1, Math.max(0, fine * 0.55 + (1 - paver) * 0.3 + macro * 0.15));
+      const height = fine * 0.52 + paver * 0.38 + macro * 0.1;
+      heightField[idx] = height;
+
+      const base = idx * 4;
+      noiseData[base] = Math.round(fine * 255);
+      noiseData[base + 1] = Math.round(macro * 255);
+      noiseData[base + 2] = Math.round(paver * 255);
+      noiseData[base + 3] = Math.round(roughness * 255);
+    }
+  }
+
+  const slopeStrength = 2.6;
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    const rowOffset = y * size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const hL = heightField[rowOffset + xm];
+      const hR = heightField[rowOffset + xp];
+      const hD = heightField[ym * size + x];
+      const hU = heightField[yp * size + x];
+
+      let nx = (hL - hR) * slopeStrength;
+      let ny = (hD - hU) * slopeStrength;
+      let nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+
+      const base = (rowOffset + x) * 4;
+      normalData[base] = Math.round((nx * 0.5 + 0.5) * 255);
+      normalData[base + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normalData[base + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normalData[base + 3] = Math.round(heightField[rowOffset + x] * 255);
+    }
+  }
+
+  const noiseLut = configureTriplanarLut(
+    new THREE.DataTexture(noiseData, size, size, THREE.RGBAFormat, THREE.UnsignedByteType),
+    'CocoCityTriplanarNoiseLut',
+  );
+  const normalLut = configureTriplanarLut(
+    new THREE.DataTexture(normalData, size, size, THREE.RGBAFormat, THREE.UnsignedByteType),
+    'CocoCityTriplanarNormalLut',
+  );
+
+  return Object.freeze({ noiseLut, normalLut, size });
+}
+
+export function getCityTriplanarLuts() {
+  if (!cachedTriplanarLuts) {
+    cachedTriplanarLuts = buildCityTriplanarLuts(CITY_TRIPLANAR_LUT_SIZE);
+  }
+  return cachedTriplanarLuts;
+}
+
+export function syncCityTriplanarQuality(preset = 'high', maxAnisotropy = null) {
+  const key = parseGraphicsPreset(preset);
+  const tier = CITY_TRIPLANAR_QUALITY[key] ?? CITY_TRIPLANAR_QUALITY.high;
+  SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value = tier.detailStrength;
+  SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value = tier.normalStrength;
+  SHARED_CITY_TRIPLANAR_UNIFORMS.uTriMicroFade.value.set(tier.microFadeStart, tier.microFadeEnd);
+  SHARED_CITY_TRIPLANAR_UNIFORMS.uTriMacroFade.value.set(tier.macroFadeStart, tier.macroFadeEnd);
+
+  if (cachedTriplanarLuts) {
+    const cap =
+      Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1 ? maxAnisotropy : tier.anisotropy;
+    const nextAniso = Math.max(1, Math.min(tier.anisotropy, cap));
+    for (const tex of [cachedTriplanarLuts.noiseLut, cachedTriplanarLuts.normalLut]) {
+      if (tex.anisotropy !== nextAniso) {
+        tex.anisotropy = nextAniso;
+        tex.needsUpdate = true;
+      }
+    }
+  }
+
+  return tier;
+}
+
+export function isEligibleTriplanarMaterial(material) {
+  return Boolean(
+    material?.isMeshStandardMaterial &&
+      !material.transparent &&
+      material.opacity === 1 &&
+      !(material.alphaTest > 0),
+  );
+}
+
+const TRIPLANAR_VERTEX_PARS = /* glsl */ `#include <common>
+varying vec3 vTriWorldPos;
+#ifndef FLAT_SHADED
+  varying vec3 vTriWorldNormal;
+#endif`;
+
+const TRIPLANAR_VERTEX_MAIN = /* glsl */ `#include <project_vertex>
+vec4 triWorldPos4 = vec4( transformed, 1.0 );
+#ifdef USE_BATCHING
+  triWorldPos4 = batchingMatrix * triWorldPos4;
+#endif
+#ifdef USE_INSTANCING
+  triWorldPos4 = instanceMatrix * triWorldPos4;
+#endif
+triWorldPos4 = modelMatrix * triWorldPos4;
+vTriWorldPos = triWorldPos4.xyz;
+#ifndef FLAT_SHADED
+  vec3 triObjN = objectNormal;
+  #ifdef USE_BATCHING
+    triObjN = mat3( batchingMatrix ) * triObjN;
+  #endif
+  #ifdef USE_INSTANCING
+    triObjN = mat3( instanceMatrix ) * triObjN;
+  #endif
+  vTriWorldNormal = mat3( modelMatrix ) * triObjN;
+#endif`;
+
+const TRIPLANAR_FRAGMENT_PARS = /* glsl */ `#include <common>
+uniform sampler2D uTriNoiseLut;
+uniform sampler2D uTriNormalLut;
+uniform float uTriDetailStrength;
+uniform float uTriNormalStrength;
+uniform vec2 uTriMicroFade;
+uniform vec2 uTriMacroFade;
+varying vec3 vTriWorldPos;
+#ifndef FLAT_SHADED
+  varying vec3 vTriWorldNormal;
+#endif
+vec4 sampleTriplanarLut( sampler2D lut, vec3 wPos, vec3 blend, float scale ) {
+  vec4 xS = texture2D( lut, wPos.zy * scale );
+  vec4 yS = texture2D( lut, wPos.xz * scale );
+  vec4 zS = texture2D( lut, wPos.xy * scale );
+  return xS * blend.x + yS * blend.y + zS * blend.z;
+}`;
+
+const TRIPLANAR_COLOR_FRAGMENT = /* glsl */ `#include <color_fragment>
+#ifdef FLAT_SHADED
+  vec3 triGeoN = cross( dFdx( vTriWorldPos ), dFdy( vTriWorldPos ) );
+  float triGeoLenSq = dot( triGeoN, triGeoN );
+  vec3 triWorldN = triGeoLenSq > 1e-12 ? triGeoN * inversesqrt( triGeoLenSq ) : vec3( 0.0, 1.0, 0.0 );
+#else
+  float triNLenSq = dot( vTriWorldNormal, vTriWorldNormal );
+  vec3 triFallbackN = cross( dFdx( vTriWorldPos ), dFdy( vTriWorldPos ) );
+  float triFallbackLenSq = dot( triFallbackN, triFallbackN );
+  vec3 triWorldN = triNLenSq > 1e-8
+    ? vTriWorldNormal * inversesqrt( triNLenSq )
+    : ( triFallbackLenSq > 1e-12 ? triFallbackN * inversesqrt( triFallbackLenSq ) : vec3( 0.0, 1.0, 0.0 ) );
+#endif
+vec3 triBlend = pow( abs( triWorldN ), vec3( 4.0 ) );
+triBlend /= max( triBlend.x + triBlend.y + triBlend.z, 1e-5 );
+float triHorizMask = smoothstep( 0.55, 0.85, abs( triWorldN.y ) );
+float triCamDist = length( vViewPosition );
+float triMicroFade = 1.0 - smoothstep( uTriMicroFade.x, uTriMicroFade.y, triCamDist );
+float triMacroFade = 1.0 - smoothstep( uTriMacroFade.x, uTriMacroFade.y, triCamDist );
+float triFineScale = mix( 0.78, 0.48, triHorizMask );
+float triMacroScale = mix( 0.16, 0.11, triHorizMask );
+vec3 triMacroPos = vec3(
+  vTriWorldPos.x * 0.8660254 - vTriWorldPos.z * 0.5 + 13.7,
+  vTriWorldPos.y + 7.3,
+  vTriWorldPos.x * 0.5 + vTriWorldPos.z * 0.8660254 + 19.1
+);
+vec4 triFine = sampleTriplanarLut( uTriNoiseLut, vTriWorldPos, triBlend, triFineScale );
+vec4 triMacro = sampleTriplanarLut( uTriNoiseLut, triMacroPos, triBlend, triMacroScale );
+float triGrain = mix( triFine.r, mix( triFine.r, triFine.b, 0.55 ), triHorizMask );
+float triAlbedoDelta = ( ( triGrain - 0.5 ) * 0.18 * triMicroFade + ( triMacro.g - 0.5 ) * 0.14 * triMacroFade ) * uTriDetailStrength;
+diffuseColor.rgb *= clamp( 1.0 + triAlbedoDelta, 0.82, 1.18 );
+float triRoughnessDelta = ( ( triFine.a - 0.5 ) * mix( 0.16, 0.24, triHorizMask ) * triMicroFade + ( triMacro.a - 0.5 ) * 0.10 * triMacroFade ) * uTriDetailStrength;`;
+
+const TRIPLANAR_ROUGHNESS_AND_NORMAL_BEGIN = /* glsl */ `roughnessFactor = clamp( roughnessFactor + triRoughnessDelta, 0.08, 0.98 );
+#include <normal_fragment_begin>`;
+
+const TRIPLANAR_MICRO_NORMAL_FRAGMENT = /* glsl */ `if ( uTriNormalStrength * triMicroFade > 0.001 ) {
+  vec2 triNx = texture2D( uTriNormalLut, vTriWorldPos.zy * triFineScale ).xy * 2.0 - 1.0;
+  vec2 triNy = texture2D( uTriNormalLut, vTriWorldPos.xz * triFineScale ).xy * 2.0 - 1.0;
+  vec2 triNz = texture2D( uTriNormalLut, vTriWorldPos.xy * triFineScale ).xy * 2.0 - 1.0;
+  vec3 triPerturbW = vec3( 0.0, triNx.y, triNx.x ) * triBlend.x
+    + vec3( triNy.x, 0.0, triNy.y ) * triBlend.y
+    + vec3( triNz.x, triNz.y, 0.0 ) * triBlend.z;
+  triPerturbW -= triWorldN * dot( triPerturbW, triWorldN );
+  vec3 triPerturbV = ( viewMatrix * vec4( triPerturbW, 0.0 ) ).xyz;
+  float triRelief = mix( 0.72, 1.15, triHorizMask ) * uTriNormalStrength * triMicroFade;
+  normal = normalize( normal + triPerturbV * triRelief );
+}
+#include <clearcoat_normal_fragment_begin>`;
+
+/**
+ * Patches an opaque static city MeshStandardMaterial with world-space dual-scale
+ * triplanar procedural shading backed by module-cached 256x256 DataTexture LUTs.
+ * Intended to run strictly after `classifyStaticMaterial` completes.
+ */
+export function applyCityTriplanarShader(
+  material,
+  { luts = getCityTriplanarLuts(), uniforms = SHARED_CITY_TRIPLANAR_UNIFORMS } = {},
+) {
+  if (!isEligibleTriplanarMaterial(material) || material.userData?.cityTriplanarShaderApplied) {
+    return material;
+  }
+
+  const prevBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey;
+
+  material.customProgramCacheKey = () => {
+    const base =
+      prevCacheKey && prevCacheKey !== THREE.Material.prototype.customProgramCacheKey
+        ? prevCacheKey.call(material)
+        : '';
+    return base ? `${base}|${CITY_TRIPLANAR_CACHE_KEY}` : CITY_TRIPLANAR_CACHE_KEY;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevBeforeCompile && prevBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
+      prevBeforeCompile.call(material, shader, renderer);
+    }
+    if (!shader) return;
+    if (shader.uniforms) {
+      shader.uniforms.uTriNoiseLut = { value: luts.noiseLut };
+      shader.uniforms.uTriNormalLut = { value: luts.normalLut };
+      shader.uniforms.uTriDetailStrength = uniforms.uTriDetailStrength;
+      shader.uniforms.uTriNormalStrength = uniforms.uTriNormalStrength;
+      shader.uniforms.uTriMicroFade = uniforms.uTriMicroFade;
+      shader.uniforms.uTriMacroFade = uniforms.uTriMacroFade;
+    }
+    if (typeof shader.vertexShader === 'string') {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', TRIPLANAR_VERTEX_PARS)
+        .replace('#include <project_vertex>', TRIPLANAR_VERTEX_MAIN);
+    }
+    if (typeof shader.fragmentShader === 'string') {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', TRIPLANAR_FRAGMENT_PARS)
+        .replace('#include <color_fragment>', TRIPLANAR_COLOR_FRAGMENT)
+        .replace('#include <normal_fragment_begin>', TRIPLANAR_ROUGHNESS_AND_NORMAL_BEGIN)
+        .replace('#include <clearcoat_normal_fragment_begin>', TRIPLANAR_MICRO_NORMAL_FRAGMENT);
+    }
+  };
+
+  material.userData = {
+    ...material.userData,
+    cityTriplanarShaderApplied: true,
+  };
+  return material;
+}

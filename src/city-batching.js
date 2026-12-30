@@ -2,7 +2,26 @@ import * as THREE from 'three';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
 import { applyPbrWorldSpaceShader } from './city-pbr.js';
+import {
+  applyCityTriplanarShader,
+  CITY_TRIPLANAR_CACHE_KEY,
+  CITY_TRIPLANAR_QUALITY,
+  getCityTriplanarLuts,
+  isEligibleTriplanarMaterial,
+  SHARED_CITY_TRIPLANAR_UNIFORMS,
+  syncCityTriplanarQuality,
+} from './city-triplanar.js';
 import { applyFresnelRimToObject, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
+
+export {
+  applyCityTriplanarShader,
+  CITY_TRIPLANAR_CACHE_KEY,
+  CITY_TRIPLANAR_QUALITY,
+  getCityTriplanarLuts,
+  isEligibleTriplanarMaterial,
+  SHARED_CITY_TRIPLANAR_UNIFORMS,
+  syncCityTriplanarQuality,
+};
 
 export const applyCityRim = (city) =>
   applyFresnelRimToObject(city, FRESNEL_RIM_PRESETS.architecture);
@@ -305,6 +324,7 @@ function createMergedBatchMaterial(template, info) {
   if (isEmissive) {
     applyEmissiveVColorShader(material);
   }
+  applyCityTriplanarShader(material);
   applyAtmosphericFogShader(material);
   return material;
 }
@@ -442,6 +462,11 @@ function finalizeInstancingBuckets(root, ctx) {
       createdMergedMaterials.add(mergedMaterial);
       for (const srcMat of group.sourceMaterials) {
         supersededMaterials.add(srcMat);
+      }
+    } else {
+      const singleMaterial = group.allMeshes[0]?.material;
+      if (isEligibleTriplanarMaterial(singleMaterial)) {
+        applyCityTriplanarShader(singleMaterial);
       }
     }
     const isEmissiveMerged = isMerged && group.materialInfo.emissiveMode === 'vcolor';

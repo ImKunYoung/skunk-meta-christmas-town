@@ -1247,6 +1247,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let cityPbr = null;
   let cityFarLod = null;
   let resolveFogTarget = null;
+  let syncCityTriplanar = null;
   const altitudeFogStrength = { value: 1 };
   canvas.__renderInfo = () => ({
     calls: renderer.info.render.calls,
@@ -1843,6 +1844,7 @@ export function createWorld(canvas, names, initialGraphics) {
       applyParticleDensity();
       applyTextureFiltering();
       cityPbr?.setMaxAnisotropy(effectiveAnisotropy);
+      syncCityTriplanar?.(graphics.preset, effectiveAnisotropy);
       if (camera.far !== graphics.drawDistance) {
         camera.far = graphics.drawDistance;
         camera.updateProjectionMatrix();
@@ -2127,10 +2129,13 @@ export function createWorld(canvas, names, initialGraphics) {
             applyAltitudeFogToCity,
             createCityFarLodController,
             resolveMoodFogTarget,
+            syncCityTriplanarQuality,
           },
           { createCityPbrManager },
         ] = await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
         resolveFogTarget = resolveMoodFogTarget;
+        syncCityTriplanar = syncCityTriplanarQuality;
+        syncCityTriplanar(graphics.preset, effectiveAnisotropy);
         setProgressListener?.(null);
         if (disposed) {
           disposeObjectSubtree(city);
