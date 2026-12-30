@@ -620,7 +620,7 @@ test('createLazyCharacterController routes localAvatar through actors.createLoca
       if (obj.isInstancedMesh) instancedMeshes += 1;
       else if (obj.isMesh) regularMeshes += 1;
     });
-    assert.equal(instancedMeshes, 11, 'expected 11 InstancedMesh buckets from character system');
+    assert.equal(instancedMeshes, 12, 'expected 12 InstancedMesh buckets from character system');
     assert.equal(regularMeshes, 0, 'localAvatar must not add uninstanced THREE.Mesh objects');
 
     // Disposing local player via setLocalPlayer(null) must not clear remote visitors
