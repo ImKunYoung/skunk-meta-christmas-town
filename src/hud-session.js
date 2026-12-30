@@ -5561,68 +5561,7 @@ export function createHudSession(bridge) {
             navPadToggle = settingsPopoverController.getNavPadToggle();
             settingsPhotoButton = settingsPopoverController.getSettingsPhotoButton();
             webcamDeviceSelect = get('webcam-device');
-            const mountedWebcamPreviewToggle = get('webcam-preview-toggle');
-            const mountedWebcamPreviewLabel = get('webcam-preview-label');
-            const mountedWebcamSettingsPreview = get('webcam-settings-preview');
-            const mountedWebcamSettingsPreviewVideo = get('webcam-settings-preview-video');
-            const mountedWebcamSettingsStatus = get('webcam-settings-status');
-            const mountedWebcamSettingsRecovery = get('webcam-settings-recovery');
-            const mountedWebcamLowBandwidthInput = get('webcam-low-bandwidth');
-            const mountedWebcamBlurGroup = get('webcam-blur-group');
-            settingsWebcamPreviewSubscriber = (snapshot) => {
-              if (!snapshot) return;
-              const active = snapshot.state === 'on';
-              const pending = snapshot.state === 'pending';
-              const errorText = snapshot.errorKey ? t(snapshot.errorKey) : '';
-              const statusText = pending
-                ? t('webcam.previewPending')
-                : active
-                  ? t('webcam.previewActive')
-                  : '';
-              if (mountedWebcamPreviewToggle) {
-                syncToggleButton(mountedWebcamPreviewToggle, {
-                  pressed: active,
-                  state: snapshot.state || 'off',
-                  label: active ? t('arrival.stopCameraPreview') : t('arrival.testCamera'),
-                  labelEl: mountedWebcamPreviewLabel,
-                  ariaLabel: null,
-                });
-              }
-              if (mountedWebcamSettingsPreview) {
-                mountedWebcamSettingsPreview.hidden = !active;
-              }
-              if (mountedWebcamSettingsPreviewVideo) {
-                const nextStream = active ? (snapshot.stream ?? null) : null;
-                if (mountedWebcamSettingsPreviewVideo.srcObject !== nextStream) {
-                  mountedWebcamSettingsPreviewVideo.srcObject = nextStream;
-                }
-                if (nextStream && typeof mountedWebcamSettingsPreviewVideo.play === 'function') {
-                  void mountedWebcamSettingsPreviewVideo.play().catch(() => {});
-                }
-              }
-              if (mountedWebcamSettingsStatus) {
-                mountedWebcamSettingsStatus.hidden = !statusText;
-                mountedWebcamSettingsStatus.textContent = statusText;
-              }
-              if (mountedWebcamSettingsRecovery) {
-                mountedWebcamSettingsRecovery.hidden = !errorText;
-                mountedWebcamSettingsRecovery.textContent = errorText;
-              }
-              if (mountedWebcamLowBandwidthInput) {
-                mountedWebcamLowBandwidthInput.checked = Boolean(snapshot.lowBandwidth);
-              }
-              if (mountedWebcamBlurGroup) {
-                const activeMode =
-                  snapshot.blurPending || snapshot.blurPaused ? null : snapshot.blurMode || 'off';
-                const buttons = mountedWebcamBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? [];
-                for (const btn of buttons) {
-                  btn.setAttribute(
-                    'aria-pressed',
-                    String(activeMode !== null && btn.dataset?.blurMode === activeMode),
-                  );
-                }
-              }
-            };
+            settingsWebcamPreviewSubscriber = settingsPopoverController.renderWebcamPreviewState;
             attachSettingsWebcamPreviewSubscriber();
             renderSettingsWebcamUI();
             void refreshCameraDevices();
