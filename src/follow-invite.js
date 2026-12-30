@@ -1,6 +1,24 @@
 import { projectVisitorAvailability } from '../shared/presence.js';
 
-export default function createFollowInviteController(opts) {
+export default function createFollowInviteController(input) {
+  const opts = Array.isArray(input)
+    ? {
+        getSelf: input[0],
+        getOthers: () => input[1],
+        blockedPeers: input[2],
+        getSocket: input[3],
+        isQuietMode: input[4],
+        getWayfinding: input[5],
+        t: input[6],
+        localizeRegion: input[7],
+        showToast: input[8],
+        markLocalActivity: input[9],
+        requestTeleport: input[10],
+        handleIncomingAlert: input[11],
+        bg: input[12],
+        onSyncPeer: input[13],
+      }
+    : input;
   const {
     getSelf = opts.self,
     getOthers = opts.others ? () => opts.others : undefined,

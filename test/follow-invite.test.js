@@ -540,3 +540,39 @@ test('followInvite i18n keys exist in EN/KO with Hangul and satisfy WCAG SC 2.5.
     }
   }
 });
+
+test('createFollowInviteController supports compact tuple-array bridge from hud-session', () => {
+  const sent = [];
+  const synced = [];
+  const toasts = [];
+  const others = new Map([
+    ['p2', { id: 'p2', name: 'Sofia', status: 'available', x: 5, north: 0 }],
+  ]);
+  const socket = {
+    readyState: WebSocket.OPEN,
+    send: (raw) => sent.push(JSON.parse(raw)),
+  };
+  const ctrl = createFollowInviteController([
+    () => ({ id: 'p1', name: 'Mateo', status: 'available', x: 0, north: 0 }),
+    others,
+    new Set(),
+    () => socket,
+    () => false,
+    () => ({ startFollowing: () => true }),
+    t,
+    (area) => ({ location: area }),
+    (title, detail, opts) => toasts.push({ title, detail, opts }),
+    () => {},
+    () => {},
+    (_pkt, h) => h.showVisible({ senderId: 'p2', senderName: 'Sofia', rawArea: 'Plaza' }),
+    async () => ({ recordBackgroundFollowInvite: () => {} }),
+    (id) => synced.push(id),
+  ]);
+  ctrl.req('p2');
+  assert.deepEqual(sent, [{ type: 'follow_invite', targetId: 'p2' }]);
+  ctrl.pkt({ type: 'follow_invite_sent', targetId: 'p2', targetName: 'Sofia', cooldownMs: 5000 });
+  assert.ok(ctrl.cd('p2') > 0);
+  assert.deepEqual(synced, ['p2']);
+  assert.equal(toasts.length, 1);
+  ctrl.clrAll();
+});

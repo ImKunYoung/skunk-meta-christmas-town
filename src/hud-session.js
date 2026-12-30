@@ -1334,7 +1334,7 @@ export function createHudSession(bridge) {
             t,
             onReplayRing: (ring) => showRingToast(ring),
             onReplayGather: (invite) => showGatherInviteToast(invite),
-            onReplayFollowInvite: (invite) => runFollowInvite((ctrl) => ctrl.show(invite)),
+            onReplayFollowInvite: (invite) => runFollowInvite('show', invite),
             onLocateVisitor: (id) => locateVisitor(id),
             onOpenChat: () => setChatOpen(true),
           });
@@ -7371,44 +7371,39 @@ export function createHudSession(bridge) {
     () =>
       import('./follow-invite.js').then((mod) => {
         if (!followInviteController) {
-          followInviteController = mod.default({
-            self: () => self,
+          followInviteController = mod.default([
+            () => self,
             others,
-            blocked: blockedPeers,
-            sock: () => socket,
-            quiet: () => quietMode,
-            wf: ensureWayfinding,
+            blockedPeers,
+            () => socket,
+            () => quietMode,
+            ensureWayfinding,
             t,
-            loc: localizeRegion,
-            toast: showToast,
-            act: markLocalActivity,
-            tp: requestTeleport,
-            alert: handleIncomingAlert,
-            bg: ensureBackgroundAlerts,
-            sync: (id) => {
+            localizeRegion,
+            showToast,
+            markLocalActivity,
+            requestTeleport,
+            handleIncomingAlert,
+            ensureBackgroundAlerts,
+            (id) => {
               const peer = others.get(id);
               if (peer) rosterUi?.updatePeerVoice(id, peer);
               syncOpenVisitorCard(id);
             },
-          });
+          ]);
         }
         return followInviteController;
       }),
     { fallback: null, logLabel: 'follow invite' },
   );
 
-  function runFollowInvite(fn) {
-    if (followInviteController) fn(followInviteController);
-    else void ensureFollowInvite().then((ctrl) => ctrl && fn(ctrl));
+  function runFollowInvite(method, arg) {
+    if (followInviteController) followInviteController[method](arg);
+    else void ensureFollowInvite().then((ctrl) => ctrl?.[method](arg));
   }
 
-  function getFollowInviteCooldownRemaining(targetId) {
-    return followInviteController?.cd(targetId) ?? 0;
-  }
-
-  function requestFollowInvite(targetId) {
-    runFollowInvite((ctrl) => ctrl.req(targetId));
-  }
+  const getFollowInviteCooldownRemaining = (targetId) => followInviteController?.cd(targetId) ?? 0;
+  const requestFollowInvite = (targetId) => runFollowInvite('req', targetId);
 
   function showRingToast({ fromId = '', fromName = '', rawArea = '' }) {
     const area = rawArea ? localizeRegion(rawArea).location : '';
@@ -9943,12 +9938,6 @@ export function createHudSession(bridge) {
         case 'gather_invite':
           handleIncomingGatherInvite(packet);
           break;
-        case 'follow_invite':
-        case 'follow_invite_sent':
-        case 'follow_invite_rejected':
-        case 'follow_invite_response':
-          runFollowInvite((ctrl) => ctrl.pkt(packet));
-          break;
         case 'gather_sent':
         case 'gather_rejected':
           runRoomModeration((mod) => mod.handleSocketPacket(packet));
@@ -10252,6 +10241,9 @@ export function createHudSession(bridge) {
             }
             showChatStatus(t('chat.errorGeneric'));
           }
+          break;
+        default:
+          if (packet.type?.startsWith('follow_invite')) runFollowInvite('pkt', packet);
           break;
       }
     };
