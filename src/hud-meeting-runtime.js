@@ -9419,7 +9419,13 @@ export function createPrivateMeetingRuntime({
     };
     const resetZoneDeclineBar = () => {
       selectedZoneDeclineReasonKey = '';
-      if (zoneKnockDeclineBarEl) zoneKnockDeclineBarEl.hidden = true;
+      if (zoneKnockDeclineBarEl) {
+        setElementHidden(zoneKnockDeclineBarEl, true, {
+          doc: resolveDoc(zoneKnockDeclineBarEl, zoneKnockDeclineEl, zoneLockToggleEl),
+          candidates: [zoneKnockDeclineEl, zoneLockToggleEl],
+          fallback: focusWorld,
+        });
+      }
       zoneKnockDeclineEl?.setAttribute?.('aria-expanded', 'false');
       if (zoneKnockDeclineInputEl) zoneKnockDeclineInputEl.value = '';
       for (const chip of zoneKnockReasonChipEls) {
@@ -9540,8 +9546,12 @@ export function createPrivateMeetingRuntime({
       if (event.key === 'Enter') {
         event.preventDefault?.();
         submitZoneDecline();
-      } else if (event.key === 'Escape') {
+      }
+    });
+    zoneKnockDeclineBarEl?.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !zoneKnockDeclineBarEl.hidden) {
         event.preventDefault?.();
+        event.stopPropagation?.();
         resetZoneDeclineBar();
         zoneKnockDeclineEl?.focus?.({ preventScroll: true });
       }
@@ -11285,9 +11295,17 @@ export function createPrivateMeetingRuntime({
     renderPrivateZoneLockBadge(zone, lock);
     if (!zone) {
       if (slideReaderEl?.dataset) delete slideReaderEl.dataset.zoneAccess;
-      if (zoneLockedBannerEl) zoneLockedBannerEl.hidden = true;
+      if (zoneLockedBannerEl) {
+        setElementHidden(zoneLockedBannerEl, true, {
+          doc: resolveDoc(zoneLockedBannerEl, zoneLockToggleEl),
+          fallback: focusWorld,
+        });
+      }
       if (zoneKnockStripEl) {
-        zoneKnockStripEl.hidden = true;
+        setElementHidden(zoneKnockStripEl, true, {
+          doc: resolveDoc(zoneKnockStripEl, zoneLockToggleEl),
+          fallback: focusWorld,
+        });
         if (zoneKnockStripEl.dataset) delete zoneKnockStripEl.dataset.knockId;
       }
       return;
@@ -11301,10 +11319,6 @@ export function createPrivateMeetingRuntime({
           slideReaderEl.dataset.spotId = zone.id;
           slideReaderEl.dataset.zoneAccess = 'locked';
         }
-      }
-      if (zoneKnockStripEl) {
-        zoneKnockStripEl.hidden = true;
-        if (zoneKnockStripEl.dataset) delete zoneKnockStripEl.dataset.knockId;
       }
       if (zoneLockedBannerEl) zoneLockedBannerEl.hidden = false;
       if (zoneLockedTitleEl) {
@@ -11341,18 +11355,62 @@ export function createPrivateMeetingRuntime({
           zoneLockedDetailEl.textContent = translate('meeting.zoneLockedBannerDetail');
         }
       }
-      if (zoneKnockNoteWrapEl) {
-        zoneKnockNoteWrapEl.hidden = isPending;
-      }
-      if (zoneKnockBtnEl) {
-        zoneKnockBtnEl.hidden = isPending;
-        zoneKnockBtnEl.disabled = false;
-      }
-      if (zoneKnockCancelBtnEl) {
-        zoneKnockCancelBtnEl.hidden = !isPending;
-      }
+      const knockBannerDoc = resolveDoc(
+        zoneLockedBannerEl,
+        zoneKnockNoteWrapEl,
+        zoneKnockBtnEl,
+        zoneKnockCancelBtnEl,
+        zoneForceUnlockBtnEl,
+      );
       if (zoneForceUnlockBtnEl) {
-        zoneForceUnlockBtnEl.hidden = !getIsRoomHost?.();
+        setElementHidden(zoneForceUnlockBtnEl, !getIsRoomHost?.(), {
+          doc: knockBannerDoc,
+          candidates: [isPending ? zoneKnockCancelBtnEl : zoneKnockBtnEl],
+          fallback: focusWorld,
+        });
+      }
+      if (isPending) {
+        if (zoneKnockCancelBtnEl) {
+          zoneKnockCancelBtnEl.hidden = false;
+        }
+        if (zoneKnockNoteWrapEl) {
+          setElementHidden(zoneKnockNoteWrapEl, true, {
+            doc: knockBannerDoc,
+            candidates: [zoneKnockCancelBtnEl, zoneForceUnlockBtnEl],
+            fallback: focusWorld,
+          });
+        }
+        if (zoneKnockBtnEl) {
+          setElementHidden(zoneKnockBtnEl, true, {
+            doc: knockBannerDoc,
+            candidates: [zoneKnockCancelBtnEl, zoneForceUnlockBtnEl],
+            fallback: focusWorld,
+          });
+          zoneKnockBtnEl.disabled = false;
+        }
+      } else {
+        if (zoneKnockNoteWrapEl) {
+          zoneKnockNoteWrapEl.hidden = false;
+        }
+        if (zoneKnockBtnEl) {
+          zoneKnockBtnEl.hidden = false;
+          zoneKnockBtnEl.disabled = false;
+        }
+        if (zoneKnockCancelBtnEl) {
+          setElementHidden(zoneKnockCancelBtnEl, true, {
+            doc: knockBannerDoc,
+            candidates: [zoneKnockBtnEl, zoneKnockNoteInputEl, zoneForceUnlockBtnEl],
+            fallback: focusWorld,
+          });
+        }
+      }
+      if (zoneKnockStripEl) {
+        setElementHidden(zoneKnockStripEl, true, {
+          doc: resolveDoc(zoneKnockStripEl, zoneKnockBtnEl, zoneKnockCancelBtnEl),
+          candidates: [isPending ? zoneKnockCancelBtnEl : zoneKnockBtnEl, zoneForceUnlockBtnEl],
+          fallback: focusWorld,
+        });
+        if (zoneKnockStripEl.dataset) delete zoneKnockStripEl.dataset.knockId;
       }
       return;
     }
@@ -11360,7 +11418,6 @@ export function createPrivateMeetingRuntime({
     if (slideReaderEl?.dataset) {
       delete slideReaderEl.dataset.zoneAccess;
     }
-    if (zoneLockedBannerEl) zoneLockedBannerEl.hidden = true;
     if (zoneLockToggleEl) {
       zoneLockToggleEl.hidden = false;
       zoneLockToggleEl.disabled = false;
@@ -11369,6 +11426,13 @@ export function createPrivateMeetingRuntime({
         'aria-label',
         translate(lock.locked ? 'meeting.zoneLockedBtnAria' : 'meeting.zoneLockBtnAria'),
       );
+    }
+    if (zoneLockedBannerEl) {
+      setElementHidden(zoneLockedBannerEl, true, {
+        doc: resolveDoc(zoneLockedBannerEl, zoneLockToggleEl),
+        candidates: [zoneLockToggleEl],
+        fallback: focusWorld,
+      });
     }
     if (zoneLockLabelEl) {
       zoneLockLabelEl.textContent = translate(
@@ -11385,19 +11449,31 @@ export function createPrivateMeetingRuntime({
       }
     }
     if (zoneKnockStripEl) {
+      const knockStripDoc = resolveDoc(
+        zoneKnockStripEl,
+        zoneKnockDeclineBarEl,
+        zoneKnockDeclineEl,
+        zoneLockToggleEl,
+      );
       if (visibleKnocks.length > 0) {
         const first = visibleKnocks[0];
+        zoneKnockStripEl.hidden = false;
         if (lastRenderedZoneKnockId !== first.knockId) {
           lastRenderedZoneKnockId = first.knockId;
           selectedZoneDeclineReasonKey = '';
-          if (zoneKnockDeclineBarEl) zoneKnockDeclineBarEl.hidden = true;
+          if (zoneKnockDeclineBarEl) {
+            setElementHidden(zoneKnockDeclineBarEl, true, {
+              doc: knockStripDoc,
+              candidates: [zoneKnockDeclineEl, zoneLockToggleEl],
+              fallback: focusWorld,
+            });
+          }
           zoneKnockDeclineEl?.setAttribute?.('aria-expanded', 'false');
           if (zoneKnockDeclineInputEl) zoneKnockDeclineInputEl.value = '';
           for (const chip of zoneKnockReasonChipEls) {
             chip.setAttribute?.('aria-pressed', 'false');
           }
         }
-        zoneKnockStripEl.hidden = false;
         if (zoneKnockStripEl.dataset) {
           zoneKnockStripEl.dataset.knockId = first.knockId;
         }
@@ -11427,7 +11503,13 @@ export function createPrivateMeetingRuntime({
       } else {
         lastRenderedZoneKnockId = null;
         selectedZoneDeclineReasonKey = '';
-        if (zoneKnockDeclineBarEl) zoneKnockDeclineBarEl.hidden = true;
+        if (zoneKnockDeclineBarEl) {
+          setElementHidden(zoneKnockDeclineBarEl, true, {
+            doc: knockStripDoc,
+            candidates: [zoneLockToggleEl],
+            fallback: focusWorld,
+          });
+        }
         zoneKnockDeclineEl?.setAttribute?.('aria-expanded', 'false');
         if (zoneKnockDeclineInputEl) zoneKnockDeclineInputEl.value = '';
         for (const chip of zoneKnockReasonChipEls) {
@@ -11437,7 +11519,11 @@ export function createPrivateMeetingRuntime({
           zoneKnockNoteTextEl.textContent = '';
           zoneKnockNoteTextEl.hidden = true;
         }
-        zoneKnockStripEl.hidden = true;
+        setElementHidden(zoneKnockStripEl, true, {
+          doc: knockStripDoc,
+          candidates: [zoneLockToggleEl],
+          fallback: focusWorld,
+        });
         if (zoneKnockStripEl.dataset) delete zoneKnockStripEl.dataset.knockId;
       }
     }
@@ -11694,12 +11780,15 @@ export function createPrivateMeetingRuntime({
             spotMap = new Map();
             incomingZoneKnocks.set(spotId, spotMap);
           }
-          const isNew = !spotMap.has(knockId);
+          const existing = spotMap.get(knockId) ?? null;
+          const isNew = !existing;
+          const note =
+            typeof packet.note === 'string' ? packet.note.trim() : (existing?.note ?? '');
           spotMap.set(knockId, {
             knockId,
             requesterId,
             requesterName: typeof packet.requesterName === 'string' ? packet.requesterName : '',
-            note: typeof packet.note === 'string' ? packet.note.trim() : '',
+            note,
             expiresAt: Number.isFinite(packet.expiresAt) ? packet.expiresAt : null,
           });
           renderZoneLockUI();
@@ -11767,12 +11856,19 @@ export function createPrivateMeetingRuntime({
           return true;
         }
         if (action === 'error') {
+          const code = typeof packet.code === 'string' ? packet.code : '';
           outgoingZoneKnocks.set(spotId, {
             status: 'error',
             knockId: null,
-            code: typeof packet.code === 'string' ? packet.code : '',
+            code,
           });
           renderZoneLockUI();
+          if (allowFeedback) {
+            packetAnnouncer?.announcePolite?.(mapZoneKnockError(code), {
+              dedupeKey: 'meeting-zone-knock',
+              forceRepeat: true,
+            });
+          }
           return true;
         }
         if (action === 'resolved') {

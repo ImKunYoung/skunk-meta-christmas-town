@@ -297,7 +297,10 @@ export function createHudToastController({
             event.preventDefault();
             event.stopPropagation();
             submitDecline();
-          } else if (event.key === 'Escape') {
+          }
+        });
+        row.addEventListener('keydown', (event) => {
+          if (event.key === 'Escape' && !row.hidden) {
             event.preventDefault();
             event.stopPropagation();
             row.hidden = true;

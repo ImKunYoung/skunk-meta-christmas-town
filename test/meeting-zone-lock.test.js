@@ -1242,3 +1242,433 @@ test('broadcastMeetingZoneLock preserves per-peer admitted flags with at most 2 
   }
   assert.equal(lockStringifyCalls, 1);
 });
+
+test('pending knock notes survive occupant in-zone moves and teleport re-entry without redundant move broadcasts', async (t) => {
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    zoneKnockTtlMs: 15_000,
+  });
+  const roomId = 'knock-note-sync-room';
+  const host = await joinPeer(t, srv.origin, 'Host', 'meeting-consejo', roomId);
+  const coHost = await joinPeer(t, srv.origin, 'CoHost', 'meeting-consejo', roomId);
+  const visitorWithNote = await joinPeer(t, srv.origin, 'Marisol', OUTSIDE_SPOT_ID, roomId);
+  const visitorNoNote = await joinPeer(t, srv.origin, 'Mateo', OUTSIDE_SPOT_ID, roomId);
+
+  host.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await host.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await coHost.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+
+  await teleportToSpot(visitorWithNote.client, 'meeting-consejo');
+  await teleportToSpot(visitorNoNote.client, 'meeting-consejo');
+
+  visitorWithNote.client.send({
+    type: 'meeting_zone_knock',
+    spotId: 'meeting-consejo',
+    action: 'knock',
+    note: 'Bringing Q4 budget slides',
+  });
+  const pendingWithNote = await visitorWithNote.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'pending',
+  );
+  const initialNoteReq = await host.client.nextPacket(
+    (p) =>
+      p.type === 'meeting_zone_knock' &&
+      p.action === 'request' &&
+      p.knockId === pendingWithNote.knockId,
+  );
+  assert.equal(initialNoteReq.note, 'Bringing Q4 budget slides');
+
+  visitorNoNote.client.send({
+    type: 'meeting_zone_knock',
+    spotId: 'meeting-consejo',
+    action: 'knock',
+  });
+  const pendingNoNote = await visitorNoNote.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'pending',
+  );
+  const initialNoNoteReq = await host.client.nextPacket(
+    (p) =>
+      p.type === 'meeting_zone_knock' &&
+      p.action === 'request' &&
+      p.knockId === pendingNoNote.knockId,
+  );
+  assert.equal('note' in initialNoNoteReq, false);
+
+  // Accepted in-zone moves do not re-broadcast pending knocks.
+  const pose = await teleportToSpot(host.client, 'meeting-consejo');
+  for (let step = 1; step <= 4; step += 1) {
+    host.client.send({
+      type: 'move',
+      x: pose.x + (step % 2 === 0 ? 0.02 : -0.02),
+      north: pose.north,
+      angle: step * 0.3,
+    });
+    await coHost.client.nextPacket(
+      (p) =>
+        (p.type === 'move' && p.id === host.id) ||
+        (p.type === 'moves' &&
+          Array.isArray(p.moves) &&
+          p.moves.some((entry) => entry.id === host.id)),
+      1_000,
+    );
+    await new Promise((r) => setTimeout(r, 45));
+  }
+  await host.client.expectNone(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+    120,
+  );
+
+  // Host teleports out and back in -> receives both pending knocks with note intact / omitted appropriately.
+  await teleportToSpot(host.client, OUTSIDE_SPOT_ID);
+  await coHost.client.nextPacket(
+    (p) => p.type === 'meeting_zone_lock' && p.reason === 'occupancy' && p.admittedCount === 1,
+  );
+  await teleportToSpot(host.client, 'meeting-consejo');
+
+  const resynced = new Map();
+  for (let i = 0; i < 2; i += 1) {
+    const req = await host.client.nextPacket(
+      (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+    );
+    resynced.set(req.knockId, req);
+  }
+  assert.equal(resynced.get(pendingWithNote.knockId)?.note, 'Bringing Q4 budget slides');
+  assert.equal('note' in (resynced.get(pendingNoNote.knockId) ?? {}), false);
+});
+
+test('createPrivateMeetingRuntime preserves knock notes on resync, manages focus across knock controls, announces knock errors politely, and closes decline bar on container Escape', () => {
+  setLocale('en');
+  const elements = new Map();
+  const doc = {
+    activeElement: null,
+    getElementById: (id) => elements.get(id) ?? null,
+    createElement: (tag) => makeEl('', tag),
+  };
+
+  function makeEl(id = '', tag = 'div') {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      id,
+      tagName: tag.toUpperCase(),
+      hidden: false,
+      disabled: false,
+      inert: false,
+      isConnected: true,
+      textContent: '',
+      value: '',
+      dataset: {},
+      children: [],
+      parentElement: null,
+      ownerDocument: doc,
+      classList: {
+        add() {},
+        remove() {},
+        toggle() {},
+        contains() {
+          return false;
+        },
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      click() {
+        for (const fn of listeners.get('click') ?? []) {
+          fn({ currentTarget: el, target: el, preventDefault() {}, stopPropagation() {} });
+        }
+      },
+      emit(type, ev = {}) {
+        let stopped = false;
+        const event = {
+          target: el,
+          preventDefault() {
+            event.defaultPrevented = true;
+          },
+          stopPropagation() {
+            stopped = true;
+            event.propagationStopped = true;
+          },
+          defaultPrevented: false,
+          propagationStopped: false,
+          ...ev,
+        };
+        let curr = el;
+        while (curr && !stopped) {
+          event.currentTarget = curr;
+          for (const fn of curr._listeners.get(type) ?? []) {
+            fn(event);
+          }
+          curr = curr.parentElement;
+        }
+        return event;
+      },
+      focus() {
+        doc.activeElement = el;
+      },
+      appendChild(child) {
+        child.parentElement = el;
+        this.children.push(child);
+        if (child.id) elements.set(child.id, child);
+        return child;
+      },
+      querySelector(sel) {
+        if (sel.startsWith('#')) return elements.get(sel.slice(1)) ?? null;
+        return null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      closest() {
+        return null;
+      },
+      contains(target) {
+        if (!target) return false;
+        if (target === el) return true;
+        return el.children.some((child) => child.contains?.(target));
+      },
+      _listeners: listeners,
+    };
+    if (id) elements.set(id, el);
+    return el;
+  }
+
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const readerEl = makeEl('meeting-slide-reader');
+    const zoneLockBtn = makeEl('meeting-zone-lock-toggle', 'button');
+    const knockStrip = makeEl('meeting-zone-knock-strip');
+    const knockText = makeEl('meeting-zone-knock-text');
+    const knockNoteText = makeEl('meeting-zone-knock-note-text');
+    const knockAdmitBtn = makeEl('meeting-zone-knock-admit', 'button');
+    const knockDeclineBtn = makeEl('meeting-zone-knock-decline', 'button');
+    const knockDeclineBar = makeEl('meeting-zone-knock-decline-bar');
+    knockDeclineBar.hidden = true;
+    const chipWrapping = makeEl('meeting-zone-knock-reason-wrapping', 'button');
+    chipWrapping.dataset.zoneKnockReasonKey = 'meeting.zoneKnockReasonWrappingUp';
+    const knockDeclineInput = makeEl('meeting-zone-knock-decline-input', 'input');
+    const knockDeclineSendBtn = makeEl('meeting-zone-knock-decline-send', 'button');
+    const lockedBanner = makeEl('meeting-zone-locked-banner');
+    const lockedTitle = makeEl('meeting-zone-locked-title');
+    const lockedDetail = makeEl('meeting-zone-locked-detail');
+    const knockNoteWrap = makeEl('meeting-zone-knock-note-wrap');
+    const knockNoteInput = makeEl('meeting-zone-knock-note', 'input');
+    const knockBtn = makeEl('meeting-zone-knock-btn', 'button');
+    const knockCancelBtn = makeEl('meeting-zone-knock-cancel-btn', 'button');
+    knockCancelBtn.hidden = true;
+
+    knockDeclineBar.appendChild(chipWrapping);
+    knockDeclineBar.appendChild(knockDeclineInput);
+    knockDeclineBar.appendChild(knockDeclineSendBtn);
+    knockStrip.appendChild(knockText);
+    knockStrip.appendChild(knockNoteText);
+    knockStrip.appendChild(knockAdmitBtn);
+    knockStrip.appendChild(knockDeclineBtn);
+    knockStrip.appendChild(knockDeclineBar);
+    knockNoteWrap.appendChild(knockNoteInput);
+    lockedBanner.appendChild(lockedTitle);
+    lockedBanner.appendChild(lockedDetail);
+    lockedBanner.appendChild(knockNoteWrap);
+    lockedBanner.appendChild(knockBtn);
+    lockedBanner.appendChild(knockCancelBtn);
+    readerEl.appendChild(zoneLockBtn);
+    readerEl.appendChild(knockStrip);
+    readerEl.appendChild(lockedBanner);
+
+    const announcements = [];
+    let bellCount = 0;
+    const activeZone = { id: 'meeting-consejo', name: 'Casa del Consejo' };
+    const runtime = createPrivateMeetingRuntime({
+      mountSlideReader: () => readerEl,
+      getElementById: (id) => elements.get(id) ?? null,
+      getActiveZone: () => activeZone,
+      getSelf: () => ({ id: 'peer-host' }),
+      getWorld: () => ({
+        getMeetingSlide: () => ({ title: 'Agenda', bullets: [], index: 0, total: 1 }),
+      }),
+      getIsRoomHost: () => false,
+      getBlockedPeers: () => new Set(),
+      playBell: () => {
+        bellCount += 1;
+      },
+      announcer: {
+        announcePolite(message, opts) {
+          announcements.push({ message, opts });
+        },
+      },
+      sendMeetingActionPacket: () => {},
+    });
+
+    runtime.setActiveZone(activeZone);
+    runtime.applyPacket({
+      type: 'meeting_zone_lock',
+      spotId: 'meeting-consejo',
+      locked: true,
+      admitted: true,
+      admittedCount: 1,
+    });
+
+    // 1. Incoming knock with note; re-synced request omitting note preserves stored note without duplicate chimes/announcements.
+    const beforeKnockAnnouncements = announcements.length;
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'request',
+      knockId: 'k-1',
+      requesterId: 'peer-marisol',
+      requesterName: 'Marisol',
+      note: 'Quick Q4 sync',
+    });
+    assert.equal(knockNoteText.textContent, '“Quick Q4 sync”');
+    assert.equal(bellCount, 1);
+    assert.equal(announcements.length, beforeKnockAnnouncements + 1);
+
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'request',
+      knockId: 'k-1',
+      requesterId: 'peer-marisol',
+      requesterName: 'Marisol',
+    });
+    assert.equal(knockNoteText.textContent, '“Quick Q4 sync”');
+    assert.equal(bellCount, 1);
+    assert.equal(announcements.length, beforeKnockAnnouncements + 1);
+
+    // Explicit string note on re-sync updates the stored note.
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'request',
+      knockId: 'k-1',
+      requesterId: 'peer-marisol',
+      requesterName: 'Marisol',
+      note: 'Updated note',
+    });
+    assert.equal(knockNoteText.textContent, '“Updated note”');
+
+    // 2. Pressing Escape from preset chip, text input, or Send button closes decline bar and restores focus to Decline button.
+    for (const control of [chipWrapping, knockDeclineInput, knockDeclineSendBtn]) {
+      knockDeclineBtn.click();
+      assert.equal(knockDeclineBar.hidden, false);
+      assert.equal(knockDeclineBtn.getAttribute('aria-expanded'), 'true');
+      control.focus();
+      const ev = control.emit('keydown', { key: 'Escape' });
+      assert.equal(ev.defaultPrevented, true);
+      assert.equal(ev.propagationStopped, true);
+      assert.equal(knockDeclineBar.hidden, true);
+      assert.equal(knockDeclineBtn.getAttribute('aria-expanded'), 'false');
+      assert.equal(doc.activeElement, knockDeclineBtn);
+    }
+
+    // 3. Hiding decline bar when active knock changes moves focus to Decline button; hiding knock strip moves focus to zone lock toggle.
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'request',
+      knockId: 'k-2',
+      requesterId: 'peer-mateo',
+      requesterName: 'Mateo',
+    });
+    knockDeclineBtn.click();
+    knockDeclineInput.focus();
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'resolved',
+      knockId: 'k-1',
+    });
+    assert.equal(knockDeclineBar.hidden, true);
+    assert.equal(doc.activeElement, knockDeclineBtn);
+
+    knockAdmitBtn.focus();
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'resolved',
+      knockId: 'k-2',
+    });
+    assert.equal(knockStrip.hidden, true);
+    assert.equal(doc.activeElement, zoneLockBtn);
+
+    // 4. Outsider banner focus transitions across submit (from note input and Knock button), cancel, declined, and error.
+    runtime.applyPacket({
+      type: 'meeting_zone_lock',
+      spotId: 'meeting-consejo',
+      locked: true,
+      admitted: false,
+      admittedCount: 1,
+    });
+    knockNoteInput.focus();
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'pending',
+      knockId: 'k-out-1',
+    });
+    assert.equal(knockNoteWrap.hidden, true);
+    assert.equal(knockCancelBtn.hidden, false);
+    assert.equal(doc.activeElement, knockCancelBtn);
+
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'cancelled',
+      knockId: 'k-out-1',
+    });
+    assert.equal(knockCancelBtn.hidden, true);
+    assert.equal(knockBtn.hidden, false);
+    assert.equal(doc.activeElement, knockBtn);
+
+    knockBtn.focus();
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'pending',
+      knockId: 'k-out-2',
+    });
+    assert.equal(doc.activeElement, knockCancelBtn);
+
+    // 5. Knock error announces mapped error string politely when allowFeedback is true, and restores focus to Knock button.
+    const beforeErrorAnnouncements = announcements.length;
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'error',
+      code: 'rate_limited',
+    });
+    assert.equal(doc.activeElement, knockBtn);
+    assert.equal(announcements.length, beforeErrorAnnouncements + 1);
+    assert.equal(announcements.at(-1).message, lockedDetail.textContent);
+    assert.deepEqual(announcements.at(-1).opts, {
+      dedupeKey: 'meeting-zone-knock',
+      forceRepeat: true,
+    });
+
+    // Silent error replay (allowFeedback: false) updates text without announcing.
+    runtime.applyPacket(
+      {
+        type: 'meeting_zone_knock',
+        spotId: 'meeting-consejo',
+        action: 'error',
+        code: 'queue_full',
+      },
+      { allowFeedback: false },
+    );
+    assert.equal(announcements.length, beforeErrorAnnouncements + 1);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
