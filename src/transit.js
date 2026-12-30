@@ -11,6 +11,7 @@ import {
   TROLLEY_DECK_OFFSET_Y,
   TROLLEY_SPEED,
 } from '../shared/transit.js';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
 import {
   localizeCableCar,
@@ -96,16 +97,18 @@ const { brushedMetal: metalPbr, wood: woodPbr } = getCharacterPbrTextures();
 
 function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55, options = {}) {
   const { metalness = 0, map, roughnessMap, bumpMap, bumpScale } = options;
-  return new THREE.MeshStandardMaterial({
-    color: hex,
-    roughness,
-    metalness,
-    ...(emissive ? { emissive, emissiveIntensity: emIntensity } : {}),
-    ...(map ? { map } : {}),
-    ...(roughnessMap ? { roughnessMap } : {}),
-    ...(bumpMap ? { bumpMap } : {}),
-    ...(bumpScale !== undefined ? { bumpScale } : {}),
-  });
+  return applyAtmosphericFogShader(
+    new THREE.MeshStandardMaterial({
+      color: hex,
+      roughness,
+      metalness,
+      ...(emissive ? { emissive, emissiveIntensity: emIntensity } : {}),
+      ...(map ? { map } : {}),
+      ...(roughnessMap ? { roughnessMap } : {}),
+      ...(bumpMap ? { bumpMap } : {}),
+      ...(bumpScale !== undefined ? { bumpScale } : {}),
+    }),
+  );
 }
 
 function mergeBucket(geometries) {
