@@ -2400,6 +2400,7 @@ test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and be
   let overlayDrawCalls = 0;
   let overlayTriangles = 0;
   overlays.group.traverse((obj) => {
+    if (!obj.visible) return;
     if (obj.isBatchedMesh) {
       overlayDrawCalls += 1;
       overlayTriangles += countBatchedTriangles(obj);
