@@ -185,6 +185,9 @@ export function expandDistrictArrival(arrival, arrivalBinary = null) {
 }
 
 const ENCLOSED_SPOT_KINDS = new Set(['cave', 'tunnel', 'fitness', 'meeting', 'supermarket']);
+const GOTHIC_HALL_SPOT_KIND_RE = /^((gothic|great|castle)[_-]hall|(gothic[_-])?cathedral)$/i;
+const GOTHIC_HALL_REGION_RE =
+  /(gothic|(great|castle|banquet)[\s_-]+hall|ribbed[\s_-]+corridor|cath?edral|gran[\s_-]+sal[oó]n|sal[oó]n[\s_-]+g[oó]tico|chapel|capilla|cloister|sanctuary|\bnave\b|\bcast(le|illo)\b)/i;
 const OUTDOOR_EXACT_REGIONS = new Set([
   'café de la estación',
   'cafe de la estacion',
@@ -197,15 +200,32 @@ const OUTDOOR_PREFIX_REGION_RE =
 const ENCLOSED_BUILDING_REGION_RE =
   /(?:^|[\s·&])(?:caf[eé]|chocolater[ií]a|panader[ií]a|supermercado|mercado express|mausoleo|palacio|sala|checkpoint|tower)(?=$|[\s·&])/i;
 
+export function isGothicHallSpotKind(spotKind = '') {
+  return typeof spotKind === 'string' && GOTHIC_HALL_SPOT_KIND_RE.test(spotKind.trim());
+}
+
+export function isGothicHallRegion(regionName = '') {
+  return typeof regionName === 'string' && GOTHIC_HALL_REGION_RE.test(regionName);
+}
+
+export function resolveLocationMood({ regionName = '', spotKind = '' } = {}) {
+  if (spotKind === 'cave' || regionName === 'Cenote Crystal Cave') return 'cave';
+  if (spotKind === 'tunnel' || regionName === 'Marigold Vault Tunnel') return 'tunnel';
+  if (isGothicHallSpotKind(spotKind) || isGothicHallRegion(regionName)) return 'gothic_hall';
+  return 'outdoor';
+}
+
 /**
- * Classifies whether a runtime location is enclosed (cave, tunnel, gym, or interior building)
+ * Classifies whether a runtime location is enclosed (cave, tunnel, Gothic hall, gym, or interior building)
  * using existing region labels, mood state, and spot kinds without extra spatial assets.
  */
 export function isEnclosedLocation({ regionName = '', mood = 'outdoor', spotKind = '' } = {}) {
-  if (mood === 'cave' || mood === 'tunnel') return true;
-  if (spotKind && ENCLOSED_SPOT_KINDS.has(spotKind)) return true;
+  if (mood === 'cave' || mood === 'tunnel' || mood === 'gothic_hall') return true;
+  if (spotKind && (ENCLOSED_SPOT_KINDS.has(spotKind) || isGothicHallSpotKind(spotKind)))
+    return true;
   const name = typeof regionName === 'string' ? regionName.trim().toLowerCase() : '';
   if (!name) return false;
+  if (GOTHIC_HALL_REGION_RE.test(name)) return true;
   if (ALWAYS_ENCLOSED_REGION_RE.test(name)) return true;
   if (OUTDOOR_EXACT_REGIONS.has(name)) return false;
   if (OUTDOOR_PREFIX_REGION_RE.test(name)) return false;

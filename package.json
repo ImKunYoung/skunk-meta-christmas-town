@@ -20,7 +20,8 @@
     "test:browser": "npm run build && node test/browser/browser.js",
     "test:voice": "npm run build && node --test test/browser/voice.browser.test.js",
     "test:reconnect": "npm run build && node --test test/browser/reconnect.browser.test.js",
-    "capture:lighting": "npm run build && node test/browser/lighting-capture.js"
+    "capture:lighting": "npm run build && node test/browser/lighting-capture.js",
+    "capture:closeups": "npm run build && node test/browser/geometry-closeups.js"
   },
   "dependencies": {
     "express": "^5.3.0",

@@ -778,6 +778,30 @@ export function createNavigation(initialDistrict = null, options = null) {
     return id >= 0 ? foundHeight : undefined;
   }
 
+  function surfaceNormalAt(x, north, nearFloor = 0) {
+    const id = findNearestSurface(x, north, nearFloor, Infinity);
+    if (id < 0) return { x: 0, y: 1, z: 0 };
+    const desc = surfaceDescs[id];
+    let dhDx = 0;
+    let dhDn = 0;
+    if (desc.isQuad) {
+      if (desc.hasSlope) {
+        dhDx = desc.px * desc.dh;
+        dhDn = desc.py * desc.dh;
+      }
+    } else if (desc.slopeAxis === 1 && desc.span) {
+      dhDx = desc.dh / desc.span;
+    } else if (desc.slopeAxis === 2 && desc.span) {
+      dhDn = desc.dh / desc.span;
+    }
+    if (dhDx === 0 && dhDn === 0) return { x: 0, y: 1, z: 0 };
+    // Three.js world space maps z = -north, so dh/dz = -dh/dn and normal ~ (-dh/dx, 1, +dh/dn).
+    const nx = -dhDx;
+    const nz = dhDn;
+    const invLen = 1 / Math.hypot(nx, 1, nz);
+    return { x: nx * invLen, y: invLen, z: nz * invLen };
+  }
+
   function hasFooting(x, north, floor, desc, activeCell) {
     const hi = levelAt(floor) - minH;
     const bucket =
@@ -1722,6 +1746,7 @@ export function createNavigation(initialDistrict = null, options = null) {
     isIndexed: () => indexed,
     regionAt,
     floorAt,
+    surfaceNormalAt,
     canStand,
     moveFloor,
     resolveSlidingStep: resolveStep,
