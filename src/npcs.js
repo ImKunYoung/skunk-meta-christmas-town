@@ -11,6 +11,7 @@ import {
   npcs as npcDefs,
 } from '../shared/navigation.js';
 import { isEnclosedLocation } from '../shared/navigation-shared.js';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import {
   boneMat,
   boxGeo,
@@ -51,7 +52,7 @@ const {
   wood: woodPbr,
 } = getCharacterPbrTextures();
 
-const stdMat = (opts) => new THREE.MeshStandardMaterial(opts);
+const stdMat = (opts) => applyAtmosphericFogShader(new THREE.MeshStandardMaterial(opts));
 const emMat = (color, emissive, emissiveIntensity, roughness, metalness = 0, extra = {}) =>
   stdMat({ color, emissive, emissiveIntensity, roughness, metalness, ...extra });
 

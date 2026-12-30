@@ -972,15 +972,25 @@ test('shared lantern-glow and trim materials inject BatchedMesh emissive color h
   }
 
   for (const mat of [stoneMat, ironMat]) {
+    const cacheKey = mat.customProgramCacheKey();
     assert.equal(
-      mat.onBeforeCompile,
-      THREE.Material.prototype.onBeforeCompile,
-      'expected stone and iron onBeforeCompile to remain unpatched',
+      cacheKey,
+      'coco-atmospheric-fog-v1',
+      'expected stone and iron to share atmospheric fog cache key without emissive vColor',
     );
-    assert.equal(
-      mat.customProgramCacheKey,
-      THREE.Material.prototype.customProgramCacheKey,
-      'expected stone and iron customProgramCacheKey to remain unpatched',
+    const mockShader = {
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    mat.onBeforeCompile(mockShader, null);
+    assert.doesNotMatch(
+      mockShader.fragmentShader,
+      /totalEmissiveRadiance \*= vColor\.rgb;/,
+      'expected stone and iron not to inject emissive vColor radiance modulation',
+    );
+    assert.match(
+      mockShader.fragmentShader,
+      /uFogHeightFalloff/,
+      'expected stone and iron to include atmospheric height fog shader',
     );
   }
 

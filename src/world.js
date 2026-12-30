@@ -16,6 +16,11 @@ import {
   overlays as overlayDefs,
 } from '../shared/navigation.js';
 import {
+  createAtmosphericFogUniforms,
+  SHARED_ATMOSPHERIC_FOG_UNIFORMS,
+  updateAtmosphericFogUniforms,
+} from './atmospheric-fog.js';
+import {
   clampCameraZoomDistance,
   clampLookSensitivity,
   clampPhotoFov,
@@ -58,6 +63,13 @@ const START_PITCH = 0.045;
 const THIRD_PERSON_DISTANCE = 3.5;
 const THIRD_PERSON_SIT_DISTANCE = 2.75;
 const THIRD_PERSON_SELFIE_DISTANCE = 2.55;
+
+export {
+  createAtmosphericFogUniforms,
+  SHARED_ATMOSPHERIC_FOG_UNIFORMS,
+  updateAtmosphericFogUniforms,
+};
+
 const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
 const CAMERA_COLLISION_MARGIN = 0.24;
@@ -1364,9 +1376,6 @@ export function createWorld(canvas, names, initialGraphics) {
     }
   }
 
-  const outdoorFog = new THREE.Color('#251858');
-  const caveFog = new THREE.Color('#123d5c');
-  const tunnelFog = new THREE.Color('#3b194d');
   let targetMood = 'outdoor';
   let sitting = false;
   let riding = false;
@@ -2426,12 +2435,8 @@ export function createWorld(canvas, names, initialGraphics) {
         accentLight.position.set(0, 18, -50);
       }
 
-      const moodColor =
-        targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
-      const moodDensity = targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0024;
       const fogStep = expSmoothingFactor(dt, 3.5);
-      scene.fog.color.lerp(moodColor, fogStep);
-      scene.fog.density += (moodDensity - scene.fog.density) * fogStep;
+      updateAtmosphericFogUniforms(SHARED_ATMOSPHERIC_FOG_UNIFORMS, targetMood, fogStep, scene.fog);
       syncCameraMatrix();
 
       sky.position.copy(camera.position);

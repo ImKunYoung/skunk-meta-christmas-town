@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
 
 const SPATIAL_BATCH_CELL_SIZE = 140;
@@ -326,6 +327,7 @@ function createMergedBatchMaterial(template, info) {
   if (isEmissive) {
     applyEmissiveVColorShader(material);
   }
+  applyAtmosphericFogShader(material);
   return material;
 }
 
@@ -594,6 +596,7 @@ function buildMaterialBatch(bucket, root, state) {
   } = state;
   const { cellTag, list, bounds, mergedMaterial, isEmissiveMerged } = bucket;
   const material = mergedMaterial ?? list[0].material;
+  applyAtmosphericFogShader(material);
   const baseName = material.name ? `Coco_Batch_${material.name}` : 'Coco_Batch';
 
   const batch = buildStaticBatchedMesh({
