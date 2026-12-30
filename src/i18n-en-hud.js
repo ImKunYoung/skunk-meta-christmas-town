@@ -917,8 +917,6 @@ export const MESSAGES_EN_HUD = {
   'meeting.boardPageRenameInputAria': 'Page title',
   'meeting.boardPageDeleteAria': 'Delete {title}',
   'meeting.boardZoomControlsAria': 'Whiteboard zoom controls',
-  'meeting.boardZoomOutAria': 'Zoom out',
-  'meeting.boardZoomInAria': 'Zoom in',
   'meeting.boardZoomReset': 'Reset',
   'meeting.boardZoomResetAria': 'Reset view',
   'meeting.boardColorMint': 'Mint cyan',
@@ -937,6 +935,14 @@ export const MESSAGES_EN_HUD = {
   'meeting.boardExportPng': 'Export PNG',
   'meeting.boardCanvasAria':
     'Shared meeting whiteboard canvas. Use Arrow keys to move cursor, Shift plus Arrows for fine steps, Home to center, Space or Enter to draw, and Escape to cancel.',
+  'meeting.boardViewportAria': 'Whiteboard viewport controls',
+  'meeting.boardZoomOutAria': 'Zoom out',
+  'meeting.boardZoomInAria': 'Zoom in',
+  'meeting.boardFit': 'Fit',
+  'meeting.boardFollow': 'Follow',
+  'meeting.boardFollowing': 'Following {name}',
+  'meeting.boardFollowingGeneric': 'Following',
+  'meeting.boardMinimapAria': 'Whiteboard minimap',
   'meeting.boardItemDeleteAria': 'Delete board item',
   'meeting.boardItemEditPlaceholder': 'Type note or label…',
   'meeting.boardKeyboardHint':

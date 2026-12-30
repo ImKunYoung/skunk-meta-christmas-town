@@ -1182,6 +1182,9 @@ export function createWorld(canvas, names, initialGraphics) {
   let cityStats = { batches: 0, nodes: 0 };
   let cityRoot = null;
   let cityPbr = null;
+  let cityFarLod = null;
+  let resolveFogTarget = null;
+  const altitudeFogStrength = { value: 1 };
   canvas.__renderInfo = () => ({
     calls: renderer.info.render.calls,
     triangles: renderer.info.render.triangles,
@@ -1376,6 +1379,9 @@ export function createWorld(canvas, names, initialGraphics) {
     }
   }
 
+  const outdoorFog = new THREE.Color('#251858');
+  const caveFog = new THREE.Color('#123d5c');
+  const tunnelFog = new THREE.Color('#3b194d');
   let targetMood = 'outdoor';
   let sitting = false;
   let riding = false;
@@ -1732,6 +1738,7 @@ export function createWorld(canvas, names, initialGraphics) {
         camera.far = graphics.drawDistance;
         camera.updateProjectionMatrix();
       }
+      cityFarLod?.update(camera.position, graphics.preset, { force: true });
       if (!graphics.bloom) {
         disposePostProcessing();
       }
@@ -1988,8 +1995,17 @@ export function createWorld(canvas, names, initialGraphics) {
       const report = (update) => onProgress?.(update);
       try {
         setProgressListener?.(report);
-        const [{ scene: city }, { optimizeInstancingAsync }, { createCityPbrManager }] =
-          await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
+        const [
+          { scene: city },
+          {
+            optimizeInstancingAsync,
+            applyAltitudeFogToCity,
+            createCityFarLodController,
+            resolveMoodFogTarget,
+          },
+          { createCityPbrManager },
+        ] = await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
+        resolveFogTarget = resolveMoodFogTarget;
         setProgressListener?.(null);
         if (disposed) {
           disposeObjectSubtree(city);
@@ -2040,7 +2056,10 @@ export function createWorld(canvas, names, initialGraphics) {
             }
           }
         });
+        applyAltitudeFogToCity(city, altitudeFogStrength);
         syncDirectDithering();
+        cityFarLod = createCityFarLodController(city);
+        cityFarLod.update(camera.position, graphics.preset, { force: true });
         cityStats = { batches, nodes };
         cityRoot = city;
         scene.add(city);
@@ -2241,6 +2260,8 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.dispose();
 
       if (cityRoot) {
+        cityFarLod?.reset();
+        cityFarLod = null;
         disposeObjectSubtree(cityRoot);
         cityRoot = null;
         cityStats = { batches: 0, nodes: 0 };
@@ -2435,9 +2456,23 @@ export function createWorld(canvas, names, initialGraphics) {
         accentLight.position.set(0, 18, -50);
       }
 
-      const fogStep = expSmoothingFactor(dt, 3.5);
-      updateAtmosphericFogUniforms(SHARED_ATMOSPHERIC_FOG_UNIFORMS, targetMood, fogStep, scene.fog);
       syncCameraMatrix();
+      camera.getWorldDirection(sightingCamDir);
+      const moodColor =
+        targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
+      const fogTarget = resolveFogTarget
+        ? resolveFogTarget({ mood: targetMood, player, cameraDir: sightingCamDir })
+        : {
+            density: targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0015,
+            altitudeStrength: targetMood === 'outdoor' ? 1 : 0,
+          };
+      const fogStep = expSmoothingFactor(dt, 3.5);
+      updateAtmosphericFogUniforms(SHARED_ATMOSPHERIC_FOG_UNIFORMS, targetMood, fogStep, null);
+      scene.fog.color.lerp(moodColor, fogStep);
+      scene.fog.density += (fogTarget.density - scene.fog.density) * fogStep;
+      altitudeFogStrength.value +=
+        (fogTarget.altitudeStrength - altitudeFogStrength.value) * fogStep;
+      cityFarLod?.update(camera.position, graphics.preset);
 
       sky.position.copy(camera.position);
       sky.material.uniforms.elapsed.value = ambientTime;

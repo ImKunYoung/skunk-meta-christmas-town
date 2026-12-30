@@ -723,78 +723,86 @@ function stripUnusedDracoDecodersPlugin() {
   };
 }
 
-const SELFIE_SEGMENTATION_DIR = path.resolve(
-  rootDir,
-  'node_modules/@mediapipe/selfie_segmentation',
-);
-const SELFIE_SEGMENTATION_FILES = [
-  'selfie_segmentation.js',
-  'selfie_segmentation.binarypb',
-  'selfie_segmentation_landscape.tflite',
-  'selfie_segmentation_solution_simd_wasm_bin.js',
-  'selfie_segmentation_solution_simd_wasm_bin.wasm',
-  'selfie_segmentation_solution_simd_wasm_bin.data',
-  'selfie_segmentation_solution_wasm_bin.js',
-  'selfie_segmentation_solution_wasm_bin.wasm',
+const TASKS_VISION_WASM_DIR = path.resolve(rootDir, 'node_modules/@mediapipe/tasks-vision/wasm');
+const TASKS_VISION_MODEL_DIR = path.resolve(rootDir, 'src/assets/tasks-vision');
+const TASKS_VISION_ASSETS = [
+  { fileName: 'vision_wasm_internal.js', dir: TASKS_VISION_WASM_DIR },
+  { fileName: 'vision_wasm_internal.wasm', dir: TASKS_VISION_WASM_DIR },
+  { fileName: 'selfie_segmenter_landscape.tflite', dir: TASKS_VISION_MODEL_DIR },
 ];
-const SELFIE_SEGMENTATION_CONTENT_TYPES = {
+const TASKS_VISION_CONTENT_TYPES = {
   '.js': 'application/javascript; charset=utf-8',
   '.wasm': 'application/wasm',
   '.tflite': 'application/octet-stream',
-  '.binarypb': 'application/octet-stream',
-  '.data': 'application/octet-stream',
 };
 
-function computeSelfieSegmentationAssetHash() {
+function computeTasksVisionAssetHash() {
   const hash = createHash('sha256');
-  for (const fileName of [...SELFIE_SEGMENTATION_FILES].sort()) {
+  const sorted = [...TASKS_VISION_ASSETS].sort((a, b) => a.fileName.localeCompare(b.fileName));
+  for (const { fileName, dir } of sorted) {
     hash.update(fileName);
     hash.update('\0');
-    hash.update(readFileSync(path.join(SELFIE_SEGMENTATION_DIR, fileName)));
+    hash.update(readFileSync(path.join(dir, fileName)));
     hash.update('\0');
   }
   return hash.digest('hex').slice(0, 8);
 }
 
-function selfieSegmentationAssetsPlugin() {
+const TASKS_VISION_TELEMETRY_RE =
+  /this\.[A-Za-z0-9_$]+\.send\(\{url:"https:\/\/odml\.pa\.googleapis\.com\/v1\/log"[\s\S]*?"net-send-failed",[A-Za-z0-9_$]+\)\}\)/g;
+
+function tasksVisionAssetsPlugin() {
   let command = 'serve';
   let assetHash = null;
   return {
-    name: 'selfie-segmentation-assets',
+    name: 'tasks-vision-assets',
     config(_userConfig, env) {
       if (env.command !== 'build') return;
-      assetHash = computeSelfieSegmentationAssetHash();
+      assetHash = computeTasksVisionAssetHash();
       return {
         define: {
-          __SELFIE_SEGMENTATION_ASSET_BASE__: JSON.stringify(
-            `/assets/selfie-segmentation-${assetHash}/`,
-          ),
+          __TASKS_VISION_ASSET_BASE__: JSON.stringify(`/assets/tasks-vision-${assetHash}/`),
         },
       };
     },
     configResolved(config) {
       command = config.command;
     },
+    transform(code, id) {
+      const cleanId = id.split('?')[0].replace(/\\/g, '/');
+      if (!cleanId.endsWith('/@mediapipe/tasks-vision/vision_bundle.mjs')) return null;
+      let matchCount = 0;
+      const transformed = code.replace(TASKS_VISION_TELEMETRY_RE, () => {
+        matchCount += 1;
+        return 't?.()';
+      });
+      if (matchCount !== 1) {
+        throw new Error(
+          `tasks-vision-assets: expected 1 telemetry send match in ${cleanId}, found ${matchCount}`,
+        );
+      }
+      return { code: transformed, map: null };
+    },
     buildStart() {
       if (command !== 'build') return;
-      assetHash ??= computeSelfieSegmentationAssetHash();
-      for (const fileName of SELFIE_SEGMENTATION_FILES) {
+      assetHash ??= computeTasksVisionAssetHash();
+      for (const { fileName, dir } of TASKS_VISION_ASSETS) {
         this.emitFile({
           type: 'asset',
-          fileName: `assets/selfie-segmentation-${assetHash}/${fileName}`,
-          source: readFileSync(path.join(SELFIE_SEGMENTATION_DIR, fileName)),
+          fileName: `assets/tasks-vision-${assetHash}/${fileName}`,
+          source: readFileSync(path.join(dir, fileName)),
         });
       }
     },
     configureServer(server) {
-      for (const fileName of SELFIE_SEGMENTATION_FILES) {
+      for (const { fileName, dir } of TASKS_VISION_ASSETS) {
         const ext = path.extname(fileName).toLowerCase();
-        const contentType = SELFIE_SEGMENTATION_CONTENT_TYPES[ext] || 'application/octet-stream';
-        server.middlewares.use(`/assets/selfie-segmentation/${fileName}`, (_req, res) => {
+        const contentType = TASKS_VISION_CONTENT_TYPES[ext] || 'application/octet-stream';
+        server.middlewares.use(`/assets/tasks-vision/${fileName}`, (_req, res) => {
           res.statusCode = 200;
           res.setHeader('Content-Type', contentType);
           res.setHeader('Cache-Control', 'no-store');
-          res.end(readFileSync(path.join(SELFIE_SEGMENTATION_DIR, fileName)));
+          res.end(readFileSync(path.join(dir, fileName)));
         });
       }
     },
@@ -802,11 +810,7 @@ function selfieSegmentationAssetsPlugin() {
 }
 
 export default defineConfig({
-  plugins: [
-    districtClientPlugin(),
-    stripUnusedDracoDecodersPlugin(),
-    selfieSegmentationAssetsPlugin(),
-  ],
+  plugins: [districtClientPlugin(), stripUnusedDracoDecodersPlugin(), tasksVisionAssetsPlugin()],
   build: {
     rolldownOptions: {
       output: {
