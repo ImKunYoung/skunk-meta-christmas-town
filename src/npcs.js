@@ -4,6 +4,7 @@ import {
   canStand as defaultCanStand,
   findStandableOffset as defaultFindStandableOffset,
   floorAt as defaultFloorAt,
+  getFloorBounds as defaultGetFloorBounds,
   isIndexed as defaultIsIndexed,
   moveFloor as defaultMoveFloor,
   regionAt as defaultRegionAt,
@@ -431,6 +432,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     isIndexed = defaultIsIndexed,
     canStand = defaultCanStand,
     floorAt = defaultFloorAt,
+    getFloorBounds = defaultGetFloorBounds,
     moveFloor = defaultMoveFloor,
     regionAt = defaultRegionAt,
     findStandableOffset = defaultFindStandableOffset,
@@ -843,6 +845,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         floorAt,
         canStand,
         moveFloor,
+        getFloorBounds,
         ...pathfinderOptions,
       });
     }

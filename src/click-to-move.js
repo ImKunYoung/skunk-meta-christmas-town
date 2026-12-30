@@ -24,7 +24,7 @@ const DEFAULT_PICK_STEP = 0.35;
 const ADAPTIVE_STEP_GROWTH = 0.16;
 const MAX_ADAPTIVE_STEP = 1.8;
 const DEFAULT_MIN_FLOOR = -6;
-const DEFAULT_MAX_FLOOR = 26;
+const DEFAULT_MAX_FLOOR = 64;
 const FLOOR_MATCH_TOLERANCE = 0.38;
 const STALL_PROGRESS_EPS = 0.012;
 
@@ -186,6 +186,7 @@ export function createClickToMoveController({
   moveFloor,
   resolveSlidingStep,
   getDistrictVersion = null,
+  getFloorBounds = null,
   pathfinder = null,
   pathfindingOptions = null,
   walkSpeed,
@@ -207,6 +208,7 @@ export function createClickToMoveController({
           canStand,
           moveFloor,
           getDistrictVersion,
+          getFloorBounds,
           ...(pathfindingOptions ?? {}),
         })
       : null);
