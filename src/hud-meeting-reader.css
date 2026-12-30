@@ -303,6 +303,7 @@
 }
 .meeting-slide-body[data-pointer-active="true"] {
   cursor: crosshair;
+  touch-action: none;
 }
 .meeting-slide-pointer-btn[aria-pressed="true"] {
   background: #13383b;

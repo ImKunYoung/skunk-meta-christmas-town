@@ -999,6 +999,13 @@ export function createPrivateZoneHudController({
     return null;
   }
 
+  function getSlideBodyContentHeight(rect) {
+    const rawScrollHeight = Number(slideBodyEl?.scrollHeight);
+    const scrollHeight =
+      Number.isFinite(rawScrollHeight) && rawScrollHeight > 0 ? rawScrollHeight : 0;
+    return Math.max(scrollHeight, rect.height);
+  }
+
   function resolvePollQuestionInput() {
     return (
       pollQuestionInputEl ??
@@ -2948,8 +2955,13 @@ export function createPrivateZoneHudController({
       if (slideBodyEl?.dataset && slideBodyEl.dataset.pointerActive !== 'false') {
         slideBodyEl.dataset.pointerActive = 'false';
       }
-      if (slidePointerOverlayEl && Boolean(slidePointerOverlayEl.hidden) !== true) {
-        slidePointerOverlayEl.hidden = true;
+      if (slidePointerOverlayEl) {
+        if (Boolean(slidePointerOverlayEl.hidden) !== true) {
+          slidePointerOverlayEl.hidden = true;
+        }
+        if (slidePointerOverlayEl.style?.height) {
+          slidePointerOverlayEl.style.height = '';
+        }
       }
       return null;
     }
@@ -2979,15 +2991,25 @@ export function createPrivateZoneHudController({
         if (Boolean(slidePointerOverlayEl.hidden) !== true) {
           slidePointerOverlayEl.hidden = true;
         }
+        if (slidePointerOverlayEl.style?.height) {
+          slidePointerOverlayEl.style.height = '';
+        }
       } else {
         if (Boolean(slidePointerOverlayEl.hidden) !== false) {
           slidePointerOverlayEl.hidden = false;
         }
-        if (slidePointerCursorEl?.style) {
-          const rect = getSlideBodyRect();
-          if (rect) {
+        const rect = getSlideBodyRect();
+        if (rect) {
+          const contentHeight = getSlideBodyContentHeight(rect);
+          if (slidePointerOverlayEl.style) {
+            const nextOverlayHeight = contentHeight > rect.height ? `${contentHeight}px` : '';
+            if ((slidePointerOverlayEl.style.height || '') !== nextOverlayHeight) {
+              slidePointerOverlayEl.style.height = nextOverlayHeight;
+            }
+          }
+          if (slidePointerCursorEl?.style) {
             const xPx = Number((pointer.x * rect.width).toFixed(2));
-            const yPx = Number((pointer.y * rect.height).toFixed(2));
+            const yPx = Number((pointer.y * contentHeight).toFixed(2));
             const nextTransform = `translate3d(${xPx}px, ${yPx}px, 0) translate(-6px, -6px)`;
             if (slidePointerCursorEl.style.transform !== nextTransform) {
               slidePointerCursorEl.style.transform = nextTransform;
@@ -3554,6 +3576,9 @@ export function createPrivateZoneHudController({
       return null;
     }
     slideReaderEl.hidden = false;
+    if (slidePointerOverlayEl?.style?.height) {
+      slidePointerOverlayEl.style.height = '';
+    }
     syncMeetingDrawerState();
     if (slideReaderEl.dataset) {
       slideReaderEl.dataset.spotId = slide.spotId || zone.id;
@@ -6052,6 +6077,7 @@ export function createPrivateMeetingRuntime({
   let pendingSelectNextAddedItem = null;
   let centerAddCounter = 0;
   let localPointerEnabled = false;
+  let activeSlidePointer = null;
   let lastPointerSentAt = -Infinity;
   let lastLocalPointerStaleResetAt = -Infinity;
   let pendingPointerFrameId = null;
@@ -6191,6 +6217,19 @@ export function createPrivateMeetingRuntime({
     });
   }
 
+  function releaseSlidePointerCapture() {
+    if (!activeSlidePointer) return;
+    const { pointerId } = activeSlidePointer;
+    activeSlidePointer = null;
+    if (pointerId !== null && pointerId !== undefined) {
+      try {
+        slideBodyEl?.releasePointerCapture?.(pointerId);
+      } catch {
+        // Pointer capture may already be released or unsupported in fake DOM.
+      }
+    }
+  }
+
   function disableLocalPointer({
     emitHide = true,
     spotId = getActiveZone()?.id ?? null,
@@ -6198,6 +6237,7 @@ export function createPrivateMeetingRuntime({
   } = {}) {
     const wasEnabled = localPointerEnabled;
     localPointerEnabled = false;
+    releaseSlidePointerCapture();
     lastPointerSentAt = -Infinity;
     lastLocalPointerStaleResetAt = -Infinity;
     slidePointerSurface?.reset?.();
@@ -7192,7 +7232,7 @@ export function createPrivateMeetingRuntime({
       });
       slideBodyResizeObserver.observe(slideBodyEl);
     }
-    function updateLocalSlidePointer(spotId, rawX, rawY) {
+    function updateLocalSlidePointer(spotId, rawX, rawY, { immediate = false } = {}) {
       const clampedX = Math.min(1, Math.max(0, rawX));
       const clampedY = Math.min(1, Math.max(0, rawY));
       const validated = validateMeetingPointerCoords({ x: clampedX, y: clampedY });
@@ -7207,13 +7247,13 @@ export function createPrivateMeetingRuntime({
           y: validated.y,
           updatedAt: now,
         });
-        if (now - lastLocalPointerStaleResetAt >= MEETING_POINTER_THROTTLE_MS) {
+        if (immediate || now - lastLocalPointerStaleResetAt >= MEETING_POINTER_THROTTLE_MS) {
           lastLocalPointerStaleResetAt = now;
           schedulePointerStaleTimeout(spotId);
         }
         schedulePointerRender(spotId);
       }
-      if (now - lastPointerSentAt >= MEETING_POINTER_THROTTLE_MS) {
+      if (immediate || now - lastPointerSentAt >= MEETING_POINTER_THROTTLE_MS) {
         lastPointerSentAt = now;
         triggerMeetingPointerAction?.(spotId, {
           action: 'move',
@@ -7234,6 +7274,29 @@ export function createPrivateMeetingRuntime({
         tag === 'BUTTON' ||
         Boolean(target.isContentEditable)
       );
+    }
+
+    function emitLocalPointerPosition(event, { immediate = false } = {}) {
+      if (!localPointerEnabled) return;
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) {
+        disableLocalPointer({ emitHide: false, spotId: activeZone?.id ?? null });
+        return;
+      }
+      const rect = controller.getSlideBodyRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      const rawScrollTop = Number(slideBodyEl?.scrollTop);
+      const scrollTop = Number.isFinite(rawScrollTop) && rawScrollTop > 0 ? rawScrollTop : 0;
+      const rawScrollHeight = Number(slideBodyEl?.scrollHeight);
+      const scrollHeight =
+        Number.isFinite(rawScrollHeight) && rawScrollHeight > 0 ? rawScrollHeight : 0;
+      const contentHeight = Math.max(scrollHeight, rect.height);
+      const rawX = (event.clientX - rect.left) / rect.width;
+      const rawY = (event.clientY - rect.top + scrollTop) / contentHeight;
+      const clampedX = Math.min(1, Math.max(0, rawX));
+      const clampedY = Math.min(1, Math.max(0, rawY));
+      slidePointerSurface?.setPosition?.(clampedX, clampedY);
+      updateLocalSlidePointer(activeZone.id, clampedX, clampedY, { immediate });
     }
 
     slidePointerSurface = createKeyboard2DSurfaceController({
@@ -7261,28 +7324,13 @@ export function createPrivateMeetingRuntime({
       },
     });
 
-    slideBodyEl?.addEventListener('pointermove', (event) => {
-      if (!localPointerEnabled) return;
-      const activeZone = getActiveZone();
-      if (!activeZone || isSlideLockedByOther(activeZone.id)) {
-        disableLocalPointer({ emitHide: false, spotId: activeZone?.id ?? null });
-        return;
-      }
-      const rect = controller.getSlideBodyRect();
-      if (!rect || rect.width <= 0 || rect.height <= 0) return;
-      const rawX = (event.clientX - rect.left) / rect.width;
-      const rawY = (event.clientY - rect.top) / rect.height;
-      const clampedX = Math.min(1, Math.max(0, rawX));
-      const clampedY = Math.min(1, Math.max(0, rawY));
-      slidePointerSurface.setPosition(clampedX, clampedY);
-      updateLocalSlidePointer(activeZone.id, clampedX, clampedY);
-    });
     slideBodyEl?.addEventListener('keydown', (event) => {
       if (!localPointerEnabled) return;
       if (isInteractiveDescendantTarget(event.target, slideBodyEl)) return;
       slidePointerSurface.handleKeyDown(event);
     });
-    slideBodyEl?.addEventListener('pointerleave', () => {
+
+    function hideLocalPointer() {
       if (!localPointerEnabled) return;
       const activeZone = getActiveZone();
       if (!activeZone) return;
@@ -7296,6 +7344,73 @@ export function createPrivateMeetingRuntime({
         controller.syncPointer(activeZone.id);
       }
       triggerMeetingPointerAction?.(activeZone.id, { action: 'hide' });
+    }
+
+    function finishCapturedSlidePointer(event) {
+      if (!activeSlidePointer) return;
+      if (
+        activeSlidePointer.pointerId !== null &&
+        event?.pointerId !== undefined &&
+        event.pointerId !== activeSlidePointer.pointerId
+      ) {
+        return;
+      }
+      releaseSlidePointerCapture();
+      hideLocalPointer();
+    }
+
+    slideBodyEl?.addEventListener('pointerdown', (event) => {
+      if (!localPointerEnabled) return;
+      if (!event?.pointerType || event.pointerType === 'mouse') return;
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) {
+        disableLocalPointer({ emitHide: false, spotId: activeZone?.id ?? null });
+        return;
+      }
+      if (
+        activeSlidePointer &&
+        activeSlidePointer.pointerId !== null &&
+        event.pointerId !== undefined &&
+        event.pointerId !== activeSlidePointer.pointerId
+      ) {
+        return;
+      }
+      event.preventDefault?.();
+      controller.getSlideBodyRect({ refresh: true });
+      const pointerId = event.pointerId ?? null;
+      activeSlidePointer = { pointerId };
+      if (pointerId !== null) {
+        try {
+          slideBodyEl.setPointerCapture?.(pointerId);
+        } catch {
+          // Fake DOM or unsupported capture target.
+        }
+      }
+      emitLocalPointerPosition(event, { immediate: true });
+    });
+    slideBodyEl?.addEventListener('pointermove', (event) => {
+      if (!localPointerEnabled) return;
+      if (
+        activeSlidePointer &&
+        activeSlidePointer.pointerId !== null &&
+        event?.pointerId !== undefined &&
+        event.pointerId !== activeSlidePointer.pointerId
+      ) {
+        return;
+      }
+      emitLocalPointerPosition(event);
+    });
+    slideBodyEl?.addEventListener('pointerup', (event) => {
+      if (!localPointerEnabled) return;
+      finishCapturedSlidePointer(event);
+    });
+    slideBodyEl?.addEventListener('pointercancel', (event) => {
+      if (!localPointerEnabled) return;
+      finishCapturedSlidePointer(event);
+    });
+    slideBodyEl?.addEventListener('pointerleave', () => {
+      if (!localPointerEnabled || activeSlidePointer) return;
+      hideLocalPointer();
     });
     slideDeckUploadEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();
@@ -9559,6 +9674,7 @@ export function createPrivateMeetingRuntime({
     clearAllPointerStaleTimers();
     screenShare.reset();
     clearActiveBoardStroke();
+    releaseSlidePointerCapture();
     localPointerEnabled = false;
     lastPointerSentAt = -Infinity;
     lastLocalPointerStaleResetAt = -Infinity;
