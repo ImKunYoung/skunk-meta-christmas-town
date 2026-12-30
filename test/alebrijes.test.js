@@ -59,7 +59,7 @@ test('createSoaringAlebrijes builds 3 InstancedMesh batches, 2 shared materials,
       return mat.emissiveIntensity;
     })
     .sort((a, b) => a - b);
-  assert.deepEqual(intensities, [1.65, 1.85]);
+  assert.deepEqual(intensities, [1.25, 1.4]);
 
   for (const batch of instancedMeshes) {
     assert.equal(batch.frustumCulled, false);
@@ -102,11 +102,9 @@ test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulat
   const { instancedMeshes } = collectBatches(scene);
   const wings = instancedMeshes.find((m) => m.count === 24);
   const bodies = instancedMeshes.find(
-    (m) => m.count === 12 && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === 12 && m.material.emissiveIntensity === 1.25,
   );
-  const tails = instancedMeshes.find(
-    (m) => m.count === 12 && m.material.emissiveIntensity === 1.85,
-  );
+  const tails = instancedMeshes.find((m) => m.count === 12 && m.material.emissiveIntensity === 1.4);
   assert.ok(bodies && wings && tails);
 
   const m = new THREE.Matrix4();
@@ -265,7 +263,7 @@ test('triggerSwoop dives nearest 1-2 alebrijes with stardust burst and returns t
   const alebrijes = createSoaringAlebrijes(scene);
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === worldCounts.alebrijes && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === worldCounts.alebrijes && m.material.emissiveIntensity === 1.25,
   );
   const stardustPos = alebrijes.stardust.points.geometry.attributes.position;
 
@@ -466,10 +464,10 @@ test('archetype silhouette transforms scale large species above small species an
   const defs = alebrijes.getDefinitions();
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === defs.length && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === defs.length && m.material.emissiveIntensity === 1.25,
   );
   const tails = instancedMeshes.find(
-    (m) => m.count === defs.length && m.material.emissiveIntensity === 1.85,
+    (m) => m.count === defs.length && m.material.emissiveIntensity === 1.4,
   );
   const wings = instancedMeshes.find((m) => m.count === defs.length * 2);
   assert.ok(bodies && tails && wings);
@@ -588,7 +586,7 @@ test('all alebrije_swoop events clamp peak flight speed <= 35 m/s and produce ze
     const defs = alebrijes.getDefinitions();
     const { instancedMeshes } = collectBatches(scene);
     const bodies = instancedMeshes.find(
-      (m) => m.count === defs.length && m.material.emissiveIntensity === 1.65,
+      (m) => m.count === defs.length && m.material.emissiveIntensity === 1.25,
     );
 
     alebrijes.update(1.0);
@@ -668,7 +666,7 @@ test('triggerSwoop ignores out-of-range secondary creatures and lifts swoop arc 
   const alebrijes = createSoaringAlebrijes(scene, customDefs, { clipSegment });
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.25,
   );
 
   alebrijes.update(0.5);
@@ -709,11 +707,11 @@ test('syncDefinitions upgrades fallback flock to real district definitions, refr
 
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === fallbackDefs.length && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === fallbackDefs.length && m.material.emissiveIntensity === 1.25,
   );
   const wings = instancedMeshes.find((m) => m.count === fallbackDefs.length * 2);
   const tails = instancedMeshes.find(
-    (m) => m.count === fallbackDefs.length && m.material.emissiveIntensity === 1.85,
+    (m) => m.count === fallbackDefs.length && m.material.emissiveIntensity === 1.4,
   );
   assert.ok(bodies && wings && tails);
 
@@ -815,7 +813,7 @@ test('stardust syncs active swoop uniforms with zero VBO uploads and matches CPU
   const alebrijes = createSoaringAlebrijes(scene);
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === 12 && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === 12 && m.material.emissiveIntensity === 1.25,
   );
   const { geometry, material } = alebrijes.stardust.points;
   const { position, aOrbit, aTrail } = geometry.attributes;
@@ -2295,7 +2293,7 @@ test('alebrije swoop wing phase integrates over dtTime so per-frame wing delta a
     const alebrijes = createSoaringAlebrijes(scene, [jaguarDef]);
     const { instancedMeshes } = collectBatches(scene);
     const bodies = instancedMeshes.find(
-      (m) => m.count === 1 && m.material.emissiveIntensity === 1.65,
+      (m) => m.count === 1 && m.material.emissiveIntensity === 1.25,
     );
     const wings = instancedMeshes.find((m) => m.count === 2);
     assert.ok(bodies && wings);
@@ -2347,11 +2345,11 @@ test('reduced-motion frozen ticks skip instanceMatrix uploads and syncDefinition
   const alebrijes = createSoaringAlebrijes(scene, district.alebrijes);
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === district.alebrijes.length && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === district.alebrijes.length && m.material.emissiveIntensity === 1.25,
   );
   const wings = instancedMeshes.find((m) => m.count === district.alebrijes.length * 2);
   const tails = instancedMeshes.find(
-    (m) => m.count === district.alebrijes.length && m.material.emissiveIntensity === 1.85,
+    (m) => m.count === district.alebrijes.length && m.material.emissiveIntensity === 1.4,
   );
   assert.ok(bodies && wings && tails);
 

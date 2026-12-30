@@ -1106,7 +1106,7 @@ function patchOutputPassDithering(outputPass) {
   return outputPass;
 }
 
-export function createPostProcessing(renderer, scene, camera) {
+export function createPostProcessing(renderer, scene, camera, bloomSettings = BLOOM_CONFIG) {
   const post = new EffectComposer(renderer);
   // Match the default canvas framebuffer's DEPTH24_STENCIL8 storage so WebGL2
   // blitFramebuffer(DEPTH_BUFFER_BIT) copies main-scene depth without GL_INVALID_OPERATION.
@@ -1121,6 +1121,15 @@ export function createPostProcessing(renderer, scene, camera) {
     BLOOM_CONFIG.radius,
     BLOOM_CONFIG.threshold,
   );
+  function setBloomSettings(next = BLOOM_CONFIG) {
+    const strength = next?.bloomStrength ?? next?.strength;
+    const radius = next?.bloomRadius ?? next?.radius;
+    const threshold = next?.bloomThreshold ?? next?.threshold;
+    bloomPass.strength = Number.isFinite(strength) ? strength : BLOOM_CONFIG.strength;
+    bloomPass.radius = Number.isFinite(radius) ? radius : BLOOM_CONFIG.radius;
+    bloomPass.threshold = Number.isFinite(threshold) ? threshold : BLOOM_CONFIG.threshold;
+  }
+  setBloomSettings(bloomSettings);
   bloomPass.highPassUniforms.smoothWidth.value = BLOOM_CONFIG.smoothWidth;
   for (let i = 0; i < BLOOM_CONFIG.mipWeights.length && i < bloomPass.bloomTintColors.length; i++) {
     bloomPass.bloomTintColors[i].setScalar(BLOOM_CONFIG.mipWeights[i]);
@@ -1151,7 +1160,7 @@ export function createPostProcessing(renderer, scene, camera) {
     renderPass.dispose?.();
   }
 
-  return { post, renderPass, bloomPass, outputPass, setSize, dispose };
+  return { post, renderPass, bloomPass, outputPass, setSize, setBloomSettings, dispose };
 }
 
 export function hasVisibleMesh(node) {
@@ -1283,7 +1292,7 @@ export function createWorld(canvas, names, initialGraphics) {
   scene.add(rimAqua);
 
   // Dynamic personal warm candlelight bounce (illuminates enterable rooms & bumpy alleys without washing out walls!)
-  const personalLight = new THREE.PointLight('#ffb652', 3.2, 18, 1.6);
+  const personalLight = new THREE.PointLight('#ffb652', 2.1, 16, 1.85);
   scene.add(personalLight);
   const accentLight = new THREE.PointLight('#ff42d0', 2.8, 28, 1.6);
   accentLight.position.set(0, 6, -80);
@@ -1461,9 +1470,9 @@ export function createWorld(canvas, names, initialGraphics) {
       0.18 + 0.082 * zoneFill,
     );
     hemiLight.intensity = 1.14 + 0.24 * zoneFill;
-    personalLight.distance = 18 + 12 * zoneFill;
-    personalLight.decay = 1.6 - 0.4 * zoneFill;
-    personalLight.intensity = 3.2 + 0.9 * zoneFill;
+    personalLight.distance = 16 + 12 * zoneFill;
+    personalLight.decay = 1.85 - 0.4 * zoneFill;
+    personalLight.intensity = 2.1 + 0.9 * zoneFill;
   }
   let targetMood = 'outdoor';
   let sitting = false;
@@ -1628,7 +1637,7 @@ export function createWorld(canvas, names, initialGraphics) {
 
   function ensurePostProcessing() {
     if (!postProcessing) {
-      postProcessing = createPostProcessing(renderer, scene, camera);
+      postProcessing = createPostProcessing(renderer, scene, camera, graphics);
       postProcessing.setSize(width, height);
     }
     return postProcessing;
@@ -1705,7 +1714,7 @@ export function createWorld(canvas, names, initialGraphics) {
     renderer.setSize(width, height, false);
     if (graphics.bloom) {
       if (!postProcessing) {
-        postProcessing = createPostProcessing(renderer, scene, camera);
+        postProcessing = createPostProcessing(renderer, scene, camera, graphics);
       }
       postProcessing.setSize(width, height);
     }
@@ -1852,6 +1861,8 @@ export function createWorld(canvas, names, initialGraphics) {
       gothicCastle?.updateLod?.(camera.position, graphics);
       if (!graphics.bloom) {
         disposePostProcessing();
+      } else if (postProcessing) {
+        postProcessing.setBloomSettings(graphics);
       }
       syncDirectDithering();
       resize();
