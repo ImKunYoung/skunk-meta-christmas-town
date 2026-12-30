@@ -583,6 +583,7 @@ def gallery_balcony(mesh, inst_col, archetypes, s, base):
     slab(mesh, *mirrored(s, 29.2, 34.6), 129.6, 136.2, high, pave=False)
     for py in (130.0, 135.8):
         mesh.box(s * 34.25, py, (base + high - 0.52) * 0.5, 0.52, 0.52, high - 0.52 - base, 'basalt')
+        mesh.layout.block(s * 34.25, py, base, 0.52, 0.52, high - 0.52 - base)
 
 
 def upper_district(mesh, collection, inst_col, materials, archetypes):
@@ -872,6 +873,7 @@ def grand_central_station(
             col_x = cx + side * (hw - 0.6)
             mesh.box(col_x, ry, z + vault_h / 2, 0.65, 0.65, vault_h, 'iron')
             mesh.box(col_x, ry, z + vault_h, 0.85, 0.85, 0.35, 'gold')
+            mesh.layout.block(col_x, ry, z, 0.65, 0.65, vault_h)
             # Multi-level ornate side galleries / balconies inside the station (Images 5, 7!)
             if i < 8:
                 for gz in (z + 4.4, z + 8.4):
@@ -1202,7 +1204,9 @@ def candlelit_panteon(mesh, collection, inst_col, materials, archetypes, cx=0.0,
     leading into a soaring ENTERABLE Baroque Mausoleum bathed in golden candlelight!
     """
     # Wide candlelit cemetery plaza terrace with complete perimeter guard rails
-    deck(mesh, 'Gran Panteón de las Velas', cx - 26.0, cx + 26.0, cy - 30.0, cy + 16.0, z, pave=True)
+    # Inset walkable bounds by 0.02 m so perimeter samples stay strictly inside the Draco-quantized visual slab
+    mesh.layout.walks.append(('Gran Panteón de las Velas', cx - 25.98, cx + 25.98, cy - 29.98, cy + 15.98, z))
+    slab(mesh, cx - 26.0, cx + 26.0, cy - 30.0, cy + 16.0, z, pave=True)
     deck_rails(
         mesh, cx - 26.0, cx + 26.0, cy - 30.0, cy + 16.0, z,
         openings={
@@ -1247,6 +1251,7 @@ def candlelit_panteon(mesh, collection, inst_col, materials, archetypes, cx=0.0,
     for side in (-1, 1):
         for col_u in (2.2, 4.6):
             mesh.drum(mx + side * col_u, my - md / 2 - 0.25, mz + 3.1, 0.38, 0.38, 6.2, 'ivory', 8)
+            mesh.layout.circles.append((mx + side * col_u, my - md / 2 - 0.25, 0.38, mz, mz + 6.2))
             mesh.box(mx + side * 3.4, my - md / 2 - 0.08, mz + 2.2, 1.1, 0.18, 1.7, 'amber')
             mesh.box(mx + side * 3.4, my - md / 2 - 0.08, mz + 4.8, 1.1, 0.18, 1.5, 'amber')
     # Ornate arched entrance & grand glowing Baroque crown dome!

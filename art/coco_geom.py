@@ -158,8 +158,8 @@ LOWER_WALKS = [
     ('Plaza of Memories', -7, 7, 91.5, 95.5, 0.9),
     ('West Passage', -19, -14.5, 73, 87, 0.9),
     ('East Passage', 14.5, 19, 73, 87, 0.9),
-    ('West Stair', -25, -19, 77, 83, 2.7, 0.9, 'x'),
-    ('East Stair', 19, 25, 77, 83, 0.9, 2.7, 'x'),
+    ('West Stair', -25, -19, 77, 83, 2.775, 0.975, 'x'),
+    ('East Stair', 19, 25, 77, 83, 0.975, 2.775, 'x'),
     ('West Lookout', -36, -25, 75.5, 84.5, 2.7),
     ('East Lookout', 25, 36, 75.5, 84.5, 2.7),
     ('Belfry Walk', -31, -27, 84, 99, 2.7),
@@ -1274,8 +1274,15 @@ def deck(mesh, name, x0, x1, y0, y1, h, pave=True):
 
 
 def stairway(mesh, name, x0, x1, y0, y1, h0, h1, axis):
-    mesh.layout.walks.append((name, x0, x1, y0, y1, h0, h1, axis))
-    stairs(mesh, x0, x1, y0, y1, min(h0, h1), max(h0, h1), axis, h0 > h1, suspended=True)
+    low, high = min(h0, h1), max(h0, h1)
+    count = max(2, round((high - low) / 0.15))
+    half_riser = 0.5 * (high - low) / count
+    span = abs(x1 - x0) if axis == 'x' else abs(y1 - y0)
+    slope = (high - low) / span if span > 1e-6 else 0.0
+    # Keep single-step landing drop (SWEEP_SPACING * slope + shift) strictly within SWEEP_RISE (0.14 m)
+    shift = min(half_riser, max(0.0, 0.13 - 0.16 * slope))
+    mesh.layout.walks.append((name, x0, x1, y0, y1, round(h0 + shift, 4), round(h1 + shift, 4), axis))
+    stairs(mesh, x0, x1, y0, y1, low, high, axis, h0 > h1, suspended=True)
 
 
 def switchbacks(mesh, name, side, x0, y0, run, base, rise, levels):
