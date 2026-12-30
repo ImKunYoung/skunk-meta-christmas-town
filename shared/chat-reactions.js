@@ -294,3 +294,54 @@ export function computeReactionPan(listener, target, yaw, maxRange = Infinity) {
   const viewYaw = Number.isFinite(yaw) ? yaw : 0;
   return horiz > 0.01 ? ((dx * Math.cos(viewYaw) - dn * Math.sin(viewYaw)) / horiz) * 0.75 : 0;
 }
+
+export function computeReactionAudio(listener, target, yaw, options = {}) {
+  if (
+    !listener ||
+    !target ||
+    !Number.isFinite(listener.x + listener.north + target.x + target.north)
+  ) {
+    return null;
+  }
+  const opts = options && typeof options === 'object' ? options : {};
+  const maxRange =
+    opts.maxRange === Infinity ? Infinity : Number.isFinite(opts.maxRange) ? opts.maxRange : 24;
+  const refDist = Number.isFinite(opts.refDist) ? Math.max(0, opts.refDist) : 4.5;
+  const maxFloorDiff =
+    opts.maxFloorDiff === Infinity
+      ? Infinity
+      : Number.isFinite(opts.maxFloorDiff)
+        ? Math.max(0, opts.maxFloorDiff)
+        : 3.0;
+  const verticalWeight = Number.isFinite(opts.verticalWeight)
+    ? Math.max(0, opts.verticalWeight)
+    : 2.0;
+  const minGain = Number.isFinite(opts.minGain) ? Math.max(0, opts.minGain) : 0.03;
+
+  const hasFloors = Number.isFinite(listener.floor) && Number.isFinite(target.floor);
+  const floorDiff = hasFloors ? target.floor - listener.floor : 0;
+  if (hasFloors && Math.abs(floorDiff) >= maxFloorDiff) return null;
+
+  const dx = target.x - listener.x;
+  const dn = target.north - listener.north;
+  const horiz = Math.hypot(dx, dn);
+  const dist3d = hasFloors ? Math.hypot(dx, dn, floorDiff * verticalWeight) : horiz;
+
+  let gainScale;
+  if (maxRange === Infinity) {
+    gainScale = 1;
+  } else if (maxRange <= 0 || dist3d >= maxRange) {
+    gainScale = 0;
+  } else if (dist3d <= refDist) {
+    gainScale = 1;
+  } else {
+    const span = Math.max(0.001, maxRange - refDist);
+    gainScale = (1 - (dist3d - refDist) / span) ** 2.2;
+  }
+
+  if (minGain > 0 && gainScale < minGain) return null;
+
+  const viewYaw = Number.isFinite(yaw) ? yaw : 0;
+  const pan = horiz > 0.01 ? ((dx * Math.cos(viewYaw) - dn * Math.sin(viewYaw)) / horiz) * 0.75 : 0;
+  return { pan, gainScale };
+}

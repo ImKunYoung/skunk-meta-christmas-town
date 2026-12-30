@@ -1,7 +1,7 @@
 import {
   CHAT_PIN_LIMIT,
   CHAT_SNIPPET_MAX_LENGTH,
-  computeReactionPan,
+  computeReactionAudio,
   EMOTE_PICKER_REACTIONS,
   getChatReactionLabelKey,
   getNamedEmoteForEmoji,
@@ -3837,14 +3837,14 @@ export function createHudSession(bridge) {
   const REMOTE_NPC_REACTION_AUDIBLE_RANGE = 24;
 
   function playNpcEmoteAudio(npcReaction, remote = false) {
-    const pan = computeReactionPan(
-      self,
-      npcReaction,
-      world.yaw,
-      remote ? REMOTE_NPC_REACTION_AUDIBLE_RANGE : Infinity,
-    );
-    if (pan === null) return false;
-    cocoAudio.playNpcTalkChime?.(npcReaction.soundKind, pan);
+    const spatial = computeReactionAudio(self, npcReaction, world.yaw, {
+      maxRange: REMOTE_NPC_REACTION_AUDIBLE_RANGE,
+      maxFloorDiff: remote ? 3.0 : Infinity,
+      minGain: remote ? 0.03 : 0,
+    });
+    if (!spatial) return false;
+    const gainScale = remote ? spatial.gainScale : Math.max(0.15, spatial.gainScale);
+    cocoAudio.playNpcTalkChime?.(npcReaction.soundKind, spatial.pan, gainScale);
     return true;
   }
 
