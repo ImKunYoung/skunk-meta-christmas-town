@@ -354,19 +354,126 @@ function srgbByteToLinear(byte) {
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
 
+function parsePpmRgb(buf, filePath) {
+  let offset = 0;
+  const tokens = [];
+  while (tokens.length < 4 && offset < buf.length) {
+    while (offset < buf.length && (buf[offset] <= 32 || buf[offset] === 35)) {
+      if (buf[offset] === 35) {
+        while (offset < buf.length && buf[offset] !== 10) offset += 1;
+      } else {
+        offset += 1;
+      }
+    }
+    const start = offset;
+    while (offset < buf.length && buf[offset] > 32 && buf[offset] !== 35) offset += 1;
+    if (offset > start) tokens.push(buf.subarray(start, offset).toString('ascii'));
+  }
+  assert.equal(tokens[0], 'P6', `expected binary P6 PPM output for ${filePath}`);
+  const width = Number.parseInt(tokens[1], 10);
+  const height = Number.parseInt(tokens[2], 10);
+  assert.equal(Number.parseInt(tokens[3], 10), 255, `expected 8-bit PPM output for ${filePath}`);
+  if (offset < buf.length && buf[offset] <= 32) offset += 1;
+  const rgb = buf.subarray(offset, offset + width * height * 3);
+  assert.equal(rgb.length, width * height * 3, `expected full RGB payload for ${filePath}`);
+  return { width, height, rgb };
+}
+
+function decodeWebpViaCli(filePaths) {
+  const cliDecoders = [
+    (filePath) =>
+      parsePpmRgb(
+        execFileSync('dwebp', ['-quiet', '-ppm', '-o', '-', filePath], {
+          maxBuffer: 4 * 1024 * 1024,
+        }),
+        filePath,
+      ),
+    (filePath) =>
+      parsePpmRgb(
+        execFileSync('magick', [filePath, '-depth', '8', 'ppm:-'], {
+          maxBuffer: 4 * 1024 * 1024,
+        }),
+        filePath,
+      ),
+    (filePath) =>
+      parsePpmRgb(
+        execFileSync('convert', [filePath, '-depth', '8', 'ppm:-'], {
+          maxBuffer: 4 * 1024 * 1024,
+        }),
+        filePath,
+      ),
+    (filePath) => {
+      const rgb = execFileSync(
+        'ffmpeg',
+        ['-v', 'error', '-i', filePath, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+        { maxBuffer: 4 * 1024 * 1024 },
+      );
+      const side = Math.round(Math.sqrt(rgb.length / 3));
+      assert.equal(side * side * 3, rgb.length, `expected square RGB buffer for ${filePath}`);
+      return { width: side, height: side, rgb };
+    },
+  ];
+
+  let lastError;
+  for (const decodeFile of cliDecoders) {
+    try {
+      const result = new Map();
+      for (const filePath of filePaths) {
+        result.set(filePath, decodeFile(filePath));
+      }
+      return result;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
 function decodeWebpBatch(filePaths) {
   const pythonBin = process.env.PYTHON || 'python3';
+  const pythonArgs = process.env.PYTHON_ARGS
+    ? process.env.PYTHON_ARGS.split(/\s+/).filter(Boolean)
+    : [];
   try {
     const script = [
-      'import base64, json, sys',
-      'from PIL import Image',
+      'import base64, ctypes, ctypes.util, json, sys',
+      'def load_libwebp():',
+      '    names = [ctypes.util.find_library("webp"), "libwebp.so.7", "libwebp.so.6", "libwebp.so", "libwebp.dylib", "libwebp.dll"]',
+      '    for name in names:',
+      '        if not name:',
+      '            continue',
+      '        try:',
+      '            lib = ctypes.CDLL(name)',
+      '            lib.WebPGetInfo.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]',
+      '            lib.WebPGetInfo.restype = ctypes.c_int',
+      '            lib.WebPDecodeRGBInto.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]',
+      '            lib.WebPDecodeRGBInto.restype = ctypes.c_void_p',
+      '            return lib',
+      '        except OSError:',
+      '            continue',
+      '    raise RuntimeError("libwebp not available")',
       'out = {}',
-      'for p in sys.argv[1:]:',
-      '    im = Image.open(p).convert("RGB")',
-      '    out[p] = [im.width, im.height, base64.b64encode(im.tobytes()).decode("ascii")]',
+      'try:',
+      '    from PIL import Image',
+      '    for p in sys.argv[1:]:',
+      '        im = Image.open(p).convert("RGB")',
+      '        out[p] = [im.width, im.height, base64.b64encode(im.tobytes()).decode("ascii")]',
+      'except ImportError:',
+      '    lib = load_libwebp()',
+      '    for p in sys.argv[1:]:',
+      '        with open(p, "rb") as f:',
+      '            data = f.read()',
+      '        w, h = ctypes.c_int(), ctypes.c_int()',
+      '        if not lib.WebPGetInfo(data, len(data), ctypes.byref(w), ctypes.byref(h)):',
+      '            raise RuntimeError(f"WebPGetInfo failed for {p}")',
+      '        size = w.value * h.value * 3',
+      '        buf = ctypes.create_string_buffer(size)',
+      '        if not lib.WebPDecodeRGBInto(data, len(data), buf, size, w.value * 3):',
+      '            raise RuntimeError(f"WebPDecodeRGBInto failed for {p}")',
+      '        out[p] = [w.value, h.value, base64.b64encode(buf.raw).decode("ascii")]',
       'print(json.dumps(out))',
     ].join('\n');
-    const stdout = execFileSync(pythonBin, ['-c', script, ...filePaths], {
+    const stdout = execFileSync(pythonBin, [...pythonArgs, '-c', script, ...filePaths], {
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024,
     });
@@ -377,18 +484,7 @@ function decodeWebpBatch(filePaths) {
     }
     return result;
   } catch {
-    const result = new Map();
-    for (const filePath of filePaths) {
-      const rgb = execFileSync(
-        'ffmpeg',
-        ['-v', 'error', '-i', filePath, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
-        { maxBuffer: 4 * 1024 * 1024 },
-      );
-      const side = Math.round(Math.sqrt(rgb.length / 3));
-      assert.equal(side * side * 3, rgb.length, `expected square RGB buffer for ${filePath}`);
-      result.set(filePath, { width: side, height: side, rgb });
-    }
-    return result;
+    return decodeWebpViaCli(filePaths);
   }
 }
 
