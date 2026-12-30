@@ -702,15 +702,20 @@ export function createHudSession(bridge) {
   const cameraRecoverySteps = get('camera-recovery-steps');
   const cameraRetryButton = get('camera-retry');
   const cameraDismissButton = get('camera-dismiss');
+  const webcamBlurGate = {
+    root: get('webcam-blur-gate'),
+    titleEl: get('webcam-blur-gate-title'),
+    bodyEl: get('webcam-blur-gate-body'),
+    videoEl: get('webcam-blur-gate-video'),
+    badgeEl: get('webcam-blur-gate-badge'),
+    progressEl: get('webcam-blur-gate-progress'),
+    keepOffBtn: get('webcam-blur-gate-keep-off'),
+    streamRawBtn: get('webcam-blur-gate-stream-raw'),
+    closeBtn: get('webcam-blur-gate-close'),
+  };
   let webcamDeviceSelect = null;
-  let webcamPreviewToggle = null;
-  let webcamPreviewLabel = null;
-  let webcamSettingsPreview = null;
-  let webcamSettingsPreviewVideo = null;
-  let webcamSettingsStatus = null;
-  let webcamSettingsRecovery = null;
-  let webcamLowBandwidthInput = null;
-  let webcamBlurGroup = null;
+  let settingsWebcamPreviewSubscriber = null;
+  let unsubscribeSettingsWebcamPreview = null;
   const micStatus = get('mic-status');
   const megaphoneButton = get('megaphone-toggle');
   const megaphoneLabel = get('megaphone-label');
@@ -1131,7 +1136,7 @@ export function createHudSession(bridge) {
     if (!cameraButton) return;
     const locked = isRoomCamerasLockedForSelf();
     const active = Boolean(webcamRuntime?.rtc.enabled);
-    const pending = Boolean(webcamRuntime?.rtc.pending);
+    const pending = Boolean(webcamRuntime?.rtc.pending || webcamRuntime?.rtc.blurPaused);
     cameraButton.disabled = locked && !active;
     syncToggleButton(cameraButton, {
       pressed: active,
@@ -1148,24 +1153,23 @@ export function createHudSession(bridge) {
       webcamRuntime.refreshLocale();
       return;
     }
-    if (webcamPreviewToggle) {
-      syncToggleButton(webcamPreviewToggle, {
-        pressed: false,
-        state: 'off',
-        label: t('arrival.testCamera'),
-        labelEl: webcamPreviewLabel,
-        ariaLabel: null,
-      });
-    }
-    if (webcamLowBandwidthInput) {
-      webcamLowBandwidthInput.checked = Boolean(getSavedWebcamLowBandwidth());
-    }
-    if (webcamBlurGroup) {
-      const activeBlur = getSavedWebcamBlur?.() || 'off';
-      for (const btn of webcamBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? []) {
-        btn.setAttribute('aria-pressed', String(btn.dataset?.blurMode === activeBlur));
-      }
-    }
+    settingsWebcamPreviewSubscriber?.({
+      state: 'off',
+      stream: null,
+      errorKey: null,
+      lowBandwidth: Boolean(getSavedWebcamLowBandwidth()),
+      blurMode: getSavedWebcamBlur?.() || 'off',
+      blurPending: false,
+      blurPaused: false,
+    });
+  }
+
+  function attachSettingsWebcamPreviewSubscriber() {
+    if (!webcamRuntime || !settingsWebcamPreviewSubscriber) return;
+    unsubscribeSettingsWebcamPreview?.();
+    unsubscribeSettingsWebcamPreview = webcamRuntime.subscribeSettingsPreview(
+      settingsWebcamPreviewSubscriber,
+    );
   }
 
   function ensureWebcamRuntime() {
@@ -1185,15 +1189,7 @@ export function createHudSession(bridge) {
           cameraRecoveryTitle,
           cameraRecoverySteps,
           cameraRetryButton,
-          webcamPreviewToggle,
-          webcamPreviewLabel,
-          webcamSettingsPreview,
-          webcamSettingsPreviewVideo,
-          webcamSettingsStatus,
-          webcamSettingsRecovery,
-          webcamLowBandwidthInput,
-          getWebcamBlurGroup: () => webcamBlurGroup,
-          syncToggleButton,
+          blurGate: webcamBlurGate,
           getSelf: () => self,
           others,
           getVoice: () => getVoice(),
@@ -1224,6 +1220,7 @@ export function createHudSession(bridge) {
           t,
           doc: document,
         });
+        attachSettingsWebcamPreviewSubscriber();
         return webcamRuntime;
       })
       .finally(() => {
@@ -2715,7 +2712,7 @@ export function createHudSession(bridge) {
 
   function stopLocalCameraForHostLock() {
     webcamRuntime?.stopSettingsPreview({ clearError: true });
-    if (webcamRuntime?.rtc.enabled || webcamRuntime?.rtc.pending) {
+    if (webcamRuntime?.rtc.enabled || webcamRuntime?.rtc.pending || webcamRuntime?.rtc.blurPaused) {
       webcamRuntime.rtc.disable({ notifyServer: false });
     }
     updateCameraButton();
@@ -5564,14 +5561,69 @@ export function createHudSession(bridge) {
             navPadToggle = settingsPopoverController.getNavPadToggle();
             settingsPhotoButton = settingsPopoverController.getSettingsPhotoButton();
             webcamDeviceSelect = get('webcam-device');
-            webcamPreviewToggle = get('webcam-preview-toggle');
-            webcamPreviewLabel = get('webcam-preview-label');
-            webcamSettingsPreview = get('webcam-settings-preview');
-            webcamSettingsPreviewVideo = get('webcam-settings-preview-video');
-            webcamSettingsStatus = get('webcam-settings-status');
-            webcamSettingsRecovery = get('webcam-settings-recovery');
-            webcamLowBandwidthInput = get('webcam-low-bandwidth');
-            webcamBlurGroup = get('webcam-blur-group');
+            const mountedWebcamPreviewToggle = get('webcam-preview-toggle');
+            const mountedWebcamPreviewLabel = get('webcam-preview-label');
+            const mountedWebcamSettingsPreview = get('webcam-settings-preview');
+            const mountedWebcamSettingsPreviewVideo = get('webcam-settings-preview-video');
+            const mountedWebcamSettingsStatus = get('webcam-settings-status');
+            const mountedWebcamSettingsRecovery = get('webcam-settings-recovery');
+            const mountedWebcamLowBandwidthInput = get('webcam-low-bandwidth');
+            const mountedWebcamBlurGroup = get('webcam-blur-group');
+            settingsWebcamPreviewSubscriber = (snapshot) => {
+              if (!snapshot) return;
+              const active = snapshot.state === 'on';
+              const pending = snapshot.state === 'pending';
+              const errorText = snapshot.errorKey ? t(snapshot.errorKey) : '';
+              const statusText = pending
+                ? t('webcam.previewPending')
+                : active
+                  ? t('webcam.previewActive')
+                  : '';
+              if (mountedWebcamPreviewToggle) {
+                syncToggleButton(mountedWebcamPreviewToggle, {
+                  pressed: active,
+                  state: snapshot.state || 'off',
+                  label: active ? t('arrival.stopCameraPreview') : t('arrival.testCamera'),
+                  labelEl: mountedWebcamPreviewLabel,
+                  ariaLabel: null,
+                });
+              }
+              if (mountedWebcamSettingsPreview) {
+                mountedWebcamSettingsPreview.hidden = !active;
+              }
+              if (mountedWebcamSettingsPreviewVideo) {
+                const nextStream = active ? (snapshot.stream ?? null) : null;
+                if (mountedWebcamSettingsPreviewVideo.srcObject !== nextStream) {
+                  mountedWebcamSettingsPreviewVideo.srcObject = nextStream;
+                }
+                if (nextStream && typeof mountedWebcamSettingsPreviewVideo.play === 'function') {
+                  void mountedWebcamSettingsPreviewVideo.play().catch(() => {});
+                }
+              }
+              if (mountedWebcamSettingsStatus) {
+                mountedWebcamSettingsStatus.hidden = !statusText;
+                mountedWebcamSettingsStatus.textContent = statusText;
+              }
+              if (mountedWebcamSettingsRecovery) {
+                mountedWebcamSettingsRecovery.hidden = !errorText;
+                mountedWebcamSettingsRecovery.textContent = errorText;
+              }
+              if (mountedWebcamLowBandwidthInput) {
+                mountedWebcamLowBandwidthInput.checked = Boolean(snapshot.lowBandwidth);
+              }
+              if (mountedWebcamBlurGroup) {
+                const activeMode =
+                  snapshot.blurPending || snapshot.blurPaused ? null : snapshot.blurMode || 'off';
+                const buttons = mountedWebcamBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? [];
+                for (const btn of buttons) {
+                  btn.setAttribute(
+                    'aria-pressed',
+                    String(activeMode !== null && btn.dataset?.blurMode === activeMode),
+                  );
+                }
+              }
+            };
+            attachSettingsWebcamPreviewSubscriber();
             renderSettingsWebcamUI();
             void refreshCameraDevices();
             overlayManager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true });
