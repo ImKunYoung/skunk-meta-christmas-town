@@ -284,6 +284,7 @@ export const HOST_MODERATION_CONTROLS_HTML = `
 <div id="hud-room-host-moderation-section" class="hud-room-host-moderation-section">
   <div id="hud-room-host-moderation-label" class="room-list-label eyebrow" data-i18n="room.hostModerationLabel">Host moderation</div>
   <div class="hud-room-host-moderation">
+    <button id="hud-room-megaphone-toggle" type="button" class="hud-room-toggle-btn hud-room-megaphone-toggle" aria-pressed="false" data-i18n="room.hostMegaphoneToggle">Megaphone</button>
     <button id="hud-room-gather-all" type="button" class="hud-room-secondary-btn hud-room-gather-btn" data-i18n="room.hostGatherAll">Gather everyone here</button>
     <button id="hud-room-mute-all" type="button" class="hud-room-secondary-btn" data-i18n="room.hostMuteAll">Mute all</button>
     <button id="hud-room-lower-all-hands" type="button" class="hud-room-secondary-btn" data-i18n="room.hostLowerAllHands">Lower all hands</button>
@@ -360,6 +361,7 @@ export function createHudRoomSwitcherController({
   onFetchRoomOccupancy = null,
   onUpdateRoomSettings = null,
   onGatherAll = null,
+  onSetMegaphone = null,
   onMuteAll = null,
   onLowerAllHands = null,
   onRemoveCoHost = null,
@@ -427,6 +429,7 @@ export function createHudRoomSwitcherController({
     hostControlsEl.insertAdjacentHTML('beforeend', HOST_MODERATION_CONTROLS_HTML);
   }
   const hostModerationLabelEl = byIdEl('hud-room-host-moderation-label');
+  const megaphoneToggleEl = byIdEl('hud-room-megaphone-toggle');
   const gatherAllEl = byIdEl('hud-room-gather-all');
   const gatherStatusEl = byIdEl('hud-room-gather-status');
   const muteAllEl = byIdEl('hud-room-mute-all');
@@ -1375,6 +1378,18 @@ export function createHudRoomSwitcherController({
     if (hostModerationLabelEl) {
       hostModerationLabelEl.textContent = t('room.hostModerationLabel');
     }
+    const state = getState?.() ?? {};
+    const selfId = state.selfId ?? null;
+    const spotlightSpeakerIds = Array.isArray(roomSettings?.spotlightSpeakerIds)
+      ? roomSettings.spotlightSpeakerIds
+      : [];
+    const isMegaphoneActive = Boolean(selfId && spotlightSpeakerIds.includes(selfId));
+    if (megaphoneToggleEl) {
+      megaphoneToggleEl.textContent = t('room.hostMegaphoneToggle');
+      megaphoneToggleEl.setAttribute('aria-pressed', String(isMegaphoneActive));
+      megaphoneToggleEl.classList.toggle('is-active', isMegaphoneActive);
+      megaphoneToggleEl.dataset.state = isMegaphoneActive ? 'on' : 'off';
+    }
     if (gatherAllEl) {
       gatherAllEl.textContent = t('room.hostGatherAll');
     }
@@ -1399,7 +1414,6 @@ export function createHudRoomSwitcherController({
       chatPauseToggleEl.setAttribute('aria-pressed', String(isChatPaused));
       chatPauseToggleEl.classList.toggle('is-active', isChatPaused);
     }
-    const state = getState?.() ?? {};
     renderCoHostsAndBans(roomSettings, {
       isPrimaryHost,
       sessionName: state.sessionName ?? '',
@@ -1646,6 +1660,16 @@ export function createHudRoomSwitcherController({
     onGatherAll?.();
   });
 
+  megaphoneToggleEl?.addEventListener('click', () => {
+    const state = getState?.();
+    const selfId = state?.selfId ?? null;
+    const activeIds = Array.isArray(state?.roomSettings?.spotlightSpeakerIds)
+      ? state.roomSettings.spotlightSpeakerIds
+      : [];
+    const active = Boolean(selfId && activeIds.includes(selfId));
+    onSetMegaphone?.(!active);
+  });
+
   muteAllEl?.addEventListener('click', () => {
     onMuteAll?.();
   });
@@ -1766,6 +1790,7 @@ export function createHudRoomModerationController(bridge) {
   const {
     doc = typeof document !== 'undefined' ? document : null,
     maxCoHosts = 5,
+    maxSpotlightSpeakers = 3,
     hudStack,
     spotlightZoneBadge,
     activeSpeakerPill,
@@ -1808,6 +1833,7 @@ export function createHudRoomModerationController(bridge) {
     refreshVisibleChatControls,
     renderPinnedMessagesBar,
     refreshHostModerationUI,
+    onSpotlightSpeakersChanged = null,
   } = bridge;
 
   let roomModerationBanner = null;
@@ -1938,6 +1964,14 @@ export function createHudRoomModerationController(bridge) {
 
   function requestHostMutePeer(targetId) {
     if (targetId) sendModPacket({ type: 'mute_peer', targetId });
+  }
+
+  function requestHostSetMegaphone(enabled) {
+    sendModPacket({ type: 'set_megaphone', enabled: Boolean(enabled) });
+  }
+
+  function requestHostSetSpotlight(targetId, enabled) {
+    if (targetId) sendModPacket({ type: 'set_spotlight', targetId, enabled: Boolean(enabled) });
   }
 
   function requestHostMuteAll() {
@@ -2112,6 +2146,13 @@ export function createHudRoomModerationController(bridge) {
       prev.isCoHost !== Boolean(roomSettings.isCoHost) ||
       prev.hostId !== (roomSettings.hostId ?? null) ||
       prev.coHostKey !== roomSettings.coHostIds.join(',');
+    const spotlightKey = Array.isArray(roomSettings.spotlightSpeakerIds)
+      ? roomSettings.spotlightSpeakerIds.join(',')
+      : '';
+    const spotlightChanged = (prev.spotlightKey ?? '') !== spotlightKey;
+    if (roleChanged || spotlightChanged) {
+      onSpotlightSpeakersChanged?.();
+    }
     if (roleChanged) {
       refreshVisibleChatControls();
       renderPinnedMessagesBar();
@@ -2202,6 +2243,24 @@ export function createHudRoomModerationController(bridge) {
             dedupeKey: 'host-cohost-status',
             forceRepeat: true,
           });
+        } else if (packet.action === 'spotlight_granted' || packet.action === 'spotlight_revoked') {
+          const granted = packet.action === 'spotlight_granted';
+          const title = t(
+            granted ? 'moderation.spotlightGrantedTitle' : 'moderation.spotlightRevokedTitle',
+          );
+          const detail = t(
+            granted ? 'moderation.spotlightGrantedDetail' : 'moderation.spotlightRevokedDetail',
+            { name: packet.byName || '' },
+          );
+          showToast(title, detail, {
+            iconId: 'icon-megaphone',
+            key: `host-${packet.action}`,
+            scope: 'room',
+          });
+          announcer.announcePolite(`${title}. ${detail}`, {
+            dedupeKey: 'host-spotlight-status',
+            forceRepeat: true,
+          });
         }
         break;
       }
@@ -2263,6 +2322,21 @@ export function createHudRoomModerationController(bridge) {
         } else if (packet.action === 'set_cohost_limit') {
           message = t('moderation.coHostLimitToast', {
             max: packet.maxCoHosts || maxCoHosts,
+          });
+        } else if (packet.action === 'set_megaphone') {
+          message = t(
+            packet.enabled
+              ? 'moderation.megaphoneEnabledToast'
+              : 'moderation.megaphoneDisabledToast',
+          );
+        } else if (packet.action === 'set_spotlight') {
+          message = t(
+            packet.enabled ? 'moderation.hostSpotlightedPeer' : 'moderation.hostEndedSpotlightPeer',
+            { name: packet.targetName || '' },
+          );
+        } else if (packet.action === 'set_spotlight_limit') {
+          message = t('moderation.spotlightLimitToast', {
+            max: packet.maxSpotlightSpeakers || maxSpotlightSpeakers,
           });
         } else if (packet.action === 'ban_peer') {
           message = t('moderation.hostBannedPeer', { name: packet.targetName || '' });
@@ -2385,6 +2459,8 @@ export function createHudRoomModerationController(bridge) {
     resetRoomModerationUI,
     sendKnockDecision,
     requestHostMutePeer,
+    requestHostSetMegaphone,
+    requestHostSetSpotlight,
     requestHostMuteAll,
     requestHostGatherAll,
     requestHostLowerHand,

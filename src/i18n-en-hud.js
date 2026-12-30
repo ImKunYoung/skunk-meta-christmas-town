@@ -45,6 +45,8 @@ export const MESSAGES_EN_HUD = {
   'hud.music': 'Music',
   'hud.voice': 'Voice',
   'hud.mic': 'Mic',
+  'hud.megaphone': 'Megaphone',
+  'hud.megaphoneAria': 'Megaphone — broadcast voice room-wide',
   'hud.captionsShort': 'CC',
   'hud.liveCaptions': 'Live captions',
   'hud.captionsToggleAria': 'Live captions CC',
@@ -78,6 +80,8 @@ export const MESSAGES_EN_HUD = {
   'activeSpeakers.locateAria': 'Locate {name}, speaking',
   'activeSpeakers.locateSpotlightAria': '{name} {tag}, locate speaking',
   'activeSpeakers.spotlightTag': 'Spotlight · {name}',
+  'activeSpeakers.megaphoneTag': 'Megaphone',
+  'activeSpeakers.guestSpotlightTag': 'Spotlight',
   'activeSpeakers.overflowAria': '+{count} more speaking — open visitor list',
   'hud.quietMode': 'Quiet mode',
   'hud.quietBadge': 'Quiet',
@@ -529,6 +533,8 @@ export const MESSAGES_EN_HUD = {
   'voice.rangeHint': 'Voice carries {full}–{silent} m',
   'voice.rangeHintPrivate': 'Private zone · {name} (full volume inside)',
   'voice.rangeHintSpotlight': 'Stage spotlight · {name} (room-wide full volume)',
+  'voice.rangeHintMegaphone': 'Megaphone active (room-wide full volume)',
+  'voice.rangeHintGuestSpotlight': 'Speaker spotlight active (room-wide full volume)',
   'voice.privateZoneBadge': 'Private zone · {name}',
   'voice.privateZoneEntered':
     'Entered private zone: {name}. Voice and nearby chat are private here.',
@@ -537,6 +543,8 @@ export const MESSAGES_EN_HUD = {
   'voice.privateZoneLeftGeneric':
     'Left private zone. Voice and nearby chat returned to open proximity.',
   'voice.spotlightZoneBadge': 'Spotlight · {name}',
+  'voice.megaphoneActiveBadge': 'Megaphone active · Room-wide voice',
+  'voice.spotlightActiveBadge': 'Spotlight active · Room-wide voice',
   'voice.spotlightZoneEntered':
     'Stepped onto stage spotlight: {name}. Your voice carries across the entire room.',
   'voice.spotlightZoneLeft':
@@ -546,6 +554,8 @@ export const MESSAGES_EN_HUD = {
   'voice.micOnRangeCount': 'Mic on · {count} in range ({full}–{silent} m)',
   'voice.micOnPrivateCount': 'Mic on · {count} in private zone ({name})',
   'voice.micOnSpotlightCount': 'Mic on · Spotlight ({name}) · {count} listeners in room',
+  'voice.micOnMegaphoneCount': 'Mic on · Megaphone · {count} listeners in room',
+  'voice.micOnGuestSpotlightCount': 'Mic on · Spotlight · {count} listeners in room',
   'voice.micPending': 'Connecting microphone…',
   'voice.pttStandbyCount':
     'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold {key} to speak',
@@ -553,6 +563,10 @@ export const MESSAGES_EN_HUD = {
     'Push-to-talk ready · {count} in private zone ({name}) · Hold {key} to speak',
   'voice.pttStandbySpotlightCount':
     'Push-to-talk ready · Spotlight ({name}) · {count} listeners in room · Hold {key} to speak',
+  'voice.pttStandbyMegaphoneCount':
+    'Push-to-talk ready · Megaphone · {count} listeners in room · Hold {key} to speak',
+  'voice.pttStandbyGuestSpotlightCount':
+    'Push-to-talk ready · Spotlight · {count} listeners in room · Hold {key} to speak',
   'voice.pttStandbyTouch': 'Push-to-talk ready · Hold the Hold to talk button to speak',
   'voice.pttStandbyTouchCount':
     'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold the Hold to talk button to speak',
@@ -560,6 +574,10 @@ export const MESSAGES_EN_HUD = {
     'Push-to-talk ready · {count} in private zone ({name}) · Hold the Hold to talk button to speak',
   'voice.pttStandbyTouchSpotlightCount':
     'Push-to-talk ready · Spotlight ({name}) · {count} listeners in room · Hold the Hold to talk button to speak',
+  'voice.pttStandbyTouchMegaphoneCount':
+    'Push-to-talk ready · Megaphone · {count} listeners in room · Hold the Hold to talk button to speak',
+  'voice.pttStandbyTouchGuestSpotlightCount':
+    'Push-to-talk ready · Spotlight · {count} listeners in room · Hold the Hold to talk button to speak',
   'voice.playbackBlocked': 'Click or press a key to enable voice audio.',
   'voice.speaking': 'Speaking',
   'voice.speakingOutOfRange': 'Speaking (out of range)',
@@ -582,6 +600,10 @@ export const MESSAGES_EN_HUD = {
   'roster.inRangeFullBadge': 'In range · Full · {distance} m',
   'roster.spotlightBadge': 'Spotlight · Full',
   'roster.spotlightAria': 'On stage spotlight, full voice volume room-wide',
+  'roster.megaphoneBadge': 'Megaphone · Room-wide',
+  'roster.megaphoneAria': 'Broadcasting with Megaphone, full voice volume room-wide',
+  'roster.guestSpotlightBadge': 'Spotlight · Room-wide',
+  'roster.guestSpotlightAria': 'Spotlighted speaker, full voice volume room-wide',
   'roster.inRangeFadingBadge': 'In range · Fading · {distance} m',
   'roster.outOfRangeBadge': 'Out of range',
   'roster.inRangeFullAria': 'In voice range, full volume, {distance} metres away',
@@ -1705,6 +1727,7 @@ export const MESSAGES_EN_HUD = {
   'webcam.cameraOffAnnounce': 'Camera turned off.',
   'webcam.disconnected': 'Camera disconnected.',
   'room.hostCamerasLockToggle': 'Lock audience cameras',
+  'room.hostMegaphoneToggle': 'Megaphone',
   'moderation.cameraLockedTitle': 'Audience cameras locked',
   'moderation.cameraLockedDetail':
     'The room host locked audience cameras. Only moderators can share video right now.',
@@ -1712,6 +1735,21 @@ export const MESSAGES_EN_HUD = {
   'moderation.camerasLockedToastDetail': 'The host locked audience cameras in this room.',
   'moderation.camerasUnlockedToastTitle': 'Audience cameras unlocked',
   'moderation.camerasUnlockedToastDetail': 'Visitors can turn on their cameras again.',
+  'moderation.spotlightSpeaker': 'Spotlight Speaker',
+  'moderation.spotlightSpeakerAria': 'Spotlight Speaker: {name}',
+  'moderation.endSpotlight': 'End Spotlight',
+  'moderation.endSpotlightAria': 'End Spotlight: {name}',
+  'moderation.spotlightLimitReached': 'Up to {max} speakers can be spotlighted at once.',
+  'moderation.spotlightLimitToast': 'Up to {max} speakers can be spotlighted at once.',
+  'moderation.megaphoneEnabledToast': 'Megaphone on — your voice carries room-wide.',
+  'moderation.megaphoneDisabledToast': 'Megaphone off — returned to proximity voice.',
+  'moderation.hostSpotlightedPeer': 'Spotlighted {name} for the room.',
+  'moderation.hostEndedSpotlightPeer': 'Ended speaker spotlight for {name}.',
+  'moderation.spotlightGrantedTitle': 'You are in the speaker spotlight',
+  'moderation.spotlightGrantedDetail':
+    '{name} spotlighted your voice room-wide. Private meeting zones stay private.',
+  'moderation.spotlightRevokedTitle': 'Speaker spotlight ended',
+  'moderation.spotlightRevokedDetail': '{name} returned your voice to open proximity.',
 };
 
 export default MESSAGES_EN_HUD;

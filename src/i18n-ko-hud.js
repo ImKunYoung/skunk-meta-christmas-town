@@ -45,6 +45,8 @@ export const MESSAGES_KO_HUD = {
   'hud.music': '음악',
   'hud.voice': '음성',
   'hud.mic': '마이크',
+  'hud.megaphone': '확성기',
+  'hud.megaphoneAria': '확성기 — 방 전체 음성 방송',
   'hud.captionsShort': '자막',
   'hud.liveCaptions': '실시간 자막',
   'hud.captionsToggleAria': '실시간 자막',
@@ -78,6 +80,8 @@ export const MESSAGES_KO_HUD = {
   'activeSpeakers.locateAria': '{name} 말하는 중, 위치 찾기',
   'activeSpeakers.locateSpotlightAria': '{name} {tag}, 말하는 중, 위치 찾기',
   'activeSpeakers.spotlightTag': '스포트라이트 · {name}',
+  'activeSpeakers.megaphoneTag': '확성기',
+  'activeSpeakers.guestSpotlightTag': '스포트라이트',
   'activeSpeakers.overflowAria': '+{count}명 더 말하는 중 — 방문자 목록 열기',
   'hud.quietMode': '조용한 모드',
   'hud.quietBadge': '조용함',
@@ -530,6 +534,8 @@ export const MESSAGES_KO_HUD = {
   'voice.rangeHint': '음성 전달 범위 {full}–{silent} m',
   'voice.rangeHintPrivate': '비공개 구역 · {name} (구역 내 최대 음량)',
   'voice.rangeHintSpotlight': '무대 스포트라이트 · {name} (방 전체 최대 음량)',
+  'voice.rangeHintMegaphone': '확성기 켜짐 (방 전체 최대 음량)',
+  'voice.rangeHintGuestSpotlight': '발언자 스포트라이트 켜짐 (방 전체 최대 음량)',
   'voice.privateZoneBadge': '비공개 구역 · {name}',
   'voice.privateZoneEntered':
     '{name} 비공개 구역에 들어왔습니다. 음성과 주변 채팅이 이 구역으로 제한됩니다.',
@@ -538,6 +544,8 @@ export const MESSAGES_KO_HUD = {
   'voice.privateZoneLeftGeneric':
     '비공개 구역을 나왔습니다. 음성과 주변 채팅이 일반 근접 범위로 돌아갑니다.',
   'voice.spotlightZoneBadge': '스포트라이트 · {name}',
+  'voice.megaphoneActiveBadge': '확성기 켜짐 · 방 전체 음성',
+  'voice.spotlightActiveBadge': '스포트라이트 켜짐 · 방 전체 음성',
   'voice.spotlightZoneEntered':
     '{name} 무대 스포트라이트에 올라섰습니다. 목소리가 방 전체에 전달됩니다.',
   'voice.spotlightZoneLeft':
@@ -547,6 +555,8 @@ export const MESSAGES_KO_HUD = {
   'voice.micOnRangeCount': '마이크 켜짐 · {count}명 범위 내 ({full}–{silent} m)',
   'voice.micOnPrivateCount': '마이크 켜짐 · {name} 비공개 구역 {count}명',
   'voice.micOnSpotlightCount': '마이크 켜짐 · 스포트라이트 ({name}) · 방 내 청취자 {count}명',
+  'voice.micOnMegaphoneCount': '마이크 켜짐 · 확성기 · 방 내 청취자 {count}명',
+  'voice.micOnGuestSpotlightCount': '마이크 켜짐 · 스포트라이트 · 방 내 청취자 {count}명',
   'voice.micPending': '마이크 연결 중…',
   'voice.pttStandbyCount':
     '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · {key} 키를 눌러 말하기',
@@ -554,6 +564,10 @@ export const MESSAGES_KO_HUD = {
     '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · {key} 키를 눌러 말하기',
   'voice.pttStandbySpotlightCount':
     '누르고 말하기 대기 중 · 스포트라이트 ({name}) · 방 내 청취자 {count}명 · {key} 키를 눌러 말하기',
+  'voice.pttStandbyMegaphoneCount':
+    '누르고 말하기 대기 중 · 확성기 · 방 내 청취자 {count}명 · {key} 키를 눌러 말하기',
+  'voice.pttStandbyGuestSpotlightCount':
+    '누르고 말하기 대기 중 · 스포트라이트 · 방 내 청취자 {count}명 · {key} 키를 눌러 말하기',
   'voice.pttStandbyTouch': '누르고 말하기 대기 중 · 누르고 말하기 버튼을 눌러 말하기',
   'voice.pttStandbyTouchCount':
     '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · 누르고 말하기 버튼을 눌러 말하기',
@@ -561,6 +575,10 @@ export const MESSAGES_KO_HUD = {
     '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · 누르고 말하기 버튼을 눌러 말하기',
   'voice.pttStandbyTouchSpotlightCount':
     '누르고 말하기 대기 중 · 스포트라이트 ({name}) · 방 내 청취자 {count}명 · 누르고 말하기 버튼을 눌러 말하기',
+  'voice.pttStandbyTouchMegaphoneCount':
+    '누르고 말하기 대기 중 · 확성기 · 방 내 청취자 {count}명 · 누르고 말하기 버튼을 눌러 말하기',
+  'voice.pttStandbyTouchGuestSpotlightCount':
+    '누르고 말하기 대기 중 · 스포트라이트 · 방 내 청취자 {count}명 · 누르고 말하기 버튼을 눌러 말하기',
   'voice.playbackBlocked': '음성 오디오를 활성화하려면 클릭하거나 키를 누르세요.',
   'voice.speaking': '말하는 중',
   'voice.speakingOutOfRange': '말하는 중 (범위 밖)',
@@ -583,6 +601,10 @@ export const MESSAGES_KO_HUD = {
   'roster.inRangeFullBadge': '범위 내 · 최대 · {distance} m',
   'roster.spotlightBadge': '스포트라이트 · 최대',
   'roster.spotlightAria': '무대 스포트라이트, 방 전체 최대 음성 음량',
+  'roster.megaphoneBadge': '확성기 · 방 전체',
+  'roster.megaphoneAria': '확성기 방송 중, 방 전체 최대 음성 음량',
+  'roster.guestSpotlightBadge': '스포트라이트 · 방 전체',
+  'roster.guestSpotlightAria': '발언자 스포트라이트, 방 전체 최대 음성 음량',
   'roster.inRangeFadingBadge': '범위 내 · 감소 · {distance} m',
   'roster.outOfRangeBadge': '범위 밖',
   'roster.inRangeFullAria': '음성 범위 내, 최대 음량, {distance}미터 거리',
@@ -1721,6 +1743,7 @@ export const MESSAGES_KO_HUD = {
   'webcam.cameraOffAnnounce': '카메라를 껐습니다.',
   'webcam.disconnected': '카메라 연결이 끊겼습니다.',
   'room.hostCamerasLockToggle': '참가자 카메라 잠금',
+  'room.hostMegaphoneToggle': '확성기',
   'moderation.cameraLockedTitle': '참가자 카메라 잠김',
   'moderation.cameraLockedDetail':
     '방 호스트가 참가자 카메라를 잠갔습니다. 지금은 진행자만 비디오를 공유할 수 있습니다.',
@@ -1728,6 +1751,21 @@ export const MESSAGES_KO_HUD = {
   'moderation.camerasLockedToastDetail': '호스트가 이 방의 참가자 카메라를 잠갔습니다.',
   'moderation.camerasUnlockedToastTitle': '참가자 카메라 잠금 해제됨',
   'moderation.camerasUnlockedToastDetail': '방문자가 다시 카메라를 켤 수 있습니다.',
+  'moderation.spotlightSpeaker': '발언자 스포트라이트',
+  'moderation.spotlightSpeakerAria': '발언자 스포트라이트: {name}',
+  'moderation.endSpotlight': '스포트라이트 종료',
+  'moderation.endSpotlightAria': '스포트라이트 종료: {name}',
+  'moderation.spotlightLimitReached': '동시에 최대 {max}명까지 스포트라이트할 수 있습니다.',
+  'moderation.spotlightLimitToast': '동시에 최대 {max}명까지 스포트라이트할 수 있습니다.',
+  'moderation.megaphoneEnabledToast': '확성기 켜짐 — 목소리가 방 전체에 전달됩니다.',
+  'moderation.megaphoneDisabledToast': '확성기 꺼짐 — 일반 근접 음성으로 돌아갑니다.',
+  'moderation.hostSpotlightedPeer': '{name}님을 방 전체 스포트라이트로 지정했습니다.',
+  'moderation.hostEndedSpotlightPeer': '{name}님의 발언자 스포트라이트를 종료했습니다.',
+  'moderation.spotlightGrantedTitle': '발언자 스포트라이트가 켜졌습니다',
+  'moderation.spotlightGrantedDetail':
+    '{name}님이 회원님의 음성을 방 전체로 전달하도록 지정했습니다. 비공개 회의 구역은 분리 유지됩니다.',
+  'moderation.spotlightRevokedTitle': '발언자 스포트라이트가 종료되었습니다',
+  'moderation.spotlightRevokedDetail': '{name}님이 회원님의 음성을 일반 근접 범위로 되돌렸습니다.',
 };
 
 export default MESSAGES_KO_HUD;

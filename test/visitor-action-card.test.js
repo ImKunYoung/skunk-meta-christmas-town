@@ -560,6 +560,7 @@ test('createVisitorCardElement exposes exact 30-property shape and hud-session r
       'blockButton',
       'hostActionsRow',
       'hostMuteButton',
+      'hostSpotlightButton',
       'hostLowerHandButton',
       'hostCoHostButton',
       'hostTransferButton',

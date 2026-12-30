@@ -305,6 +305,17 @@
   background: #edac7029;
   color: #ffebc7;
 }
+.hud-room-megaphone-toggle.is-active {
+  border-color: #ffd166;
+  background: #f59e0b;
+  color: #241400;
+  font-weight: 700;
+}
+.hud-room-megaphone-toggle.is-active:hover {
+  border-color: #ffe299;
+  background: #fbbf24;
+  color: #241400;
+}
 .hud-room-secondary-btn {
   flex: none;
   max-width: 100%;
