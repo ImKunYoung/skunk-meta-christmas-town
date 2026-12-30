@@ -5,6 +5,7 @@ import * as THREE from 'three';
 
 function createFakeCanvas() {
   const calls = [];
+  const fillTextCalls = [];
   const ctx = {
     fillStyle: '',
     strokeStyle: '',
@@ -18,14 +19,16 @@ function createFakeCanvas() {
     measureText(text) {
       return { width: String(text).length * 8 };
     },
-    fillText(text) {
+    fillText(text, x, y, maxWidth) {
       calls.push(String(text));
+      fillTextCalls.push({ text: String(text), x, y, maxWidth, font: ctx.font });
     },
   };
   return {
     width: 0,
     height: 0,
     calls,
+    fillTextCalls,
     getContext(kind) {
       assert.equal(kind, '2d');
       return ctx;
@@ -52,6 +55,19 @@ test('createPresentationScreens isolates canvas, texture, material, and slide st
 
     assert.equal(canvases.length, 2, 'Expected a dedicated <canvas> per meeting room');
     assert.equal(scene.children.length, 2, 'Expected two presentation screen meshes in scene');
+
+    for (const mesh of scene.children) {
+      const canvas = mesh.material.map.image;
+      assert.equal(canvas.width, 1536, 'Expected 1536px wide presentation canvas');
+      assert.equal(canvas.height, 708, 'Expected 708px tall presentation canvas');
+      const planeAspect = mesh.geometry.parameters.width / mesh.geometry.parameters.height;
+      const canvasAspect = canvas.width / canvas.height;
+      const aspectDelta = Math.abs(canvasAspect - planeAspect) / planeAspect;
+      assert.ok(
+        aspectDelta <= 0.005,
+        `Expected canvas aspect (${canvasAspect.toFixed(4)}) to match PlaneGeometry (${planeAspect.toFixed(4)}) within 0.5%`,
+      );
+    }
 
     const [consejoMesh, miradorMesh] = scene.children;
     assert.notEqual(
@@ -449,6 +465,66 @@ test('createPresentationScreens returns full localized slide text with stripped 
     for (const bullet of koSlide.bullets) {
       assert.doesNotMatch(bullet, /^\s*•/);
     }
+    setLocale('en');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('createPresentationScreens fits 6-bullet Korean custom decks cleanly above the footer at 1536x708', async () => {
+  const prevDoc = globalThis.document;
+  const canvases = [];
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      const c = createFakeCanvas();
+      canvases.push(c);
+      return c;
+    },
+  };
+
+  try {
+    const { setLocale } = await import('../src/i18n.js');
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
+    setLocale('ko');
+    const scene = new THREE.Scene();
+    const screens = createPresentationScreens(scene);
+    const consejoCanvas = canvases[0];
+    consejoCanvas.fillTextCalls.length = 0;
+
+    screens.setDeck('meeting-consejo', {
+      id: 'ko-six-bullets',
+      title: '6개 항목 테스트',
+      slides: [
+        {
+          kind: 'text',
+          title: '분기별 도시 운영 회의 안건',
+          subtitle: 'Casa del Consejo · 6개 핵심 항목 점검',
+          bullets: [
+            '안건 1: 트램 순환 배차 간격 최적화',
+            '안건 2: 케이블카 2노선 야간 조명 점검',
+            '안건 3: 광장 불꽃놀이 안전 구역 안내',
+            '안건 4: 카페 및 휴식 벤치 동선 개선',
+            '안건 5: 신규 방문객 음성 안내 다국어 확인',
+            '안건 6: 다음 주 축제 리허설 일정 확정',
+          ],
+        },
+      ],
+    });
+
+    const footerCall = consejoCanvas.fillTextCalls.find((c) => c.text === '슬라이드 1 / 1');
+    const bulletCalls = consejoCanvas.fillTextCalls.filter((c) => c.text.startsWith('• '));
+    assert.ok(footerCall, 'Expected localized Korean footer text to be drawn');
+    assert.equal(bulletCalls.length, 6, 'Expected all 6 bullets to be drawn');
+    assert.ok(
+      footerCall.y < consejoCanvas.height,
+      `Expected footer baseline (${footerCall.y}) inside 708px canvas`,
+    );
+    const lastBullet = bulletCalls[bulletCalls.length - 1];
+    assert.ok(
+      lastBullet.y + 34 < footerCall.y,
+      `Expected 6th bullet (${lastBullet.y}) to clear footer (${footerCall.y}) without overlap`,
+    );
     setLocale('en');
   } finally {
     globalThis.document = prevDoc;

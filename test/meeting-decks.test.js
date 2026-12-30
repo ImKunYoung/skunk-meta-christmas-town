@@ -592,11 +592,13 @@ test('createPresentationScreens renders custom text and letterboxed image slides
     assert.equal(createdImages.length, 1);
     assert.equal(createdImages[0].src, 'blob:screen-1');
 
-    // Simulate image load completion -> triggers letterboxed drawImage on 768x384 canvas.
+    // Simulate image load completion -> triggers letterboxed drawImage on 1536x708 canvas.
     createdImages[0].onload();
     assert.equal(drawImageCalls.length, 1);
     assert.equal(drawImageCalls[0].src, 'blob:screen-1');
-    assert.ok(drawImageCalls[0].dw <= 712 && drawImageCalls[0].dh <= 296);
+    assert.ok(drawImageCalls[0].dw <= 1448 && drawImageCalls[0].dh <= 572);
+    assert.equal(drawImageCalls[0].dw, 1144);
+    assert.equal(drawImageCalls[0].dh, 572);
 
     // Step to slide 2 -> text slide; step again -> wraps to 0 (2-slide custom deck).
     const slide2 = screens.stepSlide(CONSEJO.id, 1);
