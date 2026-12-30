@@ -549,6 +549,7 @@ export function createHudSession(bridge) {
   const presenceCard = get('presence-menu') ?? hudRoomSwitcher;
   const presenceSummary = presenceCard?.querySelector('summary') ?? hudRoomSummary;
   const hudInviteButton = get('hud-invite-btn');
+  const quickJumpTrigger = get('quick-jump-trigger');
   let soloWelcomeBanner = null;
   let soloWelcomeInvite = null;
   let soloWelcomeMap = null;
@@ -5923,12 +5924,14 @@ export function createHudSession(bridge) {
   const quickJumpModal = registerLazyModalOverlay({
     id: 'quick-jump',
     controlsId: 'quick-jump-modal',
-    trigger: canvas,
-    getSyncTriggers: () => [],
-    getLoaderTriggers: () => [],
+    trigger: quickJumpTrigger ?? canvas,
+    triggers: [quickJumpTrigger],
+    expandedTriggers: [quickJumpTrigger],
+    getSyncTriggers: () => [quickJumpTrigger],
+    getLoaderTriggers: () => [quickJumpTrigger],
     logLabel: 'quick jump',
     errorPrefix: 'quickJump',
-    retryOpener: canvas,
+    retryOpener: quickJumpTrigger ?? canvas,
     loadModal: ({ isOpen, onClose }) =>
       Promise.all([
         import('./hud-modal-chrome.css'),
@@ -5948,6 +5951,20 @@ export function createHudSession(bridge) {
           getWayfinding: () => wayfinding,
           getRoomSummary,
           getActiveRoomId,
+          getSavedRooms: () => {
+            savedRoomsState = loadSavedRooms(getLocalStorage());
+            return savedRoomsState;
+          },
+          getLocalOccupancy: () =>
+            self
+              ? {
+                  players: 1 + others.size,
+                  occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
+                    .filter((name) => typeof name === 'string' && name.trim())
+                    .slice(0, 4),
+                }
+              : null,
+          getRoomSettings: () => roomSettings,
           formatRoomName,
           districtOf,
           projectVisitorAvailability,
@@ -10566,6 +10583,10 @@ export function createHudSession(bridge) {
     overlayManager.open('invite-share', { opener });
   };
   hudInviteButton?.addEventListener('click', handleInviteClick);
+  quickJumpTrigger?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    overlayManager.open('quick-jump', { opener: quickJumpTrigger });
+  });
   mapToggle.addEventListener('click', (event) => {
     event.stopPropagation();
     overlayManager.open('district-map', { opener: mapToggle });
