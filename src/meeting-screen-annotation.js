@@ -1,6 +1,9 @@
 import {
   MEETING_SCREEN_ANNOTATION_DEFAULT_POINTER_COLOR,
   MEETING_SCREEN_ANNOTATION_DEFAULT_STROKE_COLOR,
+  MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_STROKE,
+  MEETING_SCREEN_ANNOTATION_MAX_STROKE_LIFETIME_MS,
+  MEETING_SCREEN_ANNOTATION_MAX_STROKES_PER_AUTHOR,
   MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS,
   MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS,
   MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH,
@@ -76,6 +79,9 @@ export function createScreenAnnotationStore({
   fadeMs = MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS,
   pointerIdleMs = MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS,
   maxStrokes = MAX_ACTIVE_STROKES,
+  maxPointsPerStroke = MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_STROKE,
+  maxStrokesPerAuthor = MEETING_SCREEN_ANNOTATION_MAX_STROKES_PER_AUTHOR,
+  maxLifetimeMs = MEETING_SCREEN_ANNOTATION_MAX_STROKE_LIFETIME_MS,
 } = {}) {
   const pointers = new Map();
   const strokes = [];
@@ -130,18 +136,44 @@ export function createScreenAnnotationStore({
       }
     }
     if (existing) {
+      if (existing.completedAt !== null) {
+        return false;
+      }
       const targetPoints = existing.points;
       for (const pt of stroke.points) {
+        if (targetPoints.length >= maxPointsPerStroke) break;
         const last = targetPoints[targetPoints.length - 1];
         if (last && last[0] === pt[0] && last[1] === pt[1]) continue;
         targetPoints.push([pt[0], pt[1]]);
       }
       if (cleanName) existing.authorName = cleanName;
       existing.updatedAt = now;
-      if (final) {
+      if (final || targetPoints.length >= maxPointsPerStroke) {
         existing.completedAt = now;
       }
       return true;
+    }
+
+    const initialPoints = [];
+    for (const pt of stroke.points) {
+      if (initialPoints.length >= maxPointsPerStroke) break;
+      const last = initialPoints[initialPoints.length - 1];
+      if (last && last[0] === pt[0] && last[1] === pt[1]) continue;
+      initialPoints.push([pt[0], pt[1]]);
+    }
+    if (initialPoints.length === 0) return false;
+
+    if (maxStrokesPerAuthor > 0) {
+      let authorCount = 0;
+      for (const entry of strokes) {
+        if (entry.authorId === authorId) authorCount += 1;
+      }
+      while (authorCount >= maxStrokesPerAuthor) {
+        const oldestIndex = strokes.findIndex((entry) => entry.authorId === authorId);
+        if (oldestIndex === -1) break;
+        strokes.splice(oldestIndex, 1);
+        authorCount -= 1;
+      }
     }
 
     strokes.push({
@@ -150,10 +182,10 @@ export function createScreenAnnotationStore({
       authorName: cleanName,
       color: stroke.color || MEETING_SCREEN_ANNOTATION_DEFAULT_STROKE_COLOR,
       width: Number.isFinite(stroke.width) ? stroke.width : MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH,
-      points: stroke.points.map((pt) => [pt[0], pt[1]]),
+      points: initialPoints,
       createdAt: now,
       updatedAt: now,
-      completedAt: final ? now : null,
+      completedAt: final || initialPoints.length >= maxPointsPerStroke ? now : null,
     });
     if (strokes.length > maxStrokes) {
       strokes.splice(0, strokes.length - maxStrokes);
@@ -181,7 +213,8 @@ export function createScreenAnnotationStore({
       const entry = strokes[i];
       const expiredCompleted = entry.completedAt !== null && now - entry.completedAt >= fadeMs;
       const expiredOrphan = entry.completedAt === null && now - entry.updatedAt >= orphanCutoff;
-      if (expiredCompleted || expiredOrphan) {
+      const expiredLifetime = entry.completedAt === null && now - entry.createdAt >= maxLifetimeMs;
+      if (expiredCompleted || expiredOrphan || expiredLifetime) {
         strokes.splice(i, 1);
         changed = true;
       }

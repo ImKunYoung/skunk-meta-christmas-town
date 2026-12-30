@@ -653,7 +653,10 @@ export function createEmptyMeetingWhiteboard({ revision = 0 } = {}) {
   };
 }
 
-export function validateMeetingWhiteboardStroke(rawStroke) {
+export function validateMeetingWhiteboardStroke(
+  rawStroke,
+  { maxPoints = MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE } = {},
+) {
   if (!rawStroke || typeof rawStroke !== 'object') {
     return { ok: false, error: 'stroke_invalid' };
   }
@@ -692,7 +695,7 @@ export function validateMeetingWhiteboardStroke(rawStroke) {
   if (!Array.isArray(rawStroke.points) || rawStroke.points.length === 0) {
     return { ok: false, error: 'stroke_points_empty' };
   }
-  if (rawStroke.points.length > MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE) {
+  if (rawStroke.points.length > maxPoints) {
     return { ok: false, error: 'stroke_points_limit' };
   }
   const points = [];
@@ -1041,6 +1044,9 @@ export const MEETING_SCREEN_ANNOTATION_POINTER_THROTTLE_MS = 50;
 export const MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS = 2_000;
 export const MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS = 4_000;
 export const MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT = 32;
+export const MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_STROKE = 512;
+export const MEETING_SCREEN_ANNOTATION_MAX_STROKES_PER_AUTHOR = 24;
+export const MEETING_SCREEN_ANNOTATION_MAX_STROKE_LIFETIME_MS = 12_000;
 export const MEETING_SCREEN_ANNOTATION_DEFAULT_POINTER_COLOR = '#fabc45';
 export const MEETING_SCREEN_ANNOTATION_DEFAULT_STROKE_COLOR = MEETING_WHITEBOARD_DEFAULT_COLOR;
 export const DEFAULT_MEETING_ICE_SERVERS = Object.freeze([
@@ -1168,7 +1174,9 @@ export function validateMeetingScreenAnnotation(message) {
       color,
     };
   }
-  const validatedStroke = validateMeetingWhiteboardStroke(message.stroke);
+  const validatedStroke = validateMeetingWhiteboardStroke(message.stroke, {
+    maxPoints: MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT,
+  });
   if (!validatedStroke.ok) {
     return validatedStroke;
   }

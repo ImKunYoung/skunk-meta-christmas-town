@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT,
+  MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_STROKE,
+  MEETING_SCREEN_ANNOTATION_MAX_STROKE_LIFETIME_MS,
+  MEETING_SCREEN_ANNOTATION_MAX_STROKES_PER_AUTHOR,
   MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS,
   MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS,
   MEETING_SCREEN_WS_NON_SIGNAL_MAX_BYTES,
@@ -99,6 +103,40 @@ test('shared/meeting.js validates meeting_screen_annotation pointer, pointer_hid
     }).ok,
     false,
   );
+  const maxSegmentRes = validateMeetingScreenAnnotation({
+    sessionId: 'sess-1',
+    action: 'stroke',
+    stroke: {
+      tool: 'pen',
+      color: '#3ce8c9',
+      width: 2.5,
+      points: Array.from({ length: MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT }, (_, idx) => [
+        (idx % 10) / 10,
+        Math.floor(idx / 10) / 10,
+      ]),
+    },
+  });
+  assert.equal(maxSegmentRes.ok, true);
+  assert.equal(
+    maxSegmentRes.stroke.points.length,
+    MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT,
+  );
+
+  const overSegmentRes = validateMeetingScreenAnnotation({
+    sessionId: 'sess-1',
+    action: 'stroke',
+    stroke: {
+      tool: 'pen',
+      color: '#3ce8c9',
+      width: 2.5,
+      points: Array.from({ length: MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT + 1 }, () => [
+        0.5, 0.5,
+      ]),
+    },
+  });
+  assert.equal(overSegmentRes.ok, false);
+  assert.equal(overSegmentRes.error, 'stroke_points_limit');
+
   assert.equal(
     validateMeetingScreenAnnotation({
       sessionId: 'sess-1',
@@ -250,6 +288,269 @@ test('createScreenAnnotationStore hides idle pointers after 2s, fades completed 
   store.setPointer({ authorId: 'p1', authorName: 'Alex', x: 0.5, y: 0.5, now });
   assert.equal(store.clear(), true);
   assert.equal(store.hasActive(), false);
+});
+
+test('createScreenAnnotationStore caps stroke points at 512, keeps completedAt immutable, evicts oldest per-author strokes, and prunes by createdAt lifetime', () => {
+  let now = 10_000;
+  const store = createScreenAnnotationStore({ nowFn: () => now });
+
+  // 1. Repeated final: false segments cap at MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_STROKE (512) and auto-finalize
+  const makeSegmentPoints = (segIndex, count) =>
+    Array.from({ length: count }, (_, idx) => {
+      const globalIdx = segIndex * count + idx;
+      return [
+        Number((((globalIdx % 100) + 1) / 101).toFixed(4)),
+        Number(((Math.floor(globalIdx / 100) + 1) / 101).toFixed(4)),
+      ];
+    });
+
+  for (let seg = 0; seg < 20; seg += 1) {
+    now = 10_000 + seg * 100;
+    store.addStrokeSegment({
+      id: 'capped-stroke',
+      authorId: 'p1',
+      authorName: 'Alex',
+      stroke: {
+        color: '#3ce8c9',
+        width: 2.5,
+        points: makeSegmentPoints(seg, MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT),
+      },
+      final: false,
+      now,
+    });
+  }
+
+  const capped = store.getStrokes(now).find((s) => s.id === 'capped-stroke');
+  assert.ok(capped);
+  assert.equal(capped.points.length, MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_STROKE);
+  const finalizedAt = capped.completedAt;
+  assert.equal(
+    finalizedAt,
+    10_000 + 15 * 100,
+    'Stroke should auto-finalize on the 16th 32-point segment',
+  );
+
+  // Late final: false and final: true packets must not resurrect or shift completedAt
+  now = finalizedAt + 1_000;
+  assert.equal(
+    store.addStrokeSegment({
+      id: 'capped-stroke',
+      authorId: 'p1',
+      authorName: 'Alex',
+      stroke: { color: '#3ce8c9', width: 2.5, points: [[0.9, 0.9]] },
+      final: false,
+      now,
+    }),
+    false,
+  );
+  assert.equal(
+    store.addStrokeSegment({
+      id: 'capped-stroke',
+      authorId: 'p1',
+      authorName: 'Alex',
+      stroke: { color: '#3ce8c9', width: 2.5, points: [[0.91, 0.91]] },
+      final: true,
+      now,
+    }),
+    false,
+  );
+  assert.equal(capped.completedAt, finalizedAt);
+  assert.equal(capped.points.length, MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_STROKE);
+
+  // Clean fade-out after fadeMs
+  now = finalizedAt + MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS;
+  assert.equal(store.getStrokes(now).length, 0);
+
+  // 2. Per-author eviction keeps at most MEETING_SCREEN_ANNOTATION_MAX_STROKES_PER_AUTHOR (24) strokes per author
+  now = 30_000;
+  store.addStrokeSegment({
+    id: 'other-author-stroke',
+    authorId: 'p2',
+    authorName: 'Maya',
+    stroke: { color: '#fabc45', width: 2.5, points: [[0.5, 0.5]] },
+    final: false,
+    now,
+  });
+  for (let i = 0; i < MEETING_SCREEN_ANNOTATION_MAX_STROKES_PER_AUTHOR + 5; i += 1) {
+    store.addStrokeSegment({
+      id: `p1-s-${i}`,
+      authorId: 'p1',
+      authorName: 'Alex',
+      stroke: { color: '#3ce8c9', width: 2.5, points: [[0.1 + i * 0.01, 0.2]] },
+      final: false,
+      now: now + i,
+    });
+  }
+  const activeStrokes = store.getStrokes(now + 100);
+  const p1Strokes = activeStrokes.filter((s) => s.authorId === 'p1');
+  const p2Strokes = activeStrokes.filter((s) => s.authorId === 'p2');
+  assert.equal(p1Strokes.length, MEETING_SCREEN_ANNOTATION_MAX_STROKES_PER_AUTHOR);
+  assert.equal(p1Strokes[0].id, 'p1-s-5', 'Oldest strokes from p1 must be evicted first');
+  assert.equal(
+    p1Strokes[p1Strokes.length - 1].id,
+    `p1-s-${MEETING_SCREEN_ANNOTATION_MAX_STROKES_PER_AUTHOR + 4}`,
+  );
+  assert.equal(p2Strokes.length, 1, 'Other authors strokes must not be evicted by p1 cap');
+
+  // 3. Absolute createdAt lifetime prunes unfinalized stroke even if updatedAt is continuously refreshed
+  store.clear();
+  const startAt = 50_000;
+  for (let step = 0; step < 6; step += 1) {
+    const t = startAt + step * 2_000;
+    store.addStrokeSegment({
+      id: 'long-lived',
+      authorId: 'p1',
+      authorName: 'Alex',
+      stroke: { color: '#3ce8c9', width: 2.5, points: [[0.1 + step * 0.05, 0.3]] },
+      final: false,
+      now: t,
+    });
+  }
+  // At t = startAt + 11_999 (updatedAt was at +10_000, well within orphanCutoff), stroke is still active
+  assert.equal(
+    store.prune(startAt + MEETING_SCREEN_ANNOTATION_MAX_STROKE_LIFETIME_MS - 1).changed,
+    false,
+  );
+  assert.equal(
+    store.getStrokes(startAt + MEETING_SCREEN_ANNOTATION_MAX_STROKE_LIFETIME_MS - 1).length,
+    1,
+  );
+
+  // At t = startAt + 12_000 (lifetime reached despite recent updatedAt), prune removes it
+  const pruned = store.prune(startAt + MEETING_SCREEN_ANNOTATION_MAX_STROKE_LIFETIME_MS);
+  assert.equal(pruned.changed, true);
+  assert.equal(pruned.hasActive, false);
+});
+
+test('server/room.js drops >32-point annotation segments and relayed final:false strokes stay capped and expire by lifetime', async (t) => {
+  const { origin } = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    meetingScreenAnnotationBurst: 64,
+    meetingScreenAnnotationIntervalMs: 10,
+  });
+
+  const presenter = await joinRoomClient(t, origin, 'Alex', {
+    roomId: 'screen-annotate-cap-room',
+    spotId: CONSEJO.id,
+  });
+  const viewer = await joinRoomClient(t, origin, 'Maya', {
+    roomId: 'screen-annotate-cap-room',
+    spotId: CONSEJO.id,
+  });
+
+  presenter.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+  const startMsg = await presenter.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'start',
+  );
+  await viewer.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
+  const sessionId = startMsg.screen.sessionId;
+
+  const makePoints = (seg, count) =>
+    Array.from({ length: count }, (_, idx) => {
+      const n = seg * count + idx;
+      return [
+        Number((((n % 97) + 1) / 99).toFixed(4)),
+        Number(((Math.floor(n / 97) + 1) / 99).toFixed(4)),
+      ];
+    });
+
+  // 1. 20 oversized 64-point segments must all be rejected by validator/server
+  for (let seg = 0; seg < 20; seg += 1) {
+    viewer.send({
+      type: 'meeting_screen_annotation',
+      spotId: CONSEJO.id,
+      sessionId,
+      action: 'stroke',
+      strokeId: 's-oversized',
+      final: false,
+      stroke: { tool: 'pen', color: '#3ce8c9', width: 2.5, points: makePoints(seg, 64) },
+    });
+  }
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(
+    presenter.inbox.filter((m) => m.type === 'meeting_screen_annotation').length,
+    0,
+    'Server must drop all >32-point annotation stroke segments',
+  );
+
+  // 2. 20 valid 32-point final:false segments relayed into createScreenAnnotationStore cap at <= 512 points
+  const store = createScreenAnnotationStore();
+  for (let seg = 0; seg < 20; seg += 1) {
+    viewer.send({
+      type: 'meeting_screen_annotation',
+      spotId: CONSEJO.id,
+      sessionId,
+      action: 'stroke',
+      strokeId: 's-unbounded',
+      final: false,
+      stroke: {
+        tool: 'pen',
+        color: '#3ce8c9',
+        width: 2.5,
+        points: makePoints(seg, MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT),
+      },
+    });
+  }
+
+  let simNow = 1_000;
+  for (let seg = 0; seg < 20; seg += 1) {
+    const packet = await presenter.nextPacket(
+      (m) => m.type === 'meeting_screen_annotation' && m.strokeId === 's-unbounded',
+    );
+    simNow += 100;
+    store.addStrokeSegment({
+      id: packet.strokeId,
+      authorId: packet.authorId,
+      authorName: packet.authorName,
+      stroke: packet.stroke,
+      final: packet.final,
+      now: simNow,
+    });
+  }
+
+  const boundedStroke = store.getStrokes(simNow).find((s) => s.id === 's-unbounded');
+  assert.ok(boundedStroke);
+  assert.ok(boundedStroke.points.length <= MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_STROKE);
+  assert.equal(boundedStroke.points.length, MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_STROKE);
+  assert.notEqual(boundedStroke.completedAt, null);
+
+  // 3. Relayed low-point unfinalized stroke refreshed periodically still expires once createdAt lifetime is exceeded
+  const liveNow = 20_000;
+  for (let seg = 0; seg < 6; seg += 1) {
+    viewer.send({
+      type: 'meeting_screen_annotation',
+      spotId: CONSEJO.id,
+      sessionId,
+      action: 'stroke',
+      strokeId: 's-lifetime',
+      final: false,
+      stroke: {
+        tool: 'pen',
+        color: '#3ce8c9',
+        width: 2.5,
+        points: [[0.1 + seg * 0.1, 0.4]],
+      },
+    });
+    const packet = await presenter.nextPacket(
+      (m) => m.type === 'meeting_screen_annotation' && m.strokeId === 's-lifetime',
+    );
+    store.addStrokeSegment({
+      id: packet.strokeId,
+      authorId: packet.authorId,
+      authorName: packet.authorName,
+      stroke: packet.stroke,
+      final: packet.final,
+      now: liveNow + seg * 2_000,
+    });
+  }
+  const pruneResult = store.prune(liveNow + MEETING_SCREEN_ANNOTATION_MAX_STROKE_LIFETIME_MS);
+  assert.equal(pruneResult.changed, true);
+  assert.equal(
+    store
+      .getStrokes(liveNow + MEETING_SCREEN_ANNOTATION_MAX_STROKE_LIFETIME_MS)
+      .some((s) => s.id === 's-lifetime'),
+    false,
+  );
 });
 
 test('server/room.js relays ephemeral meeting_screen_annotation, validates session & size, enforces rate limits, and filters blocked peers', async (t) => {
