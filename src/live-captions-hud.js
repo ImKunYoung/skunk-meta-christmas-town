@@ -347,7 +347,13 @@ export function createLiveCaptionsHudController({
     return range.isSpotlight ? range.peerSpotlightZone : null;
   }
 
-  function resolveSpotlightTag(spotlightZone) {
+  function resolveSpotlightTag(spotlightZone, spotlightMode = null) {
+    if (spotlightMode === 'megaphone') {
+      return t('activeSpeakers.megaphoneTag');
+    }
+    if (spotlightMode === 'spotlight') {
+      return t('activeSpeakers.guestSpotlightTag');
+    }
     if (!spotlightZone) return '';
     const venueName = String(localizeSpot(spotlightZone)?.name ?? '');
     return t('activeSpeakers.spotlightTag', { name: venueName });
@@ -393,8 +399,8 @@ export function createLiveCaptionsHudController({
 
     speaker.append(dot, nameEl);
 
-    if (spotlightZone) {
-      const tag = resolveSpotlightTag(spotlightZone);
+    const tag = resolveSpotlightTag(spotlightZone, entry.spotlightMode);
+    if (tag) {
       const stageEl = doc.createElement('span');
       stageEl.className = 'voice-caption-spotlight';
       stageEl.textContent = tag;
@@ -683,6 +689,10 @@ export function createLiveCaptionsHudController({
       typeof packet.spotlightZoneId === 'string' && packet.spotlightZoneId
         ? packet.spotlightZoneId
         : null;
+    const spotlightMode =
+      packet.spotlightMode === 'megaphone' || packet.spotlightMode === 'spotlight'
+        ? packet.spotlightMode
+        : null;
 
     entries.set(packet.id, {
       id: packet.id,
@@ -691,11 +701,12 @@ export function createLiveCaptionsHudController({
       updatedAt: currentNow,
       expiresAt: currentNow + holdMs,
       spotlightZoneId,
+      spotlightMode,
     });
 
     if (isFinal) {
       const spotlightZone = resolveSpotlightZone(peer, spotlightZoneId);
-      const spotlightTag = resolveSpotlightTag(spotlightZone);
+      const spotlightTag = resolveSpotlightTag(spotlightZone, spotlightMode);
       transcript.push({
         id: packet.id,
         name: String(peer.name ?? ''),
