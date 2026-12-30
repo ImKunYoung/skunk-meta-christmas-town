@@ -431,6 +431,12 @@ const HUD_ROOM_KNOCK_PROMPT_HTML = `<form id="hud-room-knock-prompt" class="hud-
       <input id="hud-room-knock-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Enter room passcode" data-i18n-placeholder="room.passcodeInputPlaceholder" />
     </div>
   </div>
+  <div id="hud-room-knock-note-row" class="room-custom-group">
+    <label id="hud-room-knock-note-label" for="hud-room-knock-note-input" class="eyebrow" data-i18n="knock.noteLabel">Add a short note (optional, 120 chars)</label>
+    <div class="room-custom-row">
+      <input id="hud-room-knock-note-input" type="text" maxlength="120" autocomplete="off" placeholder="e.g. Quick question on Q4 slides" data-i18n-placeholder="knock.notePlaceholder" />
+    </div>
+  </div>
   <div class="hud-room-knock-actions">
     <button id="hud-room-knock-send" type="submit" class="room-custom-apply" data-i18n="room.knockButton">Knock to enter</button>
     <button id="hud-room-knock-cancel" type="button" class="hud-room-secondary-btn" data-i18n="room.knockCancel">Cancel</button>
@@ -500,6 +506,8 @@ export function createHudRoomSwitcherController({
   const knockPasscodeRowEl = byIdEl('hud-room-knock-passcode-row');
   const knockPasscodeLabelEl = byIdEl('hud-room-knock-passcode-label');
   const knockPasscodeInputEl = byIdEl('hud-room-knock-passcode-input');
+  const knockNoteLabelEl = byIdEl('hud-room-knock-note-label');
+  const knockNoteInputEl = byIdEl('hud-room-knock-note-input');
   const knockSendEl = byIdEl('hud-room-knock-send');
   const knockCancelEl = byIdEl('hud-room-knock-cancel');
   const hostControlsEl = byIdEl('hud-room-host-controls');
@@ -833,6 +841,12 @@ export function createHudRoomSwitcherController({
     if (knockPasscodeInputEl) {
       knockPasscodeInputEl.placeholder = t('room.passcodeInputPlaceholder');
     }
+    if (knockNoteLabelEl) {
+      knockNoteLabelEl.textContent = t('knock.noteLabel');
+    }
+    if (knockNoteInputEl) {
+      knockNoteInputEl.placeholder = t('knock.notePlaceholder');
+    }
     if (!knockPromptTargetRoomId) return;
     const roomLabel = formatRoomName(knockPromptTargetRoomId);
     if (knockPasscodeLabelEl) {
@@ -859,6 +873,7 @@ export function createHudRoomSwitcherController({
       candidates: [opener, inputEl, summaryEl],
     });
     if (clearInputValue && knockPasscodeInputEl) knockPasscodeInputEl.value = '';
+    if (clearInputValue && knockNoteInputEl) knockNoteInputEl.value = '';
   }
 
   function showKnockPrompt(roomId, { hasPasscode = false, passcode = '', errorKey = null } = {}) {
@@ -905,7 +920,7 @@ export function createHudRoomSwitcherController({
     renderStatus({ announce: false });
   }
 
-  function startKnock(roomId, passcode = '') {
+  function startKnock(roomId, passcode = '', note = '') {
     const { hasSelf, sessionName } = getState();
     if (!hasSelf || !sessionName || !roomId) return false;
     cancelPendingSwitch({ notifyFailure: false });
@@ -938,12 +953,21 @@ export function createHudRoomSwitcherController({
       roomId,
       name: sessionName,
       passcode,
+      note,
       onAdmitted: (admissionToken) => {
         hideKnockPrompt();
         switchRoom(roomId, { passcode, admissionToken });
       },
-      onDenied: () => {
-        failKnock({ key: 'knock.deniedStatus', vars: { room: roomLabel } });
+      onDenied: (packet) => {
+        const reason = typeof packet?.reason === 'string' ? packet.reason.trim() : '';
+        if (reason) {
+          failKnock({
+            key: 'knock.deniedWithReasonStatus',
+            vars: { room: roomLabel, reason },
+          });
+        } else {
+          failKnock({ key: 'knock.deniedStatus', vars: { room: roomLabel } });
+        }
       },
       onExpired: ({ reason }) => {
         const key = reason === 'room_closed' ? 'knock.roomClosedStatus' : 'knock.expiredStatus';
@@ -1700,12 +1724,13 @@ export function createHudRoomSwitcherController({
     event.preventDefault();
     if (!knockPromptTargetRoomId || knockSession.isPending()) return;
     const passcode = knockPasscodeInputEl?.value?.trim() ?? '';
+    const note = knockNoteInputEl?.value?.trim() ?? '';
     if (knockPromptRequiresPasscode && !passcode) {
       setError({ key: 'room.passcodeRequired' });
       knockPasscodeInputEl?.focus?.();
       return;
     }
-    startKnock(knockPromptTargetRoomId, passcode);
+    startKnock(knockPromptTargetRoomId, passcode, note);
   });
 
   knockCancelEl?.addEventListener('click', () => {
@@ -2024,10 +2049,19 @@ export function createHudRoomModerationController(bridge) {
     socket.send(JSON.stringify(payload));
   }
 
-  function sendKnockDecision(knockId, decision) {
+  function sendKnockDecision(knockId, decision, reason = '') {
     if (!knockId) return;
     if (decision !== 'admit' && decision !== 'deny') return;
-    sendModPacket({ type: 'knock_decision', knockId, decision });
+    const trimmedReason =
+      decision === 'deny' && typeof reason === 'string'
+        ? reason.replace(/\s+/g, ' ').trim().slice(0, 120).trimEnd()
+        : '';
+    sendModPacket({
+      type: 'knock_decision',
+      knockId,
+      decision,
+      ...(trimmedReason ? { reason: trimmedReason } : {}),
+    });
   }
 
   function requestHostMutePeer(targetId) {
@@ -2388,29 +2422,40 @@ export function createHudRoomModerationController(bridge) {
         const knockId = typeof packet.knockId === 'string' ? packet.knockId.trim() : '';
         if (!knockId) break;
         const visitorName = typeof packet.name === 'string' ? packet.name.trim() : '';
+        const visitorNote = typeof packet.note === 'string' ? packet.note.trim() : '';
         const roomLabel = formatRoomName(packet.roomId || getActiveRoomId());
-        showToast(
-          t('knock.toastTitle', { name: visitorName }),
-          t('knock.toastDetail', { room: roomLabel }),
-          {
-            iconId: 'icon-bell',
-            key: `knock:${knockId}`,
-            scope: 'room',
-            actions: [
-              {
-                label: t('knock.admitAction'),
-                ariaLabel: t('knock.admitActionAria', { name: visitorName }),
-                onAction: () => sendKnockDecision(knockId, 'admit'),
+        const detail = visitorNote
+          ? t('knock.toastDetailWithNote', { room: roomLabel, note: visitorNote })
+          : t('knock.toastDetail', { room: roomLabel });
+        showToast(t('knock.toastTitle', { name: visitorName }), detail, {
+          iconId: 'icon-bell',
+          key: `knock:${knockId}`,
+          scope: 'room',
+          actions: [
+            {
+              label: t('knock.admitAction'),
+              ariaLabel: t('knock.admitActionAria', { name: visitorName }),
+              onAction: () => sendKnockDecision(knockId, 'admit'),
+            },
+            {
+              label: t('knock.denyAction'),
+              ariaLabel: t('knock.denyActionAria', { name: visitorName }),
+              secondary: true,
+              onAction: () => sendKnockDecision(knockId, 'deny'),
+              declinePrompt: {
+                presets: [
+                  t('knock.reasonWrappingUp'),
+                  t('knock.reasonPrivate'),
+                  t('knock.reasonBusy'),
+                ],
+                placeholder: t('knock.reasonPlaceholder'),
+                sendLabel: t('knock.sendDeclineAction'),
+                sendAriaLabel: t('knock.sendDeclineActionAria', { name: visitorName }),
+                onSubmit: (reason) => sendKnockDecision(knockId, 'deny', reason),
               },
-              {
-                label: t('knock.denyAction'),
-                ariaLabel: t('knock.denyActionAria', { name: visitorName }),
-                secondary: true,
-                onAction: () => sendKnockDecision(knockId, 'deny'),
-              },
-            ],
-          },
-        );
+            },
+          ],
+        });
         if (!getQuietMode() && !self?.quietMode && self?.status !== 'busy') {
           cocoAudio.playPresenceAlert?.();
         }

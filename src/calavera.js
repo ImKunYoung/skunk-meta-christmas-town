@@ -14,6 +14,7 @@ import {
   SphereGeometry,
   Vector3,
 } from 'three';
+import { getCharacterPbrTextures } from './character-pbr-textures.js';
 import { hideNameplate, positionNameplate } from './nameplate.js';
 
 const DEFAULT_CULL_DIST_SQ = 180 * 180;
@@ -24,11 +25,43 @@ export const headGeo = new SphereGeometry(1, 12, 9);
 export const boxGeo = new BoxGeometry(1, 1, 1);
 export const torsoGeo = new CylinderGeometry(0.235, 0.168, 0.53, 8);
 
-export const boneMat = new MeshStandardMaterial({ color: 0xffe8c8, roughness: 0.84 });
-export const cheekMat = new MeshStandardMaterial({ color: 0xcb8d58, roughness: 0.76 });
-export const pantsMat = new MeshStandardMaterial({ color: 0x29223d, roughness: 0.81 });
-export const eyeMat = new MeshStandardMaterial({ color: 0x24162c, roughness: 0.9 });
-export const shoeMat = new MeshStandardMaterial({ color: 0x1b1828, roughness: 0.77 });
+const { bone: bonePbr, fabric: fabricPbr, leather: leatherPbr } = getCharacterPbrTextures();
+
+export const boneMat = new MeshStandardMaterial({
+  color: 0xffe8c8,
+  roughness: 0.84,
+  map: bonePbr.map,
+  roughnessMap: bonePbr.roughnessMap,
+  bumpMap: bonePbr.bumpMap,
+  bumpScale: 0.015,
+});
+export const cheekMat = new MeshStandardMaterial({
+  color: 0xcb8d58,
+  roughness: 0.76,
+  roughnessMap: bonePbr.roughnessMap,
+  bumpMap: bonePbr.bumpMap,
+  bumpScale: 0.012,
+});
+export const pantsMat = new MeshStandardMaterial({
+  color: 0x29223d,
+  roughness: 0.81,
+  map: fabricPbr.map,
+  roughnessMap: fabricPbr.roughnessMap,
+  bumpMap: fabricPbr.bumpMap,
+  bumpScale: 0.018,
+});
+export const eyeMat = new MeshStandardMaterial({
+  color: 0x24162c,
+  roughness: 0.9,
+  roughnessMap: bonePbr.roughnessMap,
+});
+export const shoeMat = new MeshStandardMaterial({
+  color: 0x1b1828,
+  roughness: 0.77,
+  roughnessMap: leatherPbr.roughnessMap,
+  bumpMap: leatherPbr.bumpMap,
+  bumpScale: 0.016,
+});
 
 export function makePieceMatrix(x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
   const m = new Matrix4();

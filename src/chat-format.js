@@ -7,6 +7,9 @@ import {
 import { parseInviteSearch } from '../shared/invite.js';
 import { parseRoomSearch } from '../shared/rooms.js';
 import { syncToggleButton } from './audio-check-ui.js';
+import { resolveMessageChannel } from './chat-channels.js';
+import { CHAT_MAX_LENGTH, GROUP_MENTIONS_BY_CHANNEL } from './chat-mention-autocomplete.js';
+import { setFieldErrorState } from './field-error.js';
 import {
   findAdjacentEntry,
   isFocusableElement,
@@ -15,10 +18,6 @@ import {
 } from './focus.js';
 
 const URL_RE = /https?:\/\/[^\s<>]+/gi;
-const MENTION_COLLATOR =
-  typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
-    ? new Intl.Collator(undefined, { sensitivity: 'base' })
-    : null;
 const TRAIL_PUNCT_RE = /[.,!?;:'"»”’。，]+$/;
 const WORD_RE = /[\p{L}\p{N}_]/u;
 const PAIRS = { ')': '(', ']': '[', '}': '{' };
@@ -64,6 +63,21 @@ function safeHref(raw) {
   }
 }
 
+function buildChannelMentionNames(baseNames, channel) {
+  const groupMentions = channel ? GROUP_MENTIONS_BY_CHANNEL[channel] : null;
+  if (!groupMentions?.length) return baseNames;
+  const groupLowers = new Set(groupMentions.map((g) => g.lower));
+  const merged = [...groupMentions];
+  if (Array.isArray(baseNames)) {
+    for (const entry of baseNames) {
+      if (entry && !groupLowers.has(entry.lower)) {
+        merged.push(entry);
+      }
+    }
+  }
+  return merged.sort((a, b) => b.lower.length - a.lower.length);
+}
+
 export function buildMentionNames(selfName = '', activeNames = null) {
   const selfLower = typeof selfName === 'string' ? selfName.trim().toLowerCase() : '';
   const map = new Map();
@@ -100,15 +114,20 @@ function nextMention(text, lower, from, names) {
     for (const c of names) {
       const end = at + 1 + c.lower.length;
       if (lower.startsWith(c.lower, at + 1) && isMentionBoundary(text, end)) {
+        const token = {
+          type: 'mention',
+          value: text.slice(at, end),
+          targetName: c.name,
+          isSelf: Boolean(c.isSelf),
+        };
+        if (c.isGroup) {
+          token.isGroup = true;
+          token.groupKind = c.groupKind;
+        }
         return {
           start: at,
           end,
-          token: {
-            type: 'mention',
-            value: text.slice(at, end),
-            targetName: c.name,
-            isSelf: c.isSelf,
-          },
+          token,
         };
       }
     }
@@ -230,6 +249,8 @@ function tokenizeSegment(input, names, activeMarks, depth) {
 
   const tokens = [];
   let hasSelfMention = false;
+  let hasGroupMention = false;
+  let groupMentionKind = null;
   let hasMention = false;
   let hasLink = false;
   let pos = 0;
@@ -269,6 +290,10 @@ function tokenizeSegment(input, names, activeMarks, depth) {
       } else {
         hasMention = true;
         if (pick.token.isSelf) hasSelfMention = true;
+        if (pick.token.isGroup) {
+          hasGroupMention = true;
+          if (!groupMentionKind) groupMentionKind = pick.token.groupKind ?? null;
+        }
         mention = pos < input.length ? nextMention(input, lower, pos, names) : null;
       }
     } else {
@@ -279,6 +304,10 @@ function tokenizeSegment(input, names, activeMarks, depth) {
       if (nested.hasLink) hasLink = true;
       if (nested.hasMention) hasMention = true;
       if (nested.hasSelfMention) hasSelfMention = true;
+      if (nested.hasGroupMention) {
+        hasGroupMention = true;
+        if (!groupMentionKind) groupMentionKind = nested.groupMentionKind ?? null;
+      }
       pos = pick.end;
       if (pick.type === 'strong') {
         strong = pos < input.length ? nextDelimited(input, pos, '**', 'strong') : null;
@@ -290,21 +319,31 @@ function tokenizeSegment(input, names, activeMarks, depth) {
     }
   }
 
-  return { tokens, hasSelfMention, hasMention, hasLink };
+  return { tokens, hasSelfMention, hasGroupMention, groupMentionKind, hasMention, hasLink };
 }
 
 export function tokenizeChatText(
   text,
-  { selfName = '', activeNames = [], mentionNames = null } = {},
+  { selfName = '', activeNames = [], mentionNames = null, channel = null } = {},
 ) {
   const input = typeof text === 'string' ? text : '';
-  if (!input) return { tokens: [], hasSelfMention: false, hasMention: false, hasLink: false };
+  if (!input) {
+    return {
+      tokens: [],
+      hasSelfMention: false,
+      hasGroupMention: false,
+      groupMentionKind: null,
+      hasMention: false,
+      hasLink: false,
+    };
+  }
   const hasAt = input.includes('@');
-  const names = hasAt
+  const baseNames = hasAt
     ? Array.isArray(mentionNames)
       ? mentionNames
       : buildMentionNames(selfName, activeNames)
     : null;
+  const names = hasAt ? buildChannelMentionNames(baseNames, channel) : null;
   return tokenizeSegment(input, names, new Set(), 0);
 }
 
@@ -326,8 +365,14 @@ function appendChatTokens(parent, tokens, doc) {
       parent.append(a);
     } else if (tok.type === 'mention') {
       const span = doc.createElement('span');
-      span.className = tok.isSelf ? 'chat-mention chat-mention-self' : 'chat-mention';
-      span.dataset.mentionSelf = String(Boolean(tok.isSelf));
+      if (tok.isGroup) {
+        span.className = 'chat-mention chat-mention-group';
+        span.dataset.mentionGroup = tok.groupKind ?? '';
+        span.dataset.mentionSelf = 'false';
+      } else {
+        span.className = tok.isSelf ? 'chat-mention chat-mention-self' : 'chat-mention';
+        span.dataset.mentionSelf = String(Boolean(tok.isSelf));
+      }
       span.append(doc.createTextNode(tok.value));
       parent.append(span);
     } else if (tok.type === 'code') {
@@ -757,6 +802,22 @@ function formatReplyQuoteVisibleLabel(name, text) {
   return author ? `${author} ${snippet}`.trim() : snippet;
 }
 
+function makeChatEditErrorId(messageId) {
+  const safe = String(messageId ?? '').replace(
+    /[^A-Za-z0-9_-]/g,
+    (ch) => `_${ch.codePointAt(0).toString(16)}_`,
+  );
+  return `chat-edit-error-${safe || 'msg'}`;
+}
+
+export function setChatEditError(input, errorEl, message, errorKey = null, announcer = null) {
+  if (errorEl) {
+    if (message && errorKey) errorEl.dataset.errorKey = errorKey;
+    else delete errorEl.dataset.errorKey;
+  }
+  setFieldErrorState({ input, errorEl, message: message || null, announcer });
+}
+
 export function populateChatLine(line, payload, ctx) {
   const {
     messageId,
@@ -800,6 +861,7 @@ export function populateChatLine(line, payload, ctx) {
     onEdit,
     onDelete,
     renderAttachment,
+    announcer = null,
     doc = document,
   } = ctx;
 
@@ -816,7 +878,8 @@ export function populateChatLine(line, payload, ctx) {
   } else {
     delete line.dataset.messageId;
   }
-  line.dataset.channel = dm ? 'dm' : scope === 'nearby' ? 'nearby' : 'room';
+  const channel = resolveMessageChannel({ dm, scope });
+  line.dataset.channel = channel;
 
   const timeEl = doc.createElement('time');
   timeEl.className = 'chat-time';
@@ -836,7 +899,14 @@ export function populateChatLine(line, payload, ctx) {
     tombstone.dataset.deletedByHost = String(Boolean(deletedByHost));
     tombstone.textContent = t(deletedByHost ? 'chat.deletedByHost' : 'chat.deletedByAuthor');
     line.append(tombstone);
-    return { tokens: [], hasSelfMention: false, hasMention: false, hasLink: false };
+    return {
+      tokens: [],
+      hasSelfMention: false,
+      hasGroupMention: false,
+      groupMentionKind: null,
+      hasMention: false,
+      hasLink: false,
+    };
   }
 
   const isIncomingDm = Boolean(dm && (!selfId || id !== selfId));
@@ -918,10 +988,10 @@ export function populateChatLine(line, payload, ctx) {
 
   const input = typeof text === 'string' ? text : '';
   const formatted = Array.isArray(mentionNames)
-    ? tokenizeChatText(input, { mentionNames })
+    ? tokenizeChatText(input, { mentionNames, channel })
     : input.includes('@')
-      ? tokenizeChatText(input, { mentionNames: buildMentionNames(selfName, others) })
-      : tokenizeChatText(input);
+      ? tokenizeChatText(input, { mentionNames: buildMentionNames(selfName, others), channel })
+      : tokenizeChatText(input, { channel });
   if (input) {
     contentContainer.append(renderChatTokens(formatted.tokens, doc));
   }
@@ -1064,7 +1134,16 @@ export function populateChatLine(line, payload, ctx) {
         cancelBtn.className = 'chat-edit-cancel target-min';
         cancelBtn.textContent = t('chat.editCancel');
 
+        const editError = doc.createElement('p');
+        editError.className = 'chat-edit-error';
+        editError.id = makeChatEditErrorId(messageId);
+        editError.hidden = true;
+
+        const setErr = (msg, key = null) =>
+          setChatEditError(editInput, editError, msg, key, announcer);
+
         const restoreLine = ({ focusEdit = false } = {}) => {
+          setErr(null);
           delete line.dataset.editing;
           populateChatLine(line, { ...payload, isRemoteLive: false }, ctx);
           if (focusEdit) {
@@ -1081,6 +1160,7 @@ export function populateChatLine(line, payload, ctx) {
         const submitEdit = () => {
           const nextText = typeof editInput.value === 'string' ? editInput.value.trim() : '';
           if (!nextText) {
+            setErr(t('chat.editEmpty'), 'chat.editEmpty');
             editInput.focus?.();
             return;
           }
@@ -1088,12 +1168,17 @@ export function populateChatLine(line, payload, ctx) {
             restoreLine({ focusEdit: true });
             return;
           }
-          const sent = onEdit(messageId, nextText);
-          if (sent === false) {
+          const result = onEdit(messageId, nextText);
+          if (result === false || typeof result === 'string' || result?.ok === false) {
             line.dataset.editing = 'true';
+            const errorKey = typeof result?.errorKey === 'string' ? result.errorKey : null;
+            const errorMsg =
+              typeof result === 'string' ? result : result?.error || (errorKey ? t(errorKey) : '');
+            if (errorMsg) setErr(errorMsg, errorKey);
             editInput.focus?.();
             return;
           }
+          setErr(null);
           delete line.dataset.editing;
         };
 
@@ -1101,6 +1186,11 @@ export function populateChatLine(line, payload, ctx) {
           submitEvent?.preventDefault?.();
           submitEvent?.stopPropagation?.();
           submitEdit();
+        });
+        editInput.addEventListener('input', () => {
+          if (!editError.hidden || editInput.getAttribute?.('aria-invalid') === 'true') {
+            setErr(null);
+          }
         });
         editInput.addEventListener('keydown', (keyEvent) => {
           keyEvent?.stopPropagation?.();
@@ -1117,7 +1207,7 @@ export function populateChatLine(line, payload, ctx) {
           restoreLine({ focusEdit: true });
         });
 
-        editForm.append(editInput, saveBtn, cancelBtn);
+        editForm.append(editInput, saveBtn, cancelBtn, editError);
         line.replaceChildren(editForm);
         editInput.focus?.();
         editInput.select?.();
@@ -1226,7 +1316,13 @@ export function populateChatLine(line, payload, ctx) {
     syncChatLineReactions(line, reactions, ctx);
   }
 
-  if (isRemoteLive) onFeedback?.(formatted.hasSelfMention);
+  if (isRemoteLive) {
+    onFeedback?.(formatted.hasSelfMention, {
+      hasSelfMention: formatted.hasSelfMention,
+      hasGroupMention: formatted.hasGroupMention,
+      groupMentionKind: formatted.groupMentionKind,
+    });
+  }
   return formatted;
 }
 
@@ -1418,6 +1514,12 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   for (const cancelBtn of chatLog.querySelectorAll('.chat-edit-cancel')) {
     cancelBtn.textContent = t('chat.editCancel');
   }
+  for (const editError of chatLog.querySelectorAll('.chat-edit-error')) {
+    const errorKey = editError.dataset?.errorKey;
+    if (!editError.hidden && errorKey) {
+      editError.textContent = t(errorKey);
+    }
+  }
   for (const confirmBtn of chatLog.querySelectorAll('.chat-delete-confirm-btn')) {
     confirmBtn.textContent = t('chat.deleteConfirm');
     confirmBtn.setAttribute('aria-label', t('chat.deleteConfirmAria'));
@@ -1428,7 +1530,15 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
 }
 
 export const CHAT_SCROLL_BOTTOM_THRESHOLD = 24;
-export const CHAT_MAX_LENGTH = 280;
+export {
+  applyMentionSelection,
+  CHAT_MAX_LENGTH,
+  filterMentionCandidates,
+  findMentionQuery,
+  insertEmojiAtCursor,
+  renderMentionSuggestions,
+  updateMentionActiveOption,
+} from './chat-mention-autocomplete.js';
 
 export function isChatNearBottom(scrollEl, threshold = CHAT_SCROLL_BOTTOM_THRESHOLD) {
   if (!scrollEl) return true;
@@ -1438,27 +1548,6 @@ export function isChatNearBottom(scrollEl, threshold = CHAT_SCROLL_BOTTOM_THRESH
 
 export function shouldAutoScrollChat({ isNearBottom = true, isSelf = false, fromHistory = false }) {
   return Boolean(fromHistory || isSelf || isNearBottom);
-}
-
-export function insertEmojiAtCursor(value, emoji, start, end = start, maxLength = CHAT_MAX_LENGTH) {
-  const current = typeof value === 'string' ? value : '';
-  const token = typeof emoji === 'string' ? emoji : '';
-  const safeStart = Number.isInteger(start)
-    ? Math.max(0, Math.min(current.length, start))
-    : current.length;
-  const safeEnd = Number.isInteger(end)
-    ? Math.max(safeStart, Math.min(current.length, end))
-    : safeStart;
-  if (!token) return { value: current, cursor: safeEnd, inserted: false };
-  const nextValue = current.slice(0, safeStart) + token + current.slice(safeEnd);
-  if (nextValue.length > maxLength) {
-    return { value: current, cursor: safeEnd, inserted: false };
-  }
-  return {
-    value: nextValue,
-    cursor: safeStart + token.length,
-    inserted: true,
-  };
 }
 
 export function formatTypingIndicator(entries, t) {
@@ -1473,159 +1562,4 @@ export function formatTypingIndicator(entries, t) {
     return t('chat.typingTwo', { first: entries[0].name, second: entries[1].name });
   }
   return t('chat.typingMany', { first: entries[0].name, count: entries.length - 1 });
-}
-
-export function findMentionQuery(value, cursor) {
-  const text = typeof value === 'string' ? value : '';
-  const pos = Number.isInteger(cursor) ? Math.max(0, Math.min(text.length, cursor)) : text.length;
-  const before = text.slice(0, pos);
-  const at = before.lastIndexOf('@');
-  if (at === -1) return null;
-  if (at > 0 && !/\s/.test(before[at - 1])) return null;
-  const query = before.slice(at + 1);
-  if (/[\r\n]/.test(query)) return null;
-  if (query.length > 0 && /\s/.test(query[0])) return null;
-  return { start: at, end: pos, query };
-}
-
-export function filterMentionCandidates(others, query = '', { blockedPeers, selfId } = {}) {
-  if (!others) return [];
-  const entries = others instanceof Map ? others.values() : others;
-  const q = typeof query === 'string' ? query.toLowerCase() : '';
-  const matches = [];
-  const seen = new Set();
-  for (const peer of entries) {
-    if (!peer || (selfId && peer.id === selfId)) continue;
-    if (blockedPeers?.has(peer.id)) continue;
-    const name = typeof peer.name === 'string' ? peer.name.trim() : '';
-    if (!name) continue;
-    const lower = name.toLowerCase();
-    if (seen.has(lower)) continue;
-    if (q && !lower.includes(q)) continue;
-    seen.add(lower);
-    matches.push({
-      id: peer.id ?? lower,
-      name,
-      color: peer.color ?? '',
-      startsWith: q ? lower.startsWith(q) : true,
-    });
-  }
-  matches.sort((a, b) => {
-    if (a.startsWith !== b.startsWith) return a.startsWith ? -1 : 1;
-    return MENTION_COLLATOR
-      ? MENTION_COLLATOR.compare(a.name, b.name)
-      : a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-  });
-  return matches.map(({ id, name, color }) => ({ id, name, color }));
-}
-
-export function applyMentionSelection(value, range, name, maxLength = CHAT_MAX_LENGTH) {
-  const current = typeof value === 'string' ? value : '';
-  const target = typeof name === 'string' ? name.trim() : '';
-  if (!range || !target) {
-    return { value: current, cursor: current.length, inserted: false };
-  }
-  const safeStart = Math.max(0, Math.min(current.length, range.start));
-  const safeEnd = Math.max(safeStart, Math.min(current.length, range.end));
-  const after = current.slice(safeEnd);
-  const trailingSpace = after.startsWith(' ') ? '' : ' ';
-  const mentionText = `@${target}${trailingSpace}`;
-  const nextValue = current.slice(0, safeStart) + mentionText + after;
-  if (nextValue.length > maxLength) {
-    return { value: current, cursor: safeEnd, inserted: false };
-  }
-  const nextCursor = safeStart + target.length + 2;
-  return {
-    value: nextValue,
-    cursor: Math.min(nextValue.length, nextCursor),
-    inserted: true,
-  };
-}
-
-function createMentionHint(doc) {
-  const hint = doc.createElement('kbd');
-  hint.className = 'chat-mention-hint';
-  hint.setAttribute('aria-hidden', 'true');
-  hint.append(doc.createTextNode('Enter'));
-  return hint;
-}
-
-function findMentionHint(option) {
-  if (!option?.children) return null;
-  for (let i = option.children.length - 1; i >= 0; i -= 1) {
-    const child = option.children[i];
-    if (
-      child?.className === 'chat-mention-hint' ||
-      child?.classList?.contains?.('chat-mention-hint')
-    ) {
-      return child;
-    }
-  }
-  return null;
-}
-
-export function renderMentionSuggestions(popover, candidates, activeIndex = 0, doc = document) {
-  if (!popover) return '';
-  popover.replaceChildren();
-  let activeId = '';
-  for (let i = 0; i < candidates.length; i += 1) {
-    const candidate = candidates[i];
-    const isActive = i === activeIndex;
-    const option = doc.createElement('div');
-    const optionId = `chat-mention-option-${i}`;
-    option.id = optionId;
-    option.className = isActive ? 'chat-mention-option is-active' : 'chat-mention-option';
-    option.setAttribute('role', 'option');
-    option.setAttribute('aria-selected', String(isActive));
-    option.dataset.mentionIndex = String(i);
-    if (isActive) activeId = optionId;
-
-    const dot = doc.createElement('span');
-    dot.className = 'chat-mention-dot';
-    dot.setAttribute('aria-hidden', 'true');
-    if (candidate.color) dot.style.setProperty('--avatar-color', candidate.color);
-
-    const nameEl = doc.createElement('span');
-    nameEl.className = 'chat-mention-name';
-    nameEl.append(doc.createTextNode(candidate.name));
-
-    option.append(dot, nameEl);
-
-    if (isActive) {
-      option.append(createMentionHint(doc));
-    }
-
-    popover.append(option);
-  }
-  return activeId;
-}
-
-export function updateMentionActiveOption(popover, previousIndex, nextIndex, doc = document) {
-  const options = popover?.children;
-  if (!options || nextIndex < 0 || nextIndex >= options.length) return '';
-  const nextOption = options[nextIndex];
-  if (!nextOption) return '';
-
-  const prevOption =
-    previousIndex >= 0 && previousIndex < options.length ? options[previousIndex] : null;
-  let hint = null;
-  if (prevOption && prevOption !== nextOption) {
-    prevOption.className = 'chat-mention-option';
-    prevOption.setAttribute('aria-selected', 'false');
-    hint = findMentionHint(prevOption);
-    if (hint) {
-      if (typeof hint.remove === 'function') {
-        hint.remove();
-      } else if (typeof prevOption.removeChild === 'function') {
-        prevOption.removeChild(hint);
-      }
-    }
-  }
-
-  nextOption.className = 'chat-mention-option is-active';
-  nextOption.setAttribute('aria-selected', 'true');
-  if (!findMentionHint(nextOption)) {
-    nextOption.append(hint ?? createMentionHint(doc));
-  }
-  return nextOption.id || '';
 }
