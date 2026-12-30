@@ -11770,6 +11770,7 @@ export function createHudSession(bridge) {
       privateZoneHud.reset();
       liveCaptions?.hud.reset();
       liveCaptions?.capture.close();
+      wayfinding?.dispose?.();
       chatLogLiveRegion.destroy();
       cleanupHudStackScrollObserver();
       cleanupOnboardingBodyScrollObserver();

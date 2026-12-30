@@ -530,7 +530,10 @@ export function createWayfindingController({
     }
   }
 
+  let disposed = false;
+
   function ensureBeacon() {
+    if (disposed) return null;
     if (beacon) return beacon;
     const host = getWorld()?.getBeaconHost?.();
     if (!host?.scene || !host?.camera) return null;
@@ -698,6 +701,17 @@ export function createWayfindingController({
         if (lastVisible || group.visible) {
           group.visible = false;
           lastVisible = false;
+        }
+      },
+      dispose() {
+        if (group.parent) {
+          group.parent.remove(group);
+        } else {
+          host.scene?.remove?.(group);
+        }
+        for (const mesh of [beam, core, ring, diamond]) {
+          mesh.geometry.dispose();
+          mesh.material.dispose();
         }
       },
     };
@@ -1336,6 +1350,21 @@ export function createWayfindingController({
       lastEdgeArrowKey = '';
       invalidateAllSyncCaches();
       beacon?.clear();
+      getDistrictMap()?.clearWaypoint?.();
+      syncWayfindingPill();
+      syncOffscreenArrow();
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      followState = null;
+      activeWaypoint = null;
+      trackedNpcAgent = null;
+      lastWayfindingHudKey = '';
+      lastEdgeArrowKey = '';
+      invalidateAllSyncCaches();
+      beacon?.dispose();
+      beacon = null;
       getDistrictMap()?.clearWaypoint?.();
       syncWayfindingPill();
       syncOffscreenArrow();

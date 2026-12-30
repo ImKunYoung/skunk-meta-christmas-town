@@ -95,10 +95,12 @@ export function createDistrictSystemsLoader(
   let transitSystem = null;
   let npcSystem = null;
   let initPromise = null;
+  let disposed = false;
 
   const ensureTransitSystem = createSingleFlightLoader(
     () =>
       Promise.resolve(loadTransit()).then(({ createTransitSystem }) => {
+        if (disposed) return null;
         transitSystem = createTransitSystem(scene);
         onTransit?.(transitSystem);
         return transitSystem;
@@ -109,6 +111,7 @@ export function createDistrictSystemsLoader(
   const ensureNpcSystem = createSingleFlightLoader(
     () =>
       Promise.resolve(loadNpcs()).then(({ createNpcSystem }) => {
+        if (disposed) return null;
         npcSystem = createNpcSystem(scene, names);
         npcSystem.setScale(getPointScale());
         npcSystem.setDensity(getParticleDensity());
@@ -127,6 +130,7 @@ export function createDistrictSystemsLoader(
       return npcSystem;
     },
     init() {
+      if (disposed) return Promise.resolve({ transit: null, npcs: null });
       if (initPromise) return initPromise;
       const pending = Promise.all([ensureTransitSystem(), ensureNpcSystem()]).then(
         ([transit, npcs]) => ({ transit, npcs }),
@@ -139,6 +143,15 @@ export function createDistrictSystemsLoader(
       );
       initPromise = pending;
       return pending;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      transitSystem?.dispose?.();
+      transitSystem = null;
+      npcSystem?.dispose?.();
+      npcSystem = null;
+      initPromise = null;
     },
   };
 }
@@ -159,6 +172,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
   let pendingLocal = null;
   const pendingRemotes = new Map();
   let pendingNameplateExpandedId = null;
+  let disposed = false;
 
   function spawnLocalAvatar(player) {
     localAvatar?.dispose();
@@ -243,7 +257,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
   const ensureCharacterModule = createSingleFlightLoader(
     () =>
       Promise.resolve(loadModule()).then((mod) => {
-        if (!mod) return null;
+        if (disposed || !mod) return null;
         characterModule = mod;
         if (!actors) {
           actors = mod.createCharacterSystem(scene, names, options);
@@ -265,6 +279,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
       return ensureCharacterModule.peek() ?? Promise.resolve(characterModule);
     },
     setLocalPlayer(player) {
+      if (disposed) return;
       if (!player) {
         pendingLocal = null;
         localAvatar?.dispose();
@@ -342,7 +357,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
       }
     },
     add(player) {
-      if (!player || player.id === undefined) return;
+      if (disposed || !player || player.id === undefined) return;
       if (actors) {
         actors.add(player);
         return;
@@ -523,6 +538,19 @@ export function createLazyCharacterController(scene, names, options = {}) {
       localAvatar?.dispose();
       localAvatar = null;
       lastLocalVisible = null;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      pendingLocal = null;
+      pendingRemotes.clear();
+      pendingNameplateExpandedId = null;
+      localAvatar?.dispose();
+      localAvatar = null;
+      lastLocalVisible = null;
+      actors?.dispose?.();
+      actors = null;
+      characterModule = null;
     },
   };
 }
@@ -766,6 +794,7 @@ export function createLazyPresentationScreens(scene, options = {}) {
   let pendingTokenProvider = null;
   let hasPendingTokenProvider = false;
   const pendingOps = [];
+  let disposed = false;
 
   function replayBufferedState() {
     if (!instance) return;
@@ -792,7 +821,7 @@ export function createLazyPresentationScreens(scene, options = {}) {
   const ensureScreens = createSingleFlightLoader(
     () =>
       Promise.resolve(loadModule()).then((mod) => {
-        if (!mod?.createPresentationScreens) return null;
+        if (disposed || !mod?.createPresentationScreens) return null;
         if (!instance) {
           const initialMounts = hasPendingMounts ? pendingMounts : undefined;
           hasPendingMounts = false;
@@ -811,12 +840,15 @@ export function createLazyPresentationScreens(scene, options = {}) {
   );
 
   function enqueueMutation(method, args) {
+    if (disposed) return;
     pendingOps.push({ method, args });
     void ensureScreens();
   }
 
   return {
-    ensure: ensureScreens,
+    ensure() {
+      return disposed ? Promise.resolve(null) : ensureScreens();
+    },
     getSlide(spotId) {
       return instance ? instance.getSlide(spotId) : null;
     },
@@ -861,6 +893,7 @@ export function createLazyPresentationScreens(scene, options = {}) {
       hasPendingViewer = true;
     },
     setActiveSpot(spotId) {
+      if (disposed) return;
       if (instance) {
         instance.setActiveSpot?.(spotId);
         return;
@@ -872,6 +905,7 @@ export function createLazyPresentationScreens(scene, options = {}) {
       }
     },
     refreshLocale() {
+      if (disposed) return;
       if (instance) {
         instance.refreshLocale();
         return;
@@ -879,6 +913,7 @@ export function createLazyPresentationScreens(scene, options = {}) {
       pendingRefreshLocale = true;
     },
     syncMounts(mounts) {
+      if (disposed) return;
       if (instance) {
         instance.syncMounts(mounts);
         return;
@@ -888,12 +923,29 @@ export function createLazyPresentationScreens(scene, options = {}) {
       void ensureScreens();
     },
     setSessionTokenProvider(provider) {
+      if (disposed) return;
       if (instance) {
         instance.setSessionTokenProvider(provider);
         return;
       }
       pendingTokenProvider = typeof provider === 'function' ? provider : null;
       hasPendingTokenProvider = true;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      pendingOps.length = 0;
+      pendingMounts = undefined;
+      hasPendingMounts = false;
+      pendingRefreshLocale = false;
+      pendingViewer = null;
+      hasPendingViewer = false;
+      pendingActiveSpot = null;
+      hasPendingActiveSpot = false;
+      pendingTokenProvider = null;
+      hasPendingTokenProvider = false;
+      instance?.dispose?.();
+      instance = null;
     },
   };
 }
@@ -1112,6 +1164,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const ensureVoiceRangeHalo = createSingleFlightLoader(
     () =>
       import('./voice-range-halo.js').then(({ createVoiceRangeHalo }) => {
+        if (disposed) return null;
         voiceRangeHalo = createVoiceRangeHalo();
         scene.add(voiceRangeHalo.group);
         return voiceRangeHalo;
@@ -1124,7 +1177,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let alebrijes = null;
   let createAlebrijesFlock = null;
   const mountAlebrijes = (defs = alebrijeDefs) => {
-    if (!createAlebrijesFlock) return null;
+    if (disposed || !createAlebrijesFlock) return null;
     if (alebrijes?.syncDefinitions(defs)) return alebrijes;
     alebrijes?.dispose();
     alebrijes = createAlebrijesFlock(scene, defs?.length ? defs : undefined);
@@ -1135,6 +1188,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const ensureAlebrijes = createSingleFlightLoader(
     () =>
       import('./alebrijes.js').then(({ createSoaringAlebrijes: createFlock }) => {
+        if (disposed) return null;
         createAlebrijesFlock = createFlock;
         return mountAlebrijes(alebrijeDefs);
       }),
@@ -1146,7 +1200,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const hasRuntimeBenches = (defs = benchDefs) =>
     Array.isArray(defs) && defs.some((b) => b?.runtime);
   const mountRuntimeBenches = (defs = benchDefs) => {
-    if (!expansionOverlaysModule) return null;
+    if (disposed || !expansionOverlaysModule) return null;
     runtimeBenches?.dispose();
     runtimeBenches = expansionOverlaysModule.createRuntimeBenches(scene, defs);
     return runtimeBenches;
@@ -1154,6 +1208,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const ensureExpansionOverlays = createSingleFlightLoader(
     () =>
       import('./expansion-overlays.js').then((m) => {
+        if (disposed) return null;
         expansionOverlaysModule = m;
         const overlays = m.buildExpansionOverlays(scene, overlayDefs);
         const disposeOverlays = overlays.dispose.bind(overlays);
@@ -1316,6 +1371,7 @@ export function createWorld(canvas, names, initialGraphics) {
         import('./click-to-move.js'),
         import('./visitor-pick.js'),
       ]).then(([{ createGroundRing }, { pickGroundPoint }, { pickVisitorFromRay }]) => {
+        if (disposed) return null;
         if (!groundRing) {
           groundRing = createGroundRing();
           scene.add(groundRing.group);
@@ -1327,6 +1383,8 @@ export function createWorld(canvas, names, initialGraphics) {
     { fallback: null },
   );
   let postProcessing = null;
+  let disposed = false;
+  let cityRoot = null;
   const characters = createLazyCharacterController(scene, names, {
     getCameraMode: () => cameraMode,
     focusFallback: () => canvas.focus({ preventScroll: true }),
@@ -1378,7 +1436,43 @@ export function createWorld(canvas, names, initialGraphics) {
     }
   }
 
+  function disposeObjectSubtree(root) {
+    if (!root) return;
+    if (root.parent) {
+      root.parent.remove(root);
+    } else {
+      scene.remove(root);
+    }
+    const geometries = new Set();
+    const materials = new Set();
+    const textures = new Set();
+    const collectMaterial = (mat) => {
+      if (!mat || materials.has(mat)) return;
+      materials.add(mat);
+      for (const value of Object.values(mat)) {
+        if (value?.isTexture) textures.add(value);
+      }
+    };
+    root.traverse((obj) => {
+      if (obj.isBatchedMesh) {
+        obj.dispose();
+      } else {
+        if (obj.isInstancedMesh) obj.dispose();
+        if (obj.geometry) geometries.add(obj.geometry);
+      }
+      if (Array.isArray(obj.material)) {
+        for (const m of obj.material) collectMaterial(m);
+      } else if (obj.material) {
+        collectMaterial(obj.material);
+      }
+    });
+    for (const tex of textures) tex.dispose();
+    for (const mat of materials) mat.dispose();
+    for (const geo of geometries) geo.dispose();
+  }
+
   function resize() {
+    if (disposed) return;
     canvasBounds.refresh();
     const nextWidth = canvas.clientWidth;
     const nextHeight = canvas.clientHeight;
@@ -1414,13 +1508,14 @@ export function createWorld(canvas, names, initialGraphics) {
 
   let contextHandlers = {};
 
-  canvas.addEventListener('webglcontextlost', (event) => {
+  function onContextLost(event) {
     event.preventDefault();
     contextLost = true;
     contextHandlers.onContextLost?.();
-  });
+  }
 
-  canvas.addEventListener('webglcontextrestored', () => {
+  function onContextRestored() {
+    if (disposed) return;
     contextLost = false;
     applyPixelRatio();
     resize();
@@ -1430,7 +1525,10 @@ export function createWorld(canvas, names, initialGraphics) {
       // Synthetic context restore events in tests may not reset driver state.
     }
     contextHandlers.onContextRestored?.();
-  });
+  }
+
+  canvas.addEventListener('webglcontextlost', onContextLost);
+  canvas.addEventListener('webglcontextrestored', onContextRestored);
 
   function setCameraMode(mode) {
     cameraMode = mode === 'third-person' ? 'third-person' : 'first-person';
@@ -1698,7 +1796,7 @@ export function createWorld(canvas, names, initialGraphics) {
       };
     },
     captureFrame() {
-      if (contextLost) return Promise.resolve(null);
+      if (disposed || contextLost) return Promise.resolve(null);
       renderer.info.reset();
       if (graphics.bloom) {
         ensurePostProcessing().post.render(0);
@@ -1717,6 +1815,7 @@ export function createWorld(canvas, names, initialGraphics) {
       contextHandlers = { ...contextHandlers, ...handlers };
     },
     initDistrict() {
+      if (disposed) return Promise.resolve({ transit: null, npcs: null });
       if (!districtInitialized) {
         districtInitialized = true;
         const pointScale = getPointScale();
@@ -1762,13 +1861,25 @@ export function createWorld(canvas, names, initialGraphics) {
           cityBatchingPromise,
         ]);
         setProgressListener?.(null);
+        if (disposed) {
+          disposeObjectSubtree(city);
+          return;
+        }
         report({ stage: 'optimize', ratio: 0.92 });
         await nextPaint();
+        if (disposed) {
+          disposeObjectSubtree(city);
+          return;
+        }
         await optimizeInstancingAsync(city, {
           onProgress: ({ ratio }) => {
             report({ stage: 'optimize', ratio: 0.92 + 0.04 * ratio });
           },
         });
+        if (disposed) {
+          disposeObjectSubtree(city);
+          return;
+        }
         freezeStaticMatrices(city);
         let batches = 0;
         let nodes = 0;
@@ -1777,9 +1888,16 @@ export function createWorld(canvas, names, initialGraphics) {
           if (obj.isMesh && obj.visible) batches++;
         });
         cityStats = { batches, nodes };
+        cityRoot = city;
         scene.add(city);
         report({ stage: 'compile', ratio: 0.97 });
         await nextPaint();
+        if (disposed) {
+          disposeObjectSubtree(cityRoot);
+          cityRoot = null;
+          cityStats = { batches: 0, nodes: 0 };
+          return;
+        }
         renderer.compile(scene, camera);
         report({ stage: 'ready', ratio: 1 });
       } finally {
@@ -1913,6 +2031,63 @@ export function createWorld(canvas, names, initialGraphics) {
         zoomDistance = targetZoomDistance;
       }
     },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      window.removeEventListener('resize', resize);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+
+      scene.remove(sky);
+      sky.material.uniforms.noiseLut?.value?.dispose?.();
+      sky.geometry.dispose();
+      sky.material.dispose();
+
+      scene.remove(petals);
+      petals.geometry.dispose();
+      petals.material.dispose();
+
+      disposePostProcessing();
+
+      screens.dispose();
+      lanterns.dispose();
+      fireworks.dispose();
+      fireflies.dispose();
+      fountainSparkles?.dispose();
+      fountainSparkles = null;
+      districtSystems.dispose();
+      transitSystem = null;
+      npcSystem = null;
+      alebrijes?.dispose();
+      alebrijes = null;
+      createAlebrijesFlock = null;
+      expansionOverlays?.dispose();
+      expansionOverlays = null;
+      runtimeBenches?.dispose();
+      runtimeBenches = null;
+      expansionOverlaysModule = null;
+      if (voiceRangeHalo) {
+        scene.remove(voiceRangeHalo.group);
+        voiceRangeHalo.dispose();
+        voiceRangeHalo = null;
+      }
+      if (groundRing) {
+        scene.remove(groundRing.group);
+        groundRing.dispose();
+        groundRing = null;
+      }
+      pickGroundPointFn = null;
+      pickVisitorFromRayFn = null;
+      characters.dispose();
+
+      if (cityRoot) {
+        disposeObjectSubtree(cityRoot);
+        cityRoot = null;
+        cityStats = { batches: 0, nodes: 0 };
+      }
+
+      renderer.dispose();
+    },
     turnBy(dYaw, dPitch = 0) {
       if (selfieOrbit) {
         orbitYaw = (orbitYaw + dYaw) % (Math.PI * 2);
@@ -1969,7 +2144,7 @@ export function createWorld(canvas, names, initialGraphics) {
       renderer.info.reset();
     },
     frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
-      if (contextLost) return;
+      if (disposed || contextLost) return;
       reducedMotionActive = voiceRangeState.reducedMotion || ambientDt === 0;
       const fov = player ? (photoFov ?? FIRST_PERSON_FOV) : VISTA_FOV;
       if (camera.fov !== fov) {

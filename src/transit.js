@@ -273,7 +273,10 @@ export function createTransitSystem(scene) {
   const trolleyInstancedMeshes = [];
   const gondolaSharedInstancedMeshes = [];
   const gondolaAccentInstancedMeshes = [];
+  const ownedGeometries = [];
+  const ownedMaterials = [];
   const trolleyStations = transit.trolley?.stations ?? [];
+  let disposed = false;
 
   if (transit.trolley?.points?.length >= 4) {
     const activeSpecs = [];
@@ -283,6 +286,7 @@ export function createTransitSystem(scene) {
     }
     if (activeSpecs.length > 0) {
       const trolleyTemplates = buildTrolleyTemplateGeometries();
+      ownedGeometries.push(...Object.values(trolleyTemplates));
       const trolleySharedMats = {
         iron: makeMat(0x1f2d3d, 0, 0, 0.48),
         roof: makeMat(0x3a2648, 0, 0, 0.6),
@@ -294,6 +298,7 @@ export function createTransitSystem(scene) {
       const count = activeSpecs.length;
       const bodyMat = makeMat(0xffffff, 0, 0, 0.52);
       const trimMat = makeMat(0xffffff, 0, 0, 0.45);
+      ownedMaterials.push(bodyMat, trimMat, ...Object.values(trolleySharedMats));
       const bodyInstanced = makeInstancedMesh(trolleyTemplates.body, bodyMat, count);
       const trimInstanced = makeInstancedMesh(trolleyTemplates.trim, trimMat, count);
       trolleyInstancedMeshes.push(
@@ -318,6 +323,7 @@ export function createTransitSystem(scene) {
 
         const mesh = new THREE.Group();
         const stripeMat = makeMat(s.stripe, s.stripe, 0.65, 0.35);
+        ownedMaterials.push(stripeMat);
         mesh.add(new THREE.Mesh(trolleyTemplates.stripe, stripeMat));
         scene.add(mesh);
 
@@ -357,12 +363,14 @@ export function createTransitSystem(scene) {
     const totalCars = lineEntries.reduce((sum, entry) => sum + entry.cars.length, 0);
     if (totalCars > 0) {
       const gondolaTemplates = buildGondolaTemplateGeometries();
+      ownedGeometries.push(...Object.values(gondolaTemplates));
       const gondolaSharedMats = {
         iron: makeMat(0x1f3042, 0, 0, 0.45),
         gold: makeMat(0xf0ad58, 0xf0ad58, 0.35, 0.4),
         cabin: makeMat(0x8e2a5c, 0, 0, 0.55),
         glow: makeMat(0xffe7a8, 0xffbf48, 2.4, 0.2),
       };
+      ownedMaterials.push(...Object.values(gondolaSharedMats));
       gondolaSharedInstancedMeshes.push(
         makeInstancedMesh(gondolaTemplates.iron, gondolaSharedMats.iron, totalCars),
         makeInstancedMesh(gondolaTemplates.gold, gondolaSharedMats.gold, totalCars),
@@ -379,6 +387,7 @@ export function createTransitSystem(scene) {
         const lineCycleOffset = entryIndex / lineEntries.length;
         const accentHex = resolveCableCarAccentColor(line.color);
         const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
+        ownedMaterials.push(accentMat);
         const accentMesh = makeInstancedMesh(gondolaTemplates.accent, accentMat, cars.length);
         const accentIndex = gondolaAccentInstancedMeshes.length;
         gondolaAccentInstancedMeshes.push(accentMesh);
@@ -833,11 +842,49 @@ export function createTransitSystem(scene) {
     return toPlatformDestination(pose.nextStation);
   }
 
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    const detach = (obj) => {
+      if (obj.parent) obj.parent.remove(obj);
+      else scene?.remove?.(obj);
+    };
+    for (const im of trolleyInstancedMeshes) {
+      detach(im);
+      im.dispose();
+    }
+    for (const im of gondolaSharedInstancedMeshes) {
+      detach(im);
+      im.dispose();
+    }
+    for (const im of gondolaAccentInstancedMeshes) {
+      detach(im);
+      im.dispose();
+    }
+    for (const tr of trolleys) {
+      detach(tr.mesh);
+    }
+    for (const geo of ownedGeometries) {
+      geo.dispose();
+    }
+    for (const mat of ownedMaterials) {
+      mat.dispose();
+    }
+    trolleyInstancedMeshes.length = 0;
+    gondolaSharedInstancedMeshes.length = 0;
+    gondolaAccentInstancedMeshes.length = 0;
+    trolleys.length = 0;
+    cablecars.length = 0;
+    ownedGeometries.length = 0;
+    ownedMaterials.length = 0;
+  }
+
   return {
     update,
     nearestBoardable,
     getRiderPose,
     getDisembarkPlatform,
     getNextStationPlatform,
+    dispose,
   };
 }
