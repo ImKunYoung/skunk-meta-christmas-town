@@ -16,6 +16,8 @@ import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-me
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
 import { GRAPHICS_PRESETS } from './graphics.js';
 
+export { RUNTIME_BENCH_PARTS };
+
 export const OVERLAY_SPATIAL_CELL_SIZE = 140;
 export const OVERLAY_MAX_CHUNKS = 48;
 export const OVERLAY_MIN_CELL_INSTANCES = 16;
@@ -156,6 +158,24 @@ const SHARED_GEOMETRY_FACTORIES = {
       OVERLAY_GEOMETRY_SPECS.plinth.radialSegments,
     ),
   'unit-box': () => new THREE.BoxGeometry(1, 1, 1),
+  // Open-ended unit prisms (8 tris vs 12 for BoxGeometry) for posts/piers/rails whose ends embed into adjacent solids
+  'post-prism': () => {
+    const geo = new THREE.CylinderGeometry(Math.SQRT1_2, Math.SQRT1_2, 1, 4, 1, true);
+    geo.rotateY(Math.PI / 4);
+    return geo;
+  },
+  'bar-prism-x': () => {
+    const geo = new THREE.CylinderGeometry(Math.SQRT1_2, Math.SQRT1_2, 1, 4, 1, true);
+    geo.rotateY(Math.PI / 4);
+    geo.rotateZ(Math.PI / 2);
+    return geo;
+  },
+  'bar-prism-z': () => {
+    const geo = new THREE.CylinderGeometry(Math.SQRT1_2, Math.SQRT1_2, 1, 4, 1, true);
+    geo.rotateY(Math.PI / 4);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  },
   'kiosk-base': () =>
     new THREE.BoxGeometry(
       OVERLAY_GEOMETRY_SPECS.kioskBase.width,
@@ -228,7 +248,7 @@ function buildLanternPavilion(def, { geometries, materials }) {
   const beamGeo = getSharedGeometry(geometries, 'beam');
   const lanternGeo = getSharedGeometry(geometries, 'lantern');
   const plinthGeo = getSharedGeometry(geometries, 'plinth');
-  const boxGeo = getSharedGeometry(geometries, 'unit-box');
+  const postGeo = getSharedGeometry(geometries, 'post-prism');
 
   const stoneMat = getSharedMaterial(materials, 'stone');
   const trimMat = getSharedMaterial(materials, 'trim');
@@ -286,7 +306,7 @@ function buildLanternPavilion(def, { geometries, materials }) {
         scale: [1, 1.25, 1],
         color: lanternIndex % 2 === 0 ? accent : secondary,
       });
-      collector.push(boxGeo, stoneMat, [lx, floor + 3.46, lz], {
+      collector.push(postGeo, stoneMat, [lx, floor + 3.46, lz], {
         scale: [0.04, 0.24, 0.04],
       });
       lanternIndex += 1;
@@ -361,6 +381,9 @@ function buildStationStair(def, { geometries, materials }) {
   const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
 
   const boxGeo = getSharedGeometry(geometries, 'unit-box');
+  const postGeo = getSharedGeometry(geometries, 'post-prism');
+  const barXGeo = getSharedGeometry(geometries, 'bar-prism-x');
+  const barZGeo = getSharedGeometry(geometries, 'bar-prism-z');
   const lanternGeo = getSharedGeometry(geometries, 'lantern');
 
   const ironMat = getSharedMaterial(materials, 'iron');
@@ -412,21 +435,35 @@ function buildStationStair(def, { geometries, materials }) {
     if (axis === 'y') {
       const sx = midX + side * halfW;
       const rotation = [pitch, 0, 0];
-      collector.pushBox([sx, midY - 0.14, -midN], [0.12, 0.24, slopeLen], ironMat, { rotation });
-      collector.pushBox([sx, midY + 0.94, -midN], [0.1, 0.08, slopeLen], trimMat, {
+      collector.push(barZGeo, ironMat, [sx, midY - 0.14, -midN], {
         rotation,
+        scale: [0.12, 0.24, slopeLen],
+      });
+      collector.push(barZGeo, trimMat, [sx, midY + 0.94, -midN], {
+        rotation,
+        scale: [0.1, 0.08, slopeLen],
         color: accent,
       });
-      collector.pushBox([sx, midY + 0.48, -midN], [0.06, 0.06, slopeLen], ironMat, { rotation });
+      collector.push(barZGeo, ironMat, [sx, midY + 0.48, -midN], {
+        rotation,
+        scale: [0.06, 0.06, slopeLen],
+      });
     } else {
       const sz = -midN + side * halfW;
       const rotation = [0, 0, pitch];
-      collector.pushBox([midX, midY - 0.14, sz], [slopeLen, 0.24, 0.12], ironMat, { rotation });
-      collector.pushBox([midX, midY + 0.94, sz], [slopeLen, 0.08, 0.1], trimMat, {
+      collector.push(barXGeo, ironMat, [midX, midY - 0.14, sz], {
         rotation,
+        scale: [slopeLen, 0.24, 0.12],
+      });
+      collector.push(barXGeo, trimMat, [midX, midY + 0.94, sz], {
+        rotation,
+        scale: [slopeLen, 0.08, 0.1],
         color: accent,
       });
-      collector.pushBox([midX, midY + 0.48, sz], [slopeLen, 0.06, 0.06], ironMat, { rotation });
+      collector.push(barXGeo, ironMat, [midX, midY + 0.48, sz], {
+        rotation,
+        scale: [slopeLen, 0.06, 0.06],
+      });
     }
   }
 
@@ -439,7 +476,7 @@ function buildStationStair(def, { geometries, materials }) {
     for (const side of [-1, 1]) {
       const px = axis === 'y' ? midX + side * halfW : x0 + t * (x1 - x0);
       const pz = axis === 'y' ? -(n0 + t * (n1 - n0)) : -midN + side * halfW;
-      collector.pushBox([px, py + 0.48, pz], [0.08, 0.96, 0.08], ironMat);
+      collector.push(postGeo, ironMat, [px, py + 0.48, pz], { scale: [0.08, 0.96, 0.08] });
       if (isEnd && def.lanterns !== false) {
         collector.push(lanternGeo, lanternMat, [px, py + 1.12, pz], {
           scale: [0.65, 0.85, 0.65],
@@ -449,8 +486,14 @@ function buildStationStair(def, { geometries, materials }) {
     }
   }
 
-  // Optional landing slabs (bottom / top)
+  // Optional landing slabs (bottom / top) with grounded piers and open-edge guardrails
   if (Array.isArray(def.landings)) {
+    const minStairX = Math.min(x0, x1);
+    const maxStairX = Math.max(x0, x1);
+    const minStairN = Math.min(n0, n1);
+    const maxStairN = Math.max(n0, n1);
+    const EDGE_EPS = 0.15;
+
     for (const land of def.landings) {
       if (!land) continue;
       const lx0 = Number.isFinite(land.x0) ? land.x0 : x0;
@@ -458,11 +501,88 @@ function buildStationStair(def, { geometries, materials }) {
       const ln0 = Number.isFinite(land.n0) ? land.n0 : n0;
       const ln1 = Number.isFinite(land.n1) ? land.n1 : n1;
       const lz = Number.isFinite(land.floor) ? land.floor : z1;
+      const minLx = Math.min(lx0, lx1);
+      const maxLx = Math.max(lx0, lx1);
+      const minLn = Math.min(ln0, ln1);
+      const maxLn = Math.max(ln0, ln1);
+      const lw = maxLx - minLx;
+      const ld = maxLn - minLn;
+
       collector.pushBox(
-        [(lx0 + lx1) * 0.5, lz - 0.12, -(ln0 + ln1) * 0.5],
-        [Math.abs(lx1 - lx0), 0.24, Math.abs(ln1 - ln0)],
+        [(minLx + maxLx) * 0.5, lz - 0.12, -(minLn + maxLn) * 0.5],
+        [lw, 0.24, ld],
         ironMat,
       );
+
+      // Supporting vertical piers descending from landing underside (lz - 0.24)
+      const pierBottom = Number.isFinite(land.groundFloor)
+        ? land.groundFloor
+        : Number.isFinite(def.groundFloor)
+          ? def.groundFloor
+          : lz > z0 + 0.3
+            ? z0
+            : lz - 0.8;
+      const pierTop = lz - 0.2;
+      const pierH = Math.max(0.4, pierTop - pierBottom);
+      const insetX = Math.min(0.14, lw * 0.2);
+      const insetN = Math.min(0.14, ld * 0.2);
+      for (const px of [minLx + insetX, maxLx - insetX]) {
+        for (const pn of [minLn + insetN, maxLn - insetN]) {
+          collector.push(postGeo, ironMat, [px, pierTop - pierH * 0.5, -pn], {
+            scale: [0.18, pierH, 0.18],
+          });
+        }
+      }
+
+      // Perimeter guardrails on open drop-off edges (keeping stair and walkway entries clear)
+      const openings = { south: [], north: [], west: [], east: [] };
+      if (axis === 'y') {
+        const isTopLanding = Math.abs(minLn - maxStairN) <= EDGE_EPS;
+        const isBottomLanding = Math.abs(maxLn - minStairN) <= EDGE_EPS;
+        if (isTopLanding) openings.south.push([minStairX, maxStairX]);
+        if (isBottomLanding) openings.north.push([minStairX, maxStairX]);
+        const overhangsWest = minLx < minStairX - 0.05;
+        const overhangsEast = maxLx > maxStairX + 0.05;
+        if (overhangsWest) {
+          openings.west.push([minLn, maxLn]);
+        } else if (overhangsEast) {
+          openings.east.push([minLn, maxLn]);
+        } else {
+          // Flush landing: leave opposite end open as straight-through walk path
+          if (isTopLanding) openings.north.push([minLx, maxLx]);
+          else if (isBottomLanding) openings.south.push([minLx, maxLx]);
+        }
+      } else {
+        const isHighLanding = Math.abs(minLx - maxStairX) <= EDGE_EPS;
+        const isLowLanding = Math.abs(maxLx - minStairX) <= EDGE_EPS;
+        if (isHighLanding) openings.west.push([minStairN, maxStairN]);
+        if (isLowLanding) openings.east.push([minStairN, maxStairN]);
+        const overhangsSouth = minLn < minStairN - 0.05;
+        const overhangsNorth = maxLn > maxStairN + 0.05;
+        if (overhangsSouth) {
+          openings.south.push([minLx, maxLx]);
+        } else if (overhangsNorth) {
+          openings.north.push([minLx, maxLx]);
+        } else {
+          if (isHighLanding) openings.east.push([minLn, maxLn]);
+          else if (isLowLanding) openings.west.push([minLn, maxLn]);
+        }
+      }
+
+      pushSlabGuardrails(collector, {
+        minX: minLx,
+        maxX: maxLx,
+        minN: minLn,
+        maxN: maxLn,
+        floorY: lz,
+        openings,
+        postMat: ironMat,
+        trimMat,
+        accent,
+        postGeo,
+        barXGeo,
+        barZGeo,
+      });
     }
   }
 
@@ -509,6 +629,84 @@ function subtractIntervals(start, end, openings) {
   return segments;
 }
 
+function pushSlabGuardrails(
+  collector,
+  {
+    minX,
+    maxX,
+    minN,
+    maxN,
+    floorY,
+    openings,
+    postMat,
+    trimMat,
+    accent,
+    postGeo,
+    barXGeo,
+    barZGeo,
+    includeMidRail = true,
+    postSpacing = 3.0,
+    maxPosts = 5,
+  },
+) {
+  const INSET = 0.08;
+  const MIN_SEG = 0.2;
+  const edges = [
+    { alongX: true, fixed: minN + INSET, start: minX, end: maxX, holes: openings.south ?? [] },
+    { alongX: true, fixed: maxN - INSET, start: minX, end: maxX, holes: openings.north ?? [] },
+    { alongX: false, fixed: minX + INSET, start: minN, end: maxN, holes: openings.west ?? [] },
+    { alongX: false, fixed: maxX - INSET, start: minN, end: maxN, holes: openings.east ?? [] },
+  ];
+  const placedPosts = [];
+
+  for (const edge of edges) {
+    const segments = subtractIntervals(edge.start, edge.end, edge.holes);
+    for (const [s0, s1] of segments) {
+      const segLen = s1 - s0;
+      if (segLen < MIN_SEG) continue;
+      const segMid = (s0 + s1) * 0.5;
+      if (edge.alongX) {
+        const z = -edge.fixed;
+        collector.push(barXGeo, trimMat, [segMid, floorY + 0.94, z], {
+          scale: [segLen, 0.08, 0.08],
+          color: accent,
+        });
+        if (includeMidRail) {
+          collector.push(barXGeo, postMat, [segMid, floorY + 0.48, z], {
+            scale: [segLen, 0.06, 0.06],
+          });
+        }
+      } else {
+        const x = edge.fixed;
+        collector.push(barZGeo, trimMat, [x, floorY + 0.94, -segMid], {
+          scale: [0.08, 0.08, segLen],
+          color: accent,
+        });
+        if (includeMidRail) {
+          collector.push(barZGeo, postMat, [x, floorY + 0.48, -segMid], {
+            scale: [0.06, 0.06, segLen],
+          });
+        }
+      }
+
+      const postCount = Math.max(2, Math.min(maxPosts, Math.round(segLen / postSpacing) + 1));
+      for (let i = 0; i < postCount; i++) {
+        const t = i / (postCount - 1);
+        const coord = s0 + t * segLen;
+        const px = edge.alongX ? coord : edge.fixed;
+        const pz = edge.alongX ? -edge.fixed : -coord;
+        // Deduplicate shared corner posts across adjacent closed edges
+        if (placedPosts.some(([ox, oz]) => Math.abs(ox - px) < 0.18 && Math.abs(oz - pz) < 0.18)) {
+          continue;
+        }
+        placedPosts.push([px, pz]);
+        // Spans [floorY - 0.06, floorY + 0.96] so posts embed into both slab and top rail
+        collector.push(postGeo, postMat, [px, floorY + 0.45, pz], { scale: [0.08, 1.02, 0.08] });
+      }
+    }
+  }
+}
+
 function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] }) {
   const x0 = Number.isFinite(def.x0) ? def.x0 : 0;
   const x1 = Number.isFinite(def.x1) ? def.x1 : x0 + 10;
@@ -519,6 +717,9 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
   const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
 
   const boxGeo = getSharedGeometry(geometries, 'unit-box');
+  const postGeo = getSharedGeometry(geometries, 'post-prism');
+  const barXGeo = getSharedGeometry(geometries, 'bar-prism-x');
+  const barZGeo = getSharedGeometry(geometries, 'bar-prism-z');
   const lanternGeo = getSharedGeometry(geometries, 'lantern');
 
   const ironMat = getSharedMaterial(materials, 'iron');
@@ -605,6 +806,101 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
   // Main iron deck slab and gilded edge trim
   collector.pushBox([cx, floor - 0.14, cz], [dx, 0.28, dn], ironMat);
 
+  // Underside longitudinal girders, transverse cross-bracing, and end abutments / piers
+  const girderHalfW = Math.max(0.2, width * 0.5 - 0.28);
+  const girderLen = Math.max(0.2, span - 0.04);
+  const girderCenterY = floor - 0.43; // height 0.34 -> [floor - 0.60, floor - 0.26], embeds into deck underside (floor - 0.28)
+  for (const side of [-1, 1]) {
+    if (alongX) {
+      collector.push(barXGeo, ironMat, [cx, girderCenterY, cz + side * girderHalfW], {
+        scale: [girderLen, 0.34, 0.18],
+      });
+    } else {
+      collector.push(barZGeo, ironMat, [cx + side * girderHalfW, girderCenterY, cz], {
+        scale: [0.18, 0.34, girderLen],
+      });
+    }
+  }
+
+  const crossSpan = Math.max(0.3, girderHalfW * 2);
+  const crossCount = Math.max(2, Math.min(4, Math.round(span / 18) + 1));
+  const crossInset = Math.min(0.45, span * 0.08);
+  for (let i = 0; i < crossCount; i++) {
+    const t = i / (crossCount - 1);
+    const coord = (alongX ? minX : minN) + crossInset + t * Math.max(0.1, span - crossInset * 2);
+    if (alongX) {
+      collector.push(barZGeo, ironMat, [coord, floor - 0.46, cz], {
+        scale: [0.14, 0.2, crossSpan],
+      });
+    } else {
+      collector.push(barXGeo, ironMat, [cx, floor - 0.46, -coord], {
+        scale: [crossSpan, 0.2, 0.14],
+      });
+    }
+  }
+
+  // End abutments and intermediate piers (full-height when groundFloor is given; bounded corbels otherwise)
+  const hasExplicitGround = Number.isFinite(def.groundFloor) && def.groundFloor < floor - 0.6;
+  const endInset = Math.min(0.55, span * 0.12);
+  const spanStart = (alongX ? minX : minN) + endInset;
+  const spanEnd = (alongX ? maxX : maxN) - endInset;
+  const pierTop = floor - 0.55; // embeds 0.05m into girder bottom (floor - 0.60)
+
+  if (hasExplicitGround) {
+    const pierH = Math.max(0.5, pierTop - def.groundFloor);
+    const pierCenterY = pierTop - pierH * 0.5;
+    const pierBays = span >= 18 ? Math.max(2, Math.min(6, Math.round(span / 20))) : 1;
+    for (let i = 0; i <= pierBays; i++) {
+      const t = i / pierBays;
+      const coord = spanStart + t * Math.max(0.1, spanEnd - spanStart);
+      for (const side of [-1, 1]) {
+        const px = alongX ? coord : cx + side * girderHalfW;
+        const pz = alongX ? cz + side * girderHalfW : -coord;
+        collector.push(postGeo, ironMat, [px, pierCenterY, pz], { scale: [0.28, pierH, 0.28] });
+      }
+      if (alongX) {
+        collector.push(barZGeo, ironMat, [coord, floor - 0.72, cz], {
+          scale: [0.24, 0.24, crossSpan + 0.16],
+        });
+      } else {
+        collector.push(barXGeo, ironMat, [cx, floor - 0.72, -coord], {
+          scale: [crossSpan + 0.16, 0.24, 0.24],
+        });
+      }
+    }
+  } else {
+    // Bounded end abutment corbels (staying clear of lower terrace walkways 5.4m below)
+    for (const coord of [spanStart, spanEnd]) {
+      if (alongX) {
+        collector.push(postGeo, ironMat, [coord, floor - 1.18, cz], {
+          scale: [0.9, 1.25, crossSpan + 0.24],
+        });
+      } else {
+        collector.push(postGeo, ironMat, [cx, floor - 1.18, -coord], {
+          scale: [crossSpan + 0.24, 1.25, 0.9],
+        });
+      }
+    }
+
+    // Intermediate underside pier bents on long spans (>= 18m)
+    if (span >= 18) {
+      const pierBays = Math.max(2, Math.min(5, Math.round(span / 24)));
+      for (let i = 1; i < pierBays; i++) {
+        const t = i / pierBays;
+        const coord = spanStart + t * Math.max(0.1, spanEnd - spanStart);
+        if (alongX) {
+          collector.push(postGeo, ironMat, [coord, floor - 1.175, cz], {
+            scale: [0.28, 1.25, crossSpan + 0.08],
+          });
+        } else {
+          collector.push(postGeo, ironMat, [cx, floor - 1.175, -coord], {
+            scale: [crossSpan + 0.08, 1.25, 0.28],
+          });
+        }
+      }
+    }
+  }
+
   const halfW = width * 0.5 - 0.06;
   const trimHalfW = width * 0.5 - 0.045;
   const spanMin = alongX ? minX : minN;
@@ -618,24 +914,32 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
       if (alongX) {
         const rz = cz + side * halfW;
         const trimRz = cz + side * trimHalfW;
-        collector.pushBox([segMid, floor - 0.02, trimRz], [trimSegLen, 0.08, 0.12], trimMat, {
+        collector.push(barXGeo, trimMat, [segMid, floor - 0.02, trimRz], {
+          scale: [trimSegLen, 0.08, 0.12],
           color: accent,
         });
-        collector.pushBox([segMid, floor + 0.96, rz], [segLen, 0.08, 0.1], trimMat, {
+        collector.push(barXGeo, trimMat, [segMid, floor + 0.96, rz], {
+          scale: [segLen, 0.08, 0.1],
           color: accent,
         });
-        collector.pushBox([segMid, floor + 0.5, rz], [segLen, 0.06, 0.06], ironMat);
+        collector.push(barXGeo, ironMat, [segMid, floor + 0.5, rz], {
+          scale: [segLen, 0.06, 0.06],
+        });
       } else {
         const rx = cx + side * halfW;
         const trimRx = cx + side * trimHalfW;
         const segCz = -segMid;
-        collector.pushBox([trimRx, floor - 0.02, segCz], [0.12, 0.08, trimSegLen], trimMat, {
+        collector.push(barZGeo, trimMat, [trimRx, floor - 0.02, segCz], {
+          scale: [0.12, 0.08, trimSegLen],
           color: accent,
         });
-        collector.pushBox([rx, floor + 0.96, segCz], [0.1, 0.08, segLen], trimMat, {
+        collector.push(barZGeo, trimMat, [rx, floor + 0.96, segCz], {
+          scale: [0.1, 0.08, segLen],
           color: accent,
         });
-        collector.pushBox([rx, floor + 0.5, segCz], [0.06, 0.06, segLen], ironMat);
+        collector.push(barZGeo, ironMat, [rx, floor + 0.5, segCz], {
+          scale: [0.06, 0.06, segLen],
+        });
       }
     }
   }
@@ -662,7 +966,7 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
       if (inOpening) continue;
       const px = alongX ? coord : cx + side * halfW;
       const pz = alongX ? cz + side * halfW : -coord;
-      collector.pushBox([px, floor + 0.52, pz], [0.09, 1.04, 0.09], ironMat);
+      collector.push(postGeo, ironMat, [px, floor + 0.52, pz], { scale: [0.09, 1.04, 0.09] });
       if (hasLantern) {
         collector.push(lanternGeo, lanternMat, [px, floor + 1.24, pz], {
           scale: [0.7, 0.9, 0.7],
@@ -695,6 +999,9 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
 
   const boxGeo = getSharedGeometry(geometries, 'unit-box');
+  const postGeo = getSharedGeometry(geometries, 'post-prism');
+  const barXGeo = getSharedGeometry(geometries, 'bar-prism-x');
+  const barZGeo = getSharedGeometry(geometries, 'bar-prism-z');
   const pillarGeo = getSharedGeometry(geometries, 'pillar');
   const lanternGeo = getSharedGeometry(geometries, 'lantern');
 
@@ -777,21 +1084,128 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   pushLantern(deckCx, floor + canopyH - 0.36, pz0, secondary);
   pushLantern(deckCx, floor + canopyH - 0.36, pz1, secondary);
 
-  // Switchback stair tower landings, sloped flights, and corner posts
+  // Switchback stair tower landings, stepped flights, stanchioned handrails, and perimeter guardrails
   const landings = Array.isArray(def.landings) ? def.landings : [];
+  const flights = Array.isArray(def.flights) ? def.flights : [];
+  const allSlabs = [
+    {
+      minX: Math.min(x0, x1),
+      maxX: Math.max(x0, x1),
+      minN: Math.min(n0, n1),
+      maxN: Math.max(n0, n1),
+      y: floor,
+      isDeck: true,
+    },
+  ];
+
   for (const l of landings) {
-    const lw = Math.max(0.5, l[1] - l[0]);
-    const ld = Math.max(0.5, l[3] - l[2]);
-    const lcx = (l[0] + l[1]) * 0.5;
-    const lcz = -((l[2] + l[3]) * 0.5);
+    const lMinX = Math.min(l[0], l[1]);
+    const lMaxX = Math.max(l[0], l[1]);
+    const lMinN = Math.min(l[2], l[3]);
+    const lMaxN = Math.max(l[2], l[3]);
+    const lw = Math.max(0.5, lMaxX - lMinX);
+    const ld = Math.max(0.5, lMaxN - lMinN);
+    const lcx = (lMinX + lMaxX) * 0.5;
+    const lcz = -((lMinN + lMaxN) * 0.5);
     const ly = l[4];
     collector.pushBox([lcx, ly - 0.16, lcz], [lw, 0.32, ld], stoneMat);
     collector.pushBox([lcx, ly - 0.06, lcz], [lw + 0.1, 0.08, ld + 0.1], trimMat, {
       color: secondary,
     });
+    allSlabs.push({ minX: lMinX, maxX: lMaxX, minN: lMinN, maxN: lMaxN, y: ly, isDeck: false });
   }
 
-  const flights = Array.isArray(def.flights) ? def.flights : [];
+  // Compute guardrail openings for deck and each landing from abutting flights, same-height slabs, and ground entries
+  const EDGE_EPS = 0.2;
+  const HEIGHT_EPS = 0.35;
+  for (let sIdx = 0; sIdx < allSlabs.length; sIdx++) {
+    const slab = allSlabs[sIdx];
+    const openings = { south: [], north: [], west: [], east: [] };
+    const flightEdges = new Set();
+
+    for (let oIdx = 0; oIdx < allSlabs.length; oIdx++) {
+      if (oIdx === sIdx) continue;
+      const other = allSlabs[oIdx];
+      if (Math.abs(other.y - slab.y) > HEIGHT_EPS) continue;
+      const ovX0 = Math.max(slab.minX, other.minX);
+      const ovX1 = Math.min(slab.maxX, other.maxX);
+      if (ovX1 - ovX0 > 0.1) {
+        if (Math.abs(other.maxN - slab.minN) <= EDGE_EPS) openings.south.push([ovX0, ovX1]);
+        if (Math.abs(other.minN - slab.maxN) <= EDGE_EPS) openings.north.push([ovX0, ovX1]);
+      }
+      const ovN0 = Math.max(slab.minN, other.minN);
+      const ovN1 = Math.min(slab.maxN, other.maxN);
+      if (ovN1 - ovN0 > 0.1) {
+        if (Math.abs(other.maxX - slab.minX) <= EDGE_EPS) openings.west.push([ovN0, ovN1]);
+        if (Math.abs(other.minX - slab.maxX) <= EDGE_EPS) openings.east.push([ovN0, ovN1]);
+      }
+    }
+
+    for (const f of flights) {
+      const fMinX = Math.min(f[0], f[1]);
+      const fMaxX = Math.max(f[0], f[1]);
+      const fMinN = Math.min(f[2], f[3]);
+      const fMaxN = Math.max(f[2], f[3]);
+      const hStart = f[4];
+      const hEnd = f[5];
+      const fAxis = f[6] === 'x' ? 'x' : 'y';
+
+      if (fAxis === 'x') {
+        const ovN0 = Math.max(slab.minN, fMinN);
+        const ovN1 = Math.min(slab.maxN, fMaxN);
+        if (ovN1 - ovN0 > 0.1) {
+          if (Math.abs(fMinX - slab.maxX) <= EDGE_EPS && Math.abs(hStart - slab.y) <= HEIGHT_EPS) {
+            openings.east.push([ovN0, ovN1]);
+            flightEdges.add('east');
+          }
+          if (Math.abs(fMaxX - slab.minX) <= EDGE_EPS && Math.abs(hEnd - slab.y) <= HEIGHT_EPS) {
+            openings.west.push([ovN0, ovN1]);
+            flightEdges.add('west');
+          }
+        }
+      } else {
+        const ovX0 = Math.max(slab.minX, fMinX);
+        const ovX1 = Math.min(slab.maxX, fMaxX);
+        if (ovX1 - ovX0 > 0.1) {
+          if (Math.abs(fMinN - slab.maxN) <= EDGE_EPS && Math.abs(hStart - slab.y) <= HEIGHT_EPS) {
+            openings.north.push([ovX0, ovX1]);
+            flightEdges.add('north');
+          }
+          if (Math.abs(fMaxN - slab.minN) <= EDGE_EPS && Math.abs(hEnd - slab.y) <= HEIGHT_EPS) {
+            openings.south.push([ovX0, ovX1]);
+            flightEdges.add('south');
+          }
+        }
+      }
+    }
+
+    // Keep street/ground entry clear on ground-level landings opposite the flight connection
+    if (!slab.isDeck && Math.abs(slab.y - groundFloor) <= HEIGHT_EPS) {
+      if (flightEdges.has('west')) openings.east.push([slab.minN, slab.maxN]);
+      if (flightEdges.has('east')) openings.west.push([slab.minN, slab.maxN]);
+      if (flightEdges.has('south')) openings.north.push([slab.minX, slab.maxX]);
+      if (flightEdges.has('north')) openings.south.push([slab.minX, slab.maxX]);
+    }
+
+    pushSlabGuardrails(collector, {
+      minX: slab.minX,
+      maxX: slab.maxX,
+      minN: slab.minN,
+      maxN: slab.maxN,
+      floorY: slab.y,
+      openings,
+      postMat: stoneMat,
+      trimMat,
+      accent,
+      postGeo,
+      barXGeo,
+      barZGeo,
+      includeMidRail: false,
+      postSpacing: 6.0,
+      maxPosts: 3,
+    });
+  }
+
   for (const f of flights) {
     const fw = Math.max(0.5, f[1] - f[0]);
     const runN = Math.max(0.5, f[3] - f[2]);
@@ -802,29 +1216,77 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     const fcx = (f[0] + f[1]) * 0.5;
     const fcy = (hStart + hEnd) * 0.5 - 0.16;
     const fcz = -((f[2] + f[3]) * 0.5);
+    const run = axis === 'x' ? fw : runN;
+    const width = axis === 'x' ? runN : fw;
+    const steps = Math.max(4, Math.min(6, Math.round(run / 1.6)));
+    const treadRun = run / steps;
+    const stepRise = Math.abs(dh) / steps;
+    const treadThick = Math.max(0.16, stepRise + 0.06);
+    const treadWidth = Math.max(0.2, width - 0.06);
+    const stanchionCount = run >= 14 ? 3 : 2;
+
     if (axis === 'x') {
       const slopeLen = Math.hypot(fw, dh);
       const pitch = Math.atan2(dh, fw);
       const rotation = [0, 0, pitch];
-      // Rotating around +Z by +pitch raises the +X end when dh > 0
-      collector.pushBox([fcx, fcy, fcz], [slopeLen, 0.3, runN], stoneMat, { rotation });
+      // Stepped stone treads and overlapping risers (ends sit inside the twin stringers)
+      for (let i = 0; i < steps; i++) {
+        const t = (i + 0.5) / steps;
+        const sx = f[0] + t * (f[1] - f[0]);
+        const stepY = hStart + t * dh - treadThick * 0.5;
+        collector.push(barZGeo, stoneMat, [sx, stepY, fcz], {
+          scale: [treadRun + 0.03, treadThick, treadWidth],
+        });
+      }
+      // Twin sloped stringers, handrails, and vertical stanchions
       for (const rn of [f[2] + 0.08, f[3] - 0.08]) {
-        collector.pushBox([fcx, fcy + 0.92, -rn], [slopeLen, 0.09, 0.09], trimMat, {
+        collector.push(barXGeo, stoneMat, [fcx, fcy, -rn], {
           rotation,
+          scale: [slopeLen, 0.26, 0.12],
+        });
+        collector.push(barXGeo, trimMat, [fcx, fcy + 0.92, -rn], {
+          rotation,
+          scale: [slopeLen, 0.09, 0.09],
           color: accent,
         });
+        for (let i = 0; i < stanchionCount; i++) {
+          const t = i / (stanchionCount - 1);
+          const px = f[0] + t * (f[1] - f[0]);
+          const ySurf = hStart + t * dh;
+          // Spans [ySurf - 0.18, ySurf + 0.76], embedding into stringer below and handrail above
+          collector.push(postGeo, stoneMat, [px, ySurf + 0.29, -rn], { scale: [0.08, 0.94, 0.08] });
+        }
       }
     } else {
       const slopeLen = Math.hypot(runN, dh);
       const pitch = Math.atan2(dh, runN);
       const rotation = [pitch, 0, 0];
-      // In Three.js (-Z = north), rotating around +X by +pitch raises the -Z (north) end when dh > 0
-      collector.pushBox([fcx, fcy, fcz], [fw, 0.3, slopeLen], stoneMat, { rotation });
+      // Stepped stone treads and overlapping risers (ends sit inside the twin stringers)
+      for (let i = 0; i < steps; i++) {
+        const t = (i + 0.5) / steps;
+        const sn = f[2] + t * (f[3] - f[2]);
+        const stepY = hStart + t * dh - treadThick * 0.5;
+        collector.push(barXGeo, stoneMat, [fcx, stepY, -sn], {
+          scale: [treadWidth, treadThick, treadRun + 0.03],
+        });
+      }
+      // Twin sloped stringers, handrails, and vertical stanchions
       for (const rx of [f[0] + 0.08, f[1] - 0.08]) {
-        collector.pushBox([rx, fcy + 0.92, fcz], [0.09, 0.09, slopeLen], trimMat, {
+        collector.push(barZGeo, stoneMat, [rx, fcy, fcz], {
           rotation,
+          scale: [0.12, 0.26, slopeLen],
+        });
+        collector.push(barZGeo, trimMat, [rx, fcy + 0.92, fcz], {
+          rotation,
+          scale: [0.09, 0.09, slopeLen],
           color: accent,
         });
+        for (let i = 0; i < stanchionCount; i++) {
+          const t = i / (stanchionCount - 1);
+          const pn = f[2] + t * (f[3] - f[2]);
+          const ySurf = hStart + t * dh;
+          collector.push(postGeo, stoneMat, [rx, ySurf + 0.29, -pn], { scale: [0.08, 0.94, 0.08] });
+        }
       }
     }
   }
@@ -965,6 +1427,8 @@ function buildCasaHearth(def, { geometries, materials }) {
   const plinthGeo = getSharedGeometry(geometries, 'plinth');
   const beamGeo = getSharedGeometry(geometries, 'beam');
   const lanternGeo = getSharedGeometry(geometries, 'lantern');
+  const boxGeo = getSharedGeometry(geometries, 'unit-box');
+  const postGeo = getSharedGeometry(geometries, 'post-prism');
 
   const stoneMat = getSharedMaterial(materials, 'stone');
   const trimMat = getSharedMaterial(materials, 'trim');
@@ -972,7 +1436,7 @@ function buildCasaHearth(def, { geometries, materials }) {
 
   const toWorld = (lx, lz) => localToWorldXZ(x, north, rotY, lx, lz);
 
-  const collector = createInstanceCollector();
+  const collector = createInstanceCollector(boxGeo);
 
   // Central stone hearth plinth base
   collector.push(plinthGeo, stoneMat, [x, floor + CASA_HEARTH_SPEC.plinthCenterY, z], {
@@ -989,6 +1453,15 @@ function buildCasaHearth(def, { geometries, materials }) {
     });
   }
 
+  // Two stone chimney flue piers connecting mantel (floor + 1.532) to upper crown beam (floor + 1.978)
+  for (const sx of [-0.3, 0.3]) {
+    const [px, pz] = toWorld(sx, 0.05);
+    collector.push(postGeo, stoneMat, [px, floor + 1.755, pz], {
+      rotation: [0, -yaw, 0],
+      scale: [0.22, 0.5, 0.18],
+    });
+  }
+
   // Painted mantel shelf & decorative upper crown beam
   for (const [my, mw, color] of [
     [1.46, 1.6, accent],
@@ -1001,8 +1474,13 @@ function buildCasaHearth(def, { geometries, materials }) {
     });
   }
 
-  // Warm hearth ember brazier at center & twin mantel candle lanterns
+  // Grounded stone ember grate seating the ember brazier onto the plinth (bridges 0.480 -> 0.492)
   const [ex, ez] = toWorld(0, -0.06);
+  collector.pushBox([ex, floor + 0.49, ez], [0.56, 0.08, 0.34], stoneMat, {
+    rotation: [0, -yaw, 0],
+  });
+
+  // Warm hearth ember brazier at center & twin mantel candle lanterns
   collector.push(lanternGeo, lanternMat, [ex, floor + 0.72, ez], {
     scale: [1.15, 0.95, 1.15],
     color: accent,

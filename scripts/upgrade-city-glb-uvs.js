@@ -201,24 +201,15 @@ async function main() {
     }
     delete mat.normalTexture;
     delete mat.occlusionTexture;
+    delete mat.emissiveTexture;
     if (mat.pbrMetallicRoughness) {
       delete mat.pbrMetallicRoughness.baseColorTexture;
       delete mat.pbrMetallicRoughness.metallicRoughnessTexture;
     }
   }
-  const hasAnyTexRef = (gltf.materials ?? []).some(
-    (m) =>
-      m.normalTexture ||
-      m.occlusionTexture ||
-      m.emissiveTexture ||
-      m.pbrMetallicRoughness?.baseColorTexture ||
-      m.pbrMetallicRoughness?.metallicRoughnessTexture,
-  );
-  if (!hasAnyTexRef) {
-    delete gltf.textures;
-    delete gltf.images;
-    delete gltf.samplers;
-  }
+  delete gltf.images;
+  delete gltf.textures;
+  delete gltf.samplers;
 
   const outBinChunks = [];
   const outBufferViews = [];
@@ -306,16 +297,16 @@ async function main() {
   gltf.buffers = [{ byteLength: outBin.length }];
 
   const intermediate = buildGlb(gltf, outBin);
-  const pass1 = await optimizeCityGlbBuffer(intermediate);
-  const parsedPass1 = parseGlb(pass1);
-  for (const mat of parsedPass1.gltf.materials ?? []) {
+  const consolidated = await optimizeCityGlbBuffer(intermediate);
+  const { gltf: optGltf, bin: optBin } = parseGlb(consolidated);
+  for (const mat of optGltf.materials ?? []) {
     const set = MATERIAL_PBR_SET[mat.name];
     if (set) {
       mat.extras = { ...(mat.extras ?? {}), pbrSet: set };
     }
   }
-  const taggedPass1 = buildGlb(parsedPass1.gltf, parsedPass1.bin);
-  const optimized = await optimizeCityGlbBuffer(taggedPass1);
+  const withPbr = buildGlb(optGltf, optBin);
+  const optimized = await optimizeCityGlbBuffer(withPbr);
   const pass2 = await optimizeCityGlbBuffer(optimized);
   if (Buffer.compare(optimized, pass2) !== 0) {
     throw new Error('optimizeCityGlbBuffer was not idempotent on upgraded ciudad.glb!');

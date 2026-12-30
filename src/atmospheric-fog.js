@@ -13,6 +13,7 @@ const P = {
   outdoor: [-1.5, 0.065, 0.0034, 0x251858, 0x7e3296, 0.0024],
   cave: [0, 0, 0.011, 0x123d5c, 0x123d5c, 0.011],
   tunnel: [0, 0, 0.0085, 0x3b194d, 0x3b194d, 0.0085],
+  gothic_hall: [0, 0, 0.0068, 0x3a2114, 0x4f2c16, 0.0068],
 };
 const C = new THREE.Color();
 
