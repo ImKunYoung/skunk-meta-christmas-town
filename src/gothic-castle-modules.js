@@ -2311,14 +2311,12 @@ export function buildGothicCastleModules(
 export function buildGothicCastleRuntime(
   scene,
   moduleDefs = [],
-  { pointScale = 1, particleDensity = 1, cellSize } = {},
+  { pointScale = 1, particleDensity = 1, cellSize = 48, ...castleOptions } = {},
 ) {
-  const castle = buildGothicCastleModules(
-    scene,
-    moduleDefs,
-    undefined,
-    cellSize === undefined ? {} : { cellSize },
-  );
+  const castle = buildGothicCastleModules(scene, moduleDefs, undefined, {
+    cellSize,
+    ...castleOptions,
+  });
   const candles = createGothicHallCandles(moduleDefs);
   candles.setScale(pointScale);
   candles.setDensity(particleDensity);
@@ -2337,7 +2335,7 @@ export function buildGothicCastleRuntime(
       candles.setDensity(density);
     },
     updateCandles(elapsed, opts) {
-      candles.update(elapsed, opts);
+      candles.update(elapsed, typeof opts === 'boolean' ? { reducedMotion: opts } : opts);
     },
     getCandleStats() {
       return candles.getStats();

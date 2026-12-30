@@ -292,7 +292,7 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
 
   // Lighting warmth and adaptive UnrealBloomPass boost in gothic_hall and restore exact baseline on exit
   const hemiLight = new THREE.HemisphereLight('#c4a0f5', '#7e3b76', 1.14);
-  const personalLight = new THREE.PointLight('#ffb652', 3.2, 18, 1.6);
+  const personalLight = new THREE.PointLight('#ffb652', 2.1, 16, 1.85);
   const renderer = createMockRenderer();
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.25, 500);
@@ -310,7 +310,7 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
       Math.abs(bloomPass.threshold - GOTHIC_HALL_BLOOM_CONFIG.threshold) < 1e-6,
   );
   assert.ok(hemiLight.color.r > hemiLight.color.b, 'hemiLight sky shifts to warm amber');
-  assert.ok(personalLight.intensity > 3.2, 'personalLight boosts warmth inside Gothic hall');
+  assert.ok(personalLight.intensity > 2.1, 'personalLight boosts warmth inside Gothic hall');
 
   // Exiting back to outdoor restores exact baseline BLOOM_CONFIG and outdoor light parameters
   applyMoodAtmosphere({ hemiLight, personalLight, bloomPass, zoneFill: 0, gothicBlend: 0 });
@@ -318,9 +318,9 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
   assert.equal(bloomPass.radius, BLOOM_CONFIG.radius);
   assert.equal(bloomPass.threshold, BLOOM_CONFIG.threshold);
   assert.equal(hemiLight.intensity, 1.14);
-  assert.equal(personalLight.intensity, 3.2);
-  assert.equal(personalLight.distance, 18);
-  assert.equal(personalLight.decay, 1.6);
+  assert.equal(personalLight.intensity, 2.1);
+  assert.equal(personalLight.distance, 16);
+  assert.equal(personalLight.decay, 1.85);
 
   dispose();
 });

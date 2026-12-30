@@ -1086,23 +1086,35 @@ export const GOTHIC_HALL_BLOOM_CONFIG = Object.freeze({
   threshold: 1.15,
 });
 
-function applyMoodValues(hemiLight, personalLight, bloomPass, zoneFill = 0, gothicBlend = 0) {
+function applyMoodValues(
+  hemiLight,
+  personalLight,
+  bloomPass,
+  zoneFill = 0,
+  gothicBlend = 0,
+  baseBloom = BLOOM_CONFIG,
+) {
   const g = Math.max(0, Math.min(1, gothicBlend));
   const zf = Math.max(0, Math.min(1, zoneFill));
-  const gr = 0.21 + 0.105 * zf;
-  const gg = 0.044 + 0.036 * zf;
-  const gb = 0.18 + 0.082 * zf;
+  const k = 1 - g;
   hemiLight.color.setRGB(0.545 + 0.345 * g, 0.349 + 0.19 * g, 0.914 - 0.659 * g);
-  hemiLight.groundColor.setRGB(gr + (0.42 - gr) * g, gg + (0.21 - gg) * g, gb + (0.09 - gb) * g);
+  hemiLight.groundColor.setRGB(
+    (0.21 + 0.105 * zf) * k + 0.42 * g,
+    (0.044 + 0.036 * zf) * k + 0.21 * g,
+    (0.18 + 0.082 * zf) * k + 0.09 * g,
+  );
   hemiLight.intensity = 1.14 + 0.24 * zf + 0.18 * g;
   personalLight.color.setRGB(1, 0.468 - 0.088 * g, 0.084 - 0.042 * g);
-  personalLight.distance = 18 + 12 * zf + 8 * g;
-  personalLight.decay = 1.6 - 0.4 * zf - 0.2 * g;
-  personalLight.intensity = 3.2 + 0.9 * zf + 1.1 * g;
+  personalLight.distance = 16 + 12 * zf + 8 * g;
+  personalLight.decay = 1.85 - 0.4 * zf - 0.2 * g;
+  personalLight.intensity = 2.1 + 0.9 * zf + 1.1 * g;
   if (bloomPass) {
-    bloomPass.strength = 0.095 + 0.145 * g;
-    bloomPass.radius = 0.16 + 0.12 * g;
-    bloomPass.threshold = 1.6 - 0.45 * g;
+    const bs = baseBloom?.bloomStrength ?? baseBloom?.strength ?? 0.095;
+    const br = baseBloom?.bloomRadius ?? baseBloom?.radius ?? 0.16;
+    const bt = baseBloom?.bloomThreshold ?? baseBloom?.threshold ?? 1.6;
+    bloomPass.strength = bs + (0.24 - bs) * g;
+    bloomPass.radius = br + (0.28 - br) * g;
+    bloomPass.threshold = bt + (1.15 - bt) * g;
   }
 }
 
@@ -1112,8 +1124,9 @@ export function applyMoodAtmosphere({
   bloomPass = null,
   zoneFill = 0,
   gothicBlend = 0,
+  baseBloom = BLOOM_CONFIG,
 }) {
-  applyMoodValues(hemiLight, personalLight, bloomPass, zoneFill, gothicBlend);
+  applyMoodValues(hemiLight, personalLight, bloomPass, zoneFill, gothicBlend, baseBloom);
 }
 
 export function computeZoneFillFactor(player, targetMood) {
@@ -1291,7 +1304,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let cityRoot = null;
   let cityPbr = null;
   let cityFarLod = null;
-  let resolveFogTarget = null;
+  let moodController = null;
   const altitudeFogStrength = { value: 1 };
   canvas.__renderInfo = () => ({
     calls: renderer.info.render.calls,
@@ -1455,7 +1468,6 @@ export function createWorld(canvas, names, initialGraphics) {
       gothicCastle = m.buildGothicCastleRuntime(scene, gothicModuleDefs, {
         pointScale: getPointScale(),
         particleDensity: graphics.particleDensity,
-        cellSize: 48,
       });
       gothicCastle.updateLod(camera.position, graphics);
       return gothicCastle;
@@ -1500,24 +1512,6 @@ export function createWorld(canvas, names, initialGraphics) {
     }
   }
 
-  const outdoorFog = new THREE.Color('#251858');
-  const moodFogColors = {
-    cave: new THREE.Color('#123d5c'),
-    tunnel: new THREE.Color('#3b194d'),
-    gothic_hall: new THREE.Color('#3a2114'),
-  };
-  const moodFallbackDensity = { cave: 0.011, tunnel: 0.0085, gothic_hall: 0.0068 };
-  let zoneFill = 0;
-  let gothicMoodBlend = 0;
-  function syncZoneFill() {
-    applyMoodValues(
-      hemiLight,
-      personalLight,
-      postProcessing?.bloomPass ?? null,
-      zoneFill,
-      gothicMoodBlend,
-    );
-  }
   let targetMood = 'outdoor';
   let sitting = false;
   let riding = false;
@@ -1880,9 +1874,6 @@ export function createWorld(canvas, names, initialGraphics) {
     getGothicCastleStats() {
       return gothicCastle?.getStats() ?? null;
     },
-    getGothicHallCandleStats() {
-      return gothicCastle?.getCandleStats() ?? null;
-    },
     getRendererInfo() {
       return readWebglRendererInfo(renderer.getContext?.());
     },
@@ -2186,11 +2177,18 @@ export function createWorld(canvas, names, initialGraphics) {
             optimizeInstancingAsync,
             applyAltitudeFogToCity,
             createCityFarLodController,
-            resolveMoodFogTarget,
+            createMoodAtmosphereController,
           },
           { createCityPbrManager },
         ] = await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
-        resolveFogTarget = resolveMoodFogTarget;
+        moodController = createMoodAtmosphereController({
+          scene,
+          hemiLight,
+          personalLight,
+          altitudeFogStrength,
+          updateAtmosphericFogUniforms,
+          sharedFogUniforms: SHARED_ATMOSPHERIC_FOG_UNIFORMS,
+        });
         setProgressListener?.(null);
         if (disposed) {
           disposeObjectSubtree(city);
@@ -2381,9 +2379,7 @@ export function createWorld(canvas, names, initialGraphics) {
       riding = false;
       eyeHeight = EYE_HEIGHT;
       targetMood = 'outdoor';
-      zoneFill = 0;
-      gothicMoodBlend = 0;
-      syncZoneFill();
+      moodController?.reset(postProcessing?.bloomPass, graphics);
       armDistance = 0;
       selfieOrbit = false;
       photoFov = null;
@@ -2657,26 +2653,18 @@ export function createWorld(canvas, names, initialGraphics) {
 
       syncCameraMatrix();
       camera.getWorldDirection(sightingCamDir);
-      const moodColor = moodFogColors[targetMood] ?? outdoorFog;
-      const fogTarget = resolveFogTarget
-        ? resolveFogTarget({ mood: targetMood, player, cameraDir: sightingCamDir })
-        : {
-            density: moodFallbackDensity[targetMood] ?? 0.0015,
-            altitudeStrength: targetMood === 'outdoor' ? 1 : 0,
-          };
       const fogStep = expSmoothingFactor(dt, 3.5);
-      updateAtmosphericFogUniforms(SHARED_ATMOSPHERIC_FOG_UNIFORMS, targetMood, fogStep, null);
-      scene.fog.color.lerp(moodColor, fogStep);
-      scene.fog.density += (fogTarget.density - scene.fog.density) * fogStep;
-      altitudeFogStrength.value +=
-        (fogTarget.altitudeStrength - altitudeFogStrength.value) * fogStep;
+      moodController?.step(
+        targetMood,
+        player,
+        sightingCamDir,
+        fogStep,
+        postProcessing?.bloomPass,
+        graphics,
+      );
       cityFarLod?.update(camera.position, graphics.preset);
       expansionOverlays?.updateLod?.(camera.position, graphics);
       gothicCastle?.updateLod?.(camera.position, graphics);
-
-      zoneFill += (computeZoneFillFactor(player, targetMood) - zoneFill) * fogStep;
-      gothicMoodBlend += ((targetMood === 'gothic_hall' ? 1 : 0) - gothicMoodBlend) * fogStep;
-      syncZoneFill();
       syncCameraMatrix();
 
       sky.position.copy(camera.position);
@@ -2686,7 +2674,7 @@ export function createWorld(canvas, names, initialGraphics) {
       fireworks.update(ambientDt);
       fountainSparkles?.update(ambientTime);
       fireflies.update(ambientTime);
-      gothicCastle?.updateCandles(ambientTime, { reducedMotion: reducedMotionActive });
+      gothicCastle?.updateCandles(ambientTime, reducedMotionActive);
       const nameplateBatch = npcSystem ?? characters.nameplateBatch;
       nameplateBatch?.beginNameplateFrame?.();
       try {

@@ -539,10 +539,9 @@ test('production build emits a pruned district JSON asset and excludes district.
     );
 
     // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, webcam capture/preview, and deferred features; includes 20 feature-scoped locale dynamic import stubs in i18n-core.js).
-    // Budget includes the Gothic hall candle mood/audio blend and shared applyMoodValues calibration (#864).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 143_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 143,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, webcam, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 141_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 141,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, webcam, or deferred modules may have merged back in`,
     );
     // Main render-blocking CSS must exclude lazy webcam bubble/preview styles and stay under 34,000 B.
     for (const deferredCssSelector of [

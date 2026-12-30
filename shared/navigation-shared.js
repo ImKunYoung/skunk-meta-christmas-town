@@ -185,9 +185,9 @@ export function expandDistrictArrival(arrival, arrivalBinary = null) {
 }
 
 const ENCLOSED_SPOT_KINDS = new Set(['cave', 'tunnel', 'fitness', 'meeting', 'supermarket']);
-const GOTHIC_HALL_SPOT_KIND_RE = /^(?:(?:gothic|great|castle)[_-]hall|(?:gothic[_-])?cathedral)$/i;
+const GOTHIC_HALL_SPOT_KIND_RE = /^((gothic|great|castle)[_-]hall|(gothic[_-])?cathedral)$/i;
 const GOTHIC_HALL_REGION_RE =
-  /(?:gothic|(?:great|castle|banquet)[\s_-]+hall|ribbed[\s_-]+corridor|cathedral|catedral|gran[\s_-]+sal[oó]n|sal[oó]n[\s_-]+g[oó]tico|chapel|capilla|cloister|sanctuary|\bnave\b|\bcast(?:le|illo)\b)/i;
+  /(gothic|(great|castle|banquet)[\s_-]+hall|ribbed[\s_-]+corridor|cath?edral|gran[\s_-]+sal[oó]n|sal[oó]n[\s_-]+g[oó]tico|chapel|capilla|cloister|sanctuary|\bnave\b|\bcast(le|illo)\b)/i;
 const OUTDOOR_EXACT_REGIONS = new Set([
   'café de la estación',
   'cafe de la estacion',
