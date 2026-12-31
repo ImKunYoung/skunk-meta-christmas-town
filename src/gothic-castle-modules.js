@@ -30,6 +30,7 @@ const GOTHIC_CLEARANCE = {
   MIN_BALCONY_DEPTH: 1.8,
   MIN_BALCONY_WIDTH: 2.0,
   PARAPET_HEIGHT: 1.1,
+  PARAPET_THICKNESS: 0.36,
 };
 
 export const GOTHIC_SPATIAL_CELL_SIZE = 120;
@@ -791,6 +792,47 @@ function buildCrenellatedParapet(def, { geometries, materials }) {
         rotation: [0, yaw, 0],
       },
     );
+
+    if (def.southParapet === true) {
+      const halfL = length * 0.5;
+      const southH = positiveOr(def.southParapetHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
+      const southT = positiveOr(def.southParapetThickness, GOTHIC_CLEARANCE.PARAPET_THICKNESS);
+      const southOpening = Math.max(0, finiteOr(def.southOpening, 0));
+      const southOpeningOffset = finiteOr(def.southOpeningOffset, 0);
+      const openMin =
+        southOpening > 0 ? Math.max(-halfL, southOpeningOffset - southOpening * 0.5) : 0;
+      const openMax =
+        southOpening > 0 ? Math.min(halfL, southOpeningOffset + southOpening * 0.5) : 0;
+      const segments =
+        southOpening > 0 && openMax > openMin
+          ? [
+              [-halfL, openMin],
+              [openMax, halfL],
+            ]
+          : [[-halfL, halfL]];
+      const railLn = -thickness * 0.5 - walkwayWidth + southT * 0.5;
+      for (const [a, b] of segments) {
+        const segLen = b - a;
+        if (segLen <= 0.1) continue;
+        const [rx, rz] = toWorldXZ((a + b) * 0.5, railLn);
+        collector.pushBox(
+          [rx, floor + southH * 0.45, rz],
+          [segLen, southH * 0.9, southT],
+          stoneMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
+        collector.pushBox(
+          [rx, floor + southH, rz],
+          [segLen + 0.08, 0.14, southT + 0.08],
+          slateMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
+      }
+    }
   }
 
   // Optional grounded stone curtain wall and dark-slate abyss footing beneath the walkway/parapet.
@@ -1063,9 +1105,10 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
 
   // Perimeter parapet railings around the elevated observatory deck (trimmed at corners).
   const entrySide = def.entrySide ?? 'south';
+  const entryWidth = positiveOr(def.entryWidth, 0);
   const railOffset = halfW - wallT * 0.5;
-  const hasNorthParapet = entrySide !== 'north';
-  const hasSouthParapet = entrySide !== 'south';
+  const hasNorthParapet = entrySide !== 'north' || entryWidth > 0;
+  const hasSouthParapet = entrySide !== 'south' || entryWidth > 0;
   const ewMinN = hasSouthParapet ? -halfW + wallT : -halfW;
   const ewMaxN = hasNorthParapet ? halfW - wallT : halfW;
   const ewMidN = (ewMinN + ewMaxN) * 0.5;
@@ -1090,6 +1133,39 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
     collector.pushBox([cx, deckFloor + parapetH + 0.06, cz], [capSw, 0.12, capSd], slateMat, {
       rotation: [0, yaw, 0],
     });
+  }
+  if (entryWidth > 0) {
+    if (entrySide === 'north' || entrySide === 'south') {
+      pushVisualSplitParapet(
+        collector,
+        toWorldXZ,
+        yaw,
+        'x',
+        entrySide === 'north' ? railOffset : -railOffset,
+        halfW,
+        entryWidth,
+        wallT,
+        deckFloor,
+        parapetH,
+        stoneMat,
+        slateMat,
+      );
+    } else if (entrySide === 'east' || entrySide === 'west') {
+      pushVisualSplitParapet(
+        collector,
+        toWorldXZ,
+        yaw,
+        'n',
+        entrySide === 'east' ? railOffset : -railOffset,
+        halfW - wallT,
+        entryWidth,
+        wallT,
+        deckFloor,
+        parapetH,
+        stoneMat,
+        slateMat,
+      );
+    }
   }
 
   // Open astronomy observatory canopy: 4 corner iron columns, ring beam, diagonal truss,
@@ -2105,6 +2181,32 @@ function buildCandlelitHall(def, { geometries, materials }) {
       rotation: [0, yaw, 0],
       scale: [3.3, 3.3, 1.2],
     });
+  }
+
+  // Optional split south facade spandrel walls flanking a central south opening.
+  const southOpening = positiveOr(def.southOpening, 0);
+  if (southOpening > 0) {
+    const spanHalf = halfW + wallT;
+    const halfOpen = Math.min(spanHalf - 0.4, southOpening * 0.5);
+    const southLn = -halfL - wallT * 0.5;
+    const spandrelBaseY = floor + deckOffset;
+    const spandrelH = height - deckOffset;
+    for (const [a, b] of [
+      [-spanHalf, -halfOpen],
+      [halfOpen, spanHalf],
+    ]) {
+      const segLen = b - a;
+      if (segLen <= 0.1) continue;
+      const [sx, sz] = toWorldXZ((a + b) * 0.5, southLn);
+      collector.pushBox(
+        [sx, spandrelBaseY + spandrelH * 0.5, sz],
+        [segLen, spandrelH, wallT],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    }
   }
 
   const out = {
