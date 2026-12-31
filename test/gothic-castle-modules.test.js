@@ -1706,3 +1706,341 @@ test('buildConicalTurret seats merlon coping caps flush, adds octagonal breastwo
     }
   }
 });
+
+function buildSingleModuleWithFar(def) {
+  const registry = createGothicCastleRegistry();
+  const builder = registry.get(def.kind);
+  const geoPool = new Map();
+  const matPool = new Map();
+  const geometries = {
+    get(key, factory) {
+      if (!geoPool.has(key)) {
+        const geo = factory();
+        geo.userData.gothicKey = key;
+        geoPool.set(key, geo);
+      }
+      return geoPool.get(key);
+    },
+  };
+  const materials = {
+    get(key, opts) {
+      if (!matPool.has(key)) {
+        const mat = new THREE.MeshStandardMaterial(opts);
+        mat.userData.gothicKey = key;
+        matPool.set(key, mat);
+      }
+      return matPool.get(key);
+    },
+  };
+  const toPart = (inst) => {
+    const pos = inst.geometry.attributes.position;
+    const box = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(inst.matrix);
+      box.expandByPoint(v);
+    }
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+    return {
+      geoKey: inst.geometry.userData.gothicKey,
+      matKey: inst.material.userData.gothicKey,
+      box,
+      center,
+    };
+  };
+  const built = builder(def, { geometries, materials });
+  const parts = built.instances.map(toPart);
+  const farParts = Array.isArray(built.farInstances) ? built.farInstances.map(toPart) : null;
+  for (const geo of geoPool.values()) geo.dispose();
+  for (const mat of matPool.values()) mat.dispose();
+  return { parts, farParts };
+}
+
+test('opt-in pierBase grounds ribbed-corridor, crenellated-parapet, gothic-staircase, and gothic-balcony while preserving default geometry when omitted', () => {
+  // 1. buildRibbedCorridor: opt-in piers + dark-slate footings + far-LOD pier boxes.
+  const corridorBase = {
+    id: 'test-corridor',
+    kind: 'ribbed-corridor',
+    x: -13.5,
+    north: 599.2,
+    floor: 23.7,
+    width: 3.6,
+    length: 16.4,
+    height: 4.8,
+    openArcade: true,
+  };
+  const corridorDefault = buildSingleModuleWithFar(corridorBase);
+  assert.ok(
+    corridorDefault.parts.every((p) => p.box.min.y >= 23.7 - 0.32 - 1e-3),
+    'ribbed-corridor without pierBase must not emit geometry below slab underside',
+  );
+  const corridorGrounded = buildSingleModuleWithFar({ ...corridorBase, pierBase: -20.25 });
+  const corridorPiers = corridorGrounded.parts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.box.min.y - -20.25) < 0.02 &&
+      Math.abs(p.box.max.y - (23.7 - 0.32)) < 0.02,
+  );
+  const corridorFootings = corridorGrounded.parts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' && p.matKey === 'dark-slate' && Math.abs(p.box.min.y - -20.25) < 0.02,
+  );
+  const corridorFarPiers = corridorGrounded.farParts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.box.min.y - -20.25) < 0.02,
+  );
+  assert.equal(corridorPiers.length, 6, 'expected 6 bay-interval stone piers under 5-bay corridor');
+  assert.equal(corridorFootings.length, 6, 'expected 6 dark-slate abyss footings under corridor');
+  assert.equal(corridorFarPiers.length, 6, 'expected 6 matching far-LOD pier boxes');
+  assert.ok(
+    corridorGrounded.farParts.length > corridorDefault.farParts.length,
+    'expected grounded corridor to include far-LOD pier boxes',
+  );
+
+  // 2. buildCrenellatedParapet: opt-in curtain wall + dark-slate footing + far-LOD box.
+  const parapetBase = {
+    id: 'test-rampart',
+    kind: 'crenellated-parapet',
+    x: -8.69,
+    north: 610.2,
+    floor: 23.7,
+    length: 13.82,
+    height: 1.45,
+    thickness: 0.56,
+    walkwayWidth: 3.6,
+  };
+  const parapetDefault = buildSingleModuleWithFar(parapetBase);
+  assert.ok(
+    parapetDefault.parts.every((p) => p.box.min.y >= 23.7 - 0.32 - 1e-3),
+    'crenellated-parapet without pierBase must not emit geometry below walkway slab',
+  );
+  const parapetGrounded = buildSingleModuleWithFar({ ...parapetBase, pierBase: -20.25 });
+  const curtainWalls = parapetGrounded.parts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.box.min.y - -20.25) < 0.02 &&
+      Math.abs(p.box.max.y - (23.7 - 0.32)) < 0.02,
+  );
+  const curtainFootings = parapetGrounded.parts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' && p.matKey === 'dark-slate' && Math.abs(p.box.min.y - -20.25) < 0.02,
+  );
+  const farCurtainWalls = parapetGrounded.farParts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.box.min.y - -20.25) < 0.02,
+  );
+  assert.equal(curtainWalls.length, 1, 'expected continuous stone curtain wall beneath rampart');
+  assert.equal(
+    curtainFootings.length,
+    1,
+    'expected dark-slate footing beneath rampart curtain wall',
+  );
+  assert.equal(farCurtainWalls.length, 1, 'expected matching far-LOD curtain wall box');
+
+  // 3. buildGothicStaircase: top-landing pierBase and bottom-landing groundBottomLanding / bottomPierBase.
+  const stairBase = {
+    id: 'test-stair',
+    kind: 'gothic-staircase',
+    x: 0,
+    north: 613.5,
+    floor: 23.7,
+    width: 3.8,
+    run: 9.0,
+    rise: 6.0,
+    landingDepth: 2.8,
+  };
+  const stairDefault = buildSingleModuleWithFar(stairBase);
+  assert.equal(stairDefault.farParts, null, 'gothic-staircase must remain a near-only ground prop');
+  assert.ok(
+    stairDefault.parts.every((p) => p.box.min.y >= 23.7 - 1.0),
+    'gothic-staircase without pierBase must not descend into abyss below stringer soffit',
+  );
+  const stairTopOnly = buildSingleModuleWithFar({ ...stairBase, pierBase: -20.25 });
+  const topOnlyGroundedPiers = stairTopOnly.parts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.box.min.y - -20.25) < 0.02 &&
+      Math.abs(p.box.max.y - (29.7 - 0.32)) < 0.02,
+  );
+  assert.equal(topOnlyGroundedPiers.length, 2, 'expected 2 grounded top-landing piers');
+  const topOnlyBottomPiers = stairTopOnly.parts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.box.min.y - -20.25) < 0.02 &&
+      Math.abs(p.box.max.y - (23.7 - 0.32)) < 0.02,
+  );
+  assert.equal(
+    topOnlyBottomPiers.length,
+    0,
+    'expected no bottom-landing piers unless groundBottomLanding or bottomPierBase is set',
+  );
+
+  for (const extra of [
+    { pierBase: -20.25, groundBottomLanding: true },
+    { pierBase: -20.25, bottomPierBase: -20.25 },
+  ]) {
+    const stairBoth = buildSingleModuleWithFar({ ...stairBase, ...extra });
+    const bottomPiers = stairBoth.parts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'weathered-stone' &&
+        Math.abs(p.box.min.y - -20.25) < 0.02 &&
+        Math.abs(p.box.max.y - (23.7 - 0.32)) < 0.02,
+    );
+    assert.equal(
+      bottomPiers.length,
+      2,
+      `expected 2 grounded bottom-landing piers for ${JSON.stringify(extra)}`,
+    );
+  }
+
+  // 4. buildGothicBalcony: opt-in rear vertical support bracket + extended corbels.
+  const balconyBase = {
+    id: 'test-balcony',
+    kind: 'gothic-balcony',
+    x: -17.0,
+    north: 608.1,
+    floor: 23.7,
+    yaw: Math.PI / 2,
+    width: 3.2,
+    depth: 3.2,
+  };
+  const balconyDefault = buildSingleModuleWithFar(balconyBase);
+  assert.equal(balconyDefault.farParts, null, 'gothic-balcony must remain a near-only ground prop');
+  assert.ok(
+    balconyDefault.parts.every((p) => p.box.min.y >= 23.7 - 0.95),
+    'gothic-balcony without pierBase must not emit geometry below corbels',
+  );
+  const balconyGrounded = buildSingleModuleWithFar({ ...balconyBase, pierBase: -20.25 });
+  const balconyPier = balconyGrounded.parts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.box.min.y - -20.25) < 0.02 &&
+      Math.abs(p.box.max.y - (23.7 - 0.44)) < 0.02,
+  );
+  const balconyFooting = balconyGrounded.parts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' && p.matKey === 'dark-slate' && Math.abs(p.box.min.y - -20.25) < 0.02,
+  );
+  assert.equal(balconyPier.length, 1, 'expected grounded vertical support bracket under balcony');
+  assert.equal(balconyFooting.length, 1, 'expected dark-slate abyss footing under balcony');
+  // Rear edge of corbels seats into west rampart curtain wall at x = -15.60.
+  const seatedCorbels = balconyGrounded.parts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.center.y - (23.7 - 0.68)) < 0.05 &&
+      p.box.max.x >= -15.6,
+  );
+  assert.ok(
+    seatedCorbels.length >= 2,
+    'expected west balcony corbels to seat into north-west rampart curtain wall (x >= -15.60)',
+  );
+});
+
+test('live shared/district.json grounds all nine upper-wing Gothic modules to -20.25m within budgets without occluding hall lancets', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const upperWingIds = [
+    'gothic-gallery-west',
+    'gothic-gallery-east',
+    'gothic-rampart-north-west',
+    'gothic-rampart-north-east',
+    'gothic-stair-west',
+    'gothic-stair-east',
+    'gothic-stair-tower',
+    'gothic-balcony-west',
+    'gothic-balcony-east',
+  ];
+
+  const hallLancetBoxWest = new THREE.Box3(
+    new THREE.Vector3(-5.16, 21.0, -605.5),
+    new THREE.Vector3(-5.0, 26.0, -579.5),
+  );
+  const hallLancetBoxEast = new THREE.Box3(
+    new THREE.Vector3(5.0, 21.0, -605.5),
+    new THREE.Vector3(5.16, 26.0, -579.5),
+  );
+
+  for (const id of upperWingIds) {
+    const def = district.gothicModules.find((m) => m.id === id);
+    assert.ok(def, `expected ${id} in shared/district.json`);
+    assert.equal(def.pierBase, -20.25, `${id} must set pierBase: -20.25`);
+    const { parts } = buildSingleModuleWithFar(def);
+    const minY = Math.min(...parts.map((p) => p.box.min.y));
+    assert.ok(
+      Math.abs(minY - -20.25) < 0.02,
+      `${id}: expected grounded geometry reaching -20.25m, got minY=${minY.toFixed(3)}`,
+    );
+    for (const p of parts) {
+      assert.equal(
+        p.box.intersectsBox(hallLancetBoxWest) || p.box.intersectsBox(hallLancetBoxEast),
+        false,
+        `${id}: geometry must not occlude gothic-candlelit-hall stained-glass lancets`,
+      );
+    }
+  }
+
+  for (const stairId of ['gothic-stair-west', 'gothic-stair-east']) {
+    const def = district.gothicModules.find((m) => m.id === stairId);
+    const { parts } = buildSingleModuleWithFar(def);
+    const topPiers = parts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'weathered-stone' &&
+        Math.abs(p.box.min.y - -20.25) < 0.02 &&
+        Math.abs(p.box.max.y - (def.floor + def.rise - 0.32)) < 0.02,
+    );
+    assert.equal(
+      topPiers.length,
+      2,
+      `${stairId}: expected 2 top-landing piers descending continuously to -20.25m`,
+    );
+  }
+
+  const towerStair = district.gothicModules.find((m) => m.id === 'gothic-stair-tower');
+  const towerStairParts = buildSingleModuleWithFar(towerStair).parts;
+  const towerBottomPiers = towerStairParts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.box.min.y - -20.25) < 0.02 &&
+      Math.abs(p.box.max.y - (towerStair.floor - 0.32)) < 0.02,
+  );
+  assert.equal(
+    towerBottomPiers.length,
+    2,
+    'gothic-stair-tower: expected 2 grounded bottom-landing piers reaching -20.25m',
+  );
+
+  const scene = new THREE.Scene();
+  const built = buildGothicCastleModules(scene, district.gothicModules);
+  try {
+    const stats = built.getStats();
+    assert.ok(
+      stats.triangles <= GOTHIC_TRIANGLE_CEILING,
+      `triangles (${stats.triangles}) must stay <= ${GOTHIC_TRIANGLE_CEILING}`,
+    );
+    assert.ok(
+      stats.drawCalls <= GOTHIC_DRAW_CALL_CEILING,
+      `drawCalls (${stats.drawCalls}) must stay <= ${GOTHIC_DRAW_CALL_CEILING}`,
+    );
+    assert.ok(
+      stats.sharedMaterials <= GOTHIC_MATERIAL_CEILING,
+      `sharedMaterials (${stats.sharedMaterials}) must stay <= ${GOTHIC_MATERIAL_CEILING}`,
+    );
+  } finally {
+    built.dispose();
+  }
+});
