@@ -384,6 +384,8 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
   } = assets;
   const pieces = [];
   let hasArticulatedProp = false;
+  let hasArmLProp = false;
+  let hasArmRProp = false;
 
   function addPiece(
     slot,
@@ -457,6 +459,7 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
     );
   } else if (prop === 'violin') {
     hasArticulatedProp = true;
+    hasArmRProp = true;
     addPiece(SLOT_PROP, headGeo, woodMat, 0, 0, 0, 0.11, 0.18, 0.045);
     addPiece(SLOT_PROP, boxGeo, goldMat, 0, 0.24, 0, 0.035, 0.24, 0.025);
     // Violin bow in right hand!
@@ -470,16 +473,50 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
     addPiece(SLOT_PROP, boxGeo, paperMat, 0, 0, 0, 0.34, 0.3, 0.16);
     addPiece(SLOT_PROP, boxGeo, fuchsiaMat, -0.19, 0, 0, 0.08, 0.34, 0.19);
     addPiece(SLOT_PROP, boxGeo, aquaMat, 0.19, 0, 0, 0.08, 0.34, 0.19);
+    // Shoulder straps reusing boxGeo + shoeMat (0 new buckets)
+    addPiece(
+      SLOT_BODY,
+      boxGeo,
+      shoeMat,
+      -0.14,
+      1.12,
+      -0.16,
+      0.036,
+      0.36,
+      0.022,
+      null,
+      0.16,
+      0,
+      -0.06,
+    );
+    addPiece(
+      SLOT_BODY,
+      boxGeo,
+      shoeMat,
+      0.14,
+      1.12,
+      -0.16,
+      0.036,
+      0.36,
+      0.022,
+      null,
+      0.16,
+      0,
+      0.06,
+    );
   } else if (prop === 'maracas') {
+    hasArmLProp = true;
+    hasArmRProp = true;
     addPiece(SLOT_ARM_L, headGeo, fuchsiaMat, -0.02, -0.58, -0.1, 0.09, 0.11, 0.09);
     addPiece(SLOT_ARM_L, boxGeo, woodMat, -0.02, -0.53, -0.04, 0.028, 0.14, 0.028, null, 0.65);
     addPiece(SLOT_ARM_R, headGeo, aquaMat, 0.02, -0.58, -0.1, 0.09, 0.11, 0.09);
     addPiece(SLOT_ARM_R, boxGeo, woodMat, 0.02, -0.53, -0.04, 0.028, 0.14, 0.028, null, 0.65);
   } else if (armRProps[prop]) {
+    hasArmRProp = true;
     for (const p of armRProps[prop]) addPiece(SLOT_ARM_R, ...p);
   }
 
-  return { pieces, hasArticulatedProp };
+  return { pieces, hasArticulatedProp, hasArmLProp, hasArmRProp };
 }
 
 export function createNpcSystem(scene, namesContainer, options = {}) {
@@ -537,7 +574,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
   for (let i = 0; i < npcs.length; i++) {
     const def = npcs[i];
-    const { pieces, hasArticulatedProp } = buildNpcDescriptors(def, getBucketIndex, assets);
+    const { pieces, hasArticulatedProp, hasArmLProp, hasArmRProp } = buildNpcDescriptors(
+      def,
+      getBucketIndex,
+      assets,
+    );
     const start = def.path[0] ?? [0, 0, def.floor];
     const isMoving = canMoveDef(def);
     const initialBaseYaw = isMoving ? 0 : (findNearestSpotYaw(start[0], start[1], start[2]) ?? 0);
@@ -568,6 +609,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       pieces,
       hasAccordion: def.prop === 'accordion',
       hasArticulatedProp,
+      hasArmLProp,
+      hasArmRProp,
+      waveSide: !hasArmRProp ? 1 : !hasArmLProp ? -1 : 0,
       hasInstrument: INSTRUMENT_PROPS.has(def.prop),
       nameplateY: assets.hatNameplateY[def.hat] ?? BASE_NAMEPLATE_Y,
       coatColor: new THREE.Color(def.color),
@@ -1408,29 +1452,38 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         if (poseDt > 0) {
           let targetHeadYaw = 0;
           let targetHeadPitch = 0;
-          const instrumentWaveNod =
-            holdingInstrument && a.waveTimer > 0 ? (dt > 0 ? sin(a.rhythmPhase) * 0.14 : 0.14) : 0;
+          const waveNod =
+            (holdingInstrument || a.waveSide === 0) && a.waveTimer > 0
+              ? dt > 0
+                ? holdingInstrument
+                  ? sin(a.rhythmPhase) * 0.14
+                  : sin(time * 7.0 + a.stride) * 0.12 + 0.08
+                : 0.14
+              : 0;
           if (talkT > 0) {
             a.yaw += shortestAngleDiff(a.tY, a.yaw) * talkYawLerp;
             targetHeadYaw =
               clamp(shortestAngleDiff(a.tY, a.yaw), -0.5, 0.5) +
               (dt > 0 ? cos(time * 2.1 + a.stride) * 0.07 : 0);
-            targetHeadPitch = dt > 0 ? sin(time * 5.2 + a.stride + 0.4) * 0.11 + 0.06 : 0.06;
+            targetHeadPitch = clamp(
+              (dt > 0 ? sin(time * 5.2 + a.stride + 0.4) * 0.11 + 0.06 : 0.06) + waveNod,
+              -0.35,
+              0.55,
+            );
           } else if (reactT > 0) {
             if (!moving) {
               a.yaw += shortestAngleDiff(a.reactYaw, a.yaw) * idleYawLerp;
             }
             targetHeadYaw = clamp(shortestAngleDiff(a.reactYaw, a.yaw), -0.65, 0.65);
             targetHeadPitch = clamp(
-              a.reactPitch + (dt > 0 ? sin(time * 4.6 + a.stride) * 0.04 : 0) + instrumentWaveNod,
+              a.reactPitch + (dt > 0 ? sin(time * 4.6 + a.stride) * 0.04 : 0) + waveNod,
               -0.35,
               0.55,
             );
           } else if (greetT > 0) {
             a.yaw += shortestAngleDiff(a.greetYaw, a.yaw) * idleYawLerp;
             targetHeadYaw = clamp(shortestAngleDiff(a.greetYaw, a.yaw), -0.55, 0.55);
-            targetHeadPitch =
-              (dt > 0 ? sin(time * 6.0 + a.stride) * 0.12 : 0) + 0.04 + instrumentWaveNod;
+            targetHeadPitch = (dt > 0 ? sin(time * 6.0 + a.stride) * 0.12 : 0) + 0.04 + waveNod;
           } else if (dt > 0) {
             if (yieldT > 0) {
               a.yaw += shortestAngleDiff(a.yieldYaw, a.yaw) * idleYawLerp;
@@ -1465,7 +1518,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
               if (bestSq < Infinity) {
                 targetHeadYaw = clamp(bestRelYaw, -0.65, 0.65);
                 targetHeadPitch = clamp(
-                  atan2(bestFloorDiff + 0.26, sqrt(bestSq)) + instrumentWaveNod,
+                  atan2(bestFloorDiff + 0.26, sqrt(bestSq)) + waveNod,
                   -0.25,
                   0.32,
                 );
@@ -1475,13 +1528,13 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             if (!trackedVisitor) {
               if (dwellT > 0) {
                 targetHeadYaw = sin(dwellT * 2.2 + a.stride) * 0.38;
-                targetHeadPitch = sin(dwellT * 1.4 + a.stride) * 0.06 + instrumentWaveNod;
+                targetHeadPitch = sin(dwellT * 1.4 + a.stride) * 0.06 + waveNod;
               } else if (a.isMusical) {
                 targetHeadYaw = sin(a.rhythmPhase * 0.5) * 0.08;
-                targetHeadPitch = sin(a.rhythmPhase) * 0.12 + instrumentWaveNod;
+                targetHeadPitch = sin(a.rhythmPhase) * 0.12 + waveNod;
               } else {
                 targetHeadYaw = sin(time * 0.8 + a.stride) * 0.06;
-                targetHeadPitch = instrumentWaveNod;
+                targetHeadPitch = waveNod;
               }
             }
           }
@@ -1526,9 +1579,14 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const sound = a.def.sound;
         if (a.hasArticulatedProp) {
           if (prop === 'accordion') {
-            const accScaleX = talkT > 0 ? 1.0 : 1.0 + sin(rPhase * 0.5) * 0.24;
-            tmpLocalMat.makeScale(accScaleX, 1, 1);
-            tmpLocalMat.setPosition(0, 1.04, -0.26);
+            if (talkT > 0) {
+              tmpLocalMat.makeScale(1, 1, 1);
+              tmpLocalMat.setPosition(-0.03, 0.84, -0.25);
+            } else {
+              const accScaleX = 1.0 + sin(rPhase * 0.5) * 0.24;
+              tmpLocalMat.makeScale(accScaleX, 1, 1);
+              tmpLocalMat.setPosition(0, 1.04, -0.26);
+            }
           } else if (prop === 'guitar') {
             if (talkT > 0) {
               tmpEuler.set(-0.06, -0.12, 0.56, 'XYZ');
@@ -1599,12 +1657,24 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           } else if (talkT <= 0 && sound === 'singer') {
             armRx = 0.95 + sin(rPhase + side * 0.5) * 0.24 + a.phrasePulse * 0.28;
             armRz = side * (0.28 + sin(rPhase * 0.5) * 0.1 + a.phrasePulse * 0.14);
+          } else if (talkT > 0 && prop === 'accordion' && side < 0) {
+            armRx = 0.58;
+            armRz = 0.06;
+          } else if (side > 0 && prop === 'lantern') {
+            armRx = moving ? 0.82 - sw * 0.08 : 0.82 + sin(time * 2.2 + a.stride) * 0.04;
+            armRz = 0.14;
+          } else if (side > 0 && prop === 'coffee') {
+            armRx = moving ? 0.88 - sw * 0.06 : 0.88 + sin(time * 2.2 + a.stride) * 0.03;
+            armRz = -0.18;
+          } else if (side > 0 && prop === 'clipboard') {
+            armRx = moving ? 1.05 - sw * 0.07 : 1.05 + sin(time * 2.2 + a.stride) * 0.03;
+            armRz = -0.22;
           } else if (moving) {
             armRx = -sw * 0.42;
           } else {
             armRx = sin(time * 2.2 + a.stride) * 0.08;
           }
-          if (a.waveTimer > 0 && side > 0 && !holdingInstrument) {
+          if (a.waveTimer > 0 && !holdingInstrument && side === a.waveSide) {
             armRx = dt > 0 ? 2.35 + sin(time * 14) * 0.35 : 2.35;
             armRz = side * 0.12;
           }
