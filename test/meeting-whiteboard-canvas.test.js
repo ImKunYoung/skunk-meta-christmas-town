@@ -738,22 +738,22 @@ test('presenter follow syncs active page, breaks out on page click, clears on pr
     actorName: 'Mia',
     viewport: { centerX: 2.0, centerY: -1.0, zoom: 1.75, pageId: 'page-2' },
   });
-  assert.equal(pagesTabs.children[1].children[0].getAttribute('aria-selected'), 'true');
+  assert.equal(pagesTabs.children[1].getAttribute('aria-selected'), 'true');
   assert.equal(runtime.getWhiteboardCamera(consejo.id).centerX, 2.0);
   assert.equal(runtime.getWhiteboardCamera(consejo.id).zoom, 1.75);
   assert.ok(byId.get('meeting-board-status').textContent.includes('Synced to Mia on Page 2.'));
 
   // Clicking Page 1 tab breaks out of follow immediately and switches local page without sending page_select
   const beforeClickSent = sent.length;
-  pagesTabs.children[0].children[0].click();
+  pagesTabs.children[0].click();
   assert.equal(followBtn.getAttribute('aria-pressed'), 'false');
-  assert.equal(pagesTabs.children[0].children[0].getAttribute('aria-selected'), 'true');
+  assert.equal(pagesTabs.children[0].getAttribute('aria-selected'), 'true');
   assert.equal(sent.length, beforeClickSent);
 
   // Re-enable follow -> snaps back to stored presenter page (page-2) and camera
   followBtn.click();
   assert.equal(followBtn.getAttribute('aria-pressed'), 'true');
-  assert.equal(pagesTabs.children[1].children[0].getAttribute('aria-selected'), 'true');
+  assert.equal(pagesTabs.children[1].getAttribute('aria-selected'), 'true');
 
   // Releasing presenter lock turns off follow, disables Follow button, and announces free view
   runtime.applyPacket({
@@ -779,7 +779,7 @@ test('presenter follow syncs active page, breaks out on page click, clears on pr
   });
   assert.equal(followBtn.disabled, true);
   assert.equal(followBtn.textContent, 'Presenting');
-  pagesTabs.children[1].children[0].click();
+  pagesTabs.children[1].click();
   byId.get('meeting-board-stage').dispatch('wheel', {
     clientX: 240,
     clientY: 135,

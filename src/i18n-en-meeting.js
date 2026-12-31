@@ -235,6 +235,7 @@ export const MESSAGES_EN_MEETING = {
   'meeting.boardToolCircle': 'Circle',
   'meeting.boardToolArrow': 'Arrow',
   'meeting.boardPagesAria': 'Whiteboard pages',
+  'meeting.boardPageActionsAria': 'Active whiteboard page actions',
   'meeting.boardPageCount': '{count} / {max} pages',
   'meeting.boardPageAdd': '+ Page',
   'meeting.boardPageAddAria': 'Add whiteboard page',

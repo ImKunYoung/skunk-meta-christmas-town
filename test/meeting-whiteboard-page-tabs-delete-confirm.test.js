@@ -41,23 +41,33 @@ function createBoardRuntime() {
   return { consejo, doc, byId, sent, runtime };
 }
 
-function findPillByPageId(pagesTabs, pageId) {
-  return pagesTabs.children.find((pill) => pill.dataset?.pageId === pageId) ?? null;
+function findTabByPageId(pagesTabs, pageId) {
+  return pagesTabs.children.find((tab) => tab.dataset?.pageId === pageId) ?? null;
 }
 
-function findChildByClass(parent, cls) {
-  return parent?.children?.find((child) => String(child.className).includes(cls)) ?? null;
-}
-
-test('MEETING_SLIDE_READER_HTML and hud-meeting-reader.css define page delete confirm bar and 24px action buttons', () => {
+test('MEETING_SLIDE_READER_HTML and hud-meeting-reader.css define pure page tablist, sibling actions group, and page delete confirm bar', () => {
   const pagesBarIdx = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-board-pages-bar"');
+  const pageActionsIdx = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-board-page-actions"');
   const pageDeleteConfirmIdx = MEETING_SLIDE_READER_HTML.indexOf(
     'id="meeting-board-page-delete-confirm"',
   );
   const stageIdx = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-board-stage"');
   assert.ok(
-    pagesBarIdx > 0 && pageDeleteConfirmIdx > pagesBarIdx && stageIdx > pageDeleteConfirmIdx,
-    'expected #meeting-board-page-delete-confirm directly below #meeting-board-pages-bar',
+    pagesBarIdx > 0 &&
+      pageActionsIdx > pagesBarIdx &&
+      pageDeleteConfirmIdx > pageActionsIdx &&
+      stageIdx > pageDeleteConfirmIdx,
+    'expected #meeting-board-page-actions inside #meeting-board-pages-bar and #meeting-board-page-delete-confirm directly below it',
+  );
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /id="meeting-board-page-actions"[^>]*role="group"[^>]*aria-label="Active whiteboard page actions"/,
+  );
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-page-rename"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-page-rename-input"[^>]*hidden/);
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /id="meeting-board-page-delete"[^>]*aria-controls="meeting-board-page-delete-confirm"[^>]*aria-expanded="false"[^>]*hidden/,
   );
   assert.match(
     MEETING_SLIDE_READER_HTML,
@@ -77,14 +87,22 @@ test('MEETING_SLIDE_READER_HTML and hud-meeting-reader.css define page delete co
   assert.match(actionBtnRule[1], /width:\s*var\(--target-min\)\s*;/);
   assert.match(actionBtnRule[1], /height:\s*var\(--target-min\)\s*;/);
 
-  const pillRule = css.match(/\.meeting-board-page-pill\s*\{([^}]+)\}/);
-  assert.ok(pillRule, 'expected .meeting-board-page-pill CSS rule');
-  assert.match(pillRule[1], /gap:\s*6px\s*;/);
+  assert.doesNotMatch(
+    css,
+    /\.meeting-board-page-pill\b/,
+    'legacy .meeting-board-page-pill removed',
+  );
+  const actionsGroupRule = css.match(/\.meeting-board-page-actions\s*\{([^}]+)\}/);
+  assert.ok(actionsGroupRule, 'expected .meeting-board-page-actions CSS rule');
+  assert.match(actionsGroupRule[1], /gap:\s*6px\s*;/);
 });
 
-test('renderBoardPages reconciles tabs in place and preserves active rename input across remote strokes and viewport syncs', () => {
+test('renderBoardPages renders direct role=tab buttons with roving tabindex, aria-controls, arrow navigation, and sibling rename controls', () => {
   const { consejo, doc, byId, sent, runtime } = createBoardRuntime();
   const pagesTabs = byId.get('meeting-board-pages-tabs');
+  const renameBtn = byId.get('meeting-board-page-rename');
+  const renameInput = byId.get('meeting-board-page-rename-input');
+  const deleteBtn = byId.get('meeting-board-page-delete');
 
   // Add page-2 and page-3
   runtime.applyPacket({
@@ -108,22 +126,104 @@ test('renderBoardPages reconciles tabs in place and preserves active rename inpu
     activePageId: 'page-2',
   });
 
-  const pill1Before = findPillByPageId(pagesTabs, 'page-1');
-  const tab1Before = findChildByClass(pill1Before, 'meeting-board-page-tab');
-  const pill2Before = findPillByPageId(pagesTabs, 'page-2');
-  const renameBtn2 = findChildByClass(pill2Before, 'meeting-board-page-rename-btn');
-  assert.ok(pill1Before && tab1Before && pill2Before && renameBtn2);
+  // Pure tablist: only direct <button role="tab"> children, no nested controls
+  assert.equal(pagesTabs.children.length, 3);
+  for (const child of pagesTabs.children) {
+    assert.equal(child.tagName, 'BUTTON');
+    assert.equal(child.getAttribute('role'), 'tab');
+    assert.equal(child.getAttribute('aria-controls'), 'meeting-board-stage');
+    assert.equal(child.children.length, 0);
+  }
 
-  // Start renaming page-2
-  renameBtn2.click();
-  const input = findChildByClass(pill2Before, 'meeting-board-page-rename-input');
-  assert.ok(input, 'expected inline rename input');
-  assert.equal(doc.activeElement, input);
-  assert.equal(findPillByPageId(pagesTabs, 'page-1'), pill1Before, 'pill-1 reused in place');
-  assert.equal(findPillByPageId(pagesTabs, 'page-2'), pill2Before, 'pill-2 reused in place');
+  const tab1Before = findTabByPageId(pagesTabs, 'page-1');
+  const tab2Before = findTabByPageId(pagesTabs, 'page-2');
+  const tab3Before = findTabByPageId(pagesTabs, 'page-3');
+  assert.ok(tab1Before && tab2Before && tab3Before);
+
+  // Roving tabindex: only active tab (page-2) has tabindex="0"
+  assert.equal(tab1Before.getAttribute('aria-selected'), 'false');
+  assert.equal(tab1Before.getAttribute('tabindex'), '-1');
+  assert.equal(tab2Before.getAttribute('aria-selected'), 'true');
+  assert.equal(tab2Before.getAttribute('tabindex'), '0');
+  assert.equal(tab3Before.getAttribute('aria-selected'), 'false');
+  assert.equal(tab3Before.getAttribute('tabindex'), '-1');
+
+  // ArrowRight / ArrowLeft / Home / End wrap-around navigation with immediate focus movement
+  tab2Before.focus();
+  tab2Before.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowRight',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(doc.activeElement, tab3Before);
+  assert.equal(tab3Before.getAttribute('aria-selected'), 'true');
+  assert.equal(tab3Before.getAttribute('tabindex'), '0');
+  assert.equal(tab2Before.getAttribute('tabindex'), '-1');
+
+  // Wrap around ArrowRight from last tab -> first tab
+  tab3Before.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowRight',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(doc.activeElement, tab1Before);
+  assert.equal(tab1Before.getAttribute('aria-selected'), 'true');
+  assert.equal(tab1Before.getAttribute('tabindex'), '0');
+
+  // Wrap around ArrowLeft from first tab -> last tab
+  tab1Before.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowLeft',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(doc.activeElement, tab3Before);
+  assert.equal(tab3Before.getAttribute('aria-selected'), 'true');
+
+  // Home -> first tab, End -> last tab, then back to page-2
+  tab3Before.dispatchEvent({
+    type: 'keydown',
+    key: 'Home',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(doc.activeElement, tab1Before);
+  tab1Before.dispatchEvent({
+    type: 'keydown',
+    key: 'End',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(doc.activeElement, tab3Before);
+  tab3Before.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowLeft',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(doc.activeElement, tab2Before);
+  assert.equal(tab2Before.getAttribute('aria-selected'), 'true');
+
+  // Sibling active-page actions reflect page-2
+  assert.equal(renameBtn.hidden, false);
+  assert.equal(renameBtn.getAttribute('aria-label'), 'Rename Architecture');
+  assert.equal(deleteBtn.hidden, false);
+  assert.equal(deleteBtn.getAttribute('aria-label'), 'Delete Architecture');
+  assert.equal(renameInput.hidden, true);
+
+  // Start renaming active page-2 via sibling rename button
+  renameBtn.click();
+  assert.equal(renameInput.hidden, false);
+  assert.equal(renameBtn.hidden, true);
+  assert.equal(deleteBtn.hidden, true);
+  assert.equal(doc.activeElement, renameInput);
+  assert.equal(findTabByPageId(pagesTabs, 'page-1'), tab1Before, 'tab-1 reused in place');
+  assert.equal(findTabByPageId(pagesTabs, 'page-2'), tab2Before, 'tab-2 reused in place');
 
   // Simulate user typing unsaved text
-  input.value = 'Arch v2 draft';
+  renameInput.value = 'Arch v2 draft';
 
   // Remote stroke triggers syncBoard
   runtime.applyPacket({
@@ -170,23 +270,34 @@ test('renderBoardPages reconciles tabs in place and preserves active rename inpu
     actorName: 'Mateo',
   });
 
-  assert.equal(
-    findChildByClass(pill2Before, 'meeting-board-page-rename-input'),
-    input,
-    'rename input node must remain mounted and identical across syncs',
-  );
-  assert.equal(input.value, 'Arch v2 draft', 'unsaved rename text must remain intact');
-  assert.equal(doc.activeElement, input, 'keyboard focus must remain in rename input');
+  assert.equal(renameInput.hidden, false, 'rename input must remain visible across syncs');
+  assert.equal(renameInput.value, 'Arch v2 draft', 'unsaved rename text must remain intact');
+  assert.equal(doc.activeElement, renameInput, 'keyboard focus must remain in rename input');
   assert.equal(sent.length, 0, 'syncs must not commit partial rename');
   assert.equal(
-    findChildByClass(pill1Before, 'meeting-board-page-tab'),
+    findTabByPageId(pagesTabs, 'page-1'),
     tab1Before,
     'non-editing tab button must be updated in place',
   );
   assert.equal(tab1Before.textContent, '1 · Agenda Updated');
 
-  // Pressing Enter commits rename and restores focus to page-2 tab button
-  input.dispatchEvent({
+  // Pressing Escape cancels rename without sending and returns focus to active tab
+  renameInput.dispatchEvent({
+    type: 'keydown',
+    key: 'Escape',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sent.length, 0);
+  assert.equal(renameInput.hidden, true);
+  assert.equal(renameBtn.hidden, false);
+  assert.equal(doc.activeElement, tab2Before, 'Escape should return focus to active page tab');
+
+  // Start rename again and press Enter to commit and return focus to page-2 tab button
+  renameBtn.click();
+  assert.equal(doc.activeElement, renameInput);
+  renameInput.value = 'Arch v2 draft';
+  renameInput.dispatchEvent({
     type: 'keydown',
     key: 'Enter',
     preventDefault() {},
@@ -196,14 +307,12 @@ test('renderBoardPages reconciles tabs in place and preserves active rename inpu
   assert.equal(sent[0].action, 'page_rename');
   assert.equal(sent[0].pageId, 'page-2');
   assert.equal(sent[0].title, 'Arch v2 draft');
-  const tab2 = findChildByClass(pill2Before, 'meeting-board-page-tab');
-  assert.equal(doc.activeElement, tab2, 'Enter should return focus to the page tab');
+  assert.equal(renameInput.hidden, true);
+  assert.equal(doc.activeElement, tab2Before, 'Enter should return focus to the page tab');
 
   // If the focused page disappears remotely, focus moves to an adjacent tab
-  const pill3 = findPillByPageId(pagesTabs, 'page-3');
-  const tab3 = findChildByClass(pill3, 'meeting-board-page-tab');
-  tab2.focus();
-  assert.equal(doc.activeElement, tab2);
+  tab2Before.focus();
+  assert.equal(doc.activeElement, tab2Before);
   runtime.applyPacket({
     type: 'meeting_whiteboard',
     action: 'page_delete',
@@ -216,7 +325,7 @@ test('renderBoardPages reconciles tabs in place and preserves active rename inpu
   });
   assert.equal(
     doc.activeElement,
-    tab3,
+    tab3Before,
     'deleting focused page should move focus to adjacent page tab',
   );
 });
@@ -224,6 +333,7 @@ test('renderBoardPages reconciles tabs in place and preserves active rename inpu
 test('inline page delete confirmation guards page_delete, enforces mutual exclusion, restores focus, and auto-dismisses', () => {
   const { consejo, doc, byId, sent, runtime } = createBoardRuntime();
   const pagesTabs = byId.get('meeting-board-pages-tabs');
+  const deleteBtn = byId.get('meeting-board-page-delete');
   const clearBtn = byId.get('meeting-board-clear');
   const clearConfirmWrap = byId.get('meeting-board-clear-confirm');
   const pageDeleteWrap = byId.get('meeting-board-page-delete-confirm');
@@ -231,13 +341,23 @@ test('inline page delete confirmation guards page_delete, enforces mutual exclus
   const pageDeleteConfirmBtn = byId.get('meeting-board-page-delete-confirm-btn');
   const pageDeleteCancelBtn = byId.get('meeting-board-page-delete-cancel');
 
-  // Seed a stroke so Clear is enabled and add page-2 and page-3
+  // Seed a stroke so Clear is enabled on page-2 and add page-2 and page-3
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    action: 'page_add',
+    spotId: consejo.id,
+    revision: 1,
+    actorId: 'self-1',
+    actorName: 'Mina',
+    page: { id: 'page-2', title: 'Architecture' },
+    activePageId: 'page-2',
+  });
   runtime.applyPacket({
     type: 'meeting_whiteboard',
     action: 'stroke',
     spotId: consejo.id,
-    pageId: 'page-1',
-    revision: 1,
+    pageId: 'page-2',
+    revision: 2,
     actorId: 'other-1',
     actorName: 'Mateo',
     stroke: {
@@ -257,37 +377,25 @@ test('inline page delete confirmation guards page_delete, enforces mutual exclus
     type: 'meeting_whiteboard',
     action: 'page_add',
     spotId: consejo.id,
-    revision: 2,
-    actorId: 'self-1',
-    actorName: 'Mina',
-    page: { id: 'page-2', title: 'Architecture' },
-    activePageId: 'page-1',
-  });
-  runtime.applyPacket({
-    type: 'meeting_whiteboard',
-    action: 'page_add',
-    spotId: consejo.id,
     revision: 3,
     actorId: 'self-1',
     actorName: 'Mina',
     page: { id: 'page-3', title: 'Action items' },
-    activePageId: 'page-1',
+    activePageId: 'page-2',
   });
 
-  // Switch local tab to page-1 (which has the stroke so Clear is enabled)
-  const pill1 = findPillByPageId(pagesTabs, 'page-1');
-  findChildByClass(pill1, 'meeting-board-page-tab').click();
-
-  const pill2 = findPillByPageId(pagesTabs, 'page-2');
-  const delBtn2 = findChildByClass(pill2, 'meeting-board-page-delete-btn');
-  assert.ok(delBtn2);
+  // Active page is page-2 (which has the stroke so Clear is enabled)
+  const tab2 = findTabByPageId(pagesTabs, 'page-2');
+  tab2.click();
+  assert.equal(deleteBtn.hidden, false);
+  assert.equal(deleteBtn.getAttribute('aria-label'), 'Delete Architecture');
   assert.equal(pageDeleteWrap.hidden, true);
 
   // 1. Clicking delete opens confirmation bar with target title, focuses Cancel, and sends NO page_delete
-  delBtn2.click();
+  deleteBtn.click();
   assert.equal(sent.length, 0);
   assert.equal(pageDeleteWrap.hidden, false);
-  assert.equal(delBtn2.getAttribute('aria-expanded'), 'true');
+  assert.equal(deleteBtn.getAttribute('aria-expanded'), 'true');
   assert.equal(
     pageDeleteLabel.textContent,
     "Delete page 'Architecture' and its drawings for everyone?",
@@ -298,30 +406,29 @@ test('inline page delete confirmation guards page_delete, enforces mutual exclus
   pageDeleteCancelBtn.click();
   assert.equal(sent.length, 0);
   assert.equal(pageDeleteWrap.hidden, true);
-  assert.equal(delBtn2.getAttribute('aria-expanded'), 'false');
-  assert.equal(doc.activeElement, delBtn2);
+  assert.equal(deleteBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(doc.activeElement, deleteBtn);
 
   // 3. Pressing Escape closes bar and returns focus to page delete button
-  delBtn2.click();
+  deleteBtn.click();
   assert.equal(pageDeleteWrap.hidden, false);
   assert.equal(runtime.handleEscape(), true);
   assert.equal(pageDeleteWrap.hidden, true);
-  assert.equal(doc.activeElement, delBtn2);
+  assert.equal(doc.activeElement, deleteBtn);
 
   // 4. Mutual exclusion with #meeting-board-clear-confirm
-  delBtn2.click();
+  deleteBtn.click();
   assert.equal(pageDeleteWrap.hidden, false);
   assert.equal(clearConfirmWrap.hidden, true);
   clearBtn.click();
   assert.equal(clearConfirmWrap.hidden, false);
   assert.equal(pageDeleteWrap.hidden, true);
-  delBtn2.click();
+  deleteBtn.click();
   assert.equal(pageDeleteWrap.hidden, false);
   assert.equal(clearConfirmWrap.hidden, true);
 
   // 5. Auto-dismiss if another participant deletes the pending page, moving focus to adjacent tab
-  const pill3 = findPillByPageId(pagesTabs, 'page-3');
-  const tab3 = findChildByClass(pill3, 'meeting-board-page-tab');
+  const tab3 = findTabByPageId(pagesTabs, 'page-3');
   assert.equal(doc.activeElement, pageDeleteCancelBtn);
   runtime.applyPacket({
     type: 'meeting_whiteboard',
@@ -341,8 +448,8 @@ test('inline page delete confirmation guards page_delete, enforces mutual exclus
   );
 
   // 6. Auto-dismiss if presenter lock engages, moving focus to valid fallback tab
-  const delBtn3 = findChildByClass(pill3, 'meeting-board-page-delete-btn');
-  delBtn3.click();
+  tab3.click();
+  deleteBtn.click();
   assert.equal(pageDeleteWrap.hidden, false);
   assert.equal(doc.activeElement, pageDeleteCancelBtn);
   runtime.applyPacket({
@@ -365,8 +472,9 @@ test('inline page delete confirmation guards page_delete, enforces mutual exclus
     presenterId: null,
     presenterName: '',
   });
-  const delBtn3Unlocked = findChildByClass(pill3, 'meeting-board-page-delete-btn');
-  delBtn3Unlocked.click();
+  tab3.click();
+  assert.equal(deleteBtn.hidden, false);
+  deleteBtn.click();
   assert.equal(pageDeleteWrap.hidden, false);
   pageDeleteConfirmBtn.click();
   assert.equal(pageDeleteWrap.hidden, true);
@@ -374,9 +482,10 @@ test('inline page delete confirmation guards page_delete, enforces mutual exclus
   assert.equal(sent[0].action, 'page_delete');
   assert.equal(sent[0].pageId, 'page-3');
 
-  // 7. Korean locale check for all new page delete confirmation keys
+  // 7. Korean locale check for all page action & delete confirmation keys
   setLocale('ko');
   for (const key of [
+    'meeting.boardPageActionsAria',
     'meeting.boardPageDeleteBarAria',
     'meeting.boardPageDeleteConfirmPrompt',
     'meeting.boardPageDeleteConfirm',

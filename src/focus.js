@@ -423,15 +423,246 @@ export function syncTabElementState(
   { panel = null, toggleActiveClass = true } = {},
 ) {
   if (!button) return;
+  const isSelected = Boolean(selected);
   if (toggleActiveClass) {
-    button.classList?.toggle('is-active', selected);
+    button.classList?.toggle('is-active', isSelected);
   }
-  button.setAttribute?.('aria-selected', String(selected));
-  button.setAttribute?.('tabindex', selected ? '0' : '-1');
-  button.tabIndex = selected ? 0 : -1;
-  if (panel) {
-    panel.hidden = !selected;
+  const selectedAttr = String(isSelected);
+  if (button.getAttribute?.('aria-selected') !== selectedAttr) {
+    button.setAttribute?.('aria-selected', selectedAttr);
   }
+  const nextTabIndex = isSelected ? 0 : -1;
+  const nextTabIndexAttr = String(nextTabIndex);
+  if (button.getAttribute?.('tabindex') !== nextTabIndexAttr) {
+    button.setAttribute?.('tabindex', nextTabIndexAttr);
+  }
+  if (button.tabIndex !== nextTabIndex) {
+    button.tabIndex = nextTabIndex;
+  }
+  if (panel && panel.hidden !== !isSelected) {
+    panel.hidden = !isSelected;
+  }
+}
+
+export function createDynamicTablistController({
+  tablist = null,
+  controlsId = null,
+  className = '',
+  datasetKey = null,
+  onSelect = null,
+  onCreateButton = null,
+  onUpdateButton = null,
+  getFallbackTargets = null,
+  onFallback = null,
+  stopPropagation = true,
+  toggleActiveClass = false,
+} = {}) {
+  let currentTablist = tablist;
+  const entries = new Map();
+  let currentOrder = [];
+
+  function resolveTargetDoc(doc) {
+    return (
+      doc ?? currentTablist?.ownerDocument ?? (typeof document !== 'undefined' ? document : null)
+    );
+  }
+
+  function findFocusedId(activeEl) {
+    if (!activeEl) return null;
+    for (const [id, entry] of entries) {
+      if (isTargetOrDescendant(entry.button, activeEl)) {
+        return id;
+      }
+    }
+    return null;
+  }
+
+  function contains(target) {
+    if (!target) return false;
+    if (isTargetOrDescendant(currentTablist, target)) return true;
+    return findFocusedId(target) !== null;
+  }
+
+  function sync(
+    items = [],
+    {
+      doc = null,
+      suppressFocusRestore = false,
+      fallbackTargets = null,
+      onFallback: fallbackOverride = null,
+    } = {},
+  ) {
+    if (!currentTablist) return false;
+    const targetDoc = resolveTargetDoc(doc);
+    if (!targetDoc || typeof targetDoc.createElement !== 'function') return false;
+
+    const prevOrder = currentOrder;
+    const safeItems = Array.isArray(items) ? items : [];
+
+    const applyUpdate = () => {
+      const desiredNodes = [];
+      const nextIds = new Set();
+      const nextOrder = [];
+      let hasSelected = false;
+
+      for (let index = 0; index < safeItems.length; index += 1) {
+        const item = safeItems[index];
+        const id = item?.id;
+        if (!id) continue;
+        nextIds.add(id);
+        nextOrder.push(id);
+        const isSelected = Boolean(item.selected);
+        if (isSelected) hasSelected = true;
+
+        let entry = entries.get(id);
+        if (!entry) {
+          const button = targetDoc.createElement('button');
+          button.type = 'button';
+          if (className) button.className = className;
+          button.setAttribute?.('role', 'tab');
+          if (controlsId) button.setAttribute?.('aria-controls', controlsId);
+          entry = { id, button, item };
+          button.addEventListener?.('click', (event) => {
+            onSelect?.(entry.id, { viaKeyboard: event?.detail === 0, event, item: entry.item });
+          });
+          button.addEventListener?.('keydown', (event) => {
+            const currentIndex = currentOrder.indexOf(entry.id);
+            const targetIndex = resolveTablistNavigationIndex(
+              event,
+              currentIndex,
+              currentOrder.length,
+            );
+            if (targetIndex === -1) return;
+            event.preventDefault?.();
+            if (stopPropagation) {
+              event.stopPropagation?.();
+            }
+            const targetId = currentOrder[targetIndex];
+            const targetEntry = entries.get(targetId);
+            if (!targetEntry) return;
+            targetEntry.button.focus?.({ preventScroll: true });
+            onSelect?.(targetId, { viaKeyboard: true, event, item: targetEntry.item });
+          });
+          onCreateButton?.(button, entry);
+          entries.set(id, entry);
+        }
+
+        entry.item = item;
+        const { button } = entry;
+        if (controlsId && button.getAttribute?.('aria-controls') !== controlsId) {
+          button.setAttribute?.('aria-controls', controlsId);
+        }
+        if (datasetKey && button.dataset && button.dataset[datasetKey] !== id) {
+          button.dataset[datasetKey] = id;
+        }
+        if (typeof item.label === 'string' && button.textContent !== item.label) {
+          button.textContent = item.label;
+        }
+        syncTabElementState(button, isSelected, { toggleActiveClass });
+        onUpdateButton?.(button, item, entry);
+        desiredNodes.push(button);
+      }
+
+      if (!hasSelected && desiredNodes.length > 0) {
+        const firstTab = desiredNodes[0];
+        if (firstTab.getAttribute?.('tabindex') !== '0') {
+          firstTab.setAttribute?.('tabindex', '0');
+        }
+        if (firstTab.tabIndex !== 0) {
+          firstTab.tabIndex = 0;
+        }
+      }
+
+      reconcileChildren(currentTablist, desiredNodes, targetDoc);
+      for (const [id] of entries) {
+        if (!nextIds.has(id)) entries.delete(id);
+      }
+      currentOrder = nextOrder;
+    };
+
+    if (suppressFocusRestore) {
+      applyUpdate();
+      return true;
+    }
+
+    preserveFocusAcrossUpdate(currentTablist, applyUpdate, {
+      doc: targetDoc,
+      capture: (activeEl) => findFocusedId(activeEl),
+      resolveTarget: (focusedId) => {
+        if (!focusedId) return null;
+        const surviving = entries.get(focusedId);
+        if (surviving) return surviving.button;
+        const adjacent =
+          findAdjacentEntry(prevOrder, focusedId, entries) ?? entries.values().next().value ?? null;
+        return adjacent?.button ?? null;
+      },
+      candidates: () => fallbackTargets ?? getFallbackTargets?.() ?? [],
+      fallback: fallbackOverride ?? onFallback,
+    });
+    return true;
+  }
+
+  function clear({
+    doc = null,
+    restoreFocus = false,
+    fallbackTargets = null,
+    onFallback: fallbackOverride = null,
+  } = {}) {
+    const targetDoc = resolveTargetDoc(doc);
+    const performClear = () => {
+      entries.clear();
+      currentOrder = [];
+      if (!currentTablist) return;
+      if (currentTablist.childNodes && typeof currentTablist.insertBefore === 'function') {
+        reconcileChildren(currentTablist, [], targetDoc);
+      } else if (typeof currentTablist.replaceChildren === 'function') {
+        currentTablist.replaceChildren();
+      } else {
+        currentTablist.textContent = '';
+      }
+    };
+
+    if (restoreFocus && currentTablist) {
+      preserveFocusAcrossUpdate(currentTablist, performClear, {
+        doc: targetDoc,
+        candidates: () => fallbackTargets ?? getFallbackTargets?.() ?? [],
+        fallback: fallbackOverride ?? onFallback,
+      });
+      return;
+    }
+    performClear();
+  }
+
+  return {
+    sync,
+    clear,
+    contains,
+    setTablist(nextTablist) {
+      if (nextTablist !== currentTablist) {
+        entries.clear();
+        currentOrder = [];
+        currentTablist = nextTablist ?? null;
+      }
+    },
+    getTablist() {
+      return currentTablist;
+    },
+    getButton(id) {
+      return entries.get(id)?.button ?? null;
+    },
+    getFirstButton() {
+      return entries.values().next().value?.button ?? null;
+    },
+    findAdjacentButton(previousOrder, id) {
+      return findAdjacentEntry(previousOrder, id, entries)?.button ?? null;
+    },
+    getOrder() {
+      return [...currentOrder];
+    },
+    has(id) {
+      return entries.has(id);
+    },
+  };
 }
 
 export function createTablistController({

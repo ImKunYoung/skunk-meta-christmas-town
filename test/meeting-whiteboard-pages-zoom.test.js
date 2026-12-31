@@ -501,9 +501,9 @@ test('client runtime supports zoom/pan, inverse pointer projection, local vs pre
 
   // Unlocked local tab switch to Page 1 does NOT send page_select
   const beforeSwitchCount = sentWhiteboard.length;
-  pagesTabs.children[0].children[0].click();
+  pagesTabs.children[0].click();
   assert.equal(sentWhiteboard.length, beforeSwitchCount);
-  assert.equal(pagesTabs.children[0].children[0].getAttribute('aria-selected'), 'true');
+  assert.equal(pagesTabs.children[0].getAttribute('aria-selected'), 'true');
 
   // Presenter lock by another user forces viewer to presenter's activePageId ('page-2'), disables + Page,
   // but still allows Hand tool pan and zoom controls!
@@ -517,7 +517,7 @@ test('client runtime supports zoom/pan, inverse pointer projection, local vs pre
   assert.equal(handBtn.disabled, false);
   assert.equal(zoomIn.disabled, false);
   // Active tab is synced back to server's activePageId (page-2)
-  assert.equal(pagesTabs.children[1].children[0].getAttribute('aria-selected'), 'true');
+  assert.equal(pagesTabs.children[1].getAttribute('aria-selected'), 'true');
 
   // Spacebar-hold pan still works when presenter-locked
   canvas.dispatchEvent({
