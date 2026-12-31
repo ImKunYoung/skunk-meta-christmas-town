@@ -26,11 +26,27 @@ function trimUrlToken(raw) {
   return s;
 }
 
+export function isAllowedLinkPreviewPort(parsedUrl) {
+  if (!parsedUrl || typeof parsedUrl !== 'object') return false;
+  const { protocol, port } = parsedUrl;
+  if (protocol === 'http:') {
+    return port === '' || port === '80';
+  }
+  if (protocol === 'https:') {
+    return port === '' || port === '443';
+  }
+  return false;
+}
+
 function parseHttpUrl(raw) {
   if (typeof raw !== 'string' || !raw || raw.length > LINK_PREVIEW_URL_MAX) return null;
   try {
     const parsed = new URL(raw);
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      !parsed.hostname ||
+      !isAllowedLinkPreviewPort(parsed)
+    ) {
       return null;
     }
     return parsed;

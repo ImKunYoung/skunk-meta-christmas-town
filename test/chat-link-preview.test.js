@@ -10,7 +10,11 @@ import {
   isBlockedIp,
   LINK_PREVIEW_MAX_CONCURRENT,
 } from '../server/link-preview.js';
-import { extractFirstExternalUrl, normalizeLinkPreview } from '../shared/chat-link-preview.js';
+import {
+  extractFirstExternalUrl,
+  isAllowedLinkPreviewPort,
+  normalizeLinkPreview,
+} from '../shared/chat-link-preview.js';
 import { createChatChannelStore } from '../src/chat-channels.js';
 import { populateChatLine } from '../src/chat-format.js';
 import { createChatFakeDom } from './helpers/chat-fake-dom.js';
@@ -59,6 +63,57 @@ test('extractFirstExternalUrl skips same-origin landmark links and trims punctua
     'https://github.com/team/world-app/pull/412',
   );
   assert.equal(extractFirstExternalUrl('javascript:alert(1) data:text/html,hi'), null);
+});
+
+test('extractFirstExternalUrl and normalizeLinkPreview restrict URLs to standard web ports', () => {
+  assert.equal(isAllowedLinkPreviewPort(new URL('http://example.test/')), true);
+  assert.equal(isAllowedLinkPreviewPort(new URL('http://example.test:80/')), true);
+  assert.equal(isAllowedLinkPreviewPort(new URL('https://example.test/')), true);
+  assert.equal(isAllowedLinkPreviewPort(new URL('https://example.test:443/')), true);
+  assert.equal(isAllowedLinkPreviewPort({ protocol: 'http:', port: '80' }), true);
+  assert.equal(isAllowedLinkPreviewPort({ protocol: 'https:', port: '443' }), true);
+  assert.equal(isAllowedLinkPreviewPort(new URL('http://example.test:443/')), false);
+  assert.equal(isAllowedLinkPreviewPort(new URL('https://example.test:80/')), false);
+  assert.equal(isAllowedLinkPreviewPort(new URL('http://example.test:6379/ping')), false);
+  assert.equal(isAllowedLinkPreviewPort(new URL('https://example.test:8443/')), false);
+  assert.equal(isAllowedLinkPreviewPort({ protocol: 'ftp:', port: '' }), false);
+  assert.equal(isAllowedLinkPreviewPort(null), false);
+
+  assert.equal(
+    extractFirstExternalUrl('Check http://example.test/path'),
+    'http://example.test/path',
+  );
+  assert.equal(
+    extractFirstExternalUrl('Check http://example.test:80/path'),
+    'http://example.test/path',
+  );
+  assert.equal(
+    extractFirstExternalUrl('Check https://example.test/path'),
+    'https://example.test/path',
+  );
+  assert.equal(
+    extractFirstExternalUrl('Check https://example.test:443/path'),
+    'https://example.test/path',
+  );
+
+  for (const blocked of [
+    'http://example.test:443/',
+    'https://example.test:80/',
+    'http://example.test:6379/ping',
+    'https://example.test:8443/probe',
+  ]) {
+    assert.equal(extractFirstExternalUrl(`Check ${blocked}`), null, `expected ${blocked} rejected`);
+    assert.equal(
+      normalizeLinkPreview({ url: blocked, title: 'Blocked' }),
+      null,
+      `expected normalizeLinkPreview to reject ${blocked}`,
+    );
+  }
+
+  assert.equal(
+    extractFirstExternalUrl('Skip http://example.test:6379/ping then https://example.test:443/ok'),
+    'https://example.test/ok',
+  );
 });
 
 test('normalizeLinkPreview validates protocol, trims whitespace, and falls back title to domain', () => {
@@ -484,6 +539,133 @@ test('createLinkPreviewService enforces global maxConcurrent cap, coalesces in-f
   // Timed-out fetch releases its slot cleanly.
   assert.equal(await service.resolve('http://example.test/timeout'), null);
   assert.equal(service.inFlightCount, 0);
+});
+
+test('createLinkPreviewService restricts initial URLs and 3xx redirects to standard web ports', async (t) => {
+  const { port } = await startMockMetadataServer(t, (req, res) => {
+    if (req.url === '/ok') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><head><title>Standard Port OK</title></head><body></body></html>');
+      return;
+    }
+    if (req.url === '/redirect-port') {
+      res.writeHead(302, { Location: 'http://example.test:9200/probe' });
+      res.end();
+      return;
+    }
+    if (req.url === '/redirect-cross-scheme') {
+      res.writeHead(302, { Location: 'https://example.test:80/probe' });
+      res.end();
+      return;
+    }
+    if (req.url === '/redirect-standard') {
+      res.writeHead(302, { Location: 'https://example.test:443/ok' });
+      res.end();
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'text/html' });
+    res.end('Not found');
+  });
+
+  const observedRequests = [];
+  const routedRequest = createRoutedHttpRequest(port);
+  const trackingRequest = (options, cb) => {
+    observedRequests.push({
+      protocol: options.protocol,
+      port: options.port,
+      path: options.path,
+    });
+    return routedRequest({ ...options, protocol: 'http:' }, cb);
+  };
+
+  let lookupCalls = 0;
+  const service = createLinkPreviewService({
+    lookup: async () => {
+      lookupCalls += 1;
+      return [{ address: '93.184.216.34', family: 4 }];
+    },
+    httpRequest: trackingRequest,
+    httpsRequest: trackingRequest,
+  });
+  t.after(() => service.close());
+
+  // Non-standard initial URLs and mismatched scheme-port pairs are rejected before lookup or fetch
+  for (const blocked of [
+    'http://example.test:6379/ping',
+    'http://example.test:443/ok',
+    'https://example.test:80/ok',
+    'https://example.test:8443/ok',
+  ]) {
+    assert.equal(await service.resolve(blocked), null, `expected ${blocked} to be rejected`);
+    assert.equal(service.hasCached(blocked), false, `expected ${blocked} not to be cached`);
+  }
+  assert.equal(lookupCalls, 0);
+  assert.equal(observedRequests.length, 0);
+
+  // Implicit and explicit standard ports succeed
+  const httpExplicit = await service.resolve('http://example.test:80/ok');
+  assert.equal(httpExplicit?.title, 'Standard Port OK');
+  const httpsExplicit = await service.resolve('https://example.test:443/ok');
+  assert.equal(httpsExplicit?.title, 'Standard Port OK');
+  assert.deepEqual(observedRequests, [
+    { protocol: 'http:', port: 80, path: '/ok' },
+    { protocol: 'https:', port: 443, path: '/ok' },
+  ]);
+
+  // 3xx redirects to non-standard or mismatched ports are blocked before the second hop
+  observedRequests.length = 0;
+  assert.equal(await service.resolve('http://example.test/redirect-port'), null);
+  assert.equal(await service.resolve('http://example.test/redirect-cross-scheme'), null);
+  assert.deepEqual(observedRequests, [
+    { protocol: 'http:', port: 80, path: '/redirect-port' },
+    { protocol: 'http:', port: 80, path: '/redirect-cross-scheme' },
+  ]);
+
+  // 3xx redirect to explicit standard port succeeds
+  observedRequests.length = 0;
+  const redirected = await service.resolve('http://example.test/redirect-standard');
+  assert.equal(redirected?.title, 'Standard Port OK');
+  assert.deepEqual(observedRequests, [
+    { protocol: 'http:', port: 80, path: '/redirect-standard' },
+    { protocol: 'https:', port: 443, path: '/ok' },
+  ]);
+
+  // End-to-end WebSocket check over /room matching initial non-standard port and 302 redirect port
+  const wsObservedRequests = [];
+  const { origin } = await startRoomServer(t, {
+    linkPreviewOptions: {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      httpRequest: (options, cb) => {
+        wsObservedRequests.push({
+          protocol: options.protocol,
+          port: options.port,
+          path: options.path,
+        });
+        return routedRequest(options, cb);
+      },
+      httpsRequest: (options, cb) => {
+        wsObservedRequests.push({
+          protocol: options.protocol,
+          port: options.port,
+          path: options.path,
+        });
+        return routedRequest(options, cb);
+      },
+    },
+  });
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  t.after(() => alice.ws.close());
+
+  alice.send({ type: 'chat', text: 'Check http://example.test:6379/ping' });
+  await alice.nextPacket('chat');
+  await alice.expectNone('chat_link_preview', 100);
+
+  await delay(450);
+  alice.send({ type: 'chat', text: 'Check http://example.test/redirect-port' });
+  await alice.nextPacket('chat');
+  await alice.expectNone('chat_link_preview', 150);
+
+  assert.deepEqual(wsObservedRequests, [{ protocol: 'http:', port: 80, path: '/redirect-port' }]);
 });
 
 test('server: global link preview concurrency cap bounds peak simultaneous fetches across 8 default rooms', async (t) => {

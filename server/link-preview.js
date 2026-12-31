@@ -2,7 +2,11 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP, isIPv4, isIPv6 } from 'node:net';
-import { formatPreviewDomain, normalizeLinkPreview } from '../shared/chat-link-preview.js';
+import {
+  formatPreviewDomain,
+  isAllowedLinkPreviewPort,
+  normalizeLinkPreview,
+} from '../shared/chat-link-preview.js';
 
 export const LINK_PREVIEW_MAX_REDIRECTS = 3;
 export const LINK_PREVIEW_TIMEOUT_MS = 3_000;
@@ -210,7 +214,12 @@ export function extractHtmlMetadata(html, finalUrl) {
   } catch {
     return null;
   }
-  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') return null;
+  if (
+    (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') ||
+    !isAllowedLinkPreviewPort(parsedUrl)
+  ) {
+    return null;
+  }
 
   const headEnd = html.search(/<\/head\s*>/i);
   const headSlice = headEnd === -1 ? html : html.slice(0, headEnd + 7);
@@ -339,7 +348,7 @@ export function createLinkPreviewService({
   function requestSingleHop(urlObj, resolvedTarget, deadlineMs, signal) {
     return new Promise((resolve) => {
       const remainingMs = deadlineMs - now();
-      if (remainingMs <= 0 || signal.aborted) {
+      if (remainingMs <= 0 || signal.aborted || !isAllowedLinkPreviewPort(urlObj)) {
         resolve({ ok: false });
         return;
       }
@@ -356,7 +365,7 @@ export function createLinkPreviewService({
       const reqOptions = {
         protocol: urlObj.protocol,
         hostname: urlObj.hostname,
-        port: urlObj.port || (isHttps ? 443 : 80),
+        port: isHttps ? 443 : 80,
         path: `${urlObj.pathname}${urlObj.search}`,
         method: 'GET',
         headers: {
@@ -469,7 +478,12 @@ export function createLinkPreviewService({
     } catch {
       return null;
     }
-    if (currentUrl.protocol !== 'http:' && currentUrl.protocol !== 'https:') return null;
+    if (
+      (currentUrl.protocol !== 'http:' && currentUrl.protocol !== 'https:') ||
+      !isAllowedLinkPreviewPort(currentUrl)
+    ) {
+      return null;
+    }
 
     const controller = new AbortController();
     activeControllers.add(controller);
@@ -480,7 +494,12 @@ export function createLinkPreviewService({
     try {
       for (let hop = 0; hop <= maxRedirects; hop += 1) {
         if (closed || controller.signal.aborted || now() >= deadlineMs) return null;
-        if (currentUrl.protocol !== 'http:' && currentUrl.protocol !== 'https:') return null;
+        if (
+          (currentUrl.protocol !== 'http:' && currentUrl.protocol !== 'https:') ||
+          !isAllowedLinkPreviewPort(currentUrl)
+        ) {
+          return null;
+        }
 
         const target = await resolveSafeTarget(currentUrl, controller.signal);
         if (!target) return null;
@@ -512,7 +531,11 @@ export function createLinkPreviewService({
     let normalizedUrl;
     try {
       const parsed = new URL(rawUrl);
-      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      if (
+        (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+        !parsed.hostname ||
+        !isAllowedLinkPreviewPort(parsed)
+      ) {
         return null;
       }
       normalizedUrl = parsed.href;
