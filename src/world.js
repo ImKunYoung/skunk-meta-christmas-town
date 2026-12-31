@@ -263,6 +263,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
       spawnLocalAvatar(local.player);
       local.presence && localAvatar.setPresence?.(local.presence);
       local.quietMode !== undefined && localAvatar.setQuietMode?.(local.quietMode);
+      local.ghostMode !== undefined && localAvatar.setGhostMode?.(local.ghostMode);
       local.handRaised !== undefined && localAvatar.setHandRaised?.(local.handRaised);
       local.isHost !== undefined && localAvatar.setHost?.(local.isHost);
       local.isCoHost !== undefined && localAvatar.setCoHost?.(local.isCoHost);
@@ -395,6 +396,13 @@ export function createLazyCharacterController(scene, names, options = {}) {
         localAvatar.setQuietMode?.(enabled);
       } else if (pendingLocal) {
         pendingLocal.quietMode = Boolean(enabled);
+      }
+    },
+    setLocalGhostMode(enabled) {
+      if (localAvatar) {
+        localAvatar.setGhostMode?.(enabled);
+      } else if (pendingLocal) {
+        pendingLocal.ghostMode = Boolean(enabled);
       }
     },
     setLocalHandRaised(raised) {
@@ -2176,6 +2184,9 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     setLocalQuietMode(enabled) {
       characters.setLocalQuietMode(enabled);
+    },
+    setLocalGhostMode(enabled) {
+      characters.setLocalGhostMode(enabled);
     },
     setLocalHandRaised(raised) {
       characters.setLocalHandRaised(raised);

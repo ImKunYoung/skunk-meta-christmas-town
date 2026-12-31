@@ -123,6 +123,10 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
               <span class="help-desc" data-i18n="help.kbPtt">Push-to-talk</span>
             </li>
             <li class="help-row">
+              <span class="help-keys"><kbd data-i18n="help.keyHoldG">Hold G</kbd></span>
+              <span class="help-desc" data-i18n="help.kbGhost">Ghost pass-through (mute nearby audio &amp; video)</span>
+            </li>
+            <li class="help-row">
               <span class="help-keys"><kbd>Enter</kbd></span>
               <span class="help-desc" data-i18n="help.kbChat">Open plaza chat</span>
             </li>

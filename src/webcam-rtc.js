@@ -44,6 +44,7 @@ export function createProximityWebcamController({
   getVoice = () => null,
   blockedPeers = null,
   isQuietMode = () => false,
+  isGhostMode = () => false,
   isNarrowViewport = () => false,
   galleryExpanded: initialGalleryExpanded = false,
   pageIndex: initialPageIndex = 0,
@@ -305,7 +306,7 @@ export function createProximityWebcamController({
 
   function computeEligiblePeerIds(rangeByPeer = null) {
     const self = getSelf?.() ?? null;
-    if (!self || !others || isQuietMode()) return new Set();
+    if (!self || !others || isQuietMode() || isGhostMode()) return new Set();
     let rangeOpts;
     const candidates = [];
     for (const peer of others.values()) {
@@ -590,7 +591,7 @@ export function createProximityWebcamController({
     const self = getSelf?.() ?? null;
     if (!self || !fromId || fromId === self.id) return;
     const peer = others?.get?.(fromId);
-    if (!peer || isQuietMode() || isPeerBlockedOrMuted(fromId)) return;
+    if (!peer || isQuietMode() || isGhostMode() || isPeerBlockedOrMuted(fromId)) return;
 
     const range = computeRange(self, peer);
     if (!range.inRange && !range.outboundInRange) return;

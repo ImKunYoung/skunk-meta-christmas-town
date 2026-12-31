@@ -18,6 +18,10 @@ export const TOUCH_CONTROLS_HTML = `<div class="touch-controls" id="touch-contro
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/></svg>
     <span id="touch-ptt-label" data-i18n="touch.pttHold">Hold to talk</span>
   </button>
+  <button id="touch-ghost" type="button" class="plaque touch-ghost" data-state="off" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20v-9a6 6 0 1 1 12 0v9l-3-2-3 2-3-2-3 2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="10" cy="10.5" r="1" fill="currentColor"/><circle cx="14" cy="10.5" r="1" fill="currentColor"/></svg>
+    <span id="touch-ghost-label" data-i18n="touch.ghostHold">Hold Ghost</span>
+  </button>
   <button id="touch-mode-toggle" type="button" class="plaque button-quiet touch-mode-toggle" data-state="off" aria-pressed="false" title="Tap pad" data-i18n-title="touch.modeTapPad" data-i18n="touch.modeTapPad">Tap pad</button>
   <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
   <span class="touch-hint" id="touch-hint" data-i18n-html="touch.hintHtml">Push farther to run<br />Drag the scene to look</span>
@@ -60,6 +64,7 @@ export function createHudTouchControlsController(bridge) {
     setTouchMode,
     releaseHudFocus,
     announcer,
+    onGhostHoldChange,
   } = bridge;
 
   const touchControls = mountTouchControls(hud, doc);
@@ -70,6 +75,8 @@ export function createHudTouchControlsController(bridge) {
   const joystickThumb = get('joystick-thumb');
   const touchPttButton = get('touch-ptt');
   const touchPttLabel = get('touch-ptt-label');
+  const touchGhostButton = get('touch-ghost');
+  const touchGhostLabel = get('touch-ghost-label');
   const touchModeToggle = get('touch-mode-toggle');
 
   let stick;
@@ -79,6 +86,8 @@ export function createHudTouchControlsController(bridge) {
   let suppressTouchPttClick = false;
   let suppressTouchPttClickTimer = null;
   let lastTouchPttLive = false;
+  let touchGhostPointerId = null;
+  let touchGhostKeyHeld = false;
 
   function clearTouchPttClickSuppression() {
     if (suppressTouchPttClickTimer !== null) {
@@ -225,6 +234,40 @@ export function createHudTouchControlsController(bridge) {
     updateTouchModeButton();
   }
 
+  function releaseTouchGhostHold(scope = 'all', pointerId = touchGhostPointerId) {
+    const releasePointer = scope === 'all' || scope === 'pointer';
+    const releaseKeyboard = scope === 'all' || scope === 'keyboard';
+    let released = false;
+    if (releasePointer && touchGhostPointerId !== null) {
+      if (pointerId === null || pointerId === touchGhostPointerId) {
+        const activeId = touchGhostPointerId;
+        touchGhostPointerId = null;
+        released = true;
+        try {
+          if (touchGhostButton?.hasPointerCapture?.(activeId)) {
+            touchGhostButton.releasePointerCapture(activeId);
+          }
+        } catch {}
+      }
+    }
+    if (releaseKeyboard && touchGhostKeyHeld) {
+      touchGhostKeyHeld = false;
+      released = true;
+    }
+    if (released && touchGhostPointerId === null && !touchGhostKeyHeld) {
+      onGhostHoldChange?.(false);
+    }
+  }
+
+  function syncTouchGhostUI(active) {
+    const isActive = Boolean(active);
+    if (touchGhostButton) {
+      touchGhostButton.dataset.state = isActive ? 'on' : 'off';
+      touchGhostButton.setAttribute('aria-pressed', String(isActive));
+    }
+    if (touchGhostLabel) touchGhostLabel.textContent = t('touch.ghostHold');
+  }
+
   function moveStick(event) {
     if (stick?.id !== event.pointerId || !joystickThumb) return;
     const dx = event.clientX - stick.x;
@@ -323,6 +366,39 @@ export function createHudTouchControlsController(bridge) {
   touchPttButton?.addEventListener('contextmenu', (event) => {
     event.preventDefault();
   });
+  touchGhostButton?.addEventListener('pointerdown', (event) => {
+    if (!getSelf() || touchGhostPointerId !== null || event.button !== 0) return;
+    event.preventDefault();
+    if (doc?.activeElement === chatInput) chatInput.blur();
+    touchGhostPointerId = event.pointerId;
+    try {
+      touchGhostButton.setPointerCapture?.(event.pointerId);
+    } catch {}
+    onGhostHoldChange?.(true);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    touchGhostButton?.addEventListener(type, (event) => {
+      releaseTouchGhostHold('pointer', event.pointerId);
+    });
+  }
+  touchGhostButton?.addEventListener('keydown', (event) => {
+    if (!getSelf() || hasShortcutModifier(event) || !isTouchPttKey(event)) return;
+    event.preventDefault();
+    if (event.repeat || touchGhostKeyHeld) return;
+    touchGhostKeyHeld = true;
+    onGhostHoldChange?.(true);
+  });
+  touchGhostButton?.addEventListener('keyup', (event) => {
+    if (!touchGhostKeyHeld || !isTouchPttKey(event)) return;
+    event.preventDefault();
+    releaseTouchGhostHold('keyboard');
+  });
+  touchGhostButton?.addEventListener('blur', () => {
+    releaseTouchGhostHold('keyboard');
+  });
+  touchGhostButton?.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+  });
 
   joystick?.addEventListener('pointerdown', (event) => {
     if (!getSelf() || stick || event.button !== 0 || event.pointerType === 'mouse') return;
@@ -352,10 +428,13 @@ export function createHudTouchControlsController(bridge) {
     element: touchControls,
     getTouchModeToggle: () => touchModeToggle,
     getTouchPttButton: () => touchPttButton,
+    getTouchGhostButton: () => touchGhostButton,
     getStick: () => stick,
     releaseStick,
     releaseTouchPttHold,
+    releaseTouchGhostHold,
     syncTouchPttUI,
+    syncTouchGhostUI,
     updateTouchModeButton,
     syncTouchModeUI,
   };

@@ -769,6 +769,10 @@ export function createHudSession(bridge) {
   const voiceLabel = get('voice-label');
   const captionsButton = get('captions-toggle');
   const captionsLabel = get('captions-label');
+  const ghostButton = get('ghost-toggle');
+  const ghostModePill = get('ghost-mode-pill');
+  const ghostModeLabel = get('ghost-mode-label');
+  const ghostHint = get('ghost-hint');
   let voiceCaptionsTray = null;
   let voiceCaptionsList = null;
   let voiceCaptionsLive = null;
@@ -1083,6 +1087,11 @@ export function createHudSession(bridge) {
   const blockedPeers = new Set();
   const initialSessionPreferences = loadSessionPreferences(getLocalStorage());
   let quietMode = initialSessionPreferences.quietMode;
+  let ghostMode = false;
+  let ghostKeyHeld = false;
+  let ghostButtonPointerId = null;
+  let ghostButtonKeyHeld = false;
+  let touchGhostHeld = false;
   let savedRoomsState = loadSavedRooms(getLocalStorage());
   function recordRoomVisit(roomId) {
     savedRoomsState = recordRecentRoomVisit(getLocalStorage(), roomId);
@@ -1247,6 +1256,7 @@ export function createHudSession(bridge) {
           getVoice: () => getVoice(),
           blockedPeers,
           isQuietMode: () => quietMode,
+          isGhostMode: () => ghostMode,
           narrowWebcamQuery,
           getIceServers: () => meetingIceServers,
           isCamerasLockedForSelf: () => isRoomCamerasLockedForSelf(),
@@ -3426,6 +3436,82 @@ export function createHudSession(bridge) {
 
   function updateDesktopAlertsUI() {
     settingsPopoverController?.updateDesktopAlertsUI();
+  }
+
+  function updateGhostModeUI() {
+    if (ghostButton) {
+      ghostButton.dataset.state = ghostMode ? 'on' : 'off';
+      ghostButton.setAttribute('aria-pressed', String(ghostMode));
+    }
+    if (ghostModePill) {
+      ghostModePill.hidden = !ghostMode;
+    }
+    if (ghostModeLabel) {
+      ghostModeLabel.textContent = t(ghostKeyHeld ? 'hud.ghostPill' : 'hud.ghostPillHold');
+    }
+    if (ghostHint) {
+      ghostHint.dataset.active = ghostMode ? 'true' : 'false';
+    }
+    touchControlsController?.syncTouchGhostUI?.(ghostMode);
+  }
+
+  function setGhostMode(next) {
+    const enabled = Boolean(next);
+    if (ghostMode === enabled) {
+      updateGhostModeUI();
+      return ghostMode;
+    }
+    ghostMode = enabled;
+    if (enabled && !quietMode) {
+      localVoiceSpeaking = false;
+    }
+    getVoice()?.setGhostMode?.(enabled);
+    world.setLocalGhostMode?.(enabled);
+    updateGhostModeUI();
+    syncWebcamProximity();
+    syncMusicDucking();
+    return ghostMode;
+  }
+
+  function syncGhostModeFromHolds() {
+    setGhostMode(
+      ghostKeyHeld || ghostButtonPointerId !== null || ghostButtonKeyHeld || touchGhostHeld,
+    );
+  }
+
+  function setGhostKeyHeld(held) {
+    ghostKeyHeld = Boolean(held);
+    syncGhostModeFromHolds();
+  }
+
+  function releaseGhostHolds(scope = 'all', pointerId = ghostButtonPointerId) {
+    if (scope === 'all' || scope === 'key') {
+      ghostKeyHeld = false;
+    }
+    if (scope === 'all' || scope === 'pointer') {
+      if (
+        ghostButtonPointerId !== null &&
+        (pointerId === null || pointerId === ghostButtonPointerId)
+      ) {
+        const activeId = ghostButtonPointerId;
+        ghostButtonPointerId = null;
+        try {
+          if (ghostButton?.hasPointerCapture?.(activeId)) {
+            ghostButton.releasePointerCapture(activeId);
+          }
+        } catch {}
+      }
+    }
+    if (scope === 'all' || scope === 'button-key') {
+      ghostButtonKeyHeld = false;
+    }
+    if (scope === 'all' || scope === 'touch') {
+      touchGhostHeld = false;
+      if (scope === 'all') {
+        touchControlsController?.releaseTouchGhostHold?.('all');
+      }
+    }
+    syncGhostModeFromHolds();
   }
 
   function setQuietMode(next, { syncServer = true, notify = true, persist = syncServer } = {}) {
@@ -5922,11 +6008,16 @@ export function createHudSession(bridge) {
               setTouchMode,
               releaseHudFocus,
               announcer,
+              onGhostHoldChange: (held) => {
+                touchGhostHeld = Boolean(held);
+                syncGhostModeFromHolds();
+              },
             });
             touchModeToggle = touchControlsController.getTouchModeToggle();
             overlayManager.attachTrigger('nav-pad', touchModeToggle);
             syncTouchModeUI(navInput.touchMode);
             syncTouchPttUI();
+            touchControlsController.syncTouchGhostUI?.(ghostMode);
           }
           return touchControlsController.element;
         },
@@ -9922,11 +10013,13 @@ export function createHudSession(bridge) {
       }
     }
     getVoice()?.setQuietMode?.(quietMode);
+    getVoice()?.setGhostMode?.(ghostMode);
     getVoice()?.setBlockedPeers?.(blockedPeers);
     world.setLocalPlayer(self);
     world.setSitting(sitting);
     world.setLocalPresence(self);
     world.setLocalQuietMode?.(quietMode);
+    world.setLocalGhostMode?.(ghostMode);
     world.setLocalHandRaised?.(self.handRaised);
     world.setLocalHost?.(isPlayerRoomHost(self.id));
     world.setLocalCoHost?.(isPlayerRoomCoHost(self.id));
@@ -11675,6 +11768,7 @@ export function createHudSession(bridge) {
     if (!self) return false;
     if (event.key === 'Escape') {
       releaseTouchPttHold('all');
+      if (typeof releaseGhostHolds === 'function') releaseGhostHolds('all');
       getVoice()?.setPushToTalk(false);
     }
     if (event.key === 'Escape' && photoMode) {
@@ -11797,6 +11891,11 @@ export function createHudSession(bridge) {
       void takePhoto();
       return true;
     }
+    if (event.code === 'KeyG' && !event.repeat && canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      if (typeof setGhostKeyHeld === 'function') setGhostKeyHeld(true);
+      return true;
+    }
     const activePttKey = typeof getActivePttKey === 'function' ? getActivePttKey() : 'KeyB';
     if (
       event.code === activePttKey &&
@@ -11828,8 +11927,45 @@ export function createHudSession(bridge) {
     if (handleExtraShortcutKeyDown(event)) return;
     handleShortcutKeyDown(event);
   });
+  ghostButton?.addEventListener('pointerdown', (event) => {
+    if (!self || ghostButtonPointerId !== null || event.button !== 0) return;
+    event.preventDefault();
+    if (document.activeElement === chatInput) chatInput.blur();
+    ghostButtonPointerId = event.pointerId;
+    try {
+      ghostButton.setPointerCapture?.(event.pointerId);
+    } catch {}
+    syncGhostModeFromHolds();
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    ghostButton?.addEventListener(type, (event) => {
+      releaseGhostHolds('pointer', event.pointerId);
+    });
+  }
+  ghostButton?.addEventListener('keydown', (event) => {
+    if (!self || hasShortcutModifier(event)) return;
+    if (event.code !== 'Space' && event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    if (event.repeat || ghostButtonKeyHeld) return;
+    ghostButtonKeyHeld = true;
+    syncGhostModeFromHolds();
+  });
+  ghostButton?.addEventListener('keyup', (event) => {
+    if (!ghostButtonKeyHeld) return;
+    if (event.code !== 'Space' && event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    releaseGhostHolds('button-key');
+  });
+  ghostButton?.addEventListener('blur', () => {
+    releaseGhostHolds('button-key');
+  });
+  ghostButton?.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+  });
+
   window.addEventListener('keyup', (event) => {
     keys.delete(event.code);
+    if (event.code === 'KeyG') releaseGhostHolds('key');
     if (event.code === getActivePttKey()) getVoice()?.setPushToTalk(false);
   });
   window.addEventListener('blur', clearInput);
@@ -11876,6 +12012,7 @@ export function createHudSession(bridge) {
     moveEnvelope.reset();
     releaseLook();
     releaseTouchPttHold('all');
+    releaseGhostHolds('all');
     pttKeyController?.stopCapture({ clearError: true });
     getVoice()?.setPushToTalk(false);
   }

@@ -786,6 +786,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     typeof options.focusFallback === 'function' ? options.focusFallback : null;
   const actors = new Map();
   let localActor = null;
+  let localGhostRig = null;
   const batcher = createInstancedBatcher(scene, { colorMaterial: sharedCoatMat });
   const avatarPieces = buildVisitorPieces((geo, mat) => batcher.registerBucket(geo, mat));
   batcher.allocate(Math.max(1, options.initialCapacity ?? DEFAULT_MAX_VISITORS));
@@ -888,7 +889,51 @@ export function createCharacterSystem(scene, names, options = {}) {
     applyPresenceDataset(actor.label, actor);
   }
 
+  function ensureLocalGhostRig(coatColor) {
+    if (localGhostRig) {
+      if (coatColor) localGhostRig.coat.color.copy(coatColor);
+      return localGhostRig;
+    }
+    const ghostCoat = new MeshStandardMaterial({
+      color: coatColor ? coatColor.clone() : 0x5eead4,
+      emissive: 0x2dd4bf,
+      emissiveIntensity: 0.35,
+      roughness: 0.72,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const ghostPartMat = new MeshStandardMaterial({
+      color: 0xb8fff5,
+      emissive: 0x2dd4bf,
+      emissiveIntensity: 0.25,
+      roughness: 0.68,
+      transparent: true,
+      opacity: 0.46,
+      depthWrite: false,
+    });
+    const { root, body, limbs } = buildCalaveraRig(ghostCoat);
+    root.traverse((obj) => {
+      if (obj.isMesh && obj.material !== ghostCoat) {
+        obj.material = ghostPartMat;
+      }
+    });
+    root.visible = false;
+    scene.add(root);
+    localGhostRig = { root, body, limbs, coat: ghostCoat, partMat: ghostPartMat };
+    return localGhostRig;
+  }
+
+  function disposeLocalGhostRig() {
+    if (!localGhostRig) return;
+    scene.remove(localGhostRig.root);
+    localGhostRig.coat.dispose();
+    localGhostRig.partMat.dispose();
+    localGhostRig = null;
+  }
+
   function disposeLocalActor() {
+    disposeLocalGhostRig();
     if (!localActor) return;
     restoreLabelFocus(localActor.label);
     localActor.label.remove();
@@ -902,6 +947,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     const actor = createActorRecord(player, { interactive: false });
     actor.meshVisible = true;
     actor.nameplateEnabled = true;
+    actor.ghostMode = false;
     localActor = actor;
     ensureBatchCapacity();
 
@@ -934,6 +980,7 @@ export function createCharacterSystem(scene, names, options = {}) {
         actor.nameplateEnabled = Boolean(showNameplate);
         if (!actor.meshVisible) {
           actor.packedIndex = -1;
+          if (localGhostRig) localGhostRig.root.visible = false;
           hideNameplate(actor.label, nameplateFocusHandler);
           if (actor.bubble && !actor.bubbleHidden) {
             actor.bubbleHidden = true;
@@ -961,6 +1008,17 @@ export function createCharacterSystem(scene, names, options = {}) {
       },
       setQuietMode(enabled) {
         applyQuietDataset(actor.label, enabled);
+      },
+      setGhostMode(enabled) {
+        const next = Boolean(enabled);
+        if (actor.ghostMode === next) return;
+        actor.ghostMode = next;
+        actor.packedIndex = -1;
+        if (next) {
+          ensureLocalGhostRig(actor.coatColor);
+        } else if (localGhostRig) {
+          localGhostRig.root.visible = false;
+        }
       },
       setHandRaised(raised) {
         actor.handRaised = Boolean(raised);
@@ -1143,6 +1201,9 @@ export function createCharacterSystem(scene, names, options = {}) {
 
   function animate(camera, frameWidth, frameHeight, dt, reducedMotion = false) {
     const hasVisibleLocal = Boolean(localActor?.meshVisible);
+    if (!hasVisibleLocal && localGhostRig) {
+      localGhostRig.root.visible = false;
+    }
     if (actors.size === 0 && !hasVisibleLocal) {
       batcher.hideAll();
       return;
@@ -1177,94 +1238,116 @@ export function createCharacterSystem(scene, names, options = {}) {
         // Squared-distance (180m) + frustum culling
         if (!batcher.isVisible(actor.x, actor.y, actor.z)) {
           actor.packedIndex = -1;
+          if (isLocal && localGhostRig) localGhostRig.root.visible = false;
           hideNameplate(actor.label, nameplateFocusHandler);
           updateBubbleState(actor, false, now, frameWidth, frameHeight, projected);
           updateReactionState(actor, false, now, frameWidth, frameHeight, projected, reducedMotion);
           return;
         }
 
-        const canSkipPack =
-          actor.packedIndex === visibleIndex &&
-          actor.packedGeneration === generation &&
-          actor.pace === 0 &&
-          actor.packedPace === 0 &&
-          actor.activeEmote === null &&
-          actor.packedEmote === null &&
-          actor.x === actor.packedX &&
-          actor.y === actor.packedY &&
-          actor.z === actor.packedZ &&
-          actor.rotY === actor.packedRotY &&
-          actor.sitBlend === actor.packedSitBlend &&
-          actor.sitDrop === actor.packedSitDrop &&
-          actor.handRaised === actor.packedHandRaised;
-
-        if (canSkipPack) {
-          batcher.advanceUnit();
-        } else {
+        let canSkipPack = false;
+        if (isLocal && actor.ghostMode) {
+          actor.packedIndex = -1;
           computeAvatarPose(actor, emoteScratch, poseScratch);
+          const ghostRig = ensureLocalGhostRig(actor.coatColor);
+          ghostRig.root.position.set(actor.x, actor.y, actor.z);
+          ghostRig.root.rotation.y = actor.rotY;
+          ghostRig.body.position.y = poseScratch.bodyY;
+          ghostRig.body.rotation.z = poseScratch.bodyTilt;
+          for (let li = 0; li < ghostRig.limbs.length; li++) {
+            const [leg, arm, side, shin] = ghostRig.limbs[li];
+            const idx = side < 0 ? 0 : 1;
+            leg.rotation.x = poseScratch.legX[idx];
+            if (shin) shin.rotation.x = poseScratch.kneeX[idx];
+            arm.rotation.x = poseScratch.armX[idx];
+            arm.rotation.z = poseScratch.armZ[idx];
+          }
+          ghostRig.root.visible = true;
+        } else {
+          if (isLocal && localGhostRig) localGhostRig.root.visible = false;
+          canSkipPack =
+            actor.packedIndex === visibleIndex &&
+            actor.packedGeneration === generation &&
+            actor.pace === 0 &&
+            actor.packedPace === 0 &&
+            actor.activeEmote === null &&
+            actor.packedEmote === null &&
+            actor.x === actor.packedX &&
+            actor.y === actor.packedY &&
+            actor.z === actor.packedZ &&
+            actor.rotY === actor.packedRotY &&
+            actor.sitBlend === actor.packedSitBlend &&
+            actor.sitDrop === actor.packedSitDrop &&
+            actor.handRaised === actor.packedHandRaised;
 
-          // SLOT_ROOT: floor root matrix (position + yaw)
-          const rootMat = slotMats[SLOT_ROOT];
-          rootMat.makeRotationY(actor.rotY);
-          rootMat.setPosition(actor.x, actor.y, actor.z);
+          if (canSkipPack) {
+            batcher.advanceUnit();
+          } else {
+            computeAvatarPose(actor, emoteScratch, poseScratch);
 
-          // SLOT_BODY: root * translate(0, bodyY, 0) * rotateZ(bodyTilt)
-          tmpLocalMat.makeRotationZ(poseScratch.bodyTilt);
-          tmpLocalMat.setPosition(0, poseScratch.bodyY, 0);
-          const bodyMat = slotMats[SLOT_BODY];
-          bodyMat.multiplyMatrices(rootMat, tmpLocalMat);
+            // SLOT_ROOT: floor root matrix (position + yaw)
+            const rootMat = slotMats[SLOT_ROOT];
+            rootMat.makeRotationY(actor.rotY);
+            rootMat.setPosition(actor.x, actor.y, actor.z);
 
-          // Compose 4 limb world matrices (side = -1 left, +1 right)
-          for (let li = 0; li < 2; li++) {
-            const side = li === 0 ? -1 : 1;
+            // SLOT_BODY: root * translate(0, bodyY, 0) * rotateZ(bodyTilt)
+            tmpLocalMat.makeRotationZ(poseScratch.bodyTilt);
+            tmpLocalMat.setPosition(0, poseScratch.bodyY, 0);
+            const bodyMat = slotMats[SLOT_BODY];
+            bodyMat.multiplyMatrices(rootMat, tmpLocalMat);
 
-            // Leg (thigh) world matrix
-            tmpLocalMat.makeRotationX(poseScratch.legX[li]);
-            tmpLocalMat.setPosition(
-              side * CALAVERA_LEG_PIVOT.x,
-              CALAVERA_LEG_PIVOT.y,
-              CALAVERA_LEG_PIVOT.z,
-            );
-            const legMat = slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R];
-            legMat.multiplyMatrices(bodyMat, tmpLocalMat);
+            // Compose 4 limb world matrices (side = -1 left, +1 right)
+            for (let li = 0; li < 2; li++) {
+              const side = li === 0 ? -1 : 1;
 
-            // Shin (knee -> calf + shoe) world matrix
-            tmpLocalMat.makeRotationX(poseScratch.kneeX[li]);
-            tmpLocalMat.setPosition(
-              CALAVERA_KNEE_PIVOT.x,
-              CALAVERA_KNEE_PIVOT.y,
-              CALAVERA_KNEE_PIVOT.z,
-            );
-            slotMats[li === 0 ? SLOT_SHIN_L : SLOT_SHIN_R].multiplyMatrices(legMat, tmpLocalMat);
+              // Leg (thigh) world matrix
+              tmpLocalMat.makeRotationX(poseScratch.legX[li]);
+              tmpLocalMat.setPosition(
+                side * CALAVERA_LEG_PIVOT.x,
+                CALAVERA_LEG_PIVOT.y,
+                CALAVERA_LEG_PIVOT.z,
+              );
+              const legMat = slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R];
+              legMat.multiplyMatrices(bodyMat, tmpLocalMat);
 
-            // Arm world matrix
-            tmpEuler.set(poseScratch.armX[li], 0, poseScratch.armZ[li], 'XYZ');
-            tmpLocalMat.makeRotationFromEuler(tmpEuler);
-            tmpLocalMat.setPosition(
-              side * CALAVERA_ARM_PIVOT.x,
-              CALAVERA_ARM_PIVOT.y,
-              CALAVERA_ARM_PIVOT.z,
-            );
-            slotMats[li === 0 ? SLOT_ARM_L : SLOT_ARM_R].multiplyMatrices(bodyMat, tmpLocalMat);
+              // Shin (knee -> calf + shoe) world matrix
+              tmpLocalMat.makeRotationX(poseScratch.kneeX[li]);
+              tmpLocalMat.setPosition(
+                CALAVERA_KNEE_PIVOT.x,
+                CALAVERA_KNEE_PIVOT.y,
+                CALAVERA_KNEE_PIVOT.z,
+              );
+              slotMats[li === 0 ? SLOT_SHIN_L : SLOT_SHIN_R].multiplyMatrices(legMat, tmpLocalMat);
+
+              // Arm world matrix
+              tmpEuler.set(poseScratch.armX[li], 0, poseScratch.armZ[li], 'XYZ');
+              tmpLocalMat.makeRotationFromEuler(tmpEuler);
+              tmpLocalMat.setPosition(
+                side * CALAVERA_ARM_PIVOT.x,
+                CALAVERA_ARM_PIVOT.y,
+                CALAVERA_ARM_PIVOT.z,
+              );
+              slotMats[li === 0 ? SLOT_ARM_L : SLOT_ARM_R].multiplyMatrices(bodyMat, tmpLocalMat);
+            }
+
+            // Pack active pieces contiguously into each InstancedMesh bucket
+            batcher.packPieces(avatarPieces, slotMats, actor.coatColor);
+
+            actor.packedIndex = visibleIndex;
+            actor.packedGeneration = generation;
+            actor.packedX = actor.x;
+            actor.packedY = actor.y;
+            actor.packedZ = actor.z;
+            actor.packedRotY = actor.rotY;
+            actor.packedSitBlend = actor.sitBlend;
+            actor.packedSitDrop = actor.sitDrop;
+            actor.packedHandRaised = actor.handRaised;
+            actor.packedPace = actor.pace;
+            actor.packedEmote = actor.activeEmote;
           }
 
-          // Pack active pieces contiguously into each InstancedMesh bucket
-          batcher.packPieces(avatarPieces, slotMats, actor.coatColor);
-
-          actor.packedIndex = visibleIndex;
-          actor.packedGeneration = generation;
-          actor.packedX = actor.x;
-          actor.packedY = actor.y;
-          actor.packedZ = actor.z;
-          actor.packedRotY = actor.rotY;
-          actor.packedSitBlend = actor.sitBlend;
-          actor.packedSitDrop = actor.sitDrop;
-          actor.packedHandRaised = actor.handRaised;
-          actor.packedPace = actor.pace;
-          actor.packedEmote = actor.activeEmote;
+          visibleIndex += 1;
         }
-
-        visibleIndex += 1;
 
         // Dirty-checked nameplate and chat/emote bubble projection
         const emoteBounce = canSkipPack ? 0 : poseScratch.emoteBounce;
@@ -1432,6 +1515,15 @@ export function createCharacter(scene, names, player) {
   function setQuietMode(enabled) {
     applyQuietDataset(label, enabled);
   }
+  function setGhostMode(enabled) {
+    const active = Boolean(enabled);
+    coat.transparent = active;
+    coat.opacity = active ? 0.45 : 1;
+    coat.depthWrite = !active;
+    coat.emissive?.setHex?.(active ? 0x2dd4bf : 0x000000);
+    coat.emissiveIntensity = active ? 0.35 : 0;
+    coat.needsUpdate = true;
+  }
 
   function setHandRaised(raised) {
     motion.handRaised = Boolean(raised);
@@ -1558,6 +1650,7 @@ export function createCharacter(scene, names, player) {
     setVoice,
     setPresence,
     setQuietMode,
+    setGhostMode,
     setHandRaised,
     setHost,
     setCoHost,
