@@ -328,8 +328,8 @@ test('runtime materials apply atmospheric fog with stable cache keys while firma
     }
   });
   assert.deepEqual([...overlayKeys].sort(), [
-    'coco-atmospheric-fog-v1',
-    'overlay-batched-emissive-vcolor|coco-atmospheric-fog-v1',
+    'coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
+    'overlay-batched-emissive-vcolor|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
   ]);
   overlays.dispose();
 
@@ -340,7 +340,10 @@ test('runtime materials apply atmospheric fog with stable cache keys while firma
   assert.ok(benches, 'expected runtime bench instance');
   benchScene.traverse((obj) => {
     if (obj.isInstancedMesh) {
-      assert.equal(obj.material.customProgramCacheKey(), 'coco-atmospheric-fog-v1');
+      assert.equal(
+        obj.material.customProgramCacheKey(),
+        'coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
+      );
     }
   });
   benches.dispose();

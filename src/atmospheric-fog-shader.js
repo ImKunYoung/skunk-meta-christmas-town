@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SHARED_ATMOSPHERIC_FOG_UNIFORMS } from './atmospheric-fog.js';
+import { registerDirectDitherMaterial } from './direct-dithering.js';
 
 const ATMOSPHERIC_FOG_CACHE_KEY = 'coco-atmospheric-fog-v1';
 
@@ -46,7 +47,11 @@ const ATMOSPHERIC_FOG_FRAGMENT = /* glsl */ `
 #endif`;
 
 export function applyAtmosphericFogShader(material, fogUniforms = SHARED_ATMOSPHERIC_FOG_UNIFORMS) {
-  if (!material || material.fog === false || material.userData?.atmosphericFogApplied) {
+  if (!material || material.fog === false) {
+    return material;
+  }
+  registerDirectDitherMaterial(material);
+  if (material.userData?.atmosphericFogApplied) {
     return material;
   }
   const prevBeforeCompile = material.onBeforeCompile;

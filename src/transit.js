@@ -13,6 +13,7 @@ import {
 } from '../shared/transit.js';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
+import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import {
   localizeCableCar,
   localizeStation,
@@ -95,17 +96,20 @@ export function computeCableCarEta(lineCars, endKey) {
 
 function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55, options = {}) {
   const { metalness = 0, map, roughnessMap, bumpMap, bumpScale } = options;
-  return applyAtmosphericFogShader(
-    new THREE.MeshStandardMaterial({
-      color: hex,
-      roughness,
-      metalness,
-      ...(emissive ? { emissive, emissiveIntensity: emIntensity } : {}),
-      ...(map ? { map } : {}),
-      ...(roughnessMap ? { roughnessMap } : {}),
-      ...(bumpMap ? { bumpMap } : {}),
-      ...(bumpScale !== undefined ? { bumpScale } : {}),
-    }),
+  return applyFresnelRimShader(
+    applyAtmosphericFogShader(
+      new THREE.MeshStandardMaterial({
+        color: hex,
+        roughness,
+        metalness,
+        ...(emissive ? { emissive, emissiveIntensity: emIntensity } : {}),
+        ...(map ? { map } : {}),
+        ...(roughnessMap ? { roughnessMap } : {}),
+        ...(bumpMap ? { bumpMap } : {}),
+        ...(bumpScale !== undefined ? { bumpScale } : {}),
+      }),
+    ),
+    FRESNEL_RIM_PRESETS.architecture,
   );
 }
 
@@ -1250,7 +1254,13 @@ export function createTransitSystem(scene) {
         bumpMap: metalPbr.bumpMap,
         bumpScale: 0.016,
       });
-      const stripeMat = makeMat(0xffffff, 0xffffff, 0.65, 0.35);
+      const stripeMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.35,
+        metalness: 0,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.65,
+      });
       stripeMat.onBeforeCompile = (shader) => {
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <emissivemap_fragment>',
@@ -1258,6 +1268,7 @@ export function createTransitSystem(scene) {
         );
       };
       stripeMat.customProgramCacheKey = () => 'transit-instanced-emissive-stripe';
+      applyFresnelRimShader(applyAtmosphericFogShader(stripeMat), FRESNEL_RIM_PRESETS.architecture);
       ownedMaterials.push(bodyMat, trimMat, stripeMat, ...Object.values(trolleySharedMats));
       const bodyInstanced = makeInstancedMesh(trolleyTemplates.body, bodyMat, count);
       const trimInstanced = makeInstancedMesh(trolleyTemplates.trim, trimMat, count);
