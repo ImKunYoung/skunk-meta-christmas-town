@@ -1144,3 +1144,563 @@ test('createProximityWebcamController fails closed into blur_failed_paused when 
   rtc.disable();
   assert.equal(rawStream.getTracks()[0].stopped, true);
 });
+
+function createMockWebGL2Context() {
+  const gl = {
+    VERTEX_SHADER: 0x8b31,
+    FRAGMENT_SHADER: 0x8b30,
+    COMPILE_STATUS: 0x8b81,
+    LINK_STATUS: 0x8b82,
+    TEXTURE_2D: 0x0de1,
+    TEXTURE0: 0x84c0,
+    TEXTURE1: 0x84c1,
+    TEXTURE2: 0x84c2,
+    TEXTURE_WRAP_S: 0x2802,
+    TEXTURE_WRAP_T: 0x2803,
+    TEXTURE_MIN_FILTER: 0x2801,
+    TEXTURE_MAG_FILTER: 0x2800,
+    CLAMP_TO_EDGE: 0x812f,
+    LINEAR: 0x2601,
+    RGBA: 0x1908,
+    UNSIGNED_BYTE: 0x1401,
+    FLOAT: 0x1406,
+    ARRAY_BUFFER: 0x8892,
+    STATIC_DRAW: 0x88e4,
+    FRAMEBUFFER: 0x8d40,
+    COLOR_ATTACHMENT0: 0x8ce0,
+    TRIANGLE_STRIP: 0x0005,
+    BLEND: 0x0be2,
+    SCISSOR_TEST: 0x0c11,
+    UNPACK_FLIP_Y_WEBGL: 0x9240,
+    ACTIVE_TEXTURE: 0x84e0,
+    FRAMEBUFFER_BINDING: 0x8ca6,
+    CURRENT_PROGRAM: 0x8b8d,
+    VIEWPORT: 0x0ba2,
+    VERTEX_ARRAY_BINDING: 0x85b5,
+    TEXTURE_BINDING_2D: 0x8069,
+  };
+
+  let nextId = 1;
+  const created = {
+    shaders: [],
+    programs: [],
+    textures: [],
+    framebuffers: [],
+    vaos: [],
+    buffers: [],
+  };
+  const deleted = {
+    shaders: [],
+    programs: [],
+    textures: [],
+    framebuffers: [],
+    vaos: [],
+    buffers: [],
+  };
+  const texImage2DCalls = [];
+  const drawCalls = [];
+  const uniforms = new Map();
+
+  const state = {
+    activeTexture: gl.TEXTURE0,
+    framebuffer: null,
+    program: null,
+    viewport: Int32Array.from([0, 0, 640, 360]),
+    vao: null,
+    unpackFlipY: false,
+    blend: false,
+    scissor: false,
+    texturesByUnit: new Map([
+      [gl.TEXTURE0, null],
+      [gl.TEXTURE1, null],
+      [gl.TEXTURE2, null],
+    ]),
+  };
+
+  Object.assign(gl, {
+    _state: state,
+    _created: created,
+    _deleted: deleted,
+    _texImage2DCalls: texImage2DCalls,
+    _drawCalls: drawCalls,
+    isContextLost: () => false,
+    createShader(type) {
+      const s = { id: nextId++, kind: 'shader', type };
+      created.shaders.push(s);
+      return s;
+    },
+    shaderSource() {},
+    compileShader() {},
+    getShaderParameter(_shader, pname) {
+      return pname === gl.COMPILE_STATUS ? true : null;
+    },
+    getShaderInfoLog: () => '',
+    deleteShader(shader) {
+      deleted.shaders.push(shader);
+    },
+    createProgram() {
+      const p = { id: nextId++, kind: 'program' };
+      created.programs.push(p);
+      return p;
+    },
+    attachShader() {},
+    linkProgram() {},
+    getProgramParameter(_program, pname) {
+      return pname === gl.LINK_STATUS ? true : null;
+    },
+    getProgramInfoLog: () => '',
+    deleteProgram(program) {
+      deleted.programs.push(program);
+    },
+    getUniformLocation(program, name) {
+      return { program, name };
+    },
+    useProgram(program) {
+      state.program = program;
+    },
+    createVertexArray() {
+      const v = { id: nextId++, kind: 'vao' };
+      created.vaos.push(v);
+      return v;
+    },
+    bindVertexArray(vao) {
+      state.vao = vao;
+    },
+    deleteVertexArray(vao) {
+      deleted.vaos.push(vao);
+    },
+    createBuffer() {
+      const b = { id: nextId++, kind: 'buffer' };
+      created.buffers.push(b);
+      return b;
+    },
+    bindBuffer() {},
+    bufferData() {},
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    deleteBuffer(buffer) {
+      deleted.buffers.push(buffer);
+    },
+    createTexture() {
+      const t = { id: nextId++, kind: 'texture' };
+      created.textures.push(t);
+      return t;
+    },
+    activeTexture(unit) {
+      state.activeTexture = unit;
+    },
+    bindTexture(_target, texture) {
+      state.texturesByUnit.set(state.activeTexture, texture);
+    },
+    texParameteri() {},
+    texImage2D(...args) {
+      texImage2DCalls.push({
+        texture: state.texturesByUnit.get(state.activeTexture),
+        args,
+      });
+    },
+    deleteTexture(texture) {
+      deleted.textures.push(texture);
+    },
+    createFramebuffer() {
+      const f = { id: nextId++, kind: 'framebuffer' };
+      created.framebuffers.push(f);
+      return f;
+    },
+    bindFramebuffer(_target, framebuffer) {
+      state.framebuffer = framebuffer;
+    },
+    framebufferTexture2D() {},
+    deleteFramebuffer(framebuffer) {
+      deleted.framebuffers.push(framebuffer);
+    },
+    viewport(x, y, w, h) {
+      state.viewport = Int32Array.from([x, y, w, h]);
+    },
+    pixelStorei(pname, value) {
+      if (pname === gl.UNPACK_FLIP_Y_WEBGL) {
+        state.unpackFlipY = Boolean(value);
+      }
+    },
+    enable(cap) {
+      if (cap === gl.BLEND) state.blend = true;
+      if (cap === gl.SCISSOR_TEST) state.scissor = true;
+    },
+    disable(cap) {
+      if (cap === gl.BLEND) state.blend = false;
+      if (cap === gl.SCISSOR_TEST) state.scissor = false;
+    },
+    isEnabled(cap) {
+      if (cap === gl.BLEND) return state.blend;
+      if (cap === gl.SCISSOR_TEST) return state.scissor;
+      return false;
+    },
+    getParameter(pname) {
+      switch (pname) {
+        case gl.ACTIVE_TEXTURE:
+          return state.activeTexture;
+        case gl.FRAMEBUFFER_BINDING:
+          return state.framebuffer;
+        case gl.CURRENT_PROGRAM:
+          return state.program;
+        case gl.VIEWPORT:
+          return Int32Array.from(state.viewport);
+        case gl.VERTEX_ARRAY_BINDING:
+          return state.vao;
+        case gl.UNPACK_FLIP_Y_WEBGL:
+          return state.unpackFlipY;
+        case gl.TEXTURE_BINDING_2D:
+          return state.texturesByUnit.get(state.activeTexture) ?? null;
+        default:
+          return null;
+      }
+    },
+    uniform1f(loc, v) {
+      if (loc) uniforms.set(`${loc.program.id}:${loc.name}`, v);
+    },
+    uniform1i(loc, v) {
+      if (loc) uniforms.set(`${loc.program.id}:${loc.name}`, v);
+    },
+    uniform2f(loc, x, y) {
+      if (loc) uniforms.set(`${loc.program.id}:${loc.name}`, [x, y]);
+    },
+    drawArrays(mode, first, count) {
+      const programUniforms = {};
+      if (state.program) {
+        const prefix = `${state.program.id}:`;
+        for (const [k, v] of uniforms.entries()) {
+          if (k.startsWith(prefix)) {
+            programUniforms[k.slice(prefix.length)] = v;
+          }
+        }
+      }
+      drawCalls.push({
+        mode,
+        first,
+        count,
+        framebuffer: state.framebuffer,
+        program: state.program,
+        viewport: [...state.viewport],
+        tex0: state.texturesByUnit.get(gl.TEXTURE0),
+        tex1: state.texturesByUnit.get(gl.TEXTURE1),
+        tex2: state.texturesByUnit.get(gl.TEXTURE2),
+        uniforms: programUniforms,
+      });
+    },
+  });
+
+  return gl;
+}
+
+function createMockWebGL2CanvasEnv() {
+  const baseEnv = createMockCanvasEnv();
+  const gl = createMockWebGL2Context();
+  const canvasListeners = new Map();
+  let webgl2Canvas = null;
+
+  const origCreateElement = baseEnv.doc.createElement.bind(baseEnv.doc);
+  baseEnv.doc.createElement = (tag) => {
+    const el = origCreateElement(tag);
+    if (tag === 'canvas') {
+      const listeners = new Map();
+      canvasListeners.set(el, listeners);
+      el.addEventListener = (type, fn) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      };
+      el.removeEventListener = (type, fn) => {
+        listeners.get(type)?.delete(fn);
+      };
+      el.dispatch = (type, event = {}) => {
+        for (const fn of listeners.get(type) ?? []) {
+          fn(event);
+        }
+      };
+      if (!webgl2Canvas) {
+        webgl2Canvas = el;
+        let boundContext = null;
+        const origGetContext = el.getContext.bind(el);
+        el.getContext = (kind) => {
+          if (kind === 'webgl2') {
+            if (boundContext && boundContext !== 'webgl2') return null;
+            boundContext = 'webgl2';
+            return gl;
+          }
+          if (boundContext === 'webgl2') return null;
+          boundContext = kind;
+          return origGetContext(kind);
+        };
+      }
+    }
+    return el;
+  };
+
+  return {
+    ...baseEnv,
+    gl,
+    getCanvasListeners: (canvas) => canvasListeners.get(canvas) ?? new Map(),
+  };
+}
+
+test('defaultCreateSegmenter passes optional canvas via VisionTaskOptions.canvas on GPU delegate and omits it on CPU fallback', async () => {
+  const gpuCalls = [];
+  const fakeVision = { wasmLoaderPath: '/assets/tasks-vision/vision_wasm_internal.js' };
+  const fakeCanvas = { tagName: 'CANVAS' };
+  const fakeSegmenter = { segmentForVideo() {}, close() {} };
+
+  const gpuSegmenter = await defaultCreateSegmenter({
+    canvas: fakeCanvas,
+    filesetResolver: {
+      async forVisionTasks() {
+        return fakeVision;
+      },
+    },
+    imageSegmenterClass: {
+      async createFromOptions(_vision, options) {
+        gpuCalls.push(options);
+        return fakeSegmenter;
+      },
+    },
+  });
+
+  assert.equal(gpuSegmenter, fakeSegmenter);
+  assert.equal(gpuCalls.length, 1);
+  assert.equal(gpuCalls[0].baseOptions.delegate, 'GPU');
+  assert.equal(gpuCalls[0].canvas, fakeCanvas);
+
+  const fallbackCalls = [];
+  await defaultCreateSegmenter({
+    canvas: fakeCanvas,
+    filesetResolver: {
+      async forVisionTasks() {
+        return fakeVision;
+      },
+    },
+    imageSegmenterClass: {
+      async createFromOptions(_vision, options) {
+        fallbackCalls.push(options);
+        if (options.baseOptions.delegate === 'GPU') {
+          throw new Error('gpu_delegate_unavailable');
+        }
+        return fakeSegmenter;
+      },
+    },
+  });
+
+  assert.equal(fallbackCalls.length, 2);
+  assert.equal(fallbackCalls[0].canvas, fakeCanvas);
+  assert.equal(fallbackCalls[1].baseOptions.delegate, 'CPU');
+  assert.equal('canvas' in fallbackCalls[1], false);
+});
+
+test('createWebcamBlurProcessor composites on shared WebGL2 canvas via callback-mode segmentForVideo with zero getAsFloat32Array/putImageData calls, restores GL state, resizes in-place, and disposes resources', async () => {
+  const env = createMockWebGL2CanvasEnv();
+  const rawStream = createFakeStream('raw-webgl2');
+  const errors = [];
+  const segmenterOptionsSeen = [];
+  let callbackModeCalls = 0;
+  let floatReadbackCalls = 0;
+  let getAsWebGLTextureCalls = 0;
+  let closedSegmenter = false;
+
+  const maskTexture = { id: 999, kind: 'mp-mask-texture' };
+  const externalFbo = { id: 701, kind: 'mp-fbo' };
+  const externalProgram = { id: 702, kind: 'mp-program' };
+  const externalVao = { id: 703, kind: 'mp-vao' };
+  const externalTex0 = { id: 704, kind: 'mp-tex0' };
+  const externalTex1 = { id: 705, kind: 'mp-tex1' };
+  const externalTex2 = { id: 706, kind: 'mp-tex2' };
+
+  const setExternalMediaPipeState = () => {
+    env.gl._state.framebuffer = externalFbo;
+    env.gl._state.program = externalProgram;
+    env.gl._state.viewport = Int32Array.from([4, 8, 256, 144]);
+    env.gl._state.vao = externalVao;
+    env.gl._state.activeTexture = env.gl.TEXTURE1;
+    env.gl._state.texturesByUnit.set(env.gl.TEXTURE0, externalTex0);
+    env.gl._state.texturesByUnit.set(env.gl.TEXTURE1, externalTex1);
+    env.gl._state.texturesByUnit.set(env.gl.TEXTURE2, externalTex2);
+    env.gl._state.unpackFlipY = true;
+    env.gl._state.blend = true;
+    env.gl._state.scissor = true;
+  };
+
+  const assertExternalMediaPipeStateRestored = () => {
+    assert.equal(env.gl._state.framebuffer, externalFbo);
+    assert.equal(env.gl._state.program, externalProgram);
+    assert.deepEqual([...env.gl._state.viewport], [4, 8, 256, 144]);
+    assert.equal(env.gl._state.vao, externalVao);
+    assert.equal(env.gl._state.activeTexture, env.gl.TEXTURE1);
+    assert.equal(env.gl._state.texturesByUnit.get(env.gl.TEXTURE0), externalTex0);
+    assert.equal(env.gl._state.texturesByUnit.get(env.gl.TEXTURE1), externalTex1);
+    assert.equal(env.gl._state.texturesByUnit.get(env.gl.TEXTURE2), externalTex2);
+    assert.equal(env.gl._state.unpackFlipY, true);
+    assert.equal(env.gl._state.blend, true);
+    assert.equal(env.gl._state.scissor, true);
+  };
+
+  let omitMaskOnNextFrame = false;
+
+  const processor = createWebcamBlurProcessor({
+    rawStream,
+    blurMode: 'light',
+    lowBandwidth: false,
+    doc: env.doc,
+    win: env.win,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+    onError: (reason) => errors.push(reason),
+    createSegmenter: async (options) => {
+      segmenterOptionsSeen.push(options);
+      return {
+        segmentForVideo(_video, _timestampMs, callback) {
+          assert.equal(typeof callback, 'function', 'must invoke segmentForVideo in callback mode');
+          callbackModeCalls += 1;
+          setExternalMediaPipeState();
+          const result = omitMaskOnNextFrame
+            ? { confidenceMasks: [], close() {} }
+            : {
+                confidenceMasks: [
+                  {
+                    width: 256,
+                    height: 144,
+                    hasWebGLTexture: () => true,
+                    getAsWebGLTexture() {
+                      getAsWebGLTextureCalls += 1;
+                      return maskTexture;
+                    },
+                    getAsFloat32Array() {
+                      floatReadbackCalls += 1;
+                      throw new Error('must not call getAsFloat32Array on WebGL2 path');
+                    },
+                    close() {},
+                  },
+                ],
+                close() {},
+              };
+          callback(result);
+          assertExternalMediaPipeStateRestored();
+        },
+        async close() {
+          closedSegmenter = true;
+        },
+      };
+    },
+  });
+
+  const stream = await processor.start();
+  assert.equal(stream, env.outputStream);
+  assert.equal(segmenterOptionsSeen.length, 1);
+  assert.equal(
+    segmenterOptionsSeen[0].canvas,
+    env.canvases[0],
+    'must share outputCanvas with ImageSegmenter',
+  );
+  assert.equal(env.canvases.length, 1, 'WebGL2 path must not allocate 2D blur/mask canvases');
+  assert.equal(callbackModeCalls, 1);
+  assert.equal(getAsWebGLTextureCalls, 1);
+  assert.equal(floatReadbackCalls, 0, 'zero getAsFloat32Array() calls on WebGL2 path');
+
+  // Verify 3-pass WebGL2 draw sequence: horiz blur (160x90), vert blur (160x90), composite (640x360)
+  assert.equal(env.gl._drawCalls.length, 3);
+  assert.deepEqual(env.gl._drawCalls[0].viewport, [0, 0, 160, 90]);
+  assert.equal(env.gl._drawCalls[0].uniforms.uSigma, 1.75);
+  assert.deepEqual(env.gl._drawCalls[0].uniforms.uDirection, [1 / 160, 0]);
+  assert.deepEqual(env.gl._drawCalls[1].viewport, [0, 0, 160, 90]);
+  assert.deepEqual(env.gl._drawCalls[1].uniforms.uDirection, [0, 1 / 90]);
+  assert.equal(env.gl._drawCalls[2].framebuffer, null);
+  assert.deepEqual(env.gl._drawCalls[2].viewport, [0, 0, 640, 360]);
+  assert.equal(env.gl._drawCalls[2].uniforms.uHasMask, 1);
+  assert.equal(env.gl._drawCalls[2].tex2, maskTexture);
+
+  // Switch to strong blur & low-bandwidth dimensions in-place without restarting segmenter or creating new GL objects
+  const initialPrograms = env.gl._created.programs.length;
+  const initialFbos = env.gl._created.framebuffers.length;
+  const initialTextures = env.gl._created.textures.length;
+  processor.setBlurMode('strong');
+  processor.setProfile({
+    width: WEBCAM_LOW_BW_WIDTH,
+    height: WEBCAM_LOW_BW_HEIGHT,
+    frameRate: WEBCAM_LOW_BW_FPS,
+  });
+  assert.equal(segmenterOptionsSeen.length, 1, 'profile resize must not restart segmenter');
+  assert.equal(env.gl._created.programs.length, initialPrograms);
+  assert.equal(env.gl._created.framebuffers.length, initialFbos);
+  assert.equal(env.gl._created.textures.length, initialTextures);
+
+  env.gl._drawCalls.length = 0;
+  const [[timerId1, timer1]] = [...env.scheduledTimers.entries()];
+  env.scheduledTimers.delete(timerId1);
+  timer1.fn();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(env.gl._drawCalls.length, 3);
+  assert.deepEqual(env.gl._drawCalls[0].viewport, [0, 0, 80, 45]);
+  assert.equal(env.gl._drawCalls[0].uniforms.uSigma, 4);
+  assert.deepEqual(env.gl._drawCalls[2].viewport, [0, 0, 320, 180]);
+  assert.equal(env.gl._drawCalls[2].uniforms.uHasMask, 1);
+  assert.equal(floatReadbackCalls, 0);
+
+  // Missing mask -> privacy-safe full-frame blur (uHasMask = 0)
+  omitMaskOnNextFrame = true;
+  env.gl._drawCalls.length = 0;
+  const [[timerId2, timer2]] = [...env.scheduledTimers.entries()];
+  env.scheduledTimers.delete(timerId2);
+  timer2.fn();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(env.gl._drawCalls.length, 3);
+  assert.equal(env.gl._drawCalls[2].uniforms.uHasMask, 0);
+  assert.equal(env.gl._drawCalls[2].tex2, null);
+
+  // Trigger webglcontextlost directly on outputCanvas -> stops cleanly, disposes all GL resources, and detaches listeners
+  const canvasListeners = env.getCanvasListeners(env.canvases[0]);
+  assert.equal(canvasListeners.get('webglcontextlost')?.size, 1);
+  env.canvases[0].dispatch('webglcontextlost', { preventDefault() {} });
+  assert.deepEqual(errors, ['webgl_context_lost']);
+  assert.equal(processor.stopped, true);
+  assert.equal(closedSegmenter, true);
+  assert.equal(canvasListeners.get('webglcontextlost')?.size, 0);
+  assert.equal(env.gl._deleted.programs.length, env.gl._created.programs.length);
+  assert.equal(env.gl._deleted.framebuffers.length, env.gl._created.framebuffers.length);
+  assert.equal(env.gl._deleted.textures.length, env.gl._created.textures.length);
+  assert.equal(env.gl._deleted.vaos.length, env.gl._created.vaos.length);
+  assert.equal(env.gl._deleted.buffers.length, env.gl._created.buffers.length);
+});
+
+test('createWebcamBlurProcessor falls back to Canvas 2D when WebGL2 is available but segmenter returns a CPU-only mask without getAsWebGLTexture', async () => {
+  const env = createMockWebGL2CanvasEnv();
+  const rawStream = createFakeStream('raw-cpu-fallback');
+
+  const processor = createWebcamBlurProcessor({
+    rawStream,
+    blurMode: 'light',
+    doc: env.doc,
+    win: env.win,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+    createSegmenter: async () => ({
+      segmentForVideo(_video, _timestampMs, callback) {
+        const mask = createMockConfidenceMask();
+        callback({
+          confidenceMasks: [mask],
+          close() {
+            mask.close();
+          },
+        });
+      },
+      async close() {},
+    }),
+  });
+
+  const stream = await processor.start();
+  assert.equal(stream, env.outputStream);
+  // WebGL2 resources were disposed upon falling back to Canvas 2D
+  assert.equal(env.gl._deleted.programs.length, env.gl._created.programs.length);
+  assert.equal(env.gl._deleted.framebuffers.length, env.gl._created.framebuffers.length);
+  assert.equal(env.gl._deleted.textures.length, env.gl._created.textures.length);
+  // A fresh 2D outputCanvas + blurCanvas + maskCanvas were created and used
+  assert.equal(env.canvases.length, 4);
+  const putOp = env.canvases[3].ctx.ops.find((op) => Array.isArray(op) && op[0] === 'putImageData');
+  assert.ok(putOp, 'expected Canvas 2D fallback to rasterize CPU mask via putImageData');
+
+  processor.stop();
+});

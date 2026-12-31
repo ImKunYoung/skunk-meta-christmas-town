@@ -25,8 +25,389 @@ function normalizeAssetBaseUrl(assetBaseUrl = TASKS_VISION_ASSET_BASE) {
   return base.endsWith('/') ? base : `${base}/`;
 }
 
+const BLUR_VERTEX_SHADER_SRC = `#version 300 es
+layout(location = 0) in vec2 aPosition;
+uniform float uFlipY;
+out vec2 vUv;
+void main() {
+  vec2 uv = aPosition * 0.5 + 0.5;
+  vUv = vec2(uv.x, mix(uv.y, 1.0 - uv.y, uFlipY));
+  gl_Position = vec4(aPosition, 0.0, 1.0);
+}`;
+
+const BLUR_FRAGMENT_SHADER_SRC = `#version 300 es
+precision mediump float;
+uniform sampler2D uTexture;
+uniform vec2 uDirection;
+uniform float uSigma;
+in vec2 vUv;
+out vec4 fragColor;
+void main() {
+  float invTwoSigmaSq = 0.5 / max(uSigma * uSigma, 0.0625);
+  vec4 sum = texture(uTexture, vUv);
+  float weightSum = 1.0;
+  for (int i = 1; i <= 12; i++) {
+    float fi = float(i);
+    float w = exp(-fi * fi * invTwoSigmaSq);
+    vec2 offset = uDirection * fi;
+    sum += (texture(uTexture, vUv + offset) + texture(uTexture, vUv - offset)) * w;
+    weightSum += 2.0 * w;
+  }
+  fragColor = sum / weightSum;
+}`;
+
+const COMPOSITE_FRAGMENT_SHADER_SRC = `#version 300 es
+precision mediump float;
+uniform sampler2D uVideo;
+uniform sampler2D uBlurred;
+uniform sampler2D uMask;
+uniform int uHasMask;
+in vec2 vUv;
+out vec4 fragColor;
+void main() {
+  vec4 blurred = texture(uBlurred, vUv);
+  if (uHasMask == 0) {
+    fragColor = vec4(blurred.rgb, 1.0);
+    return;
+  }
+  vec4 sharp = texture(uVideo, vUv);
+  float mask = clamp(texture(uMask, vUv).r, 0.0, 1.0);
+  fragColor = vec4(mix(blurred.rgb, sharp.rgb, mask), 1.0);
+}`;
+
+const FULLSCREEN_QUAD_VERTICES = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
+
+function compileShader(gl, type, source) {
+  const shader = gl.createShader(type);
+  if (!shader) {
+    throw new Error('webgl2_shader_create_failed');
+  }
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const info = gl.getShaderInfoLog?.(shader) || 'unknown';
+    gl.deleteShader(shader);
+    throw new Error(`webgl2_shader_compile_failed: ${info}`);
+  }
+  return shader;
+}
+
+function createProgram(gl, vertexSrc, fragmentSrc) {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vertexSrc);
+  let fs = null;
+  let program = null;
+  try {
+    fs = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSrc);
+    program = gl.createProgram();
+    if (!program) {
+      throw new Error('webgl2_program_create_failed');
+    }
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const info = gl.getProgramInfoLog?.(program) || 'unknown';
+      gl.deleteProgram(program);
+      throw new Error(`webgl2_program_link_failed: ${info}`);
+    }
+    return program;
+  } finally {
+    gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+  }
+}
+
+function createLinearTexture(gl) {
+  const tex = gl.createTexture();
+  if (!tex) {
+    throw new Error('webgl2_texture_create_failed');
+  }
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return tex;
+}
+
+function saveWebGL2State(gl) {
+  const prevActiveTexture = gl.getParameter(gl.ACTIVE_TEXTURE);
+  const prevFramebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  const prevProgram = gl.getParameter(gl.CURRENT_PROGRAM);
+  const prevViewport = gl.getParameter(gl.VIEWPORT);
+  const prevVao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+  const prevFlipY = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+  const prevBlend = gl.isEnabled(gl.BLEND);
+  const prevScissor = gl.isEnabled(gl.SCISSOR_TEST);
+
+  gl.activeTexture(gl.TEXTURE0);
+  const prevTex0 = gl.getParameter(gl.TEXTURE_BINDING_2D);
+  gl.activeTexture(gl.TEXTURE1);
+  const prevTex1 = gl.getParameter(gl.TEXTURE_BINDING_2D);
+  gl.activeTexture(gl.TEXTURE2);
+  const prevTex2 = gl.getParameter(gl.TEXTURE_BINDING_2D);
+
+  return {
+    prevActiveTexture,
+    prevFramebuffer,
+    prevProgram,
+    prevViewport,
+    prevVao,
+    prevFlipY,
+    prevBlend,
+    prevScissor,
+    prevTex0,
+    prevTex1,
+    prevTex2,
+  };
+}
+
+function restoreWebGL2State(gl, state) {
+  if (!state) return;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, state.prevFramebuffer);
+  gl.useProgram(state.prevProgram);
+  if (state.prevViewport && state.prevViewport.length >= 4) {
+    gl.viewport(
+      state.prevViewport[0],
+      state.prevViewport[1],
+      state.prevViewport[2],
+      state.prevViewport[3],
+    );
+  }
+  gl.bindVertexArray(state.prevVao);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, state.prevTex0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, state.prevTex1);
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, state.prevTex2);
+  gl.activeTexture(state.prevActiveTexture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, state.prevFlipY);
+  if (state.prevBlend) gl.enable(gl.BLEND);
+  else gl.disable(gl.BLEND);
+  if (state.prevScissor) gl.enable(gl.SCISSOR_TEST);
+  else gl.disable(gl.SCISSOR_TEST);
+}
+
+function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
+  let blurProgram = null;
+  let compositeProgram = null;
+  let vao = null;
+  let quadVbo = null;
+  let videoTex = null;
+  let blurTempTex = null;
+  let blurOutTex = null;
+  let blurTempFbo = null;
+  let blurOutFbo = null;
+  let blurWidth = 0;
+  let blurHeight = 0;
+  let disposed = false;
+
+  const prevState = saveWebGL2State(gl);
+  try {
+    blurProgram = createProgram(gl, BLUR_VERTEX_SHADER_SRC, BLUR_FRAGMENT_SHADER_SRC);
+    compositeProgram = createProgram(gl, BLUR_VERTEX_SHADER_SRC, COMPOSITE_FRAGMENT_SHADER_SRC);
+
+    vao = gl.createVertexArray();
+    quadVbo = gl.createBuffer();
+    if (!vao || !quadVbo) {
+      throw new Error('webgl2_geometry_create_failed');
+    }
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, FULLSCREEN_QUAD_VERTICES, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+    gl.activeTexture(gl.TEXTURE0);
+    videoTex = createLinearTexture(gl);
+    blurTempTex = createLinearTexture(gl);
+    blurOutTex = createLinearTexture(gl);
+
+    blurTempFbo = gl.createFramebuffer();
+    blurOutFbo = gl.createFramebuffer();
+    if (!blurTempFbo || !blurOutFbo) {
+      throw new Error('webgl2_fbo_create_failed');
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, blurTempFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurTempTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, blurOutFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurOutTex, 0);
+
+    const allocateBlurTargets = (width, height) => {
+      const nextBlurW = Math.max(1, Math.round(width * BLUR_CANVAS_SCALE));
+      const nextBlurH = Math.max(1, Math.round(height * BLUR_CANVAS_SCALE));
+      if (nextBlurW === blurWidth && nextBlurH === blurHeight) return;
+      blurWidth = nextBlurW;
+      blurHeight = nextBlurH;
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, blurTempTex);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        blurWidth,
+        blurHeight,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null,
+      );
+      gl.bindTexture(gl.TEXTURE_2D, blurOutTex);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        blurWidth,
+        blurHeight,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null,
+      );
+    };
+
+    allocateBlurTargets(initialWidth, initialHeight);
+
+    const blurLoc = {
+      flipY: gl.getUniformLocation(blurProgram, 'uFlipY'),
+      texture: gl.getUniformLocation(blurProgram, 'uTexture'),
+      direction: gl.getUniformLocation(blurProgram, 'uDirection'),
+      sigma: gl.getUniformLocation(blurProgram, 'uSigma'),
+    };
+    const compositeLoc = {
+      flipY: gl.getUniformLocation(compositeProgram, 'uFlipY'),
+      video: gl.getUniformLocation(compositeProgram, 'uVideo'),
+      blurred: gl.getUniformLocation(compositeProgram, 'uBlurred'),
+      mask: gl.getUniformLocation(compositeProgram, 'uMask'),
+      hasMask: gl.getUniformLocation(compositeProgram, 'uHasMask'),
+    };
+
+    return {
+      get blurWidth() {
+        return blurWidth;
+      },
+      get blurHeight() {
+        return blurHeight;
+      },
+      resize(width, height) {
+        if (disposed || gl.isContextLost?.()) return;
+        const state = saveWebGL2State(gl);
+        try {
+          allocateBlurTargets(width, height);
+        } finally {
+          restoreWebGL2State(gl, state);
+        }
+      },
+      render(image, maskTexture, { width, height, blurPx }) {
+        if (disposed || gl.isContextLost?.()) return;
+        const sigma = Math.max(blurPx * BLUR_CANVAS_SCALE, 0.25);
+        const state = saveWebGL2State(gl);
+        try {
+          allocateBlurTargets(width, height);
+
+          gl.disable(gl.BLEND);
+          gl.disable(gl.SCISSOR_TEST);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+          gl.bindVertexArray(vao);
+
+          // Upload source video frame to reusable GPU texture
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, videoTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+
+          // Pass 1: Horizontal separable Gaussian blur into quarter-scale temp FBO
+          gl.useProgram(blurProgram);
+          gl.uniform1f(blurLoc.flipY, 0);
+          gl.uniform1i(blurLoc.texture, 0);
+          gl.uniform1f(blurLoc.sigma, sigma);
+          gl.viewport(0, 0, blurWidth, blurHeight);
+
+          gl.bindFramebuffer(gl.FRAMEBUFFER, blurTempFbo);
+          gl.uniform2f(blurLoc.direction, 1 / blurWidth, 0);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+          // Pass 2: Vertical separable Gaussian blur into quarter-scale output FBO
+          gl.bindFramebuffer(gl.FRAMEBUFFER, blurOutFbo);
+          gl.bindTexture(gl.TEXTURE_2D, blurTempTex);
+          gl.uniform2f(blurLoc.direction, 0, 1 / blurHeight);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+          // Pass 3: Composite sharp foreground over blurred background onto default framebuffer
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, width, height);
+          gl.useProgram(compositeProgram);
+          gl.uniform1f(compositeLoc.flipY, 1);
+          gl.uniform1i(compositeLoc.video, 0);
+          gl.uniform1i(compositeLoc.blurred, 1);
+          gl.uniform1i(compositeLoc.mask, 2);
+          gl.uniform1i(compositeLoc.hasMask, maskTexture ? 1 : 0);
+
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, videoTex);
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, blurOutTex);
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, maskTexture || null);
+
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        } finally {
+          restoreWebGL2State(gl, state);
+        }
+      },
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        try {
+          if (blurProgram) gl.deleteProgram(blurProgram);
+          if (compositeProgram) gl.deleteProgram(compositeProgram);
+          if (blurTempFbo) gl.deleteFramebuffer(blurTempFbo);
+          if (blurOutFbo) gl.deleteFramebuffer(blurOutFbo);
+          if (videoTex) gl.deleteTexture(videoTex);
+          if (blurTempTex) gl.deleteTexture(blurTempTex);
+          if (blurOutTex) gl.deleteTexture(blurOutTex);
+          if (vao) gl.deleteVertexArray(vao);
+          if (quadVbo) gl.deleteBuffer(quadVbo);
+        } catch {
+          // Ignore GL cleanup errors when context is already lost.
+        }
+        blurProgram = null;
+        compositeProgram = null;
+        blurTempFbo = null;
+        blurOutFbo = null;
+        videoTex = null;
+        blurTempTex = null;
+        blurOutTex = null;
+        vao = null;
+        quadVbo = null;
+      },
+    };
+  } catch (err) {
+    try {
+      if (blurProgram) gl.deleteProgram(blurProgram);
+      if (compositeProgram) gl.deleteProgram(compositeProgram);
+      if (blurTempFbo) gl.deleteFramebuffer(blurTempFbo);
+      if (blurOutFbo) gl.deleteFramebuffer(blurOutFbo);
+      if (videoTex) gl.deleteTexture(videoTex);
+      if (blurTempTex) gl.deleteTexture(blurTempTex);
+      if (blurOutTex) gl.deleteTexture(blurOutTex);
+      if (vao) gl.deleteVertexArray(vao);
+      if (quadVbo) gl.deleteBuffer(quadVbo);
+    } catch {
+      // Ignore partial cleanup errors.
+    }
+    throw err;
+  } finally {
+    restoreWebGL2State(gl, prevState);
+  }
+}
+
 export async function defaultCreateSegmenter({
   assetBaseUrl = TASKS_VISION_ASSET_BASE,
+  canvas = null,
   filesetResolver = FilesetResolver,
   imageSegmenterClass = ImageSegmenter,
 } = {}) {
@@ -35,15 +416,21 @@ export async function defaultCreateSegmenter({
   const modelAssetPath = `${normalizedBase}${SELFIE_SEGMENTER_MODEL_FILE}`;
   const vision = await filesetResolver.forVisionTasks(wasmBase);
 
-  const buildOptions = (delegate) => ({
-    baseOptions: {
-      modelAssetPath,
-      delegate,
-    },
-    runningMode: 'VIDEO',
-    outputCategoryMask: false,
-    outputConfidenceMasks: true,
-  });
+  const buildOptions = (delegate) => {
+    const options = {
+      baseOptions: {
+        modelAssetPath,
+        delegate,
+      },
+      runningMode: 'VIDEO',
+      outputCategoryMask: false,
+      outputConfidenceMasks: true,
+    };
+    if (delegate === 'GPU' && canvas) {
+      options.canvas = canvas;
+    }
+    return options;
+  };
 
   try {
     return await imageSegmenterClass.createFromOptions(vision, buildOptions('GPU'));
@@ -147,6 +534,7 @@ export function createWebcamBlurProcessor({
   let sourceVideo = null;
   let outputCanvas = null;
   let outputCtx = null;
+  let webglCompositor = null;
   let blurCanvas = null;
   let blurCtx = null;
   let maskCanvas = null;
@@ -164,7 +552,107 @@ export function createWebcamBlurProcessor({
   let firstFrameReject = null;
   let firstFrameSettled = false;
   let webglContextLostHandler = null;
+  let webglWinListenerTarget = null;
   let webglCanvasListenerTarget = null;
+
+  function detachCanvasContextLostListener() {
+    if (webglCanvasListenerTarget && webglContextLostHandler) {
+      webglCanvasListenerTarget.removeEventListener?.('webglcontextlost', webglContextLostHandler);
+      webglCanvasListenerTarget = null;
+    }
+  }
+
+  function attachCanvasContextLostListener(canvas) {
+    detachCanvasContextLostListener();
+    if (canvas && webglContextLostHandler && typeof canvas.addEventListener === 'function') {
+      webglCanvasListenerTarget = canvas;
+      canvas.addEventListener('webglcontextlost', webglContextLostHandler);
+    }
+  }
+
+  function initCanvas2DPipeline({ replaceOutputCanvas = false } = {}) {
+    if (replaceOutputCanvas || !outputCanvas) {
+      detachCanvasContextLostListener();
+      outputCanvas = doc.createElement('canvas');
+      attachCanvasContextLostListener(outputCanvas);
+    }
+    blurCanvas = doc.createElement('canvas');
+    maskCanvas = doc.createElement('canvas');
+    applyCanvasDimensions();
+
+    outputCtx = outputCanvas.getContext?.('2d');
+    blurCtx = blurCanvas.getContext?.('2d');
+    maskCtx = maskCanvas.getContext?.('2d');
+    return Boolean(
+      outputCtx &&
+        blurCtx &&
+        maskCtx &&
+        typeof maskCtx.createImageData === 'function' &&
+        typeof maskCtx.putImageData === 'function' &&
+        typeof outputCanvas.captureStream === 'function',
+    );
+  }
+
+  function disposeWebGLCompositor() {
+    if (!webglCompositor) return;
+    const toDispose = webglCompositor;
+    webglCompositor = null;
+    toDispose.dispose();
+  }
+
+  function hasPersonWebGLTexture(personMask) {
+    return Boolean(
+      personMask &&
+        typeof personMask.hasWebGLTexture === 'function' &&
+        personMask.hasWebGLTexture() &&
+        typeof personMask.getAsWebGLTexture === 'function',
+    );
+  }
+
+  function compositeFrameWebGL(image, maskTexture) {
+    if (stopped || !webglCompositor || !outputCanvas || !image) return;
+    const width = outputCanvas.width;
+    const height = outputCanvas.height;
+    const blurPx = WEBCAM_BLUR_RADIUS_PX[activeBlurMode] || WEBCAM_BLUR_RADIUS_PX.light;
+    try {
+      webglCompositor.render(image, maskTexture, { width, height, blurPx });
+      resolveFirstFrame();
+    } catch (err) {
+      failAndStop('blur_composite_failed', err);
+    }
+  }
+
+  function handleSegmentationResult(result) {
+    if (stopped) return;
+    const personMask = selectPersonConfidenceMask(result);
+
+    if (webglCompositor) {
+      if (!personMask) {
+        compositeFrameWebGL(sourceVideo, null);
+        return;
+      }
+      if (hasPersonWebGLTexture(personMask)) {
+        const maskTexture = personMask.getAsWebGLTexture();
+        compositeFrameWebGL(sourceVideo, maskTexture);
+        return;
+      }
+      // CPU delegate or mock mask lacking getAsWebGLTexture(): fall back to Canvas 2D
+      // before outputStream is exposed, or fail closed with full-frame blur if already streaming.
+      if (!outputStream) {
+        disposeWebGLCompositor();
+        if (!initCanvas2DPipeline({ replaceOutputCanvas: true })) {
+          failAndStop('webcam_blur_canvas_unsupported');
+          return;
+        }
+      } else {
+        compositeFrameWebGL(sourceVideo, null);
+        return;
+      }
+    }
+
+    const alphaMask = rasterizeConfidenceMask(personMask);
+    compositeFrame({ image: sourceVideo, segmentationMask: alphaMask });
+  }
 
   function nextSegmentTimestampMs(nowMs = getNow()) {
     const candidate = Math.floor(Number.isFinite(nowMs) ? nowMs : 0);
@@ -221,13 +709,33 @@ export function createWebcamBlurProcessor({
 
   async function runSegmentationPass(nowMs = getNow()) {
     const timestampMs = nextSegmentTimestampMs(nowMs);
+    let callbackInvoked = false;
+    let callbackError = null;
+    const onSegmentationResult = (result) => {
+      callbackInvoked = true;
+      try {
+        handleSegmentationResult(result);
+      } catch (err) {
+        callbackError = err;
+      } finally {
+        closeSegmentationResult(result);
+      }
+    };
+
+    const returned = segmenter.segmentForVideo(sourceVideo, timestampMs, onSegmentationResult);
+    if (callbackError) {
+      throw callbackError;
+    }
+    if (callbackInvoked) {
+      return;
+    }
+
+    // Compatibility path for test doubles that ignore the callback parameter and return a result.
     let result = null;
     try {
-      result = await segmenter.segmentForVideo(sourceVideo, timestampMs);
+      result = await returned;
       if (stopped) return;
-      const personMask = selectPersonConfidenceMask(result);
-      const alphaMask = rasterizeConfidenceMask(personMask);
-      compositeFrame({ image: sourceVideo, segmentationMask: alphaMask });
+      handleSegmentationResult(result);
     } finally {
       closeSegmentationResult(result);
     }
@@ -263,6 +771,9 @@ export function createWebcamBlurProcessor({
     if (outputCanvas) {
       outputCanvas.width = width;
       outputCanvas.height = height;
+    }
+    if (webglCompositor) {
+      webglCompositor.resize(width, height);
     }
     if (blurCanvas) {
       blurCanvas.width = Math.max(1, Math.round(width * BLUR_CANVAS_SCALE));
@@ -441,33 +952,40 @@ export function createWebcamBlurProcessor({
     }
 
     outputCanvas = doc.createElement('canvas');
-    blurCanvas = doc.createElement('canvas');
-    maskCanvas = doc.createElement('canvas');
     applyCanvasDimensions();
-
-    outputCtx = outputCanvas.getContext?.('2d');
-    blurCtx = blurCanvas.getContext?.('2d');
-    maskCtx = maskCanvas.getContext?.('2d');
-    if (
-      !outputCtx ||
-      !blurCtx ||
-      !maskCtx ||
-      typeof maskCtx.createImageData !== 'function' ||
-      typeof maskCtx.putImageData !== 'function' ||
-      typeof outputCanvas.captureStream !== 'function'
-    ) {
+    if (typeof outputCanvas.captureStream !== 'function') {
       stop();
       throw new Error('webcam_blur_canvas_unsupported');
     }
 
-    // Listen for WebGL context loss on outputCanvas / window if MediaPipe WebGL context drops
+    // Listen for WebGL context loss on outputCanvas and window if WebGL context drops
     webglContextLostHandler = (event) => {
       event?.preventDefault?.();
       failAndStop('webgl_context_lost');
     };
+    attachCanvasContextLostListener(outputCanvas);
     if (typeof win?.addEventListener === 'function') {
-      webglCanvasListenerTarget = win;
+      webglWinListenerTarget = win;
       win.addEventListener('webglcontextlost', webglContextLostHandler, true);
+    }
+
+    let useWebGL2 = false;
+    const gl = outputCanvas.getContext?.('webgl2');
+    if (gl) {
+      try {
+        webglCompositor = createWebGL2BlurCompositor(gl, outputCanvas.width, outputCanvas.height);
+        useWebGL2 = true;
+      } catch {
+        disposeWebGLCompositor();
+        // outputCanvas already bound to webgl2; replace with a fresh canvas for 2D fallback.
+        if (!initCanvas2DPipeline({ replaceOutputCanvas: true })) {
+          stop();
+          throw new Error('webcam_blur_canvas_unsupported');
+        }
+      }
+    } else if (!initCanvas2DPipeline()) {
+      stop();
+      throw new Error('webcam_blur_canvas_unsupported');
     }
 
     sourceVideo = doc.createElement('video');
@@ -485,11 +1003,15 @@ export function createWebcamBlurProcessor({
       throw new Error('webcam_blur_cancelled');
     }
 
-    segmenter = await createSegmenter({
+    const segmenterOptions = {
       assetBaseUrl: TASKS_VISION_ASSET_BASE,
       doc,
       win,
-    });
+    };
+    if (useWebGL2) {
+      segmenterOptions.canvas = outputCanvas;
+    }
+    segmenter = await createSegmenter(segmenterOptions);
     if (stopped) {
       try {
         await segmenter?.close?.();
@@ -560,15 +1082,17 @@ export function createWebcamBlurProcessor({
     if (stopped) return;
     stopped = true;
     clearScheduledCallbacks();
-    if (webglCanvasListenerTarget && webglContextLostHandler) {
-      webglCanvasListenerTarget.removeEventListener?.(
+    detachCanvasContextLostListener();
+    if (webglWinListenerTarget && webglContextLostHandler) {
+      webglWinListenerTarget.removeEventListener?.(
         'webglcontextlost',
         webglContextLostHandler,
         true,
       );
-      webglCanvasListenerTarget = null;
-      webglContextLostHandler = null;
+      webglWinListenerTarget = null;
     }
+    webglContextLostHandler = null;
+    disposeWebGLCompositor();
     if (outputStream) {
       stopWebcamStream(outputStream);
       outputStream = null;
