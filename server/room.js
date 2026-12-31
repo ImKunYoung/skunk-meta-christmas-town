@@ -73,6 +73,7 @@ import {
 import {
   allTransitPlatforms,
   canStand,
+  benches as districtBenches,
   findStandableOffset,
   floorAt,
   moveFloor,
@@ -100,6 +101,13 @@ import {
   isOverflowRoomId,
   isValidRoomId,
 } from '../shared/rooms.js';
+import {
+  computeBenchSlotPose,
+  getBenchSeatMetadata,
+  isWithinBenchSitRange,
+  normalizeSitDrop,
+  STANDARD_SIT_BODY_DROP,
+} from '../shared/seating.js';
 import {
   findVehiclePlatform,
   getTransitVehicle,
@@ -300,13 +308,28 @@ function normalizeAngle(angle) {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
 }
 
-function samePose(player, x, north, floor, angle, sitting = Boolean(player.sitting)) {
+function samePose(
+  player,
+  x,
+  north,
+  floor,
+  angle,
+  sitting = Boolean(player.sitting),
+  sitDrop = player.sitDrop,
+) {
+  const prevSitDrop = player.sitting
+    ? normalizeSitDrop(player.sitDrop, STANDARD_SIT_BODY_DROP)
+    : STANDARD_SIT_BODY_DROP;
+  const nextSitDrop = sitting
+    ? normalizeSitDrop(sitDrop, STANDARD_SIT_BODY_DROP)
+    : STANDARD_SIT_BODY_DROP;
   return (
     Math.abs(x - player.x) <= POSE_EPSILON &&
     Math.abs(north - player.north) <= POSE_EPSILON &&
     Math.abs(floor - player.floor) <= POSE_EPSILON &&
     Math.abs(normalizeAngle(angle - player.angle)) <= POSE_EPSILON &&
-    Boolean(player.sitting) === Boolean(sitting)
+    Boolean(player.sitting) === Boolean(sitting) &&
+    Math.abs(prevSitDrop - nextSitDrop) <= POSE_EPSILON
   );
 }
 
@@ -761,6 +784,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const resolveMoveFloor = options.moveFloor ?? moveFloor;
   const resolveFloorAt = options.floorAt ?? floorAt;
   const checkCanStand = options.canStand ?? canStand;
+  const resolveStandableOffset = options.findStandableOffset ?? findStandableOffset;
+  const roomBenches = Array.isArray(options.benches) ? options.benches : districtBenches;
+  const benchById = new Map(
+    roomBenches
+      .filter((bench) => bench && typeof bench.id === 'string' && bench.id.length > 0)
+      .map((bench) => [bench.id, bench]),
+  );
   const resolveSlideStep = options.resolveSlidingStep ?? resolveSlidingStep;
   const useCustomMoveFloorForSlide = Boolean(options.moveFloor && !options.resolveSlidingStep);
   const checkVehicleRoute = options.isPositionOnVehicleRoute ?? isPositionOnVehicleRoute;
@@ -1035,16 +1065,30 @@ export function attachRoom(http, publicOrigin, options = {}) {
     if (
       Number.isFinite(record.x) &&
       Number.isFinite(record.north) &&
-      Number.isFinite(record.floor) &&
-      canStand(record.x, record.north, record.floor)
+      Number.isFinite(record.floor)
     ) {
-      return {
-        x: record.x,
-        north: record.north,
-        floor: record.floor,
-        angle,
-        sitting: Boolean(record.sitting),
-      };
+      if (checkCanStand(record.x, record.north, record.floor)) {
+        return {
+          x: record.x,
+          north: record.north,
+          floor: record.floor,
+          angle,
+          sitting: Boolean(record.sitting),
+        };
+      }
+      const standable = resolveStandableOffset(record.x, record.north, record.floor, {
+        radii: [0.85, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0],
+        baseAngle: angle,
+      });
+      if (standable && checkCanStand(standable.x, standable.north, standable.floor)) {
+        return {
+          x: standable.x,
+          north: standable.north,
+          floor: standable.floor,
+          angle,
+          sitting: false,
+        };
+      }
     }
     return { ...pickSpawnPose(existing), sitting: false };
   }
@@ -4046,6 +4090,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       moveSnapshot.floor = quantizeMoveCoord(player.floor);
       moveSnapshot.angle = quantizeMoveCoord(player.angle);
       moveSnapshot.sitting = Boolean(player.sitting);
+      if (moveSnapshot.sitting && Number.isFinite(player.sitDrop)) {
+        moveSnapshot.sitDrop = normalizeSitDrop(player.sitDrop, STANDARD_SIT_BODY_DROP);
+      } else {
+        delete moveSnapshot.sitDrop;
+      }
       dirtyMoves.set(socket, moveSnapshot);
       if (!moveFlushTimer) {
         moveFlushTimer = setTimeout(flushMoves, moveFlushIntervalMs);
@@ -4108,17 +4157,21 @@ export function attachRoom(http, publicOrigin, options = {}) {
         scheduleIdleReclaim();
       }, resumeTtlMs);
       timer.unref?.();
+      const resumePose = peer.seat
+        ? resolveStandUpPose(peer)
+        : { x: peer.player.x, north: peer.player.north, floor: peer.player.floor };
+      const resumeSitting = peer.seat ? false : Boolean(peer.player.sitting);
       resumeSessions.set(token, {
         ip: peer.ip,
         passcodeGeneration,
         id: peer.player.id,
         name: peer.player.name,
         color: peer.player.color,
-        x: peer.player.x,
-        north: peer.player.north,
-        floor: peer.player.floor,
+        x: resumePose.x,
+        north: resumePose.north,
+        floor: resumePose.floor,
         angle: peer.player.angle,
-        sitting: Boolean(peer.player.sitting),
+        sitting: resumeSitting,
         status: normalizePresenceStatus(peer.player.status),
         statusText: normalizeCustomStatusText(peer.player.statusText),
         statusEmoji: normalizeCustomStatusEmoji(peer.player.statusEmoji),
@@ -4434,6 +4487,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const now = performance.now();
       const peer = {
         player,
+        seat: null,
         moveSnapshot: {
           id: player.id,
           x: quantizeMoveCoord(player.x),
@@ -4636,17 +4690,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function commitPlayerPose(
       socket,
       peer,
-      { x, north, floor, angle, sitting },
+      { x, north, floor, angle, sitting, sitDrop },
       { syncPosition = false, checkChanged = false } = {},
     ) {
       const { player } = peer;
-      const changed = !checkChanged || !samePose(player, x, north, floor, angle, sitting);
+      const nextSitting = sitting !== undefined ? Boolean(sitting) : Boolean(player.sitting);
+      const nextSitDrop =
+        nextSitting && Number.isFinite(sitDrop)
+          ? normalizeSitDrop(sitDrop, STANDARD_SIT_BODY_DROP)
+          : undefined;
+      const changed =
+        !checkChanged || !samePose(player, x, north, floor, angle, nextSitting, nextSitDrop);
       player.x = x;
       player.north = north;
       player.floor = floor;
       player.angle = angle;
       if (sitting !== undefined) {
-        player.sitting = sitting;
+        player.sitting = nextSitting;
+      }
+      if (player.sitting && nextSitDrop !== undefined) {
+        player.sitDrop = nextSitDrop;
+      } else if (!player.sitting || sitDrop === null) {
+        delete player.sitDrop;
       }
       const prevPrivateZone = peer.privateVoiceZone ?? null;
       refreshRoomPeerVoiceZones(peer);
@@ -4778,12 +4843,256 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return null;
     }
 
+    function findOpenBenchSlot(bench, excludePeerId = null) {
+      const { slotOffsets } = getBenchSeatMetadata(bench);
+      const occupied = new Set();
+      for (const otherPeer of players.values()) {
+        if (otherPeer.player.id === excludePeerId) continue;
+        if (otherPeer.seat?.benchId === bench.id && Number.isInteger(otherPeer.seat.slotIndex)) {
+          occupied.add(otherPeer.seat.slotIndex);
+        }
+      }
+      for (let idx = 0; idx < slotOffsets.length; idx++) {
+        if (!occupied.has(idx)) return idx;
+      }
+      return -1;
+    }
+
+    function resolveStandUpPose(peer) {
+      const ret = peer.seat?.returnPose;
+      if (
+        ret &&
+        Number.isFinite(ret.x) &&
+        Number.isFinite(ret.north) &&
+        Number.isFinite(ret.floor) &&
+        checkCanStand(ret.x, ret.north, ret.floor)
+      ) {
+        return { x: ret.x, north: ret.north, floor: ret.floor };
+      }
+      const bench = peer.seat?.benchId ? benchById.get(peer.seat.benchId) : null;
+      const originX = bench?.x ?? peer.player.x;
+      const originNorth = bench?.north ?? peer.player.north;
+      const originFloor = bench?.floor ?? peer.player.floor;
+      const baseAngle = Number.isFinite(bench?.yaw) ? bench.yaw : peer.player.angle;
+      const offset = resolveStandableOffset(originX, originNorth, originFloor, {
+        radii: [0.85, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0],
+        baseAngle,
+      });
+      if (offset && checkCanStand(offset.x, offset.north, offset.floor)) {
+        return { x: offset.x, north: offset.north, floor: offset.floor };
+      }
+      const existing = [...players.values()]
+        .filter((other) => other !== peer)
+        .map((other) => other.player);
+      const spawn = pickSpawnPose(existing);
+      return { x: spawn.x, north: spawn.north, floor: spawn.floor };
+    }
+
+    function handleSeat(socket, peer, message) {
+      const mode = typeof message.mode === 'string' ? message.mode : '';
+      const { player } = peer;
+
+      if (mode === 'sit') {
+        const benchId = typeof message.benchId === 'string' ? message.benchId.trim() : '';
+        const rejectSeat = (reason) => {
+          send(socket, JSON.stringify({ type: 'seat_rejected', reason, benchId }));
+        };
+        if (peer.riding) {
+          rejectSeat('riding');
+          return;
+        }
+        const bench = benchById.get(benchId);
+        if (!bench) {
+          rejectSeat('invalid_bench');
+          return;
+        }
+        const rangeOrigin = peer.seat?.returnPose ?? player;
+        if (!isWithinBenchSitRange(rangeOrigin.x, rangeOrigin.north, rangeOrigin.floor, bench)) {
+          rejectSeat('out_of_range');
+          return;
+        }
+        const slotIndex = findOpenBenchSlot(bench, player.id);
+        if (slotIndex < 0) {
+          rejectSeat('occupied');
+          return;
+        }
+        const now = performance.now();
+        if (!consumeToken(peer.rateLimits.move, now)) {
+          rejectSeat('rate_limited');
+          return;
+        }
+        let returnPose = peer.seat?.returnPose ?? null;
+        if (
+          !returnPose ||
+          !Number.isFinite(returnPose.x) ||
+          !Number.isFinite(returnPose.north) ||
+          !Number.isFinite(returnPose.floor) ||
+          !checkCanStand(returnPose.x, returnPose.north, returnPose.floor)
+        ) {
+          if (checkCanStand(player.x, player.north, player.floor)) {
+            returnPose = { x: player.x, north: player.north, floor: player.floor };
+          } else {
+            returnPose = resolveStandUpPose(peer);
+          }
+        }
+        const slotPose = computeBenchSlotPose(bench, slotIndex);
+        peer.seat = {
+          benchId: bench.id,
+          slotIndex,
+          sitDrop: slotPose.sitDrop,
+          returnPose,
+        };
+        peer.moveAt = now;
+        peer.credit = MAX_CREDIT;
+        const seatAngle = normalizeAngle(slotPose.angle);
+        commitPlayerPose(socket, peer, {
+          x: slotPose.x,
+          north: slotPose.north,
+          floor: slotPose.floor,
+          angle: seatAngle,
+          sitting: true,
+          sitDrop: slotPose.sitDrop,
+        });
+        send(
+          socket,
+          JSON.stringify({
+            type: 'seat',
+            mode: 'sit',
+            benchId: bench.id,
+            slotIndex,
+            x: player.x,
+            north: player.north,
+            floor: player.floor,
+            angle: player.angle,
+            sitting: true,
+            sitDrop: slotPose.sitDrop,
+          }),
+        );
+        return;
+      }
+
+      if (mode === 'stand') {
+        if (!player.sitting && !peer.seat) return;
+        const now = performance.now();
+        if (!consumeToken(peer.rateLimits.move, now)) return;
+        const exitPose = peer.seat
+          ? resolveStandUpPose(peer)
+          : { x: player.x, north: player.north, floor: player.floor };
+        peer.seat = null;
+        peer.moveAt = now;
+        peer.credit = MAX_CREDIT;
+        commitPlayerPose(socket, peer, {
+          x: exitPose.x,
+          north: exitPose.north,
+          floor: exitPose.floor,
+          angle: player.angle,
+          sitting: false,
+          sitDrop: null,
+        });
+        send(
+          socket,
+          JSON.stringify({
+            type: 'seat',
+            mode: 'stand',
+            x: player.x,
+            north: player.north,
+            floor: player.floor,
+            angle: player.angle,
+            sitting: false,
+          }),
+        );
+      }
+    }
+
     function move(socket, peer, { x, north, angle, sitting }) {
       if (peer.riding) return;
       if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(angle)) return;
       const { player } = peer;
       const nextAngle = normalizeAngle(angle);
       const distance = Math.hypot(x - player.x, north - player.north);
+      if (peer.seat) {
+        if (sitting === true && distance <= SIT_MOVE_TOLERANCE) {
+          if (
+            samePose(
+              player,
+              player.x,
+              player.north,
+              player.floor,
+              nextAngle,
+              true,
+              peer.seat.sitDrop,
+            )
+          ) {
+            return;
+          }
+          const now = performance.now();
+          if (!consumeToken(peer.rateLimits.move, now)) return;
+          peer.moveAt = now;
+          commitPlayerPose(socket, peer, {
+            x: player.x,
+            north: player.north,
+            floor: player.floor,
+            angle: nextAngle,
+            sitting: true,
+            sitDrop: peer.seat.sitDrop,
+          });
+          return;
+        }
+        const now = performance.now();
+        if (!hasToken(peer.rateLimits.move, now)) return;
+        const exitPose = resolveStandUpPose(peer);
+        peer.seat = null;
+        peer.credit = MAX_CREDIT;
+        peer.moveAt = now;
+        const exitDist = Math.hypot(x - exitPose.x, north - exitPose.north);
+        if (exitDist <= peer.credit) {
+          let floor = resolveMoveFloor(exitPose.x, exitPose.north, x, north, exitPose.floor);
+          let pathDistance = exitDist;
+          if (floor === undefined) {
+            const slide = validateSlideMove(
+              exitPose.x,
+              exitPose.north,
+              exitPose.floor,
+              x,
+              north,
+              nextAngle,
+              peer.credit,
+            );
+            if (slide) {
+              floor = slide.floor;
+              pathDistance = slide.distance;
+            }
+          }
+          if (floor !== undefined) {
+            takeToken(peer.rateLimits.move);
+            peer.credit -= pathDistance;
+            commitPlayerPose(socket, peer, {
+              x,
+              north,
+              floor,
+              angle: nextAngle,
+              sitting: false,
+              sitDrop: null,
+            });
+            return;
+          }
+        }
+        takeToken(peer.rateLimits.move);
+        commitPlayerPose(
+          socket,
+          peer,
+          {
+            x: exitPose.x,
+            north: exitPose.north,
+            floor: exitPose.floor,
+            angle: nextAngle,
+            sitting: false,
+            sitDrop: null,
+          },
+          { syncPosition: true },
+        );
+        return;
+      }
       const nextSitting = sitting === true && distance <= SIT_MOVE_TOLERANCE;
       if (samePose(player, x, north, player.floor, nextAngle, nextSitting)) return;
       const now = performance.now();
@@ -4826,6 +5135,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         floor,
         angle: nextAngle,
         sitting: nextSitting,
+        sitDrop: nextSitting ? STANDARD_SIT_BODY_DROP : null,
       });
     }
 
@@ -4842,7 +5152,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const now = performance.now();
         if (!consumeToken(peer.rateLimits.move, now)) return;
         const wasSitting = player.sitting;
+        if (peer.seat) {
+          const exitPose = resolveStandUpPose(peer);
+          peer.seat = null;
+          player.x = exitPose.x;
+          player.north = exitPose.north;
+          player.floor = exitPose.floor;
+        }
         player.sitting = false;
+        delete player.sitDrop;
         peer.riding = {
           vehicle,
           platform: plat,
@@ -4922,6 +5240,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!canStand(destPlat.x, destPlat.north, destPlat.floor)) return;
         const now = performance.now();
         if (!consumeToken(peer.rateLimits.move, now)) return;
+        peer.seat = null;
         peer.moveAt = now;
         peer.credit = MAX_CREDIT;
         const nextAngle = Number.isFinite(angle) ? normalizeAngle(angle) : player.angle;
@@ -4934,6 +5253,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             floor: destPlat.floor,
             angle: nextAngle,
             sitting: false,
+            sitDrop: null,
           },
           { syncPosition: true, checkChanged: true },
         );
@@ -5240,6 +5560,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       const prevPrivateZoneId = peer.riding ? null : (peer.privateVoiceZone?.id ?? null);
       peer.riding = null;
+      peer.seat = null;
       peer.credit = MAX_CREDIT;
       peer.moveAt = now;
       if (isSpawn) {
@@ -5252,6 +5573,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.floor = pose.floor;
       player.angle = angle;
       player.sitting = false;
+      delete player.sitDrop;
       refreshRoomPeerVoiceZones(peer);
       const nextPrivateZoneId = peer.privateVoiceZone?.id ?? null;
       if (prevPrivateZoneId !== nextPrivateZoneId) {
@@ -7609,6 +7931,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function handleMessage(socket, peer, message) {
       if (message.type === 'move') move(socket, peer, message);
+      if (message.type === 'seat') handleSeat(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
       if (message.type === 'teleport') handleTeleport(socket, peer, message);
       if (message.type === 'meeting_slide') handleMeetingSlide(peer, message);

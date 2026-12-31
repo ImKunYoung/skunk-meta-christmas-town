@@ -242,6 +242,11 @@ export function createLazyCharacterController(scene, names, options = {}) {
     pendingLocal.player.floor = player.floor;
     pendingLocal.player.angle = player.angle;
     pendingLocal.player.sitting = Boolean(sitting);
+    if (Number.isFinite(player.sitDrop)) {
+      pendingLocal.player.sitDrop = player.sitDrop;
+    } else {
+      delete pendingLocal.player.sitDrop;
+    }
   }
 
   function replayBufferedState() {
@@ -442,6 +447,11 @@ export function createLazyCharacterController(scene, names, options = {}) {
       entry.player.floor = player.floor;
       entry.player.angle = player.angle;
       entry.player.sitting = Boolean(player.sitting);
+      if (Number.isFinite(player.sitDrop)) {
+        entry.player.sitDrop = player.sitDrop;
+      } else {
+        delete entry.player.sitDrop;
+      }
     },
     remove(id) {
       if (actors) {
@@ -563,6 +573,9 @@ export function createLazyCharacterController(scene, names, options = {}) {
         angle: player.angle,
         sitting: Boolean(sitting),
       };
+      if (Number.isFinite(player.sitDrop)) {
+        snapshot.sitDrop = player.sitDrop;
+      }
       if (localAvatar.snap) {
         localAvatar.snap(snapshot);
       } else {
@@ -1580,11 +1593,19 @@ export function createWorld(canvas, names, initialGraphics) {
 
   let targetMood = 'outdoor';
   let sitting = false;
+  let sittingDrop = null;
   let riding = false;
   let eyeHeight = EYE_HEIGHT;
   let displayFloor = null;
   let hadPlayer = false;
-  const localAvatarUpdate = { x: 0, north: 0, floor: 0, angle: 0, sitting: false };
+  const localAvatarUpdate = {
+    x: 0,
+    north: 0,
+    floor: 0,
+    angle: 0,
+    sitting: false,
+    sitDrop: null,
+  };
   let cameraMode = 'first-person';
   let selfieOrbit = false;
   let photoFov = null;
@@ -2360,8 +2381,9 @@ export function createWorld(canvas, names, initialGraphics) {
     setMood(mood) {
       targetMood = mood;
     },
-    setSitting(active, lookYaw = null) {
+    setSitting(active, lookYaw = null, sitDrop = null) {
       sitting = Boolean(active);
+      sittingDrop = sitting && Number.isFinite(sitDrop) ? sitDrop : null;
       if (sitting && typeof lookYaw === 'number') yaw = lookYaw;
     },
     snapLocalVisuals(player) {
@@ -2803,6 +2825,7 @@ export function createWorld(canvas, names, initialGraphics) {
         );
         const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
         localAvatarUpdate.sitting = sitting;
+        localAvatarUpdate.sitDrop = sitting ? (sittingDrop ?? player?.sitDrop ?? null) : null;
         characters.animateLocal(
           camera,
           width,

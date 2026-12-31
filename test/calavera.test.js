@@ -12,6 +12,11 @@ import {
   Vector3,
 } from 'three';
 import {
+  BISTRO_CHAIR_SEAT_HEIGHT,
+  BISTRO_SIT_BODY_DROP,
+  STANDARD_BENCH_SEAT_HEIGHT,
+} from '../shared/seating.js';
+import {
   addPiece,
   boneMat,
   boxGeo,
@@ -2835,6 +2840,118 @@ test('calavera rig grounds shoe soles at y=0.000m, closes ankle/knee seams, rest
     refChar.dispose();
     batchSys.dispose();
   });
+});
+
+test('seated shoe soles rest flush at y=0.000m on standard benches (0.545m) and bistro chairs (0.485m) for local and remote avatars', () => {
+  const cases = [
+    {
+      label: 'standard bench',
+      sitDrop: SIT_BODY_DROP,
+      expectedSeatTop: STANDARD_BENCH_SEAT_HEIGHT,
+    },
+    {
+      label: 'bistro chair',
+      sitDrop: BISTRO_SIT_BODY_DROP,
+      expectedSeatTop: BISTRO_CHAIR_SEAT_HEIGHT,
+    },
+  ];
+
+  for (const { label, sitDrop, expectedSeatTop } of cases) {
+    withMockDom(({ namesContainer }) => {
+      const refScene = new Scene();
+      const batchScene = new Scene();
+      const floor = 1.5;
+      const player = {
+        id: `p-seated-${label}`,
+        name: 'Abuelita',
+        color: '#ff66aa',
+        x: 2.0,
+        north: 8.0,
+        floor,
+        angle: 0.75,
+        sitting: true,
+        sitDrop,
+      };
+      const refChar = createCharacter(refScene, namesContainer, player);
+      const batchSys = createCharacterSystem(batchScene, namesContainer);
+      batchSys.add(player);
+
+      const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+      camera.position.set(2.0, floor + 2.0, -2.0);
+      camera.lookAt(2.0, floor + 1.0, -8.0);
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+
+      refChar.animate(camera, 1280, 720, 0.016, true);
+      batchSys.animate(camera, 1280, 720, 0.016, true);
+      refScene.updateMatrixWorld(true);
+
+      const shoeMinYs = [];
+      let pelvisMinY = null;
+      const box = new Box3();
+      refScene.traverse((obj) => {
+        if (!obj.isMesh) return;
+        box.setFromObject(obj);
+        if (obj.material === shoeMat) {
+          shoeMinYs.push(box.min.y - floor);
+        } else if (
+          obj.material === pantsMat &&
+          Math.abs(obj.scale.x - 0.34) < 1e-4 &&
+          Math.abs(obj.scale.y - 0.17) < 1e-4
+        ) {
+          pelvisMinY = box.min.y - floor;
+        }
+      });
+
+      assert.equal(shoeMinYs.length, 2, `${label}: expected both left and right seated shoes`);
+      for (const soleY of shoeMinYs) {
+        assert.ok(
+          Math.abs(soleY) < 1e-3,
+          `${label}: expected seated shoe sole at y=0.000m within 1e-3m, got ${soleY.toFixed(5)}m`,
+        );
+      }
+      assert.ok(pelvisMinY !== null, `${label}: expected seated pelvis mesh`);
+      assert.ok(
+        Math.abs(pelvisMinY - expectedSeatTop) < 1e-4,
+        `${label}: expected seated pelvis bottom at y=${expectedSeatTop}m, got ${pelvisMinY.toFixed(5)}m`,
+      );
+
+      // Verify remote instanced shoe meshes also rest flush at y=0.000m and match local bit-for-bit
+      const refMatrices = [];
+      refScene.traverse((obj) => {
+        if (obj.isMesh) refMatrices.push(obj.matrixWorld.clone());
+      });
+      const batchMatrices = [];
+      const tmp = new Matrix4();
+      batchScene.traverse((obj) => {
+        if (obj.isInstancedMesh) {
+          for (let k = 0; k < obj.count; k++) {
+            obj.getMatrixAt(k, tmp);
+            batchMatrices.push(tmp.clone());
+          }
+        }
+      });
+      assert.equal(batchMatrices.length, refMatrices.length);
+      const used = new Set();
+      for (const rm of refMatrices) {
+        const matchIdx = batchMatrices.findIndex((bm, idx) => {
+          if (used.has(idx)) return false;
+          for (let e = 0; e < 16; e++) {
+            if (Math.abs(rm.elements[e] - bm.elements[e]) > 1e-5) return false;
+          }
+          return true;
+        });
+        assert.ok(
+          matchIdx !== -1,
+          `${label}: expected remote seated world matrix to match local avatar`,
+        );
+        used.add(matchIdx);
+      }
+
+      refChar.dispose();
+      batchSys.dispose();
+    });
+  }
 });
 
 test('clap and heart emotes clear the torso across their full cycle and floor ring uses DoubleSide', () => {
