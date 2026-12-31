@@ -3459,6 +3459,9 @@ export function createHudSession(bridge) {
     peer.quietMode = nextQuiet;
     world?.setQuietMode?.(id, nextQuiet);
     wayfinding?.handlePeerQuiet?.(id, nextQuiet);
+    if (nextQuiet && typeof dismissToastByKey === 'function') {
+      dismissToastByKey(`follow-invite:${id}`);
+    }
     syncOpenVisitorCard(id);
     renderChatScope();
     rosterUi?.updatePeerVoice(id, peer);
@@ -3485,6 +3488,7 @@ export function createHudSession(bridge) {
         dismissToastByKey(`hand-raise:${id}`);
         dismissToastByKey(`ring:${id}`);
         dismissToastByKey(`gather-invite:${id}`);
+        dismissToastByKey(`follow-invite:${id}`);
       }
       if (chatTarget && chatTarget.id === id) {
         const targetName = peer?.name ?? chatTarget.name;
@@ -4016,57 +4020,31 @@ export function createHudSession(bridge) {
       }),
     { fallback: null, logLabel: 'hud toasts' },
   );
-  const toastController = {
-    hasActiveInteractive: () => Boolean(toastCtrl?.hasActiveInteractive()),
-    refreshInteractiveLocale: () => toastCtrl?.refreshInteractiveLocale(),
-    dismissToast: (options) => toastCtrl?.dismissToast(options),
-    dismissByKey: (key, options) => Boolean(toastCtrl?.dismissByKey(key, options)),
-    setInteractivePaused: (paused, options) => toastCtrl?.setInteractivePaused(paused, options),
-    dismissStatus: () => toastCtrl?.dismissStatus(),
-    dismissByScope: (scope, options) => toastCtrl?.dismissByScope(scope, options),
-    dismissAll: (options) => toastCtrl?.dismissAll(options),
-    showToast(title, detail, options) {
-      if (toastCtrl) return toastCtrl.showToast(title, detail, options);
-      void ensureToastController().then((ctrl) => ctrl?.showToast(title, detail, options));
-      return true;
-    },
-  };
-
-  function hasActiveInteractiveToast() {
-    return toastController.hasActiveInteractive();
-  }
-
-  function refreshInteractiveToastLocale() {
-    toastController.refreshInteractiveLocale();
-  }
-
-  function dismissToast(options) {
-    toastController.dismissToast(options);
-  }
-
-  function dismissToastByKey(key, options) {
-    return toastController.dismissByKey(key, options);
-  }
-
-  function setInteractiveToastsPaused(paused, options) {
-    toastController.setInteractivePaused(paused, options);
-  }
-
-  function dismissStatusToast() {
-    toastController.dismissStatus();
-  }
-
-  function dismissToastsByScope(scope, options) {
-    toastController.dismissByScope(scope, options);
-  }
-
-  function dismissAllToasts(options) {
-    toastController.dismissAll(options);
-  }
-
+  const hasActiveInteractiveToast = () => Boolean(toastCtrl?.hasActiveInteractive());
+  const refreshInteractiveToastLocale = () => toastCtrl?.refreshInteractiveLocale();
+  const dismissToast = (options) => toastCtrl?.dismissToast(options);
+  const dismissToastByKey = (key, options) => Boolean(toastCtrl?.dismissByKey(key, options));
+  const setInteractiveToastsPaused = (paused, options) =>
+    toastCtrl?.setInteractivePaused(paused, options);
+  const dismissStatusToast = () => toastCtrl?.dismissStatus();
+  const dismissToastsByScope = (scope, options) => toastCtrl?.dismissByScope(scope, options);
+  const dismissAllToasts = (options) => toastCtrl?.dismissAll(options);
   function showToast(title, detail, options) {
-    return toastController.showToast(title, detail, options);
+    if (toastCtrl) return toastCtrl.showToast(title, detail, options);
+    void ensureToastController().then((ctrl) => ctrl?.showToast(title, detail, options));
+    return true;
   }
+  const toastController = {
+    hasActiveInteractive: hasActiveInteractiveToast,
+    refreshInteractiveLocale: refreshInteractiveToastLocale,
+    dismissToast,
+    dismissByKey: dismissToastByKey,
+    setInteractivePaused: setInteractiveToastsPaused,
+    dismissStatus: dismissStatusToast,
+    dismissByScope: dismissToastsByScope,
+    dismissAll: dismissAllToasts,
+    showToast,
+  };
 
   function showHudDeferredLoadError(prefix, onRetry) {
     if (!self) return false;
@@ -6892,7 +6870,12 @@ export function createHudSession(bridge) {
       const isBusy = peer.status === 'busy';
       if (wasBusy !== isBusy) {
         rosterUi?.updatePeerVoice(id, peer);
-        if (isBusy) wayfinding?.handlePeerBusy?.(id, true);
+        if (isBusy) {
+          wayfinding?.handlePeerBusy?.(id, true);
+          if (typeof dismissToastByKey === 'function') {
+            dismissToastByKey(`follow-invite:${id}`);
+          }
+        }
       }
       if (typeof scheduleStatusExpiryTimer === 'function') {
         scheduleStatusExpiryTimer();
@@ -10337,6 +10320,7 @@ export function createHudSession(bridge) {
     const handleClose = () => {
       if (connection !== socket) return;
       socket = undefined;
+      followInviteController?.clrAll();
       cancelPendingGroundClick();
       rttProbe.stop({ reset: true });
       settlePendingConnectionCheck({ status: 'offline', rttMs: null, quality: null });
@@ -10640,6 +10624,7 @@ export function createHudSession(bridge) {
           dismissToastByKey(`hand-raise:${packet.id}`);
           dismissToastByKey(`ring:${packet.id}`);
           dismissToastByKey(`gather-invite:${packet.id}`);
+          dismissToastByKey(`follow-invite:${packet.id}`);
           let handledByDmStatus = false;
           if (chatTarget && chatTarget.id === packet.id) {
             const departedName = departed?.name ?? chatTarget.name;

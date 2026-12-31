@@ -1,5 +1,7 @@
 import { projectVisitorAvailability } from '../shared/presence.js';
 
+export const FOLLOW_INVITE_TOAST_TTL_MS = 60_000;
+
 export default function createFollowInviteController(input) {
   const opts = Array.isArray(input)
     ? {
@@ -40,10 +42,36 @@ export default function createFollowInviteController(input) {
     onSyncPeer = opts.sync,
     setTimeoutFn = setTimeout,
     clearTimeoutFn = clearTimeout,
+    setIntervalFn = setInterval,
+    clearIntervalFn = clearInterval,
     nowFn = () => Date.now(),
   } = opts;
   const cooldownUntil = new Map();
   const cooldownTimers = new Map();
+  let cooldownTickInterval = null;
+
+  function stopCooldownIntervalIfEmpty() {
+    if (cooldownUntil.size === 0 && cooldownTickInterval !== null) {
+      clearIntervalFn(cooldownTickInterval);
+      cooldownTickInterval = null;
+    }
+  }
+
+  function ensureCooldownInterval() {
+    if (cooldownTickInterval !== null || cooldownUntil.size === 0) return;
+    cooldownTickInterval = setIntervalFn(() => {
+      for (const targetId of [...cooldownUntil.keys()]) {
+        if (getCooldownRemaining(targetId) <= 0) {
+          clearCooldown(targetId);
+        }
+        onSyncPeer?.(targetId);
+      }
+      stopCooldownIntervalIfEmpty();
+    }, 1000);
+    if (cooldownTickInterval && typeof cooldownTickInterval.unref === 'function') {
+      cooldownTickInterval.unref();
+    }
+  }
 
   function getCooldownRemaining(targetId) {
     if (!targetId) return 0;
@@ -64,6 +92,7 @@ export default function createFollowInviteController(input) {
       clearTimeoutFn(timer);
       cooldownTimers.delete(targetId);
     }
+    stopCooldownIntervalIfEmpty();
   }
 
   function clearAllCooldowns() {
@@ -72,6 +101,10 @@ export default function createFollowInviteController(input) {
       clearTimeoutFn(timer);
     }
     cooldownTimers.clear();
+    if (cooldownTickInterval !== null) {
+      clearIntervalFn(cooldownTickInterval);
+      cooldownTickInterval = null;
+    }
   }
 
   function setCooldown(targetId, durationMs) {
@@ -83,9 +116,14 @@ export default function createFollowInviteController(input) {
     const timer = setTimeoutFn(() => {
       cooldownTimers.delete(targetId);
       cooldownUntil.delete(targetId);
+      stopCooldownIntervalIfEmpty();
       onSyncPeer?.(targetId);
     }, clampedMs + 30);
+    if (timer && typeof timer.unref === 'function') {
+      timer.unref();
+    }
     cooldownTimers.set(targetId, timer);
+    ensureCooldownInterval();
     onSyncPeer?.(targetId);
   }
 
@@ -125,7 +163,14 @@ export default function createFollowInviteController(input) {
     return t('teleport.targetUnavailableDetail');
   }
 
-  function showFollowInviteToast({ fromId = '', fromName = '', rawArea = '', x, north } = {}) {
+  function showFollowInviteToast({
+    fromId = '',
+    fromName = '',
+    rawArea = '',
+    x,
+    north,
+    ttlMs = FOLLOW_INVITE_TOAST_TTL_MS,
+  } = {}) {
     const self = getSelf?.();
     const others = getOthers?.();
     const area = rawArea ? localizeRegion(rawArea).location : '';
@@ -195,17 +240,19 @@ export default function createFollowInviteController(input) {
             );
             return;
           }
-          requestTeleport({ targetType: 'player', playerId: fromId });
-          sendResponse(fromId, 'jump');
+          requestTeleport({ targetType: 'player', playerId: fromId, followInviteFromId: fromId });
         },
         secondary: true,
       });
     }
+    const toastDurationMs =
+      Number.isFinite(ttlMs) && ttlMs > 0 ? Math.ceil(ttlMs) : FOLLOW_INVITE_TOAST_TTL_MS;
     showToast(t('followInvite.incomingTitle', { name: fromName }), detail, {
       iconId: 'icon-bell',
       actions: actions.length > 0 ? actions : null,
       onDismiss: fromId ? () => sendResponse(fromId, 'decline') : null,
-      durationMs: 12000,
+      durationMs: toastDurationMs,
+      autoDismiss: true,
       key: fromId ? `follow-invite:${fromId}` : 'follow-invite',
       scope: 'room',
     });
@@ -227,6 +274,7 @@ export default function createFollowInviteController(input) {
             rawArea,
             x: packet.x,
             north: packet.north,
+            ttlMs: packet.ttlMs,
           }),
       });
       return;
@@ -268,6 +316,10 @@ export default function createFollowInviteController(input) {
       } else if (packet.action === 'decline') {
         showToast(t('followInvite.declinedTitle', { name: responderName }));
       }
+      return;
+    }
+    if (packet.type === 'follow_invite_response_expired') {
+      showToast(t('followInvite.expiredTitle'), t('followInvite.expiredDetail'));
     }
   }
 

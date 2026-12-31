@@ -1281,18 +1281,28 @@ test('hud-session wires Photo Mode toast pause, peer block/leave key dismissal, 
   assert.match(hudSrc, /setInteractiveToastsPaused\(true, \{ restoreFocus: false \}\)/);
   assert.match(hudSrc, /if \(!photoMode\) \{\s*setInteractiveToastsPaused\(false\);\s*\}/);
 
-  // setPeerBlocked and leave handler dismiss hand-raise:<id>, ring:<id>, and gather-invite:<id>.
+  // setPeerBlocked, leave, applyQuietState, and applyPresenceState dismiss follow-invite:<id>.
   const blockFn = hudSrc.match(/function setPeerBlocked\([^)]*\)\s*\{[\s\S]*?\n {2}\}/);
   assert.ok(blockFn, 'Expected setPeerBlocked in src/hud-session.js');
   assert.match(blockFn[0], /dismissToastByKey\(`hand-raise:\$\{id\}`\)/);
   assert.match(blockFn[0], /dismissToastByKey\(`ring:\$\{id\}`\)/);
   assert.match(blockFn[0], /dismissToastByKey\(`gather-invite:\$\{id\}`\)/);
+  assert.match(blockFn[0], /dismissToastByKey\(`follow-invite:\$\{id\}`\)/);
 
   const leaveCase = hudSrc.match(/case 'leave':\s*\{[\s\S]*?break;\s*\}/);
   assert.ok(leaveCase, 'Expected leave packet handler in src/hud-session.js');
   assert.match(leaveCase[0], /dismissToastByKey\(`hand-raise:\$\{packet\.id\}`\)/);
   assert.match(leaveCase[0], /dismissToastByKey\(`ring:\$\{packet\.id\}`\)/);
   assert.match(leaveCase[0], /dismissToastByKey\(`gather-invite:\$\{packet\.id\}`\)/);
+  assert.match(leaveCase[0], /dismissToastByKey\(`follow-invite:\$\{packet\.id\}`\)/);
+
+  const quietFn = hudSrc.match(/function applyQuietState\([^)]*\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(quietFn, 'Expected applyQuietState in src/hud-session.js');
+  assert.match(quietFn[0], /dismissToastByKey\(`follow-invite:\$\{id\}`\)/);
+
+  const presenceFn = hudSrc.match(/function applyPresenceState\([^)]*\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(presenceFn, 'Expected applyPresenceState in src/hud-session.js');
+  assert.match(presenceFn[0], /dismissToastByKey\(`follow-invite:\$\{id\}`\)/);
 
   // arrive() captures previousRoomId before setActiveRoomId and clears room-scoped toasts on room-ID change even when isRoomSwitch is false.
   const arriveFn = hudSrc.match(/function arrive\(packet, options = false\)\s*\{[\s\S]*?\n {2}\}/);
@@ -1305,4 +1315,82 @@ test('hud-session wires Photo Mode toast pause, peer block/leave key dismissal, 
     arriveFn[0],
     /if \(isRoomSwitch \|\| roomChanged\) \{\s*dismissToastsByScope\('room', \{ restoreFocus: false \}\);\s*\}/,
   );
+});
+
+test('dismissToast (Escape) invokes onDismiss once, while dismissByKey, action click, and auto-dismiss expiry stay silent', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+  let dismissCalls = 0;
+  let actionCalls = 0;
+
+  // 1. Escape dismissal (dismissToast()) invokes onDismiss once
+  fx.controller.showToast('Mateo invited you to follow', 'At Plaza', {
+    actions: [{ label: 'Follow', onAction: () => (actionCalls += 1) }],
+    onDismiss: () => (dismissCalls += 1),
+    key: 'follow-invite:mateo',
+  });
+  fx.controller.dismissToast();
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(dismissCalls, 1, 'Escape dismissal must invoke onDismiss once');
+
+  // 2. Mouse dismiss button invokes onDismiss once (not twice)
+  fx.controller.showToast('Mateo invited you to follow', 'At Plaza', {
+    actions: [{ label: 'Follow', onAction: () => (actionCalls += 1) }],
+    onDismiss: () => (dismissCalls += 1),
+    key: 'follow-invite:mateo',
+  });
+  fx.interactiveToast.querySelector('.event-toast-dismiss').dispatch('click');
+  assert.equal(dismissCalls, 2, 'Mouse dismiss must invoke onDismiss once');
+
+  // 3. Programmatic dismissByKey does NOT invoke onDismiss
+  fx.controller.showToast('Mateo invited you to follow', 'At Plaza', {
+    actions: [{ label: 'Follow', onAction: () => (actionCalls += 1) }],
+    onDismiss: () => (dismissCalls += 1),
+    key: 'follow-invite:mateo',
+  });
+  assert.equal(fx.controller.dismissByKey('follow-invite:mateo'), true);
+  assert.equal(dismissCalls, 2, 'Programmatic dismissByKey must remain silent');
+
+  // 4. Action click does NOT invoke onDismiss
+  fx.controller.showToast('Mateo invited you to follow', 'At Plaza', {
+    actions: [{ label: 'Follow', onAction: () => (actionCalls += 1) }],
+    onDismiss: () => (dismissCalls += 1),
+    key: 'follow-invite:mateo',
+  });
+  fx.interactiveToast.querySelector('.event-toast-action').dispatch('click');
+  assert.equal(actionCalls, 1);
+  assert.equal(dismissCalls, 2, 'Action click must not invoke onDismiss');
+
+  // 5. Auto-dismiss interactive toast renders progress bar and expires silently without invoking onDismiss
+  fx.controller.showToast('Mateo invited you to follow', 'At Plaza', {
+    actions: [{ label: 'Follow', onAction: () => (actionCalls += 1) }],
+    onDismiss: () => (dismissCalls += 1),
+    durationMs: 60_000,
+    autoDismiss: true,
+    key: 'follow-invite:mateo',
+  });
+  assert.ok(
+    fx.interactiveToast.querySelector('.event-toast-progress'),
+    'autoDismiss interactive toast must render slim progress track',
+  );
+  assert.ok(
+    fx.interactiveToast.querySelector('.event-toast-progress-bar'),
+    'autoDismiss interactive toast must render progress bar',
+  );
+  assert.equal(fx.timers.size, 1);
+  assert.equal([...fx.timers.values()][0].ms, 60_000);
+
+  fx.flushTimers();
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(dismissCalls, 2, 'auto-dismiss expiry must not invoke onDismiss');
+
+  // 6. Standard interactive toasts without autoDismiss (e.g. ring/gather/knock) stay persistent with no progress bar
+  fx.controller.showToast('Sol rang you', 'Near Plaza', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    durationMs: 7000,
+    key: 'ring:sol',
+  });
+  assert.equal(fx.interactiveToast.querySelector('.event-toast-progress'), null);
+  assert.equal(fx.timers.size, 0);
 });

@@ -1684,8 +1684,8 @@ export function updateVisitorRowVoice(
     }
   }
   if (row.inviteFollowBtn) {
-    if (refreshStatic) row.inviteFollowBtn.textContent = t('followInvite.action');
     if (unavailableTitle) {
+      row.inviteFollowBtn.textContent = t('followInvite.action');
       row.inviteFollowBtn.title = unavailableTitle;
       row.inviteFollowBtn.setAttribute(
         'aria-label',
@@ -1698,12 +1698,14 @@ export function updateVisitorRowVoice(
       );
     } else if (followInviteCooldownMs > 0) {
       const seconds = Math.max(1, Math.ceil(followInviteCooldownMs / 1000));
+      row.inviteFollowBtn.textContent = t('followInvite.actionCooldown', { seconds });
       row.inviteFollowBtn.title = t('followInvite.cooldownDetail', { seconds });
       row.inviteFollowBtn.setAttribute(
         'aria-label',
         t('followInvite.actionCooldownAria', { name: player.name, seconds }),
       );
     } else {
+      row.inviteFollowBtn.textContent = t('followInvite.action');
       row.inviteFollowBtn.removeAttribute('title');
       row.inviteFollowBtn.setAttribute(
         'aria-label',
