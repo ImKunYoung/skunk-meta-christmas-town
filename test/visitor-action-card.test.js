@@ -828,11 +828,16 @@ test('updateVisitorCardProfile renders role, bio, and safe HTTPS links, hides em
     assert.equal(firstLink.getAttribute('target'), '_blank');
     assert.equal(firstLink.getAttribute('rel'), 'noopener noreferrer');
     assert.equal(firstLink.getAttribute('title'), 'https://maya.design/');
+    assert.equal(
+      firstLink.getAttribute('aria-label'),
+      'Portfolio, maya.design (opens in a new tab)',
+    );
     assert.equal(firstLink.children[0].textContent, 'Portfolio');
     assert.equal(firstLink.children[1].className, 'visitor-card-link-host');
     assert.equal(firstLink.children[1].textContent, '· maya.design');
     assert.equal(secondLink.getAttribute('href'), 'https://github.com/maya');
     assert.equal(secondLink.getAttribute('title'), 'https://github.com/maya');
+    assert.equal(secondLink.getAttribute('aria-label'), 'GitHub, github.com (opens in a new tab)');
     assert.equal(secondLink.children[1].textContent, '· github.com');
 
     // Re-syncing identical profile returns false (no redundant layout/position work)
@@ -881,6 +886,7 @@ test('updateVisitorCardProfile renders role, bio, and safe HTTPS links, hides em
     for (const key of [
       'visitorCard.linksAria',
       'visitorCard.linkOpensNewTabAria',
+      'visitorCard.linkWithHostOpensNewTabAria',
       'profile.sectionTitle',
       'profile.roleLabel',
       'profile.bioLabel',
@@ -899,6 +905,248 @@ test('updateVisitorCardProfile renders role, bio, and safe HTTPS links, hides em
       assert.match(MESSAGES_KO_HUD[key], HANGUL, `Expected Korean copy for ${key}`);
     }
   });
+});
+
+test('updateVisitorCardProfile includes hostname in EN and KO link aria-label and preserves or rescues focus on link updates and blocking', () => {
+  const createFocusDoc = () => {
+    const doc = {
+      body: null,
+      activeElement: null,
+      contains(node) {
+        let cur = node;
+        while (cur) {
+          if (cur === doc.body) return true;
+          cur = cur.parentElement ?? null;
+        }
+        return false;
+      },
+      createElement(tag) {
+        const el = makeMockElement(tag);
+        el.ownerDocument = doc;
+        el.parentElement = null;
+        Object.defineProperty(el, 'isConnected', {
+          get() {
+            return doc.contains(el);
+          },
+        });
+        el.contains = (target) => {
+          let cur = target;
+          while (cur) {
+            if (cur === el) return true;
+            cur = cur.parentElement ?? null;
+          }
+          return false;
+        };
+        el.append = (...nodes) => {
+          for (const node of nodes) {
+            if (node && typeof node === 'object') node.parentElement = el;
+            el.children.push(node);
+          }
+        };
+        el.replaceChildren = (...nodes) => {
+          for (const child of el.children) {
+            if (child && typeof child === 'object') child.parentElement = null;
+          }
+          el.children.length = 0;
+          el.append(...nodes);
+          if (doc.activeElement && !doc.contains(doc.activeElement)) {
+            doc.activeElement = doc.body;
+          }
+        };
+        el.focus = () => {
+          doc.activeElement = el;
+        };
+        return el;
+      },
+    };
+    doc.body = doc.createElement('body');
+    doc.activeElement = doc.body;
+    return doc;
+  };
+
+  const doc = createFocusDoc();
+  const createVoiceIcon = (id, cls) => {
+    const el = doc.createElement('svg');
+    el.className = cls;
+    el.dataset.icon = id;
+    return el;
+  };
+  const card = createVisitorCardElement(doc, {
+    t,
+    createVoiceIcon,
+    createVoiceIconGroup: () => [doc.createElement('svg')],
+  });
+  card.item.hidden = false;
+  doc.body.append(card.item);
+
+  // Korean locale includes both label and host in aria-label
+  setLocale('ko');
+  try {
+    updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: {
+          role: 'Designer',
+          bio: '3D worlds',
+          links: [
+            { label: '포트폴리오', url: 'https://www.maya.design/work' },
+            { label: 'GitHub', url: 'https://github.com/maya' },
+          ],
+        },
+      },
+      { blocked: false, t, doc, createVoiceIcon },
+    );
+    assert.equal(
+      card.linksEl.children[0].getAttribute('aria-label'),
+      '포트폴리오, maya.design (새 탭에서 열림)',
+    );
+    assert.equal(
+      card.linksEl.children[1].getAttribute('aria-label'),
+      'GitHub, github.com (새 탭에서 열림)',
+    );
+
+    // Focusing second link and reordering preserves focus on the matching rebuilt anchor by href
+    const secondBefore = card.linksEl.children[1];
+    secondBefore.focus();
+    assert.equal(doc.activeElement, secondBefore);
+
+    updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: {
+          role: 'Designer',
+          bio: '3D worlds',
+          links: [
+            { label: 'Code', url: 'https://github.com/maya' },
+            { label: '포트폴리오', url: 'https://www.maya.design/work' },
+          ],
+        },
+      },
+      { blocked: false, t, doc, createVoiceIcon },
+    );
+    assert.notEqual(doc.activeElement, doc.body);
+    assert.equal(doc.activeElement, card.linksEl.children[0]);
+    assert.equal(doc.activeElement.getAttribute('href'), 'https://github.com/maya');
+
+    // Removing the focused second link clamps focus to the surviving sibling link
+    card.linksEl.children[1].focus();
+    updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: {
+          role: 'Designer',
+          bio: '3D worlds',
+          links: [{ label: 'Code', url: 'https://github.com/maya' }],
+        },
+      },
+      { blocked: false, t, doc, createVoiceIcon },
+    );
+    assert.equal(doc.activeElement, card.linksEl.children[0]);
+    assert.equal(doc.activeElement.getAttribute('href'), 'https://github.com/maya');
+
+    // Clearing all links rescues focus before replaceChildren() to a surviving card control
+    card.linksEl.children[0].focus();
+    updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: { role: 'Designer', bio: '3D worlds', links: [] },
+      },
+      { blocked: false, t, doc, createVoiceIcon },
+    );
+    assert.equal(card.linksEl.hidden, true);
+    assert.equal(doc.activeElement, card.locateBtn);
+
+    // Blocking a peer while a link is focused (with social/mute controls hidden) rescues focus to blockButton
+    setLocale('en');
+    updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: {
+          role: 'Designer',
+          bio: '3D worlds',
+          links: [{ label: 'Portfolio', url: 'https://maya.design' }],
+        },
+      },
+      { blocked: false, t, doc, createVoiceIcon },
+    );
+    assert.equal(
+      card.linksEl.children[0].getAttribute('aria-label'),
+      'Portfolio, maya.design (opens in a new tab)',
+    );
+    card.linksEl.children[0].focus();
+    card.socialActionsRow.hidden = true;
+    card.muteButton.hidden = true;
+    updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: {
+          role: 'Designer',
+          bio: '3D worlds',
+          links: [{ label: 'Portfolio', url: 'https://maya.design' }],
+        },
+      },
+      { blocked: true, t, doc, createVoiceIcon },
+    );
+    assert.equal(card.linksEl.hidden, true);
+    assert.equal(card.profileSection.hidden, true);
+    assert.equal(doc.activeElement, card.blockButton);
+
+    // Falls back to focusWorld when no card controls are focusable
+    card.socialActionsRow.hidden = false;
+    card.muteButton.hidden = false;
+    updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: {
+          role: '',
+          bio: '',
+          links: [{ label: 'Portfolio', url: 'https://maya.design' }],
+        },
+      },
+      { blocked: false, t, doc, createVoiceIcon },
+    );
+    card.linksEl.children[0].focus();
+    card.socialActionsRow.hidden = true;
+    card.muteButton.hidden = true;
+    card.blockButton.hidden = true;
+    card.closeBtn.hidden = true;
+    card.item.focus = null;
+    let worldFocused = 0;
+    updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: { role: '', bio: '', links: [] },
+      },
+      {
+        blocked: false,
+        t,
+        doc,
+        createVoiceIcon,
+        focusWorld: () => {
+          worldFocused += 1;
+        },
+      },
+    );
+    assert.equal(worldFocused, 1);
+  } finally {
+    setLocale('en');
+  }
 });
 
 test('visitor-card.css gives .visitor-card-link var(--touch-min) height on coarse pointers', () => {

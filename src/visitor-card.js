@@ -6,7 +6,12 @@ import {
 } from '../shared/presence.js';
 import { normalizeVisitorProfile } from '../shared/profile.js';
 import { syncToggleButton } from './audio-check-ui.js';
-import { setElementDisabled, setElementHidden } from './focus.js';
+import {
+  preserveFocusAcrossUpdate,
+  restoreFocusBeforeHide,
+  setElementDisabled,
+  setElementHidden,
+} from './focus.js';
 import { t as defaultTranslate } from './i18n-core.js';
 import { syncHostBadge, syncPresenceBadge, syncRoleBadge } from './presence.js';
 import { syncRosterRowRange, syncRosterRowVoiceState } from './roster-perf.js';
@@ -769,11 +774,35 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
 export function updateVisitorCardProfile(
   card,
   player,
-  { blocked = false, t = defaultTranslate, doc = null, createVoiceIcon = null } = {},
+  {
+    blocked = false,
+    t = defaultTranslate,
+    doc = null,
+    createVoiceIcon = null,
+    focusWorld = null,
+  } = {},
 ) {
   if (!card) return false;
   const profile = normalizeVisitorProfile(player?.profile);
   const hidePrivateFields = Boolean(blocked);
+  const targetDoc =
+    doc ??
+    card.linksEl?.ownerDocument ??
+    card.profileSection?.ownerDocument ??
+    card.item?.ownerDocument ??
+    (typeof document !== 'undefined' ? document : null);
+  const cardFocusCandidates = [
+    card.locateBtn,
+    card.followBtn,
+    card.inviteFollowBtn,
+    card.jumpBtn,
+    card.messageBtn,
+    card.ringBtn,
+    card.muteButton,
+    card.blockButton,
+    card.closeBtn,
+    card.item,
+  ];
   let changed = false;
 
   if (card.roleEl) {
@@ -810,68 +839,108 @@ export function updateVisitorCardProfile(
     }
     const nextKey = visibleLinks.map((link) => `${link.label}\0${link.url}`).join('\n');
     const prevKey = card.linksEl.dataset?.profileLinksKey ?? '';
-    if (prevKey !== nextKey) {
-      if (card.linksEl.dataset) card.linksEl.dataset.profileLinksKey = nextKey;
-      const targetDoc =
-        doc ??
-        card.linksEl.ownerDocument ??
-        card.item?.ownerDocument ??
-        (typeof document !== 'undefined' ? document : null);
+    const clearLinks = () => {
       if (typeof card.linksEl.replaceChildren === 'function') {
         card.linksEl.replaceChildren();
       } else if (Array.isArray(card.linksEl.children)) {
         card.linksEl.children.length = 0;
       }
-      if (targetDoc && visibleLinks.length > 0) {
-        for (const link of visibleLinks) {
-          const anchor = targetDoc.createElement('a');
-          anchor.className = 'visitor-card-link';
-          anchor.href = link.url;
-          anchor.setAttribute('href', link.url);
-          anchor.target = '_blank';
-          anchor.setAttribute('target', '_blank');
-          anchor.rel = 'noopener noreferrer';
-          anchor.setAttribute('rel', 'noopener noreferrer');
-          anchor.title = link.url;
-          anchor.setAttribute('title', link.url);
-          anchor.setAttribute(
-            'aria-label',
-            t('visitorCard.linkOpensNewTabAria', { label: link.label }),
-          );
-          const labelSpan = targetDoc.createElement('span');
-          labelSpan.className = 'visitor-card-link-label';
-          labelSpan.textContent = link.label;
-          let host = '';
-          try {
-            host = new URL(link.url).hostname.replace(/^www\./i, '');
-          } catch {
-            host = '';
-          }
-          const nodes = [labelSpan];
-          if (host) {
-            const hostSpan = targetDoc.createElement('span');
-            hostSpan.className = 'visitor-card-link-host';
-            hostSpan.textContent = `· ${host}`;
-            nodes.push(hostSpan);
-          }
-          if (typeof createVoiceIcon === 'function') {
-            nodes.push(createVoiceIcon('icon-link', 'visitor-card-link-icon'));
-          } else {
-            const arrowSpan = targetDoc.createElement('span');
-            arrowSpan.className = 'visitor-card-link-icon';
-            arrowSpan.setAttribute('aria-hidden', 'true');
-            arrowSpan.textContent = '↗';
-            nodes.push(arrowSpan);
-          }
-          anchor.append(...nodes);
-          card.linksEl.append(anchor);
+    };
+    const renderLinks = () => {
+      clearLinks();
+      if (!targetDoc || visibleLinks.length === 0) return;
+      for (const link of visibleLinks) {
+        const anchor = targetDoc.createElement('a');
+        anchor.className = 'visitor-card-link';
+        anchor.href = link.url;
+        anchor.setAttribute('href', link.url);
+        anchor.target = '_blank';
+        anchor.setAttribute('target', '_blank');
+        anchor.rel = 'noopener noreferrer';
+        anchor.setAttribute('rel', 'noopener noreferrer');
+        anchor.title = link.url;
+        anchor.setAttribute('title', link.url);
+        let host = '';
+        try {
+          host = new URL(link.url).hostname.replace(/^www\./i, '');
+        } catch {
+          host = '';
         }
+        anchor.setAttribute(
+          'aria-label',
+          host
+            ? t('visitorCard.linkWithHostOpensNewTabAria', { label: link.label, host })
+            : t('visitorCard.linkOpensNewTabAria', { label: link.label }),
+        );
+        const labelSpan = targetDoc.createElement('span');
+        labelSpan.className = 'visitor-card-link-label';
+        labelSpan.textContent = link.label;
+        const nodes = [labelSpan];
+        if (host) {
+          const hostSpan = targetDoc.createElement('span');
+          hostSpan.className = 'visitor-card-link-host';
+          hostSpan.textContent = `· ${host}`;
+          nodes.push(hostSpan);
+        }
+        if (typeof createVoiceIcon === 'function') {
+          nodes.push(createVoiceIcon('icon-link', 'visitor-card-link-icon'));
+        } else {
+          const arrowSpan = targetDoc.createElement('span');
+          arrowSpan.className = 'visitor-card-link-icon';
+          arrowSpan.setAttribute('aria-hidden', 'true');
+          arrowSpan.textContent = '↗';
+          nodes.push(arrowSpan);
+        }
+        anchor.append(...nodes);
+        card.linksEl.append(anchor);
+      }
+    };
+    if (prevKey !== nextKey) {
+      if (card.linksEl.dataset) card.linksEl.dataset.profileLinksKey = nextKey;
+      if (visibleLinks.length === 0) {
+        restoreFocusBeforeHide(card.linksEl, {
+          doc: targetDoc,
+          candidates: cardFocusCandidates,
+          fallback: focusWorld,
+        });
+        clearLinks();
+      } else {
+        preserveFocusAcrossUpdate(card.linksEl, renderLinks, {
+          doc: targetDoc,
+          capture: (active) => {
+            const currentLinks = Array.from(card.linksEl.children ?? []);
+            return {
+              href: active?.getAttribute?.('href') ?? active?.href ?? '',
+              index: currentLinks.indexOf(active),
+            };
+          },
+          resolveTarget: (captured) => {
+            const rebuiltLinks = Array.from(card.linksEl.children ?? []);
+            if (rebuiltLinks.length === 0) return null;
+            if (captured?.href) {
+              const match = rebuiltLinks.find(
+                (el) => (el.getAttribute?.('href') ?? el.href ?? '') === captured.href,
+              );
+              if (match) return match;
+            }
+            if (typeof captured?.index === 'number' && captured.index >= 0) {
+              return rebuiltLinks[Math.min(captured.index, rebuiltLinks.length - 1)] ?? null;
+            }
+            return rebuiltLinks[0] ?? null;
+          },
+          candidates: cardFocusCandidates,
+          fallback: focusWorld,
+        });
       }
       changed = true;
     }
     const nextHidden = visibleLinks.length === 0;
     if (card.linksEl.hidden !== nextHidden) {
-      card.linksEl.hidden = nextHidden;
+      setElementHidden(card.linksEl, nextHidden, {
+        doc: targetDoc,
+        candidates: cardFocusCandidates,
+        fallback: focusWorld,
+      });
       changed = true;
     }
   }
@@ -880,7 +949,11 @@ export function updateVisitorCardProfile(
     const sectionHidden =
       Boolean(card.bioEl?.hidden ?? true) && Boolean(card.linksEl?.hidden ?? true);
     if (card.profileSection.hidden !== sectionHidden) {
-      card.profileSection.hidden = sectionHidden;
+      setElementHidden(card.profileSection, sectionHidden, {
+        doc: targetDoc,
+        candidates: cardFocusCandidates,
+        fallback: focusWorld,
+      });
       changed = true;
     }
   }
@@ -1966,6 +2039,7 @@ export function createHudVisitorCardController(bridge) {
       t,
       doc: document,
       createVoiceIcon,
+      focusWorld,
     });
     if (profileChanged) {
       position();
