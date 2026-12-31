@@ -435,9 +435,25 @@ export function createIpRateLimiter(intervalMs, burst, maxEntries) {
   return { consume, prune, clear };
 }
 
+const CHAT_MAX_LENGTH = 1000;
+const CHAT_MAX_LINES = 12;
+const CHAT_DISALLOWED_CONTROL_RE = /(?:(?!\n)[\p{Cc}\p{Cf}])+/gu;
+
 function text(value, max) {
   if (typeof value !== 'string' || value.length > max) return '';
   return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
+}
+
+export function sanitizeChatText(value, maxLength = CHAT_MAX_LENGTH, maxLines = CHAT_MAX_LINES) {
+  if (typeof value !== 'string' || value.length > maxLength * 2) return '';
+  const cleaned = value
+    .replace(/\r\n?/g, '\n')
+    .replace(/\t/g, '  ')
+    .replace(CHAT_DISALLOWED_CONTROL_RE, '')
+    .trim();
+  if (!cleaned || cleaned.length > maxLength) return '';
+  if (cleaned.split('\n').length > maxLines) return '';
+  return cleaned;
 }
 
 function sanitizeVoiceCaptionText(value) {
@@ -8085,7 +8101,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         socket.close(1000, 'Left the district');
       }
       if (message.type === 'chat') {
-        const line = text(message.text, 280);
+        const line = sanitizeChatText(message.text);
         const rawAttachment =
           message.attachment && typeof message.attachment === 'object' ? message.attachment : null;
         let pendingAsset = null;
@@ -8386,7 +8402,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
-        const line = text(message.text, 280);
+        const line = sanitizeChatText(message.text);
         if (!line) return;
 
         const record = getChatRecordById(messageId);

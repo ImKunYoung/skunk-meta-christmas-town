@@ -138,6 +138,113 @@ function nextMention(text, lower, from, names) {
 const MD_MAX_DEPTH = 4;
 const MD_EMPTY_STAR_RE = /^[\s*]+$/;
 const MD_EMPTY_TILDE_RE = /^[\s~]+$/;
+const CODE_BLOCK_LANG_RE = /^[a-zA-Z0-9_+#.-]{1,24}$/;
+export const CHAT_CODE_BLOCK_COLLAPSE_LINES = 8;
+const CODE_COPY_FEEDBACK_MS = 1500;
+const AUTO_GROW_FALLBACK_LINE_HEIGHT = 18;
+const AUTO_GROW_FALLBACK_PADDING = 14;
+
+export function syncAutoGrowTextarea(textarea, maxRows = 5) {
+  if (!textarea?.style) return;
+  if (!textarea.value) {
+    textarea.style.height = '';
+    textarea.style.overflowY = 'hidden';
+    return;
+  }
+  textarea.style.height = 'auto';
+  const scrollHeight = Number(textarea.scrollHeight) || 0;
+  if (scrollHeight <= 0) {
+    textarea.style.height = '';
+    textarea.style.overflowY = 'hidden';
+    return;
+  }
+  let lineHeight = AUTO_GROW_FALLBACK_LINE_HEIGHT;
+  let verticalChrome = AUTO_GROW_FALLBACK_PADDING;
+  const view = textarea.ownerDocument?.defaultView ?? globalThis;
+  if (typeof view?.getComputedStyle === 'function') {
+    try {
+      const style = view.getComputedStyle(textarea);
+      const parsedLine = Number.parseFloat(style?.lineHeight);
+      const parsedFont = Number.parseFloat(style?.fontSize);
+      if (Number.isFinite(parsedLine) && parsedLine > 0) {
+        lineHeight = parsedLine;
+      } else if (Number.isFinite(parsedFont) && parsedFont > 0) {
+        lineHeight = parsedFont * 1.4;
+      }
+      const padTop = Number.parseFloat(style?.paddingTop) || 0;
+      const padBottom = Number.parseFloat(style?.paddingBottom) || 0;
+      const borderTop = Number.parseFloat(style?.borderTopWidth) || 0;
+      const borderBottom = Number.parseFloat(style?.borderBottomWidth) || 0;
+      verticalChrome = padTop + padBottom + borderTop + borderBottom;
+    } catch {
+      // Fall back to default dimensions in non-browser environments.
+    }
+  }
+  const maxHeight = Math.ceil(lineHeight * maxRows + verticalChrome);
+  if (scrollHeight > maxHeight) {
+    textarea.style.height = `${maxHeight}px`;
+    textarea.style.overflowY = 'auto';
+  } else {
+    textarea.style.height = `${scrollHeight}px`;
+    textarea.style.overflowY = 'hidden';
+  }
+}
+
+function findNextFencedCodeBlock(input, from) {
+  let cursor = from;
+  while (cursor < input.length) {
+    const open = input.indexOf('```', cursor);
+    if (open === -1) return null;
+    if (open > 0 && input[open - 1] !== '\n' && !/\s/.test(input[open - 1])) {
+      cursor = open + 3;
+      continue;
+    }
+    const headerEnd = input.indexOf('\n', open + 3);
+    if (headerEnd === -1) return null;
+    const rawHeader = input.slice(open + 3, headerEnd).trim();
+    if (rawHeader && !CODE_BLOCK_LANG_RE.test(rawHeader)) {
+      cursor = headerEnd + 1;
+      continue;
+    }
+    const bodyStart = headerEnd + 1;
+    let searchPos = bodyStart;
+    let closeStart = -1;
+    let closeEnd = -1;
+    while (searchPos <= input.length) {
+      const lineEnd = input.indexOf('\n', searchPos);
+      const endOfLine = lineEnd === -1 ? input.length : lineEnd;
+      const lineText = input.slice(searchPos, endOfLine);
+      if (lineText.trim() === '```') {
+        closeStart = searchPos;
+        closeEnd = lineEnd === -1 ? input.length : lineEnd + 1;
+        break;
+      }
+      if (lineEnd === -1) break;
+      searchPos = lineEnd + 1;
+    }
+    if (closeStart === -1) {
+      cursor = open + 3;
+      continue;
+    }
+    const bodyEnd =
+      closeStart > bodyStart && input[closeStart - 1] === '\n' ? closeStart - 1 : closeStart;
+    const value = input.slice(bodyStart, bodyEnd);
+    let blockStart = open;
+    if (blockStart > from && input[blockStart - 1] === '\n') {
+      blockStart -= 1;
+    }
+    return {
+      start: blockStart,
+      end: closeEnd,
+      token: {
+        type: 'codeblock',
+        lang: rawHeader,
+        value,
+      },
+    };
+  }
+  return null;
+}
 
 function nextCode(text, from) {
   let cursor = from;
@@ -344,7 +451,47 @@ export function tokenizeChatText(
       : buildMentionNames(selfName, activeNames)
     : null;
   const names = hasAt ? buildChannelMentionNames(baseNames, channel) : null;
-  return tokenizeSegment(input, names, new Set(), 0);
+  if (!input.includes('```')) {
+    return tokenizeSegment(input, names, new Set(), 0);
+  }
+  const tokens = [];
+  let hasSelfMention = false;
+  let hasGroupMention = false;
+  let groupMentionKind = null;
+  let hasMention = false;
+  let hasLink = false;
+  let pos = 0;
+
+  while (pos < input.length) {
+    const block = findNextFencedCodeBlock(input, pos);
+    if (!block) {
+      const tail = tokenizeSegment(input.slice(pos), names, new Set(), 0);
+      tokens.push(...tail.tokens);
+      if (tail.hasLink) hasLink = true;
+      if (tail.hasMention) hasMention = true;
+      if (tail.hasSelfMention) hasSelfMention = true;
+      if (tail.hasGroupMention) {
+        hasGroupMention = true;
+        if (!groupMentionKind) groupMentionKind = tail.groupMentionKind ?? null;
+      }
+      break;
+    }
+    if (block.start > pos) {
+      const before = tokenizeSegment(input.slice(pos, block.start), names, new Set(), 0);
+      tokens.push(...before.tokens);
+      if (before.hasLink) hasLink = true;
+      if (before.hasMention) hasMention = true;
+      if (before.hasSelfMention) hasSelfMention = true;
+      if (before.hasGroupMention) {
+        hasGroupMention = true;
+        if (!groupMentionKind) groupMentionKind = before.groupMentionKind ?? null;
+      }
+    }
+    tokens.push(block.token);
+    pos = block.end;
+  }
+
+  return { tokens, hasSelfMention, hasGroupMention, groupMentionKind, hasMention, hasLink };
 }
 
 const MD_CONTAINER_TAGS = {
@@ -353,9 +500,185 @@ const MD_CONTAINER_TAGS = {
   del: { tag: 'del', className: 'chat-md-del' },
 };
 
-function appendChatTokens(parent, tokens, doc) {
+function formatCodeToggleLabel(expanded, extraLines, t) {
+  if (expanded) {
+    return typeof t === 'function' ? t('chat.codeShowLess') : 'Show less';
+  }
+  if (extraLines === 1) {
+    return typeof t === 'function' ? t('chat.codeShowMoreSingle') : 'Show more (1 line)';
+  }
+  return typeof t === 'function'
+    ? t('chat.codeShowMore', { count: extraLines })
+    : `Show more (${extraLines} lines)`;
+}
+
+async function copyCodeBlockText(value, doc, writeClipboard) {
+  if (typeof writeClipboard === 'function') {
+    await writeClipboard(value);
+    return true;
+  }
+  const clipboard = globalThis.navigator?.clipboard;
+  if (clipboard && typeof clipboard.writeText === 'function') {
+    await clipboard.writeText(value);
+    return true;
+  }
+  if (typeof doc?.execCommand === 'function' && doc.body) {
+    const helper = doc.createElement('textarea');
+    helper.value = value;
+    helper.setAttribute('readonly', '');
+    helper.style.position = 'fixed';
+    helper.style.opacity = '0';
+    doc.body.append(helper);
+    helper.select?.();
+    const ok = doc.execCommand('copy');
+    helper.remove();
+    return Boolean(ok);
+  }
+  return false;
+}
+
+function appendTextWithBreaks(parent, value, doc) {
+  if (!value.includes('\n')) {
+    parent.append(doc.createTextNode(value));
+    return;
+  }
+  const parts = value.split('\n');
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i]) {
+      parent.append(doc.createTextNode(parts[i]));
+    }
+    if (i < parts.length - 1) {
+      parent.append(doc.createElement('br'));
+    }
+  }
+}
+
+function renderCodeBlockToken(tok, doc, options = {}) {
+  const { t = null, announcer = null, writeClipboard = null } = options;
+  const container = doc.createElement('div');
+  container.className = 'chat-code-block';
+  if (tok.lang) {
+    container.dataset.codeLang = tok.lang;
+  }
+
+  const header = doc.createElement('div');
+  header.className = 'chat-code-header';
+
+  const langSpan = doc.createElement('span');
+  langSpan.className = 'chat-code-lang';
+  if (tok.lang) {
+    langSpan.append(doc.createTextNode(tok.lang));
+  }
+
+  const copyBtn = doc.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'chat-code-copy';
+  const copyLabelText = typeof t === 'function' ? t('chat.codeCopy') : 'Copy';
+  const copyAriaText = typeof t === 'function' ? t('chat.codeCopyAria') : 'Copy code block';
+  copyBtn.setAttribute('aria-label', copyAriaText);
+  copyBtn.dataset.copied = 'false';
+  copyBtn.append(doc.createTextNode(copyLabelText));
+
+  let copyResetTimer = null;
+  copyBtn.addEventListener('click', (event) => {
+    event?.stopPropagation?.();
+    const copiedLabel = typeof t === 'function' ? t('chat.codeCopied') : 'Copied';
+    const copiedAnnounce =
+      typeof t === 'function' ? t('chat.codeCopiedAnnounce') : 'Code copied to clipboard.';
+    const copyFailedAnnounce =
+      typeof t === 'function' ? t('chat.codeCopyFailed') : 'Could not copy code.';
+    void Promise.resolve()
+      .then(() => copyCodeBlockText(tok.value, doc, writeClipboard))
+      .then((ok) => {
+        if (!ok) {
+          announcer?.announcePolite?.(copyFailedAnnounce, {
+            dedupeKey: 'chat-code-copy-failed',
+            forceRepeat: true,
+          });
+          return;
+        }
+        copyBtn.dataset.copied = 'true';
+        copyBtn.textContent = copiedLabel;
+        announcer?.announcePolite?.(copiedAnnounce, {
+          dedupeKey: 'chat-code-copied',
+          forceRepeat: true,
+        });
+        clearTimeout(copyResetTimer);
+        copyResetTimer = setTimeout(() => {
+          copyBtn.dataset.copied = 'false';
+          copyBtn.textContent = typeof t === 'function' ? t('chat.codeCopy') : 'Copy';
+        }, CODE_COPY_FEEDBACK_MS);
+      })
+      .catch(() => {
+        announcer?.announcePolite?.(copyFailedAnnounce, {
+          dedupeKey: 'chat-code-copy-failed',
+          forceRepeat: true,
+        });
+      });
+  });
+
+  header.append(langSpan, copyBtn);
+
+  const pre = doc.createElement('pre');
+  pre.className = 'chat-code-pre';
+  const code = doc.createElement('code');
+  code.className = 'chat-code-content';
+
+  const lines = tok.value.split('\n');
+  const isCollapsible = lines.length > CHAT_CODE_BLOCK_COLLAPSE_LINES;
+  if (isCollapsible) {
+    container.classList.add('is-collapsed');
+    const previewSpan = doc.createElement('span');
+    previewSpan.className = 'chat-code-preview';
+    previewSpan.append(
+      doc.createTextNode(lines.slice(0, CHAT_CODE_BLOCK_COLLAPSE_LINES).join('\n')),
+    );
+
+    const extraLines = lines.length - CHAT_CODE_BLOCK_COLLAPSE_LINES;
+    const extraSpan = doc.createElement('span');
+    extraSpan.className = 'chat-code-extra';
+    extraSpan.hidden = true;
+    extraSpan.append(
+      doc.createTextNode(`\n${lines.slice(CHAT_CODE_BLOCK_COLLAPSE_LINES).join('\n')}`),
+    );
+
+    code.append(previewSpan, extraSpan);
+    pre.append(code);
+    container.append(header, pre);
+
+    const toggleBtn = doc.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'chat-code-toggle';
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    toggleBtn.dataset.extraLines = String(extraLines);
+    toggleBtn.append(doc.createTextNode(formatCodeToggleLabel(false, extraLines, t)));
+    toggleBtn.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      const willExpand = extraSpan.hidden;
+      extraSpan.hidden = !willExpand;
+      if (willExpand) {
+        container.classList.remove('is-collapsed');
+      } else {
+        container.classList.add('is-collapsed');
+      }
+      toggleBtn.setAttribute('aria-expanded', String(willExpand));
+      toggleBtn.textContent = formatCodeToggleLabel(willExpand, extraLines, t);
+    });
+    container.append(toggleBtn);
+  } else {
+    code.append(doc.createTextNode(tok.value));
+    pre.append(code);
+    container.append(header, pre);
+  }
+
+  return container;
+}
+
+function appendChatTokens(parent, tokens, doc, options = {}) {
   for (const tok of tokens) {
-    if (tok.type === 'link') {
+    if (tok.type === 'codeblock') {
+      parent.append(renderCodeBlockToken(tok, doc, options));
+    } else if (tok.type === 'link') {
       const a = doc.createElement('a');
       a.className = 'chat-link';
       a.href = tok.href;
@@ -384,17 +707,17 @@ function appendChatTokens(parent, tokens, doc) {
       const spec = MD_CONTAINER_TAGS[tok.type];
       const el = doc.createElement(spec.tag);
       el.className = spec.className;
-      appendChatTokens(el, tok.children ?? [], doc);
+      appendChatTokens(el, tok.children ?? [], doc, options);
       parent.append(el);
     } else if (tok.value) {
-      parent.append(doc.createTextNode(tok.value));
+      appendTextWithBreaks(parent, tok.value, doc);
     }
   }
 }
 
-export function renderChatTokens(tokens, doc = document) {
+export function renderChatTokens(tokens, doc = document, options = {}) {
   const frag = doc.createDocumentFragment();
-  appendChatTokens(frag, tokens, doc);
+  appendChatTokens(frag, tokens, doc, options);
   return frag;
 }
 
@@ -994,7 +1317,7 @@ export function populateChatLine(line, payload, ctx) {
       ? tokenizeChatText(input, { mentionNames: buildMentionNames(selfName, others), channel })
       : tokenizeChatText(input, { channel });
   if (input) {
-    contentContainer.append(renderChatTokens(formatted.tokens, doc));
+    contentContainer.append(renderChatTokens(formatted.tokens, doc, { t, announcer }));
   }
 
   if (Number.isFinite(editedAt)) {
@@ -1146,8 +1469,8 @@ export function populateChatLine(line, payload, ctx) {
         const editForm = doc.createElement('form');
         editForm.className = 'chat-edit-form';
 
-        const editInput = doc.createElement('input');
-        editInput.type = 'text';
+        const editInput = doc.createElement('textarea');
+        editInput.rows = 1;
         editInput.className = 'chat-edit-input';
         editInput.maxLength = CHAT_MAX_LENGTH;
         editInput.value = input;
@@ -1217,6 +1540,7 @@ export function populateChatLine(line, payload, ctx) {
           submitEdit();
         });
         editInput.addEventListener('input', () => {
+          syncAutoGrowTextarea(editInput);
           if (!editError.hidden || editInput.getAttribute?.('aria-invalid') === 'true') {
             setErr(null);
           }
@@ -1226,7 +1550,12 @@ export function populateChatLine(line, payload, ctx) {
           if (keyEvent?.key === 'Escape') {
             keyEvent?.preventDefault?.();
             restoreLine({ focusEdit: true });
-          } else if (keyEvent?.key === 'Enter' && !keyEvent?.isComposing) {
+          } else if (
+            keyEvent?.key === 'Enter' &&
+            !keyEvent?.shiftKey &&
+            !keyEvent?.isComposing &&
+            keyEvent?.keyCode !== 229
+          ) {
             keyEvent?.preventDefault?.();
             submitEdit();
           }
@@ -1238,6 +1567,7 @@ export function populateChatLine(line, payload, ctx) {
 
         editForm.append(editInput, saveBtn, cancelBtn, editError);
         line.replaceChildren(editForm);
+        syncAutoGrowTextarea(editInput);
         editInput.focus?.();
         editInput.select?.();
       });
@@ -1556,12 +1886,24 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   for (const cancelBtn of chatLog.querySelectorAll('.chat-delete-cancel-btn')) {
     cancelBtn.textContent = t('chat.deleteCancel');
   }
+  for (const copyBtn of chatLog.querySelectorAll('.chat-code-copy')) {
+    const copied = copyBtn.dataset?.copied === 'true';
+    copyBtn.textContent = t(copied ? 'chat.codeCopied' : 'chat.codeCopy');
+    copyBtn.setAttribute('aria-label', t('chat.codeCopyAria'));
+  }
+  for (const toggleBtn of chatLog.querySelectorAll('.chat-code-toggle')) {
+    const expanded = toggleBtn.getAttribute?.('aria-expanded') === 'true';
+    const extraLines = Number(toggleBtn.dataset?.extraLines ?? 0);
+    toggleBtn.textContent = formatCodeToggleLabel(expanded, extraLines, t);
+  }
 }
 
 export const CHAT_SCROLL_BOTTOM_THRESHOLD = 24;
 export {
   applyMentionSelection,
+  CHAT_CHAR_COUNTER_THRESHOLD,
   CHAT_MAX_LENGTH,
+  CHAT_MAX_LINES,
   filterMentionCandidates,
   findMentionQuery,
   insertEmojiAtCursor,
