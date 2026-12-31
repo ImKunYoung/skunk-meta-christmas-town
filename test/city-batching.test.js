@@ -4015,10 +4015,38 @@ test('getStaticWeldGridStep protects thin trim materials and ciudad.glb instance
   );
   assert.equal(getStaticWeldGridStep('Coco | gold'), THIN_TRIM_WELD_GRID_STEP);
   assert.equal(getStaticWeldGridStep('Coco | iron'), THIN_TRIM_WELD_GRID_STEP);
+  assert.equal(getStaticWeldGridStep('Coco | bronze'), THIN_TRIM_WELD_GRID_STEP);
+  assert.equal(getStaticWeldGridStep('Coco | verdigris'), THIN_TRIM_WELD_GRID_STEP);
   assert.equal(getStaticWeldGridStep('Coco | marble-w'), THIN_TRIM_WELD_GRID_STEP);
+  assert.equal(getStaticWeldGridStep('Coco | neon-gold'), THIN_TRIM_WELD_GRID_STEP);
+  assert.equal(getStaticWeldGridStep('Coco | fuchsia'), THIN_TRIM_WELD_GRID_STEP);
   assert.equal(getStaticWeldGridStep('Coco | VCol_PBR_Front_r36_m0'), THIN_TRIM_WELD_GRID_STEP);
   assert.equal(
+    getStaticWeldGridStep('Coco | VCol_Emissive_Front_r30_m0'),
+    THIN_TRIM_WELD_GRID_STEP,
+  );
+  assert.equal(
+    getStaticWeldGridStep('Coco | VCol_Emissive_Front_r25_m0'),
+    THIN_TRIM_WELD_GRID_STEP,
+  );
+  assert.equal(
+    getStaticWeldGridStep('Coco | VCol_Emissive_Front_r22_m0'),
+    THIN_TRIM_WELD_GRID_STEP,
+  );
+  assert.equal(
     getStaticWeldGridStep('Coco | VCol_PBR_Front_r80_m0'),
+    DEFAULT_STATIC_WELD_GRID_STEP,
+  );
+  assert.equal(
+    getStaticWeldGridStep('Coco | VCol_PBR_Front_masonry_r80_m0'),
+    DEFAULT_STATIC_WELD_GRID_STEP,
+  );
+  assert.equal(
+    getStaticWeldGridStep('Coco | VCol_PBR_Front_paving_r80_m0'),
+    DEFAULT_STATIC_WELD_GRID_STEP,
+  );
+  assert.equal(
+    getStaticWeldGridStep('Coco | VCol_PBR_Front_plaster_r80_m0'),
     DEFAULT_STATIC_WELD_GRID_STEP,
   );
 
@@ -4029,6 +4057,39 @@ test('getStaticWeldGridStep protects thin trim materials and ciudad.glb instance
   });
   assert.equal(welded.indices.length / 3, 12, 'expected 0.04m stair nosing box to keep 12 tris');
   box.dispose();
+
+  // Verify 0.04m emissive strip and 0.09m bronze baluster keep all 12 triangles under thin-trim welding.
+  const emissiveStrip = new THREE.BoxGeometry(2.0, 0.04, 0.07);
+  for (const materialName of ['Coco | neon-gold', 'Coco | VCol_Emissive_Front_r30_m0']) {
+    const weldedStrip = weldPositions(
+      emissiveStrip.attributes.position.array,
+      emissiveStrip.index.array,
+      {
+        minGridStep: getStaticWeldGridStep(materialName),
+      },
+    );
+    assert.equal(
+      weldedStrip.indices.length / 3,
+      12,
+      `expected 0.04m emissive strip (${materialName}) to keep 12 tris`,
+    );
+  }
+  emissiveStrip.dispose();
+
+  const bronzeBaluster = new THREE.BoxGeometry(0.09, 1.0, 0.09);
+  const weldedBaluster = weldPositions(
+    bronzeBaluster.attributes.position.array,
+    bronzeBaluster.index.array,
+    {
+      minGridStep: getStaticWeldGridStep('Coco | bronze'),
+    },
+  );
+  assert.equal(
+    weldedBaluster.indices.length / 3,
+    12,
+    'expected 0.09m bronze baluster to keep 12 tris',
+  );
+  bronzeBaluster.dispose();
 
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const { gltf } = parseGlb(buf);

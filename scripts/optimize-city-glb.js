@@ -897,7 +897,8 @@ function splitFlatAndSmoothFaces(
 
 export const DEFAULT_STATIC_WELD_GRID_STEP = 0.065;
 export const THIN_TRIM_WELD_GRID_STEP = 0.025;
-const THIN_TRIM_MATERIAL_RE = /(?:^|\|\s*)(?:gold|iron|marble-[wb]|VCol_PBR_Front_r36_m0)\b/i;
+const THIN_TRIM_MATERIAL_RE =
+  /(?:^|\|\s*)(?:(?:gold|iron|bronze|verdigris|neon-gold|fuchsia|marble-[wb]|VCol_PBR_Front_r36_m0)\b|VCol_Emissive_)/i;
 
 export function getStaticWeldGridStep(materialName) {
   if (typeof materialName === 'string' && THIN_TRIM_MATERIAL_RE.test(materialName)) {
