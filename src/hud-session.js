@@ -2608,7 +2608,7 @@ export function createHudSession(bridge) {
     syncChatTabBadges();
     updateChatJumpLatest();
     renderChatTyping({ announce: false });
-    if (typeof outbox !== 'undefined' && outbox) {
+    if (typeof outbox !== 'undefined') {
       outbox.refreshLocale();
     } else if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
       offlineChatOutbox.render();
@@ -5672,7 +5672,7 @@ export function createHudSession(bridge) {
     trigger: audioSettingsSummary,
     isDetails: true,
     onOpen: () => {
-      if (!ensureSettingsPopover.isLoaded?.()) settingsStatus.setLoading();
+      if (!ensureSettingsPopover.isLoaded()) settingsStatus.setLoading();
       openSettingsPopover();
     },
     onClose: () => {
