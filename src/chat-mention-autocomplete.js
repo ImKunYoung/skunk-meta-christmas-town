@@ -1,4 +1,6 @@
-export const CHAT_MAX_LENGTH = 280;
+export const CHAT_MAX_LENGTH = 1000;
+export const CHAT_CHAR_COUNTER_THRESHOLD = 800;
+export const CHAT_MAX_LINES = 12;
 
 export const GROUP_MENTIONS_BY_CHANNEL = Object.freeze({
   room: Object.freeze([

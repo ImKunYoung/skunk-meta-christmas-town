@@ -378,6 +378,10 @@ export function createChatComposerPopoversController(bridge) {
       updateMentionSelectionInPlace(prevIndex, nextIndex);
       return true;
     }
+    if (event.key === 'Enter' && event.shiftKey) {
+      closeMentionPopover();
+      return false;
+    }
     if (event.key === 'Enter' || event.key === 'Tab') {
       event.preventDefault();
       event.stopPropagation();

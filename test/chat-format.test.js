@@ -781,8 +781,8 @@ test('isChatNearBottom and shouldAutoScrollChat hold scroll position beyond 24px
   );
 });
 
-test('insertEmojiAtCursor inserts curated emojis at selection and enforces 280-character limit', () => {
-  assert.equal(CHAT_MAX_LENGTH, 280);
+test('insertEmojiAtCursor inserts curated emojis at selection and enforces character limit', () => {
+  assert.equal(CHAT_MAX_LENGTH, 1000);
 
   const mid = insertEmojiAtCursor('Hello plaza', '🎉', 5, 5);
   assert.equal(mid.inserted, true);

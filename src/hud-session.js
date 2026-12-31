@@ -82,6 +82,8 @@ import {
 } from './chat-channels.js';
 import {
   buildMentionNames,
+  CHAT_CHAR_COUNTER_THRESHOLD,
+  CHAT_MAX_LENGTH,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
   findAdjacentChatLineControl,
   findFocusableChatLineControl,
@@ -93,6 +95,7 @@ import {
   resolveChatLandmarkWarp,
   setChatEditError,
   shouldAutoScrollChat,
+  syncAutoGrowTextarea,
   syncChatLineReactions,
   tokenizeChatText,
 } from './chat-format.js';
@@ -692,6 +695,14 @@ export function createHudSession(bridge) {
   const chatSubmit = chatForm.querySelector('button[type="submit"]');
   const chatStatus = get('chat-status');
   const chatBody = get('chat-body');
+  let chatCharCount = get('chat-char-count');
+  if (!chatCharCount && chatBody && chatForm) {
+    chatCharCount = document.createElement('p');
+    chatCharCount.id = 'chat-char-count';
+    chatCharCount.className = 'chat-char-count';
+    chatCharCount.hidden = true;
+    chatBody.insertBefore(chatCharCount, chatStatus);
+  }
   const chatRoomTopic = get('chat-room-topic');
   const chatRoomTopicText = get('chat-room-topic-text');
   const chatRoomTopicDismiss = get('chat-room-topic-dismiss');
@@ -7496,7 +7507,24 @@ export function createHudSession(bridge) {
     lastTypingSentAt = -Infinity;
   }
 
+  function syncChatComposerUi() {
+    syncAutoGrowTextarea(chatInput);
+    if (!chatCharCount) return;
+    const len = chatInput.value.length;
+    const max = Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
+    if (len > CHAT_CHAR_COUNTER_THRESHOLD) {
+      chatCharCount.hidden = false;
+      chatCharCount.textContent = t('chat.charCount', { count: len, max });
+      chatCharCount.classList.toggle('is-near-limit', len >= max - 50);
+    } else {
+      chatCharCount.hidden = true;
+      chatCharCount.textContent = '';
+      chatCharCount.classList.remove('is-near-limit');
+    }
+  }
+
   function handleLocalChatInput() {
+    syncChatComposerUi();
     if (isChatComposerBlocked()) {
       stopLocalTyping({ send: true });
       return;
@@ -10262,6 +10290,7 @@ export function createHudSession(bridge) {
     chatInputComposing = false;
     closeVisitorCard({ restoreFocus: false, announce: false });
     chatInput.value = '';
+    syncChatComposerUi();
     chatScope = 'room';
     resetChatAndRosterState({ stopTypingBeforeClearTarget: true });
     districtMap?.syncVisitors();
@@ -11227,6 +11256,7 @@ export function createHudSession(bridge) {
   });
   chatInput.addEventListener('compositionend', () => {
     chatInputComposing = false;
+    syncChatComposerUi();
     updateMentionAutocomplete();
   });
   chatInput.addEventListener('input', (event) => {
@@ -11244,6 +11274,8 @@ export function createHudSession(bridge) {
       !chatInputComposing &&
       (event.key === 'ArrowLeft' ||
         event.key === 'ArrowRight' ||
+        event.key === 'ArrowUp' ||
+        event.key === 'ArrowDown' ||
         event.key === 'Home' ||
         event.key === 'End')
     ) {
@@ -11255,7 +11287,21 @@ export function createHudSession(bridge) {
   });
   chatInput.addEventListener('keydown', (event) => {
     if (chatInputComposing || event.isComposing || event.keyCode === 229) return;
-    chatComposerPopovers?.handleMentionKeyDown(event);
+    if (chatComposerPopovers?.handleMentionKeyDown(event)) return;
+    if (
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      if (typeof chatForm.requestSubmit === 'function') {
+        chatForm.requestSubmit();
+      } else {
+        chatForm.dispatchEvent(new Event('submit', { cancelable: true }));
+      }
+    }
   });
   chatEmojiToggle?.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -11312,6 +11358,7 @@ export function createHudSession(bridge) {
       );
     }
     chatInput.value = '';
+    syncChatComposerUi();
   }
   chatForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -11362,6 +11409,7 @@ export function createHudSession(bridge) {
       stopLocalTyping({ send: false });
       clearChatReplyTarget({ announce: false });
       chatInput.value = '';
+      syncChatComposerUi();
       announceChatStatus(
         t('chat.offlineQueued', { count: queued.count, max: MAX_OFFLINE_CHAT_OUTBOX }),
         'chat-offline-queued',

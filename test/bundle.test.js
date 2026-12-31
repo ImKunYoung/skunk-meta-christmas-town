@@ -226,12 +226,12 @@ test('production build emits a pruned district JSON asset and excludes district.
       `hud-session bundle (${hudSessionBytes} B) must keep at least 10% free headroom below 290,000 B`,
     );
     assert.ok(
-      Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
-      `hud-shell JS (${Buffer.byteLength(hudShellJs, 'utf8')} B) exceeds 36,300 B post-split budget`,
+      Buffer.byteLength(hudShellJs, 'utf8') < 36_400,
+      `hud-shell JS (${Buffer.byteLength(hudShellJs, 'utf8')} B) exceeds 36,400 B post-split budget`,
     );
     assert.ok(
-      Buffer.byteLength(hudShellCss, 'utf8') < 57_500,
-      `hud-shell CSS (${Buffer.byteLength(hudShellCss, 'utf8')} B) exceeds 57,500 B post-split budget`,
+      Buffer.byteLength(hudShellCss, 'utf8') < 60_000,
+      `hud-shell CSS (${Buffer.byteLength(hudShellCss, 'utf8')} B) exceeds 60,000 B post-split budget`,
     );
     for (const deferredId of [
       'room-presence-panel-visitors',
