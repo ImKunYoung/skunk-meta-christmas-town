@@ -12,6 +12,7 @@ import {
   getContactShadowResources,
 } from '../src/character-pbr-textures.js';
 import { optimizeInstancingAsync } from '../src/city-batching.js';
+import { getCityTriplanarLuts } from '../src/city-triplanar.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
 import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
 import { createNpcSystem } from '../src/npcs.js';
@@ -1053,6 +1054,56 @@ test('two concurrent createWorld() instances keep character PBR textures alive u
       assert.equal(getCharacterPbrTextureRefCount(), 0);
       assert.equal(boneMat.map, null);
       assert.equal(activeShadow.mat.alphaMap, null);
+    });
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});
+
+test('world.dispose() disposes cached CocoCityTriplanarNoiseLut and CocoCityTriplanarNormalLut and allows fresh recreation', async () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = createEventTargetMock({ devicePixelRatio: 1 });
+
+  try {
+    await withFakeDocument(async () => {
+      const canvas = createEventTargetMock({
+        width: 320,
+        height: 180,
+        clientWidth: 320,
+        clientHeight: 180,
+        style: {},
+        focus() {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 180 }),
+      });
+      const mockGl = createMockWebGL2Context(canvas);
+      canvas.getContext = () => mockGl;
+
+      const world = createWorld(canvas, createFakeElement('div'), { bloom: false });
+      const lutsBefore = getCityTriplanarLuts();
+      assert.equal(lutsBefore.noiseLut.name, 'CocoCityTriplanarNoiseLut');
+      assert.equal(lutsBefore.normalLut.name, 'CocoCityTriplanarNormalLut');
+
+      const noiseDisposeSpy = spyMethod(lutsBefore.noiseLut, 'dispose');
+      const normalDisposeSpy = spyMethod(lutsBefore.normalLut, 'dispose');
+
+      world.dispose();
+
+      assert.equal(
+        noiseDisposeSpy(),
+        1,
+        'CocoCityTriplanarNoiseLut must be disposed by world.dispose()',
+      );
+      assert.equal(
+        normalDisposeSpy(),
+        1,
+        'CocoCityTriplanarNormalLut must be disposed by world.dispose()',
+      );
+
+      const lutsAfter = getCityTriplanarLuts();
+      assert.notEqual(lutsAfter, lutsBefore);
+      assert.notEqual(lutsAfter.noiseLut, lutsBefore.noiseLut);
+      assert.notEqual(lutsAfter.normalLut, lutsBefore.normalLut);
     });
   } finally {
     if (prevWindow === undefined) delete globalThis.window;

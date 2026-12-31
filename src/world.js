@@ -46,6 +46,7 @@ import {
   releaseCharacterPbrLifecycle,
 } from './character-pbr-lifecycle.js';
 import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
+import { disposeCityTriplanarLuts } from './city-triplanar-lifecycle.js';
 import { isSoftwareWebglRenderer, readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
@@ -1961,6 +1962,7 @@ export function createWorld(canvas, names, initialGraphics) {
       cityFarLod?.update(camera.position, graphics.preset, {
         force: true,
         anisotropy: effectiveAnisotropy,
+        softwareRenderer,
       });
       expansionOverlays?.updateLod?.(camera.position, graphics);
       gothicCastle?.updateLod?.(camera.position, graphics);
@@ -2311,10 +2313,11 @@ export function createWorld(canvas, names, initialGraphics) {
         });
         applyAltitudeFogToCity(city, altitudeFogStrength);
         syncDirectDithering();
-        cityFarLod = createCityFarLodController(city);
+        cityFarLod = createCityFarLodController(city, { softwareRenderer });
         cityFarLod.update(camera.position, graphics.preset, {
           force: true,
           anisotropy: effectiveAnisotropy,
+          softwareRenderer,
         });
         cityStats = { batches, nodes };
         cityRoot = city;
@@ -2474,6 +2477,7 @@ export function createWorld(canvas, names, initialGraphics) {
 
       cityPbr?.dispose();
       cityPbr = null;
+      disposeCityTriplanarLuts();
 
       twilightEnv.dispose();
 
@@ -2745,7 +2749,7 @@ export function createWorld(canvas, names, initialGraphics) {
         postProcessing?.bloomPass,
         graphics,
       );
-      cityFarLod?.update(camera.position, graphics.preset);
+      cityFarLod?.update(camera.position, graphics.preset, { softwareRenderer });
       expansionOverlays?.updateLod?.(camera.position, graphics);
       gothicCastle?.updateLod?.(camera.position, graphics);
       wizardingVillage?.updateLod?.(camera.position, graphics);

@@ -269,9 +269,9 @@ test('optimizeInstancingAsync merges standard and emissive materials before appl
     assert.match(mockShader.fragmentShader, /uFogHorizonColor/);
   }
 
-  // Only 3 distinct bounded program cache keys: transparent fog + opaque triplanar|fog + emissive-vcolor|triplanar|fog
+  // Only 3 distinct bounded program cache keys: transparent fog + opaque triplanar|fog + emissive-vcolor|fog
   assert.deepEqual([...cacheKeys].sort(), [
-    'city-batch-emissive-vcolor|city-triplanar-lut-v1|coco-atmospheric-fog-v1',
+    'city-batch-emissive-vcolor|coco-atmospheric-fog-v1',
     'city-triplanar-lut-v1|coco-atmospheric-fog-v1',
     'coco-atmospheric-fog-v1',
   ]);
