@@ -209,13 +209,6 @@ export function isGothicHallRegion(regionName = '') {
   return typeof regionName === 'string' && GOTHIC_HALL_REGION_RE.test(regionName);
 }
 
-export function resolveLocationMood({ regionName = '', spotKind = '' } = {}) {
-  if (spotKind === 'cave' || regionName === 'Cenote Crystal Cave') return 'cave';
-  if (spotKind === 'tunnel' || regionName === 'Marigold Vault Tunnel') return 'tunnel';
-  if (isGothicHallSpotKind(spotKind) || isGothicHallRegion(regionName)) return 'gothic_hall';
-  return 'outdoor';
-}
-
 /**
  * Classifies whether a runtime location is enclosed (cave, tunnel, Gothic hall, gym, or interior building)
  * using existing region labels, mood state, and spot kinds without extra spatial assets.

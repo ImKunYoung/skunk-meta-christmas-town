@@ -10,7 +10,6 @@ import {
   CHAT_REACTION_EMOJIS,
   CHAT_REACTION_RETENTION_LIMIT,
   computeReactionAudio,
-  computeReactionPan,
   getNpcEmojiReactionProfile,
   isValidChatReactionEmoji,
   NPC_EMOJI_REACTION_PROFILES,
@@ -2293,10 +2292,4 @@ test('computeReactionAudio rejects stacked cross-floor pairs, attenuates smoothl
   );
   assert.ok(noListenerFloor && Math.abs(noListenerFloor.gainScale - at14.gainScale) < 1e-6);
   assert.ok(noTargetFloor && Math.abs(noTargetFloor.gainScale - at14.gainScale) < 1e-6);
-
-  // Backward-compatible computeReactionPan remains unchanged
-  assert.ok(
-    Math.abs(computeReactionPan({ x: 0, north: 0 }, { x: 8, north: 0 }, 0, 24) - 0.75) < 1e-6,
-  );
-  assert.equal(computeReactionPan({ x: 0, north: 0 }, { x: 25, north: 0 }, 0, 24), null);
 });

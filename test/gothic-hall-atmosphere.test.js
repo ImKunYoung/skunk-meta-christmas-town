@@ -6,7 +6,6 @@ import {
   isEnclosedLocation,
   isGothicHallRegion,
   isGothicHallSpotKind,
-  resolveLocationMood,
 } from '../shared/navigation-shared.js';
 import {
   createAtmosphericFogUniforms,
@@ -18,14 +17,13 @@ import {
   resolveDistrictAmbientTheme,
   THEME_KEYS,
 } from '../src/audio.js';
-import { FOG_DENSITY, resolveMoodFogTarget } from '../src/city-batching.js';
-import { createGothicHallCandles, deriveGothicHallZones } from '../src/gothic-hall-candles.js';
 import {
-  applyMoodAtmosphere,
-  BLOOM_CONFIG,
-  createPostProcessing,
-  GOTHIC_HALL_BLOOM_CONFIG,
-} from '../src/world.js';
+  applyMoodAtmosphereValues,
+  FOG_DENSITY,
+  resolveMoodFogTarget,
+} from '../src/city-batching.js';
+import { createGothicHallCandles, deriveGothicHallZones } from '../src/gothic-hall-candles.js';
+import { BLOOM_CONFIG, createPostProcessing } from '../src/world.js';
 
 function createMockRenderer(pixelRatio = 1, width = 800, height = 600) {
   let pr = pixelRatio;
@@ -261,12 +259,6 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
   assert.equal(isGothicHallSpotKind('cathedral'), true);
   assert.equal(isGothicHallSpotKind('cafe'), false);
 
-  assert.equal(resolveLocationMood({ regionName: 'Gothic Great Hall' }), 'gothic_hall');
-  assert.equal(resolveLocationMood({ spotKind: 'gothic_hall' }), 'gothic_hall');
-  assert.equal(resolveLocationMood({ regionName: 'Cenote Crystal Cave' }), 'cave');
-  assert.equal(resolveLocationMood({ regionName: 'Marigold Vault Tunnel' }), 'tunnel');
-  assert.equal(resolveLocationMood({ regionName: 'Plaza of Memories' }), 'outdoor');
-
   assert.equal(isEnclosedLocation({ mood: 'gothic_hall' }), true);
   assert.equal(isEnclosedLocation({ regionName: 'Gothic Great Hall' }), true);
   assert.equal(isEnclosedLocation({ spotKind: 'gothic_hall' }), true);
@@ -299,21 +291,23 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
   const { bloomPass, dispose } = createPostProcessing(renderer, scene, camera);
 
   // Full gothic_hall mood
-  applyMoodAtmosphere({ hemiLight, personalLight, bloomPass, zoneFill: 0, gothicBlend: 1 });
+  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 1, BLOOM_CONFIG);
   assert.ok(
-    bloomPass.strength > BLOOM_CONFIG.strength &&
-      Math.abs(bloomPass.strength - GOTHIC_HALL_BLOOM_CONFIG.strength) < 1e-6,
+    bloomPass.strength > BLOOM_CONFIG.strength && Math.abs(bloomPass.strength - 0.24) < 1e-6,
     'gothic_hall must boost UnrealBloomPass strength for stained-glass glow',
   );
   assert.ok(
-    bloomPass.threshold < BLOOM_CONFIG.threshold &&
-      Math.abs(bloomPass.threshold - GOTHIC_HALL_BLOOM_CONFIG.threshold) < 1e-6,
+    bloomPass.radius > BLOOM_CONFIG.radius && Math.abs(bloomPass.radius - 0.28) < 1e-6,
+    'gothic_hall must widen UnrealBloomPass radius for stained-glass glow',
+  );
+  assert.ok(
+    bloomPass.threshold < BLOOM_CONFIG.threshold && Math.abs(bloomPass.threshold - 1.15) < 1e-6,
   );
   assert.ok(hemiLight.color.r > hemiLight.color.b, 'hemiLight sky shifts to warm amber');
   assert.ok(personalLight.intensity > 2.1, 'personalLight boosts warmth inside Gothic hall');
 
   // Exiting back to outdoor restores exact baseline BLOOM_CONFIG and outdoor light parameters
-  applyMoodAtmosphere({ hemiLight, personalLight, bloomPass, zoneFill: 0, gothicBlend: 0 });
+  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, BLOOM_CONFIG);
   assert.equal(bloomPass.strength, BLOOM_CONFIG.strength);
   assert.equal(bloomPass.radius, BLOOM_CONFIG.radius);
   assert.equal(bloomPass.threshold, BLOOM_CONFIG.threshold);

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { createSoaringAlebrijes } from '../src/alebrijes.js';
 import { boneMat, cheekMat, eyeMat, pantsMat, shoeMat } from '../src/calavera.js';
 import { createCharacter, createCharacterSystem } from '../src/character.js';
+import { createMoodAtmosphereController } from '../src/city-batching.js';
 import { applyPbrMacroVariationShader } from '../src/city-pbr.js';
 import {
   applyFresnelRimShader,
@@ -12,7 +13,7 @@ import {
   FRESNEL_RIM_PRESETS,
 } from '../src/fresnel-rim.js';
 import { createNpcSystem } from '../src/npcs.js';
-import { BLOOM_CONFIG, computeZoneFillFactor } from '../src/world.js';
+import { BLOOM_CONFIG } from '../src/world.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
 test('FRESNEL_RIM_PRESETS uses stronger rim on characters than architecture and stays strictly below bloom threshold', () => {
@@ -195,32 +196,38 @@ test('shared calavera, visitor, NPC, and alebrije materials all carry determinis
   alebrijes.dispose();
 });
 
-test('computeZoneFillFactor eases smoothly between open plazas, stairways, Lower City, and enclosed moods', () => {
-  assert.equal(computeZoneFillFactor(null, 'outdoor'), 0, 'landing vista stays at baseline');
+test('createMoodAtmosphereController eases zone fill smoothly between open plazas, stairways, Lower City, and enclosed moods', () => {
+  const hemiLight = new THREE.HemisphereLight('#c4a0f5', '#7e3b76', 1.14);
+  const personalLight = new THREE.PointLight('#ffb652', 2.1, 16, 1.85);
+  const controller = createMoodAtmosphereController({
+    scene: { fog: new THREE.FogExp2('#251858', 0.0024) },
+    hemiLight,
+    personalLight,
+    altitudeFogStrength: { value: 0 },
+    updateAtmosphericFogUniforms: () => {},
+    sharedFogUniforms: {},
+  });
+  const cameraDir = new THREE.Vector3(0, 0, -1);
+  const sampleZoneFill = (player, mood) => {
+    controller.step(mood, player, cameraDir, 1, null, BLOOM_CONFIG);
+    return (hemiLight.intensity - 1.14) / 0.24;
+  };
+
+  assert.equal(sampleZoneFill(null, 'outdoor'), 0, 'landing vista stays at baseline');
+  assert.equal(sampleZoneFill({ floor: 0.9 }, 'outdoor'), 0, 'Plaza of Memories stays at baseline');
+  assert.equal(sampleZoneFill({ floor: 8.1 }, 'outdoor'), 0, 'Crown Overlook stays at baseline');
+  assert.equal(sampleZoneFill({ floor: 0 }, 'outdoor'), 0, 'Marigold Bridge stays at baseline');
   assert.equal(
-    computeZoneFillFactor({ floor: 0.9 }, 'outdoor'),
-    0,
-    'Plaza of Memories stays at baseline',
-  );
-  assert.equal(
-    computeZoneFillFactor({ floor: 8.1 }, 'outdoor'),
-    0,
-    'Crown Overlook stays at baseline',
-  );
-  assert.equal(
-    computeZoneFillFactor({ floor: 0 }, 'outdoor'),
-    0,
-    'Marigold Bridge stays at baseline',
-  );
-  assert.equal(
-    computeZoneFillFactor({ floor: -3.6 }, 'outdoor'),
+    sampleZoneFill({ floor: -3.6 }, 'outdoor'),
     1,
     'Lower City corridor reaches full alley fill',
   );
-  const midStair = computeZoneFillFactor({ floor: -1.9 }, 'outdoor');
+  assert.equal(personalLight.distance, 28, 'full zone fill extends personalLight distance');
+  assert.equal(personalLight.intensity, 3, 'full zone fill boosts personalLight intensity');
+  const midStair = sampleZoneFill({ floor: -1.9 }, 'outdoor');
   assert.ok(midStair > 0.4 && midStair < 0.6, `expected smooth mid-stair ramp, got ${midStair}`);
-  assert.equal(computeZoneFillFactor({ floor: 2.7 }, 'tunnel'), 1, 'tunnel mood engages fill');
-  assert.equal(computeZoneFillFactor({ floor: 2.7 }, 'cave'), 1, 'cave mood engages fill');
+  assert.equal(sampleZoneFill({ floor: 2.7 }, 'tunnel'), 1, 'tunnel mood engages fill');
+  assert.equal(sampleZoneFill({ floor: 2.7 }, 'cave'), 1, 'cave mood engages fill');
 });
 
 test('applyFresnelRimToObject patches unique opaque MeshStandardMaterials across a hierarchy', () => {
