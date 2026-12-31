@@ -8,6 +8,7 @@ import { createCharacterSystem } from '../src/character.js';
 import { createDistrictMap } from '../src/district-map.js';
 import {
   createBackgroundInertController,
+  createDynamicTablistController,
   createHoverFocusAutoDismiss,
   createModalDialogShell,
   createTablistController,
@@ -3057,4 +3058,183 @@ test('migrated UI modules use setElementHidden/setElementDisabled instead of imp
       `${relativePath} should use setElementHidden/setElementDisabled instead of inline restoreFocusBeforeHide/restoreFocusBeforeDisable`,
     );
   }
+});
+
+test('createDynamicTablistController manages keyed tabs, roving tabindex, aria-controls, keyboard navigation, and focus fallback', () => {
+  function makeInteractiveDoc() {
+    const doc = { activeElement: null };
+    function makeEl(tagName, id = '') {
+      const attrs = new Map();
+      const listeners = new Map();
+      const childNodes = [];
+      const el = {
+        id,
+        tagName: tagName.toUpperCase(),
+        type: '',
+        className: '',
+        hidden: false,
+        disabled: false,
+        inert: false,
+        isConnected: true,
+        textContent: '',
+        tabIndex: 0,
+        dataset: {},
+        parentElement: null,
+        ownerDocument: doc,
+        childNodes,
+        get children() {
+          return childNodes;
+        },
+        setAttribute(name, value) {
+          attrs.set(name, String(value));
+          if (name === 'tabindex') el.tabIndex = Number.parseInt(value, 10);
+        },
+        getAttribute(name) {
+          return attrs.get(name) ?? null;
+        },
+        insertBefore(node, ref) {
+          const existing = childNodes.indexOf(node);
+          if (existing !== -1) childNodes.splice(existing, 1);
+          const refIdx = ref ? childNodes.indexOf(ref) : -1;
+          if (refIdx === -1) childNodes.push(node);
+          else childNodes.splice(refIdx, 0, node);
+          node.parentElement = el;
+          return node;
+        },
+        removeChild(node) {
+          const idx = childNodes.indexOf(node);
+          if (idx !== -1) childNodes.splice(idx, 1);
+          if (node.parentElement === el) node.parentElement = null;
+          if (doc.activeElement === node || node.contains?.(doc.activeElement)) {
+            doc.activeElement = null;
+          }
+          return node;
+        },
+        remove() {
+          el.parentElement?.removeChild(el);
+        },
+        contains(target) {
+          if (target === el) return true;
+          return childNodes.some((child) => child.contains?.(target));
+        },
+        addEventListener(type, fn) {
+          const list = listeners.get(type) ?? [];
+          list.push(fn);
+          listeners.set(type, list);
+        },
+        dispatchEvent(event) {
+          for (const fn of listeners.get(event.type) ?? []) fn(event);
+        },
+        focus() {
+          doc.activeElement = el;
+        },
+      };
+      return el;
+    }
+    doc.createElement = (tag) => makeEl(tag);
+    return { doc, makeEl };
+  }
+
+  const { doc, makeEl } = makeInteractiveDoc();
+  const tablist = makeEl('div', 'dynamic-tabs');
+  const fallbackBtn = makeEl('button', 'fallback-btn');
+  let activeId = 'a';
+  const selectedCalls = [];
+  let fallbackCalls = 0;
+
+  const ctrl = createDynamicTablistController({
+    tablist,
+    controlsId: 'dynamic-panel',
+    className: 'dyn-tab',
+    datasetKey: 'itemId',
+    onSelect: (id, meta) => {
+      selectedCalls.push({ id, viaKeyboard: meta.viaKeyboard });
+      activeId = id;
+      ctrl.sync(
+        currentItems.map((item) => ({ ...item, selected: item.id === activeId })),
+        { doc },
+      );
+    },
+    getFallbackTargets: () => [fallbackBtn],
+    onFallback: () => {
+      fallbackCalls += 1;
+    },
+  });
+
+  let currentItems = [
+    { id: 'a', label: 'Alpha', selected: true },
+    { id: 'b', label: 'Beta', selected: false },
+    { id: 'c', label: 'Gamma', selected: false },
+  ];
+  ctrl.sync(currentItems, { doc });
+
+  assert.equal(tablist.children.length, 3);
+  const [btnA, btnB, btnC] = tablist.children;
+  for (const btn of [btnA, btnB, btnC]) {
+    assert.equal(btn.tagName, 'BUTTON');
+    assert.equal(btn.getAttribute('role'), 'tab');
+    assert.equal(btn.getAttribute('aria-controls'), 'dynamic-panel');
+  }
+  assert.equal(btnA.getAttribute('aria-selected'), 'true');
+  assert.equal(btnA.getAttribute('tabindex'), '0');
+  assert.equal(btnB.getAttribute('tabindex'), '-1');
+  assert.equal(btnC.getAttribute('tabindex'), '-1');
+
+  // ArrowRight, ArrowLeft, Home, End wrap-around navigation
+  btnA.focus();
+  btnA.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowLeft',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(doc.activeElement, btnC);
+  assert.equal(btnC.getAttribute('aria-selected'), 'true');
+  assert.equal(btnC.getAttribute('tabindex'), '0');
+  assert.equal(btnA.getAttribute('tabindex'), '-1');
+
+  btnC.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowRight',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(doc.activeElement, btnA);
+  assert.equal(btnA.getAttribute('aria-selected'), 'true');
+
+  btnA.dispatchEvent({ type: 'keydown', key: 'End', preventDefault() {}, stopPropagation() {} });
+  assert.equal(doc.activeElement, btnC);
+  btnC.dispatchEvent({ type: 'keydown', key: 'Home', preventDefault() {}, stopPropagation() {} });
+  assert.equal(doc.activeElement, btnA);
+
+  // Label update + new tab reuses existing nodes and preserves focus
+  btnB.focus();
+  currentItems = [
+    { id: 'a', label: 'Alpha 2', selected: true },
+    { id: 'b', label: 'Beta Renamed', selected: false },
+    { id: 'c', label: 'Gamma', selected: false },
+    { id: 'd', label: 'Delta', selected: false },
+  ];
+  ctrl.sync(currentItems, { doc });
+  assert.equal(tablist.children[0], btnA);
+  assert.equal(tablist.children[1], btnB);
+  assert.equal(btnB.textContent, 'Beta Renamed');
+  assert.equal(doc.activeElement, btnB);
+
+  // Removing focused tab moves focus to adjacent surviving tab
+  currentItems = [
+    { id: 'a', label: 'Alpha 2', selected: true },
+    { id: 'c', label: 'Gamma', selected: false },
+    { id: 'd', label: 'Delta', selected: false },
+  ];
+  ctrl.sync(currentItems, { doc });
+  assert.equal(doc.activeElement, btnC);
+
+  // Removing all tabs falls back to configured fallback target
+  currentItems = [];
+  ctrl.sync(currentItems, { doc });
+  assert.equal(tablist.children.length, 0);
+  assert.equal(doc.activeElement, fallbackBtn);
+  assert.equal(fallbackCalls, 0);
+  assert.ok(selectedCalls.every((entry) => entry.viaKeyboard === true));
 });

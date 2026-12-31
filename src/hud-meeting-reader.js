@@ -410,6 +410,11 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <div id="meeting-board-pages-bar" class="meeting-board-pages-bar reflow-row">
       <div id="meeting-board-pages-tabs" class="meeting-board-pages-tabs" role="tablist" aria-label="Whiteboard pages" data-i18n-aria-label="meeting.boardPagesAria"></div>
       <div class="meeting-board-pages-meta">
+        <div id="meeting-board-page-actions" class="meeting-board-page-actions" role="group" aria-label="Active whiteboard page actions" data-i18n-aria-label="meeting.boardPageActionsAria">
+          <button id="meeting-board-page-rename" type="button" class="meeting-board-page-action-btn meeting-board-page-rename-btn target-min" aria-label="Rename Page 1"><span aria-hidden="true">✎</span></button>
+          <input id="meeting-board-page-rename-input" type="text" class="meeting-board-page-rename-input" maxlength="32" aria-label="Page title" data-i18n-aria-label="meeting.boardPageRenameInputAria" hidden />
+          <button id="meeting-board-page-delete" type="button" class="meeting-board-page-action-btn meeting-board-page-delete-btn target-min" aria-controls="meeting-board-page-delete-confirm" aria-expanded="false" aria-label="Delete Page 1" hidden><span aria-hidden="true">×</span></button>
+        </div>
         <span id="meeting-board-pages-count" class="meeting-board-pages-count">1 / 6 pages</span>
         <button id="meeting-board-page-add" type="button" class="meeting-board-page-add-btn target-min reflow-btn" data-i18n="meeting.boardPageAdd" aria-label="Add whiteboard page" data-i18n-aria-label="meeting.boardPageAddAria">+ Page</button>
       </div>

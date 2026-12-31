@@ -93,6 +93,10 @@ const BOARD_CONFIRM_IDS = [
   'meeting-board-clear-cancel',
   'meeting-board-pages-bar',
   'meeting-board-pages-tabs',
+  'meeting-board-page-actions',
+  'meeting-board-page-rename',
+  'meeting-board-page-rename-input',
+  'meeting-board-page-delete',
   'meeting-board-pages-count',
   'meeting-board-page-add',
   'meeting-board-page-delete-confirm',
@@ -154,6 +158,8 @@ const PRESETS = {
       'meeting-slide-pointer-overlay',
       'meeting-board-clear-confirm',
       'meeting-board-page-delete-confirm',
+      'meeting-board-page-rename-input',
+      'meeting-board-page-delete',
     ],
   },
   'whiteboard-items': {
@@ -219,7 +225,12 @@ const PRESETS = {
     withBoardCanvas: true,
     includeCompositeOp: false,
     wireConfirmWrap: true,
-    hiddenIds: ['meeting-board-clear-confirm', 'meeting-board-page-delete-confirm'],
+    hiddenIds: [
+      'meeting-board-clear-confirm',
+      'meeting-board-page-delete-confirm',
+      'meeting-board-page-rename-input',
+      'meeting-board-page-delete',
+    ],
   },
   'polls-timer': {
     ids: [...SLIDE_IDS, ...TIMER_IDS, ...POLL_IDS, ...NOTES_IDS],

@@ -237,6 +237,7 @@ export const MESSAGES_KO_MEETING = {
   'meeting.boardToolCircle': '원',
   'meeting.boardToolArrow': '화살표',
   'meeting.boardPagesAria': '화이트보드 페이지',
+  'meeting.boardPageActionsAria': '현재 화이트보드 페이지 작업',
   'meeting.boardPageCount': '{count} / {max} 페이지',
   'meeting.boardPageAdd': '+ 페이지',
   'meeting.boardPageAddAria': '화이트보드 페이지 추가',

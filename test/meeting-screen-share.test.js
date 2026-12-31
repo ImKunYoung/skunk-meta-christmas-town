@@ -2700,3 +2700,238 @@ test('HUD shows Reconnect controls for failed/viewer_limit viewers, keeps sharer
   assert.equal(reconnectBtnEl.hidden, true);
   assert.match(overlayDetailEl.textContent, /watch shared screens/i);
 });
+
+test('#meeting-screen-sharer-tabs reuses keyed tabs, sets aria-controls & roving tabindex, supports arrow/Home/End navigation, and preserves focus across sharer updates', () => {
+  setLocale('en');
+  const fakeDoc = { activeElement: null };
+  function makeEl(tagName, id = '') {
+    const attrs = new Map();
+    const listeners = new Map();
+    const childNodes = [];
+    const el = {
+      id,
+      tagName: tagName.toUpperCase(),
+      type: '',
+      className: '',
+      hidden: false,
+      disabled: false,
+      inert: false,
+      isConnected: true,
+      textContent: '',
+      tabIndex: 0,
+      dataset: {},
+      parentElement: null,
+      ownerDocument: fakeDoc,
+      childNodes,
+      get children() {
+        return childNodes;
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === 'tabindex') el.tabIndex = Number.parseInt(v, 10);
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      insertBefore(node, ref) {
+        const existing = childNodes.indexOf(node);
+        if (existing !== -1) childNodes.splice(existing, 1);
+        const refIdx = ref ? childNodes.indexOf(ref) : -1;
+        if (refIdx === -1) childNodes.push(node);
+        else childNodes.splice(refIdx, 0, node);
+        node.parentElement = el;
+        return node;
+      },
+      removeChild(node) {
+        const idx = childNodes.indexOf(node);
+        if (idx !== -1) childNodes.splice(idx, 1);
+        if (node.parentElement === el) node.parentElement = null;
+        if (fakeDoc.activeElement === node || node.contains?.(fakeDoc.activeElement)) {
+          fakeDoc.activeElement = null;
+        }
+        return node;
+      },
+      remove() {
+        el.parentElement?.removeChild(el);
+      },
+      contains(target) {
+        if (target === el) return true;
+        return childNodes.some((child) => child.contains?.(target));
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatchEvent(event) {
+        for (const fn of listeners.get(event.type) ?? []) fn(event);
+      },
+      focus() {
+        fakeDoc.activeElement = el;
+      },
+    };
+    return el;
+  }
+  fakeDoc.createElement = (tag) => makeEl(tag);
+
+  const switcherEl = makeEl('div', 'meeting-screen-switcher');
+  const sharerTabsEl = makeEl('div', 'meeting-screen-sharer-tabs');
+  switcherEl.insertBefore(sharerTabsEl, null);
+  const shareBtnEl = makeEl('button', 'meeting-screen-share-btn');
+  const stopBtnEl = makeEl('button', 'meeting-screen-stop-btn');
+  stopBtnEl.hidden = true;
+  const screenToggleEl = makeEl('button', 'meeting-screen-toggle');
+
+  let mockState = {
+    role: 'viewer',
+    status: 'live',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-maria',
+    selectedSessionId: 'sess-maria',
+    presenterId: 'p-maria',
+    presenterName: 'Maria',
+    stream: null,
+    hasAudio: false,
+    viewerCount: 1,
+    fps: 30,
+    errorReason: null,
+    isSupported: true,
+    supportReason: 'ok',
+    isPresenting: false,
+    shares: [
+      { sessionId: 'sess-maria', presenterId: 'p-maria', presenterName: 'Maria', startedAt: 1000 },
+      { sessionId: 'sess-alex', presenterId: 'p-alex', presenterName: 'Alex', startedAt: 2000 },
+    ],
+    maxSharers: MEETING_SCREEN_MAX_SHARERS,
+  };
+
+  const selectedSessions = [];
+  const hud = createPrivateZoneHudController({
+    slideReaderEl: makeEl('div', 'meeting-slide-reader'),
+    screenToggleEl,
+    screenSwitcherEl: switcherEl,
+    screenSharerTabsEl: sharerTabsEl,
+    screenShareBtnEl: shareBtnEl,
+    screenStopBtnEl: stopBtnEl,
+    getScreenState: () => mockState,
+    getSelfId: () => 'v1',
+    onSelectScreenShare: (sessionId) => {
+      selectedSessions.push(sessionId);
+      mockState = { ...mockState, sessionId, selectedSessionId: sessionId };
+      hud.syncScreen(CONSEJO.id);
+    },
+  });
+
+  hud.setActiveZone(CONSEJO);
+  assert.equal(sharerTabsEl.children.length, 2);
+  const [mariaTab, alexTab] = sharerTabsEl.children;
+  assert.equal(mariaTab.getAttribute('role'), 'tab');
+  assert.equal(mariaTab.getAttribute('aria-controls'), 'meeting-screen-stage');
+  assert.equal(mariaTab.getAttribute('aria-selected'), 'true');
+  assert.equal(mariaTab.getAttribute('tabindex'), '0');
+  assert.equal(alexTab.getAttribute('aria-controls'), 'meeting-screen-stage');
+  assert.equal(alexTab.getAttribute('aria-selected'), 'false');
+  assert.equal(alexTab.getAttribute('tabindex'), '-1');
+
+  // ArrowRight moves focus and selection to Alex; ArrowRight wraps back to Maria
+  mariaTab.focus();
+  mariaTab.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowRight',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(fakeDoc.activeElement, alexTab);
+  assert.equal(alexTab.getAttribute('aria-selected'), 'true');
+  assert.equal(alexTab.getAttribute('tabindex'), '0');
+  assert.equal(mariaTab.getAttribute('tabindex'), '-1');
+
+  alexTab.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowRight',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(fakeDoc.activeElement, mariaTab);
+  assert.equal(mariaTab.getAttribute('aria-selected'), 'true');
+
+  // End -> Alex, Home -> Maria, ArrowLeft -> Alex
+  mariaTab.dispatchEvent({
+    type: 'keydown',
+    key: 'End',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(fakeDoc.activeElement, alexTab);
+  alexTab.dispatchEvent({
+    type: 'keydown',
+    key: 'Home',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(fakeDoc.activeElement, mariaTab);
+  mariaTab.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowLeft',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(fakeDoc.activeElement, alexTab);
+
+  // Another sharer joins and Alex renames -> existing tab nodes reused and focus stays on Alex
+  mockState = {
+    ...mockState,
+    shares: [
+      { sessionId: 'sess-maria', presenterId: 'p-maria', presenterName: 'Maria', startedAt: 1000 },
+      {
+        sessionId: 'sess-alex',
+        presenterId: 'p-alex',
+        presenterName: 'Alex (Host)',
+        startedAt: 2000,
+      },
+      { sessionId: 'sess-sam', presenterId: 'p-sam', presenterName: 'Sam', startedAt: 3000 },
+    ],
+  };
+  hud.syncScreen(CONSEJO.id);
+  assert.equal(sharerTabsEl.children.length, 3);
+  assert.equal(sharerTabsEl.children[0], mariaTab);
+  assert.equal(sharerTabsEl.children[1], alexTab);
+  const samTab = sharerTabsEl.children[2];
+  assert.equal(alexTab.textContent, 'Alex (Host)');
+  assert.equal(fakeDoc.activeElement, alexTab);
+
+  // Focused sharer (Alex) stops sharing -> focus moves to adjacent sharer tab (Sam)
+  mockState = {
+    ...mockState,
+    sessionId: 'sess-maria',
+    selectedSessionId: 'sess-maria',
+    shares: [
+      { sessionId: 'sess-maria', presenterId: 'p-maria', presenterName: 'Maria', startedAt: 1000 },
+      { sessionId: 'sess-sam', presenterId: 'p-sam', presenterName: 'Sam', startedAt: 3000 },
+    ],
+  };
+  hud.syncScreen(CONSEJO.id);
+  assert.equal(sharerTabsEl.children.length, 2);
+  assert.equal(fakeDoc.activeElement, samTab);
+
+  // All sharers stop -> switcher hides and focus moves to #meeting-screen-share-btn
+  mockState = {
+    ...mockState,
+    role: 'idle',
+    status: 'idle',
+    sessionId: null,
+    selectedSessionId: null,
+    shares: [],
+  };
+  hud.syncScreen(CONSEJO.id);
+  assert.equal(switcherEl.hidden, true);
+  assert.equal(sharerTabsEl.children.length, 0);
+  assert.equal(fakeDoc.activeElement, shareBtnEl);
+  assert.deepEqual(selectedSessions, [
+    'sess-alex',
+    'sess-maria',
+    'sess-alex',
+    'sess-maria',
+    'sess-alex',
+  ]);
+});
