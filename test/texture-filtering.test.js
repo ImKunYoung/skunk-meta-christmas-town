@@ -331,6 +331,16 @@ test('world.js wires hardware anisotropy clamping, city load filtering before co
     /createLazyPresentationScreens\(uiScene,\s*\{[\s\S]*?getAnisotropy:\s*\(\)\s*=>\s*effectiveAnisotropy/,
     'createWorld must pass effective anisotropy getter into createLazyPresentationScreens',
   );
+  assert.match(
+    createWorldBody,
+    /const mountAlebrijes =[\s\S]*?createAlebrijesFlock\([\s\S]*?anisotropy:\s*effectiveAnisotropy[\s\S]*?maxAnisotropy:\s*effectiveMaxAnisotropy/,
+    'mountAlebrijes must pass effectiveAnisotropy and effectiveMaxAnisotropy when creating the flock',
+  );
+  assert.match(
+    createWorldBody,
+    /function applyTextureFiltering\(\)\s*\{[\s\S]*?alebrijes\?\.setAnisotropy\?\.\(effectiveAnisotropy,\s*effectiveMaxAnisotropy\);/,
+    'applyTextureFiltering must update alebrije texture anisotropy live',
+  );
 
   const loadIdx = createWorldBody.indexOf('async load(');
   const filterIdx = createWorldBody.indexOf('applyObjectTextureFiltering(city,', loadIdx);
