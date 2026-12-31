@@ -17,6 +17,8 @@ import {
   WEBCAM_LOW_BW_MAX_BITRATE_BPS,
   WEBCAM_LOW_BW_WIDTH,
   WEBCAM_MAX_REMOTE_DESKTOP,
+  WEBCAM_MAX_REMOTE_EXPANDED_DESKTOP,
+  WEBCAM_MAX_REMOTE_EXPANDED_NARROW,
   WEBCAM_MAX_REMOTE_NARROW,
   WEBCAM_SDP_MAX_LENGTH,
 } from '../shared/webcam.js';
@@ -1134,6 +1136,17 @@ test('bubblesHud.sync performs zero DOM writes and zero play() calls in steady s
   hud.refreshLocale();
   assert.ok(counters.domWrites > 0, 'refreshLocale() must update localized labels');
   assert.equal(strip.getAttribute('aria-label'), 'ko:webcam.stripAria');
+  const galleryControls = strip.children.find((c) =>
+    c.classList.contains('webcam-gallery-controls'),
+  );
+  assert.ok(galleryControls, 'expanded gallery must render pagination/collapse controls');
+  const galleryCollapseBtn = galleryControls.children.find((c) =>
+    c.classList.contains('webcam-gallery-collapse'),
+  );
+  assert.equal(galleryCollapseBtn.getAttribute('aria-label'), 'ko:webcam.collapseGallery');
+
+  // Collapsing back to compact mode exposes localized +2 overflow button
+  hud.setGalleryExpanded(false);
   const overflowBtn = strip.children.find((c) => c.classList.contains('webcam-bubble-overflow'));
   assert.equal(overflowBtn.getAttribute('aria-label'), 'ko:webcam.overflowAria:2');
 
@@ -2397,4 +2410,467 @@ test('blur gate restores focus on dismiss/auto-hide/mode transitions, labels pro
 
     runtime.reset();
   }
+});
+
+test('expanded gallery paginates 7 desktop cameras (6 per page), clamps pageIndex when peers leave, and supports narrow 4-per-page mode', () => {
+  const mockDoc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+  let narrow = false;
+  const strip = createMockElement('section');
+  const remoteStreams = new Map();
+  const peers = new Map();
+  for (let i = 1; i <= 7; i += 1) {
+    const id = `peer-${i}`;
+    peers.set(id, {
+      id,
+      name: `Visitor ${i}`,
+      x: i * 1.1,
+      north: 0,
+      floor: 0,
+      camera: true,
+      mic: true,
+      speaking: false,
+    });
+    remoteStreams.set(id, createFakeStream());
+  }
+
+  const t = (key, params = {}) => {
+    let text = MESSAGES_EN_WEBCAM[key] ?? key;
+    for (const [k, v] of Object.entries(params)) {
+      text = text.replaceAll(`{${k}}`, String(v));
+    }
+    return text;
+  };
+
+  const hud = createWebcamBubblesHudController({
+    strip,
+    doc: mockDoc,
+    getSelf: () => ({ id: 'self', name: 'Alma', x: 0, north: 0, floor: 0, camera: false }),
+    others: peers,
+    getWebcam: () => ({
+      enabled: false,
+      localStream: null,
+      mirrored: true,
+      getRemoteStreams: () => remoteStreams,
+    }),
+    isNarrowViewport: () => narrow,
+    t,
+  });
+
+  // Compact desktop mode shows 4 remote tiles and +3 overflow chip
+  const compact = hud.sync();
+  assert.equal(compact.visibleRemote.length, WEBCAM_MAX_REMOTE_DESKTOP);
+  assert.equal(compact.overflowCount, 3);
+  const overflowBtn = strip.children.find((c) => c.classList.contains('webcam-bubble-overflow'));
+  assert.equal(overflowBtn.textContent, '+3');
+
+  // Clicking +3 expands gallery into paginated desktop grid (6 on page 1, 1 on page 2)
+  overflowBtn.dispatch('click');
+  assert.equal(hud.galleryExpanded, true);
+  assert.equal(hud.pageIndex, 0);
+  assert.equal(hud.totalPages, 2);
+  const page1Tiles = strip.children.filter((c) => c.classList.contains('webcam-bubble-remote'));
+  assert.equal(page1Tiles.length, WEBCAM_MAX_REMOTE_EXPANDED_DESKTOP);
+  assert.deepEqual(
+    page1Tiles.map((c) => c.dataset.peerId),
+    ['peer-1', 'peer-2', 'peer-3', 'peer-4', 'peer-5', 'peer-6'],
+  );
+
+  const controls = strip.children.find((c) => c.classList.contains('webcam-gallery-controls'));
+  const pagination = controls.children.find((c) =>
+    c.classList.contains('webcam-gallery-pagination'),
+  );
+  const prevBtn = pagination.children.find((c) => c.classList.contains('webcam-gallery-prev'));
+  const statusEl = pagination.children.find((c) =>
+    c.classList.contains('webcam-gallery-page-status'),
+  );
+  const nextBtn = pagination.children.find((c) => c.classList.contains('webcam-gallery-next'));
+  const collapseBtn = controls.children.find((c) =>
+    c.classList.contains('webcam-gallery-collapse'),
+  );
+
+  assert.equal(prevBtn.disabled, true);
+  assert.equal(nextBtn.disabled, false);
+  assert.equal(statusEl.textContent, 'Page 1 / 2 · 7 in call');
+
+  // Clicking Next loads page 2 with the remaining peer
+  nextBtn.dispatch('click');
+  assert.equal(hud.pageIndex, 1);
+  assert.equal(prevBtn.disabled, false);
+  assert.equal(nextBtn.disabled, true);
+  assert.equal(statusEl.textContent, 'Page 2 / 2 · 7 in call');
+  const page2Tiles = strip.children.filter((c) => c.classList.contains('webcam-bubble-remote'));
+  assert.deepEqual(
+    page2Tiles.map((c) => c.dataset.peerId),
+    ['peer-7'],
+  );
+
+  // When peer-7 leaves while on page 2, pageIndex clamps back to page 0 (Page 1 / 1)
+  peers.delete('peer-7');
+  const clamped = hud.sync();
+  assert.equal(clamped.pageIndex, 0);
+  assert.equal(clamped.totalPages, 1);
+  assert.equal(clamped.visibleRemote.length, 6);
+  assert.equal(prevBtn.disabled, true);
+  assert.equal(nextBtn.disabled, true);
+  assert.equal(statusEl.textContent, 'Page 1 / 1 · 6 in call');
+
+  // Narrow viewport (<= 768px) expanded mode shows 4 remote tiles per page
+  narrow = true;
+  const narrowExpanded = hud.sync();
+  assert.equal(narrowExpanded.visibleRemote.length, WEBCAM_MAX_REMOTE_EXPANDED_NARROW);
+  assert.equal(narrowExpanded.totalPages, 2);
+  assert.equal(statusEl.textContent, 'Page 1 / 2 · 6 in call');
+
+  // Clicking Collapse returns to compact mode (2 narrow tiles + +4 chip)
+  collapseBtn.dispatch('click');
+  assert.equal(hud.galleryExpanded, false);
+  assert.equal(hud.pageIndex, 0);
+  assert.equal(strip.dataset.expanded, 'false');
+  const collapsedOverflow = strip.children.find((c) =>
+    c.classList.contains('webcam-bubble-overflow'),
+  );
+  assert.equal(collapsedOverflow.textContent, '+4');
+});
+
+test('mixed call renders 3 camera-on and 2 camera-off voice peers with speaking rings/mic icons and zero WebRTC video PCs for audio-only peers', () => {
+  const mockDoc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+  const strip = createMockElement('section');
+  const createdPeerIds = [];
+  const peers = new Map([
+    [
+      'cam-1',
+      {
+        id: 'cam-1',
+        name: 'Elena',
+        x: 1,
+        north: 0,
+        floor: 0,
+        camera: true,
+        mic: true,
+        speaking: false,
+      },
+    ],
+    [
+      'cam-2',
+      {
+        id: 'cam-2',
+        name: 'Mateo',
+        x: 2,
+        north: 0,
+        floor: 0,
+        camera: true,
+        mic: true,
+        speaking: true,
+      },
+    ],
+    [
+      'cam-3',
+      {
+        id: 'cam-3',
+        name: 'Sofia',
+        x: 3,
+        north: 0,
+        floor: 0,
+        camera: true,
+        mic: false,
+        speaking: false,
+      },
+    ],
+    [
+      'audio-1',
+      {
+        id: 'audio-1',
+        name: 'Lucia',
+        x: 1.5,
+        north: 0,
+        floor: 0,
+        camera: false,
+        mic: true,
+        speaking: true,
+      },
+    ],
+    [
+      'audio-2',
+      {
+        id: 'audio-2',
+        name: 'Carlos',
+        x: 2.5,
+        north: 0,
+        floor: 0,
+        camera: false,
+        mic: true,
+        speaking: false,
+      },
+    ],
+    [
+      'silent-idle',
+      {
+        id: 'silent-idle',
+        name: 'Passerby',
+        x: 1,
+        north: 0,
+        floor: 0,
+        camera: false,
+        mic: false,
+        speaking: false,
+      },
+    ],
+  ]);
+
+  const runtime = createWebcamRuntime({
+    strip,
+    getSelf: () => ({
+      id: 'self',
+      name: 'Alma',
+      x: 0,
+      north: 0,
+      floor: 0,
+      camera: false,
+      mic: true,
+    }),
+    others: peers,
+    getVoice: () => null,
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    sendCameraState: () => true,
+    sendRtcSignal: (sig) => {
+      if (sig.type === 'rtc_offer') createdPeerIds.push(sig.targetId);
+      return true;
+    },
+    announcer: { announcePolite() {} },
+    t: (k) => MESSAGES_EN_WEBCAM[k] ?? k,
+    doc: mockDoc,
+    PeerConnection: FakeRTCPeerConnection,
+  });
+
+  runtime.bubblesHud.setGalleryExpanded(true);
+  runtime.syncProximity();
+
+  // Only the 3 camera-on peers + 2 camera-off mic-on peers appear (not silent-idle passerby)
+  const tiles = strip.children.filter((c) => c.classList.contains('webcam-bubble-remote'));
+  assert.equal(
+    tiles.length,
+    5,
+    'all 5 active camera/voice participants must appear in expanded strip',
+  );
+  assert.deepEqual(
+    tiles.map((c) => c.dataset.peerId),
+    ['cam-2', 'cam-1', 'cam-3', 'audio-1', 'audio-2'],
+  );
+
+  // Audio-only tiles render data-audio-only="true", Audio only badge, speaking ring, and null video srcObject
+  const luciaTile = tiles.find((c) => c.dataset.peerId === 'audio-1');
+  assert.equal(luciaTile.dataset.audioOnly, 'true');
+  assert.equal(luciaTile.dataset.speaking, 'true');
+  const luciaBadge = luciaTile.children.find((c) =>
+    c.classList.contains('webcam-bubble-audio-badge'),
+  );
+  assert.ok(luciaBadge);
+  assert.equal(luciaBadge.hidden, false);
+  assert.equal(luciaBadge.textContent, 'Audio only');
+  const luciaVideo = luciaTile.children[0].children[1];
+  assert.equal(luciaVideo.srcObject, null);
+
+  const carlosTile = tiles.find((c) => c.dataset.peerId === 'audio-2');
+  assert.equal(carlosTile.dataset.audioOnly, 'true');
+  assert.equal(carlosTile.dataset.speaking, 'false');
+
+  // Camera-on tiles hide the Audio only badge
+  const elenaTile = tiles.find((c) => c.dataset.peerId === 'cam-1');
+  assert.equal(elenaTile.dataset.audioOnly, 'false');
+  const elenaBadge = elenaTile.children.find((c) =>
+    c.classList.contains('webcam-bubble-audio-badge'),
+  );
+  assert.equal(elenaBadge.hidden, true);
+
+  // Zero WebRTC peer connections opened for camera-off peers when local camera is off
+  assert.equal(runtime.rtc.getState().peerCount, 3);
+  assert.equal(createdPeerIds.includes('audio-1'), false);
+  assert.equal(createdPeerIds.includes('audio-2'), false);
+});
+
+test('pinning a remote peer keeps its WebRTC stream subscribed ahead of 6 closer/speaking peers and across page turns', async () => {
+  const mockDoc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+  const strip = createMockElement('section');
+  const pcsByPeer = new Map();
+  const peers = new Map();
+  for (let i = 1; i <= 7; i += 1) {
+    const id = `00000000-0000-4000-8000-00000000000${i}`;
+    peers.set(id, {
+      id,
+      name: `Speaker ${i}`,
+      x: i === 7 ? 10 : i * 0.8,
+      north: 0,
+      floor: 0,
+      camera: true,
+      mic: true,
+      speaking: i !== 7,
+    });
+  }
+  const pinnedId = '00000000-0000-4000-8000-000000000007';
+
+  const runtime = createWebcamRuntime({
+    strip,
+    getSelf: () => ({
+      id: '00000000-0000-4000-8000-000000000000',
+      name: 'Alma',
+      x: 0,
+      north: 0,
+      floor: 0,
+      camera: false,
+    }),
+    others: peers,
+    getVoice: () => null,
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    sendCameraState: () => true,
+    sendRtcSignal: (sig) => {
+      if (sig.type === 'rtc_offer') pcsByPeer.set(sig.targetId, true);
+      return true;
+    },
+    announcer: { announcePolite() {} },
+    t: (k) => MESSAGES_EN_WEBCAM[k] ?? k,
+    doc: mockDoc,
+    PeerConnection: FakeRTCPeerConnection,
+  });
+
+  // Compact mode without pin: farthest non-speaking peer-7 is NOT subscribed
+  runtime.syncProximity();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(runtime.rtc.getState().peerCount, WEBCAM_MAX_REMOTE_DESKTOP);
+  assert.equal(pcsByPeer.has(pinnedId), false);
+
+  // Pinning peer-7 immediately wires through bubblesHud -> rtc.reconcilePeers and subscribes peer-7
+  runtime.bubblesHud.setPinnedPeer(pinnedId);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(runtime.rtc.pinnedPeerId, pinnedId);
+  assert.equal(
+    pcsByPeer.has(pinnedId),
+    true,
+    'pinned peer must be subscribed ahead of 6 closer/speaking peers',
+  );
+
+  // Expanding to page 1 subscribes 6 peers (pinnedId + 5 others)
+  runtime.bubblesHud.setGalleryExpanded(true);
+  assert.equal(runtime.rtc.galleryExpanded, true);
+  assert.equal(runtime.rtc.getState().peerCount, WEBCAM_MAX_REMOTE_EXPANDED_DESKTOP);
+  assert.equal(runtime.bubblesHud.totalPages, 2);
+
+  // Turning to page 2 keeps pinnedId subscribed + the remaining 6th unpinned peer (2 active connections total)
+  const page2 = runtime.bubblesHud.nextPage();
+  assert.equal(page2.pageIndex, 1);
+  assert.equal(runtime.rtc.pageIndex, 1);
+  assert.equal(
+    page2.visibleRemote[0].id,
+    pinnedId,
+    'pinned tile must remain in spotlight slot on page 2',
+  );
+  assert.equal(page2.visibleRemote.length, 2);
+  assert.equal(runtime.rtc.getState().peerCount, 2);
+});
+
+test('expanded gallery preserves keyboard focus and emits polite announcements on expand, page turns, and collapse', () => {
+  const doc = createFocusableDoc();
+  const strip = doc.createElement('section');
+  const cameraButton = doc.createElement('button');
+  doc.body.append(strip, cameraButton);
+
+  const peers = new Map();
+  for (let i = 1; i <= 7; i += 1) {
+    peers.set(`peer-${i}`, {
+      id: `peer-${i}`,
+      name: `Visitor ${i}`,
+      x: i,
+      north: 0,
+      floor: 0,
+      camera: true,
+      mic: true,
+      speaking: false,
+    });
+  }
+
+  const announcements = [];
+  const hud = createWebcamBubblesHudController({
+    strip,
+    doc,
+    getSelf: () => ({ id: 'self', name: 'Alma', x: 0, north: 0, floor: 0, camera: false }),
+    others: peers,
+    getWebcam: () => ({
+      enabled: false,
+      localStream: null,
+      mirrored: true,
+      getRemoteStreams: () => new Map(),
+    }),
+    fallbackTargets: [cameraButton],
+    announcer: {
+      announcePolite(message, opts) {
+        announcements.push({ message, opts });
+      },
+    },
+    t: (key, params = {}) => {
+      let text = MESSAGES_EN_WEBCAM[key] ?? key;
+      for (const [k, v] of Object.entries(params)) {
+        text = text.replaceAll(`{${k}}`, String(v));
+      }
+      return text;
+    },
+  });
+
+  hud.sync();
+  const overflowBtn = strip.children.find((c) => c.classList.contains('webcam-bubble-overflow'));
+  overflowBtn.focus();
+  assert.equal(doc.activeElement, overflowBtn);
+
+  // Expanding from +3 moves focus to Collapse button and announces expansion
+  overflowBtn.dispatch('click');
+  const controls = strip.children.find((c) => c.classList.contains('webcam-gallery-controls'));
+  const pagination = controls.children.find((c) =>
+    c.classList.contains('webcam-gallery-pagination'),
+  );
+  const prevBtn = pagination.children.find((c) => c.classList.contains('webcam-gallery-prev'));
+  const nextBtn = pagination.children.find((c) => c.classList.contains('webcam-gallery-next'));
+  const collapseBtn = controls.children.find((c) =>
+    c.classList.contains('webcam-gallery-collapse'),
+  );
+  assert.equal(doc.activeElement, collapseBtn, 'expanding via +N must move focus to Collapse');
+  assert.match(announcements[0].message, /Meeting gallery expanded, page 1 of 2, 7 in call/);
+
+  // Clicking Next from focused Next button disables Next on page 2 and moves focus to Prev
+  nextBtn.focus();
+  nextBtn.dispatch('click');
+  assert.equal(nextBtn.disabled, true);
+  assert.equal(doc.activeElement, prevBtn, 'disabling Next on last page must move focus to Prev');
+  assert.match(announcements[1].message, /Meeting gallery page 2 of 2/);
+
+  // Clicking Prev from focused Prev button disables Prev on page 1 and moves focus to Next
+  prevBtn.dispatch('click');
+  assert.equal(prevBtn.disabled, true);
+  assert.equal(doc.activeElement, nextBtn, 'disabling Prev on first page must move focus to Next');
+  assert.match(announcements[2].message, /Meeting gallery page 1 of 2/);
+
+  // Clicking Collapse from focused Collapse button restores focus to +3 overflow chip
+  collapseBtn.focus();
+  collapseBtn.dispatch('click');
+  const restoredOverflow = strip.children.find((c) =>
+    c.classList.contains('webcam-bubble-overflow'),
+  );
+  assert.equal(
+    doc.activeElement,
+    restoredOverflow,
+    'collapsing gallery must restore focus to +N chip',
+  );
+  assert.equal(announcements[3].message, MESSAGES_EN_WEBCAM['webcam.galleryCollapsedAnnounce']);
 });

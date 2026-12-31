@@ -315,6 +315,10 @@ export function createWebcamRuntime({
       const nextMode = rtc.blurMode === 'off' ? rtc.preferredBlurMode : 'off';
       void handleBlurModeChange(nextMode, { announceToggle: true });
     },
+    onGalleryStateChange: (nextState) => {
+      rtc.setGalleryState(nextState, { rangeByPeer: activeRangeByPeer });
+    },
+    announcer,
     fallbackTargets: cameraButton ? [cameraButton] : [],
     onRestoreFocus,
     t,
@@ -580,7 +584,9 @@ export function createWebcamRuntime({
     const localEnabled = Boolean(rtc.enabled);
     for (const peer of others.values()) {
       if (!peer || peer.id === self.id) continue;
-      if (!localEnabled && peer.camera !== true) continue;
+      if (!localEnabled && peer.camera !== true && peer.mic !== true && peer.speaking !== true) {
+        continue;
+      }
       if (blockedPeers?.has?.(peer.id)) continue;
       if (voice?.isPeerMuted?.(peer.id)) continue;
       rangeByPeer.set(peer.id, computeRange(self, peer, rangeOpts));
@@ -595,7 +601,12 @@ export function createWebcamRuntime({
     activeRangeByPeer = rangeByPeer;
     activeSelfZone = selfZone;
     try {
-      rtc.reconcilePeers({ rangeByPeer });
+      rtc.reconcilePeers({
+        rangeByPeer,
+        galleryExpanded: bubblesHud.galleryExpanded,
+        pageIndex: bubblesHud.pageIndex,
+        pinnedPeerId: bubblesHud.pinnedPeerId,
+      });
       bubblesHud.sync({ rangeByPeer, selfZone });
     } finally {
       activeRangeByPeer = prevRangeByPeer;

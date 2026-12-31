@@ -2,6 +2,8 @@ import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/vo
 import {
   normalizeWebcamBlurMode,
   WEBCAM_MAX_REMOTE_DESKTOP,
+  WEBCAM_MAX_REMOTE_EXPANDED_DESKTOP,
+  WEBCAM_MAX_REMOTE_EXPANDED_NARROW,
   WEBCAM_MAX_REMOTE_NARROW,
 } from '../shared/webcam.js';
 import {
@@ -43,6 +45,9 @@ export function createProximityWebcamController({
   blockedPeers = null,
   isQuietMode = () => false,
   isNarrowViewport = () => false,
+  galleryExpanded: initialGalleryExpanded = false,
+  pageIndex: initialPageIndex = 0,
+  pinnedPeerId: initialPinnedPeerId = null,
   getIceServers = () => DEFAULT_WEBCAM_ICE_SERVERS,
   isCamerasLockedForSelf = () => false,
   sendCameraState = () => false,
@@ -74,6 +79,9 @@ export function createProximityWebcamController({
   let lastErrorReason = null;
   let generation = 0;
   let blurGeneration = 0;
+  let galleryExpanded = Boolean(initialGalleryExpanded);
+  let pageIndex = Math.max(0, Math.floor(Number(initialPageIndex) || 0));
+  let pinnedPeerId = initialPinnedPeerId || null;
 
   // Map<peerId, { pc, sender, remoteStream, pendingIce, makingOffer, ignoreOffer, polite }>
   const peers = new Map();
@@ -92,7 +100,11 @@ export function createProximityWebcamController({
   }
 
   function getMaxRemotePeers() {
-    return isNarrowViewport() ? WEBCAM_MAX_REMOTE_NARROW : WEBCAM_MAX_REMOTE_DESKTOP;
+    const narrow = Boolean(isNarrowViewport());
+    if (galleryExpanded) {
+      return narrow ? WEBCAM_MAX_REMOTE_EXPANDED_NARROW : WEBCAM_MAX_REMOTE_EXPANDED_DESKTOP;
+    }
+    return narrow ? WEBCAM_MAX_REMOTE_NARROW : WEBCAM_MAX_REMOTE_DESKTOP;
   }
 
   function emitState() {
@@ -315,8 +327,10 @@ export function createProximityWebcamController({
       if (!range.inRange && !range.outboundInRange) continue;
       candidates.push({ peer, range });
     }
-    // Keep connections for peers who have camera on (capped by viewport + buffer) or when local camera is on
+    // Keep connections for peers who have camera on (capped by viewport/expanded gallery page) or when local camera is on
     candidates.sort((a, b) => {
+      const pinDiff = (b.peer.id === pinnedPeerId ? 1 : 0) - (a.peer.id === pinnedPeerId ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
       const camDiff = (b.peer.camera ? 1 : 0) - (a.peer.camera ? 1 : 0);
       if (camDiff !== 0) return camDiff;
       const speakDiff = (b.peer.speaking ? 1 : 0) - (a.peer.speaking ? 1 : 0);
@@ -326,14 +340,44 @@ export function createProximityWebcamController({
     });
     const maxPeers = getMaxRemotePeers();
     const result = new Set();
-    let remoteCameraCount = 0;
-    for (const { peer } of candidates) {
-      if (peer.camera) {
-        if (remoteCameraCount < maxPeers) {
-          result.add(peer.id);
-          remoteCameraCount += 1;
-        }
-      } else if (enabled && result.size < maxPeers) {
+    const cameraCandidates = [];
+    const audioOnlyCandidates = [];
+    for (const candidate of candidates) {
+      if (candidate.peer.camera === true) {
+        cameraCandidates.push(candidate);
+      } else if (enabled) {
+        audioOnlyCandidates.push(candidate);
+      }
+    }
+
+    const pinnedCamera =
+      pinnedPeerId && maxPeers > 1
+        ? cameraCandidates.find((candidate) => candidate.peer.id === pinnedPeerId)
+        : null;
+    if (pinnedCamera) {
+      result.add(pinnedCamera.peer.id);
+      const unpinnedCamera = cameraCandidates.filter(
+        (candidate) => candidate.peer.id !== pinnedPeerId,
+      );
+      const perPage = Math.max(1, maxPeers - 1);
+      const totalPages = Math.max(1, Math.ceil(unpinnedCamera.length / perPage));
+      const effectivePage = galleryExpanded ? Math.max(0, Math.min(pageIndex, totalPages - 1)) : 0;
+      const start = effectivePage * perPage;
+      for (const { peer } of unpinnedCamera.slice(start, start + perPage)) {
+        result.add(peer.id);
+      }
+    } else {
+      const totalPages = Math.max(1, Math.ceil(cameraCandidates.length / maxPeers));
+      const effectivePage = galleryExpanded ? Math.max(0, Math.min(pageIndex, totalPages - 1)) : 0;
+      const start = effectivePage * maxPeers;
+      for (const { peer } of cameraCandidates.slice(start, start + maxPeers)) {
+        result.add(peer.id);
+      }
+    }
+
+    if (enabled && result.size < maxPeers) {
+      for (const { peer } of audioOnlyCandidates) {
+        if (result.size >= maxPeers) break;
         result.add(peer.id);
       }
     }
@@ -457,7 +501,55 @@ export function createProximityWebcamController({
     }
   }
 
-  function reconcilePeers({ rangeByPeer = null } = {}) {
+  function applyGalleryState({
+    galleryExpanded: nextExpanded,
+    pageIndex: nextPage,
+    pinnedPeerId: nextPinned,
+  } = {}) {
+    let changed = false;
+    if (nextExpanded !== undefined) {
+      const normalizedExpanded = Boolean(nextExpanded);
+      if (normalizedExpanded !== galleryExpanded) {
+        galleryExpanded = normalizedExpanded;
+        changed = true;
+      }
+    }
+    if (nextPage !== undefined) {
+      const normalizedPage = Math.max(0, Math.floor(Number(nextPage) || 0));
+      if (normalizedPage !== pageIndex) {
+        pageIndex = normalizedPage;
+        changed = true;
+      }
+    }
+    if (nextPinned !== undefined) {
+      const normalizedPinned = nextPinned || null;
+      if (normalizedPinned !== pinnedPeerId) {
+        pinnedPeerId = normalizedPinned;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function setGalleryState(nextState = {}, { reconcile = true, rangeByPeer = null } = {}) {
+    const changed = applyGalleryState(nextState);
+    if (reconcile && changed) {
+      reconcilePeers({ rangeByPeer });
+    }
+    return changed;
+  }
+
+  function reconcilePeers({
+    rangeByPeer = null,
+    galleryExpanded: nextExpanded,
+    pageIndex: nextPage,
+    pinnedPeerId: nextPinned,
+  } = {}) {
+    applyGalleryState({
+      galleryExpanded: nextExpanded,
+      pageIndex: nextPage,
+      pinnedPeerId: nextPinned,
+    });
     const self = getSelf?.() ?? null;
     if (!self || !others) {
       closeAllPeers();
@@ -933,6 +1025,9 @@ export function createProximityWebcamController({
     blurState = 'idle';
     blurFailureReason = null;
     lastErrorReason = null;
+    galleryExpanded = false;
+    pageIndex = 0;
+    pinnedPeerId = null;
     stopBlurProcessorOnly();
     if (rawStream) {
       stopWebcamStream(rawStream);
@@ -988,8 +1083,18 @@ export function createProximityWebcamController({
     get blurFailureReason() {
       return blurFailureReason;
     },
+    get galleryExpanded() {
+      return galleryExpanded;
+    },
+    get pageIndex() {
+      return pageIndex;
+    },
+    get pinnedPeerId() {
+      return pinnedPeerId;
+    },
     getState,
     getRemoteStreams,
+    setGalleryState,
     enable,
     confirmStreamWithoutBlur,
     disable,

@@ -1279,7 +1279,7 @@ export function createHudSession(bridge) {
     if (!self) return;
     if (!webcamRuntime) {
       for (const peer of others.values()) {
-        if (peer?.camera === true) {
+        if (peer?.camera === true || peer?.mic === true || peer?.speaking === true) {
           void ensureWebcamRuntime().then((rt) => rt?.syncProximity());
           break;
         }
@@ -7251,7 +7251,11 @@ export function createHudSession(bridge) {
       activeSpeakerHud.sync();
     }
     if (changed) {
-      webcamRuntime?.bubblesHud.sync();
+      if (webcamRuntime) {
+        webcamRuntime.bubblesHud.sync();
+      } else if (mic || speaking) {
+        syncWebcamProximity();
+      }
     }
   }
 
