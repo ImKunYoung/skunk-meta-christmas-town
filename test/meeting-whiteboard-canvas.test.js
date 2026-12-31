@@ -286,6 +286,8 @@ function createFakeBoardDom() {
     'meeting-board-clear',
     'meeting-board-export',
     'meeting-board-items-layer',
+    'meeting-board-pages-tabs',
+    'meeting-board-pages-count',
     'meeting-board-status',
     'meeting-board-viewport-controls',
     'meeting-board-zoom-out',
@@ -532,7 +534,62 @@ test('server syncs world-space strokes/items outside [0,1] and broadcasts thrott
   assert.equal(receivedItem.item.y, -1.6);
   const revBeforeViewport = receivedItem.revision;
 
-  // Send viewport_sync from presenter -> viewer receives it without revision bump
+  // Unlocked meeting (no presenter): viewport_sync is dropped
+  let unlockedReceived = false;
+  const unlockedWatch = viewer
+    .nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'viewport_sync', 120)
+    .then(() => {
+      unlockedReceived = true;
+    })
+    .catch(() => {});
+  presenter.send({
+    type: 'meeting_whiteboard',
+    spotId,
+    action: 'viewport_sync',
+    viewport: { centerX: 2.4, centerY: -1.6, zoom: 1.5, pageId: 'page-1' },
+  });
+  await unlockedWatch;
+  assert.equal(unlockedReceived, false, 'unlocked peer must not relay viewport_sync');
+
+  // Claim presenter lock for presenter
+  presenter.send({ type: 'meeting_slide', spotId, action: 'claim' });
+  await viewer.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId === presenter.id);
+
+  // Non-presenter viewer cannot relay viewport_sync while presenter lock is active
+  let nonPresenterReceived = false;
+  const nonPresenterWatch = presenter
+    .nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'viewport_sync', 120)
+    .then(() => {
+      nonPresenterReceived = true;
+    })
+    .catch(() => {});
+  viewer.send({
+    type: 'meeting_whiteboard',
+    spotId,
+    action: 'viewport_sync',
+    viewport: { centerX: 1.0, centerY: 1.0, zoom: 1.25, pageId: 'page-1' },
+  });
+  await nonPresenterWatch;
+  assert.equal(nonPresenterReceived, false, 'non-presenter viewport_sync must be dropped');
+
+  // Presenter viewport_sync with unknown pageId is dropped
+  let unknownPageReceived = false;
+  const unknownPageWatch = viewer
+    .nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'viewport_sync', 120)
+    .then(() => {
+      unknownPageReceived = true;
+    })
+    .catch(() => {});
+  presenter.send({
+    type: 'meeting_whiteboard',
+    spotId,
+    action: 'viewport_sync',
+    viewport: { centerX: 2.4, centerY: -1.6, zoom: 1.5, pageId: 'page-missing' },
+  });
+  await unknownPageWatch;
+  assert.equal(unknownPageReceived, false, 'viewport_sync with unknown pageId must be dropped');
+
+  // Send viewport_sync from active presenter with valid pageId -> viewer receives it without revision bump
   const vpP = viewer.nextPacket(
     (p) => p.type === 'meeting_whiteboard' && p.action === 'viewport_sync',
   );
@@ -540,7 +597,7 @@ test('server syncs world-space strokes/items outside [0,1] and broadcasts thrott
     type: 'meeting_whiteboard',
     spotId,
     action: 'viewport_sync',
-    viewport: { centerX: 2.4, centerY: -1.6, zoom: 1.5 },
+    viewport: { centerX: 2.4, centerY: -1.6, zoom: 1.5, pageId: 'page-1' },
   });
   const vpPacket = await vpP;
   assert.equal(vpPacket.action, 'viewport_sync');
@@ -549,6 +606,7 @@ test('server syncs world-space strokes/items outside [0,1] and broadcasts thrott
     centerX: 2.4,
     centerY: -1.6,
     zoom: 1.5,
+    pageId: 'page-1',
   });
   assert.equal(vpPacket.revision, undefined);
 
@@ -569,7 +627,7 @@ test('server syncs world-space strokes/items outside [0,1] and broadcasts thrott
   await secondWatch;
   assert.equal(secondReceived, false);
 
-  // After >250ms, viewport_sync succeeds again
+  // After >250ms, backward-compatible viewport_sync without pageId succeeds again
   await delay(270);
   const vpP2 = viewer.nextPacket(
     (p) => p.type === 'meeting_whiteboard' && p.action === 'viewport_sync',
@@ -783,32 +841,22 @@ test('client runtime supports Hand pan, Spacebar pan, wheel zoom, Fit, minimap d
   assert.ok(afterMini.centerX < -2);
   assert.ok(afterMini.centerY < -2);
 
-  // Follow toggle tracks presenter viewport_sync, and manual pan disengages Follow
-  byId.get('meeting-board-follow').click();
-  assert.equal(byId.get('meeting-board-follow').getAttribute('aria-pressed'), 'true');
-  runtime.applyPacket({
-    type: 'meeting_whiteboard',
-    spotId: consejo.id,
-    action: 'viewport_sync',
-    actorId: 'other-2',
-    actorName: 'Sora',
-    viewport: { centerX: 1.5, centerY: -0.5, zoom: 1.25 },
-  });
-  assert.ok(
-    byId.get('meeting-board-follow').textContent.includes('Sora'),
-    'Follow button displays presenter name',
+  // Non-presenter in an unlocked meeting sends zero viewport_sync packets
+  assert.equal(
+    sent.filter((p) => p.action === 'viewport_sync').length,
+    0,
+    'non-presenter panning/zooming in unlocked meeting must not emit viewport_sync',
   );
-  // Manual wheel zoom disengages Follow mode
-  byId.get('meeting-board-stage').dispatch('wheel', {
-    clientX: 240,
-    clientY: 135,
-    deltaY: 120,
-    deltaX: 0,
-    ctrlKey: true,
-  });
-  assert.equal(byId.get('meeting-board-follow').getAttribute('aria-pressed'), 'false');
 
-  // Hand tool stays enabled when presenter lock is active by another peer
+  // With no presenter active, Follow is disabled with No presenter and aria-pressed="false"
+  const followBtn = byId.get('meeting-board-follow');
+  assert.equal(followBtn.disabled, true);
+  assert.equal(followBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(followBtn.textContent, 'No presenter');
+  followBtn.click();
+  assert.equal(followBtn.getAttribute('aria-pressed'), 'false');
+
+  // Activate presenter lock by another peer (Sora)
   runtime.applyPacket({
     type: 'meeting_presenter',
     spotId: consejo.id,
@@ -817,7 +865,320 @@ test('client runtime supports Hand pan, Spacebar pan, wheel zoom, Fit, minimap d
   });
   assert.equal(byId.get('meeting-board-tool-hand').disabled, false);
   assert.equal(byId.get('meeting-board-tool-pen').disabled, true);
+  assert.equal(followBtn.disabled, false);
+  assert.equal(followBtn.textContent, 'Follow Sora');
+
+  // Follow toggle tracks active presenter viewport_sync, ignores non-presenters, and manual zoom disengages Follow
+  followBtn.click();
+  assert.equal(followBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(followBtn.textContent, 'Following Sora');
+
+  // Non-presenter viewport_sync is ignored
+  const camBeforeHijack = runtime.getWhiteboardCamera(consejo.id);
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    spotId: consejo.id,
+    action: 'viewport_sync',
+    actorId: 'other-3',
+    actorName: 'Intruder',
+    viewport: { centerX: 4.0, centerY: 4.0, zoom: 2.0 },
+  });
+  assert.deepEqual(runtime.getWhiteboardCamera(consejo.id), camBeforeHijack);
+
+  // Active presenter viewport_sync updates follower camera
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    spotId: consejo.id,
+    action: 'viewport_sync',
+    actorId: 'other-2',
+    actorName: 'Sora',
+    viewport: { centerX: 1.5, centerY: -0.5, zoom: 1.25 },
+  });
+  assert.ok(followBtn.textContent.includes('Sora'), 'Follow button displays presenter name');
+  assert.equal(runtime.getWhiteboardCamera(consejo.id).centerX, 1.5);
+  assert.equal(runtime.getWhiteboardCamera(consejo.id).centerY, -0.5);
+  assert.equal(runtime.getWhiteboardCamera(consejo.id).zoom, 1.25);
+
+  // Manual wheel zoom disengages Follow mode
+  byId.get('meeting-board-stage').dispatch('wheel', {
+    clientX: 240,
+    clientY: 135,
+    deltaY: 120,
+    deltaX: 0,
+    ctrlKey: true,
+  });
+  assert.equal(followBtn.getAttribute('aria-pressed'), 'false');
 
   // Cleanup
+  runtime.reset();
+});
+
+test('validateMeetingWhiteboardViewport validates optional pageId while staying backward-compatible', () => {
+  const pages = [
+    { id: 'page-1', title: 'Page 1' },
+    { id: 'page-2', title: 'Page 2' },
+  ];
+  const withoutPage = validateMeetingWhiteboardViewport(
+    { centerX: 0.5, centerY: 0.5, zoom: 1 },
+    { pages },
+  );
+  assert.equal(withoutPage.ok, true);
+  assert.deepEqual(withoutPage.viewport, { centerX: 0.5, centerY: 0.5, zoom: 1 });
+
+  const withValidPage = validateMeetingWhiteboardViewport(
+    { centerX: 1.25, centerY: -0.5, zoom: 1.5, pageId: 'page-2' },
+    { pages },
+  );
+  assert.equal(withValidPage.ok, true);
+  assert.deepEqual(withValidPage.viewport, {
+    centerX: 1.25,
+    centerY: -0.5,
+    zoom: 1.5,
+    pageId: 'page-2',
+  });
+
+  assert.equal(
+    validateMeetingWhiteboardViewport(
+      { centerX: 0.5, centerY: 0.5, zoom: 1, pageId: 'page-99' },
+      { pages },
+    ).ok,
+    false,
+  );
+  assert.equal(
+    validateMeetingWhiteboardViewport(
+      { centerX: 0.5, centerY: 0.5, zoom: 1, pageId: '   ' },
+      { pages },
+    ).ok,
+    false,
+  );
+  assert.equal(
+    validateMeetingWhiteboardViewport(
+      { centerX: 0.5, centerY: 0.5, zoom: 1, pageId: 42 },
+      { pages },
+    ).ok,
+    false,
+  );
+});
+
+test('presenter follow syncs active page, breaks out on page click, clears on presenter release, and presenter emits pageId', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { byId, getElementById } = createFakeBoardDom();
+  const sent = [];
+  const announced = [];
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({ id: 'self-1', name: 'Alex' }),
+    getOthers: () => new Map([['other-2', { id: 'other-2', name: 'Mia' }]]),
+    triggerMeetingWhiteboardAction: (_spotId, payload) => {
+      sent.push(payload);
+      return true;
+    },
+    announcer: {
+      announcePolite: (msg) => announced.push(msg),
+    },
+    nowFn: () => 5000,
+    requestAnimationFrameFn: null,
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-board-toggle').click();
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    spotId: consejo.id,
+    action: 'sync',
+    revision: 2,
+    board: {
+      activePageId: 'page-1',
+      pages: [
+        { id: 'page-1', title: 'Page 1', strokes: [], items: [] },
+        { id: 'page-2', title: 'Page 2', strokes: [], items: [] },
+      ],
+      revision: 2,
+    },
+  });
+
+  // Presenter lock activates for Mia
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: 'other-2',
+    presenterName: 'Mia',
+  });
+  const followBtn = byId.get('meeting-board-follow');
+  const pagesTabs = byId.get('meeting-board-pages-tabs');
+  assert.equal(followBtn.disabled, false);
+  assert.equal(followBtn.textContent, 'Follow Mia');
+
+  // Enable follow -> presenter viewport_sync with page-2 switches follower page & animates camera
+  followBtn.click();
+  assert.equal(followBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(followBtn.textContent, 'Following Mia');
+
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    spotId: consejo.id,
+    action: 'viewport_sync',
+    actorId: 'other-2',
+    actorName: 'Mia',
+    viewport: { centerX: 2.0, centerY: -1.0, zoom: 1.75, pageId: 'page-2' },
+  });
+  assert.equal(pagesTabs.children[1].children[0].getAttribute('aria-selected'), 'true');
+  assert.equal(runtime.getWhiteboardCamera(consejo.id).centerX, 2.0);
+  assert.equal(runtime.getWhiteboardCamera(consejo.id).zoom, 1.75);
+  assert.ok(byId.get('meeting-board-status').textContent.includes('Synced to Mia on Page 2.'));
+
+  // Clicking Page 1 tab breaks out of follow immediately and switches local page without sending page_select
+  const beforeClickSent = sent.length;
+  pagesTabs.children[0].children[0].click();
+  assert.equal(followBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(pagesTabs.children[0].children[0].getAttribute('aria-selected'), 'true');
+  assert.equal(sent.length, beforeClickSent);
+
+  // Re-enable follow -> snaps back to stored presenter page (page-2) and camera
+  followBtn.click();
+  assert.equal(followBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(pagesTabs.children[1].children[0].getAttribute('aria-selected'), 'true');
+
+  // Releasing presenter lock turns off follow, disables Follow button, and announces free view
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: null,
+    presenterName: '',
+  });
+  assert.equal(followBtn.disabled, true);
+  assert.equal(followBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(followBtn.textContent, 'No presenter');
+  assert.ok(
+    announced.some((msg) => msg.includes('Free view')),
+    'expected free view announcement on presenter release',
+  );
+
+  // When self becomes presenter, panning/zooming emits viewport_sync with active pageId
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: 'self-1',
+    presenterName: 'Alex',
+  });
+  assert.equal(followBtn.disabled, true);
+  assert.equal(followBtn.textContent, 'Presenting');
+  pagesTabs.children[1].children[0].click();
+  byId.get('meeting-board-stage').dispatch('wheel', {
+    clientX: 240,
+    clientY: 135,
+    deltaX: 0,
+    deltaY: 90,
+  });
+  const vpSent = sent.filter((p) => p.action === 'viewport_sync');
+  assert.equal(vpSent.length, 1);
+  assert.equal(vpSent[0].viewport.pageId, 'page-2');
+
+  runtime.reset();
+});
+
+test('stage wheel pans on vertical/diagonal scroll, zooms only on Ctrl/Cmd+scroll, and skips preventDefault in scrollable sticky-note editors', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { byId, getElementById } = createFakeBoardDom();
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({ id: 'self-1', name: 'Alex' }),
+    nowFn: () => 5000,
+    requestAnimationFrameFn: null,
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-board-toggle').click();
+  const stage = byId.get('meeting-board-stage');
+
+  // 1. Vertical unmodified wheel (deltaX === 0) pans Y without changing zoom
+  const cam0 = runtime.getWhiteboardCamera(consejo.id);
+  let prevented = false;
+  stage.dispatch('wheel', {
+    clientX: 240,
+    clientY: 135,
+    deltaX: 0,
+    deltaY: 135,
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  const cam1 = runtime.getWhiteboardCamera(consejo.id);
+  assert.equal(prevented, true);
+  assert.equal(cam1.zoom, cam0.zoom, 'vertical unmodified scroll must not zoom');
+  assert.ok(cam1.centerY > cam0.centerY, 'vertical unmodified scroll must pan Y');
+
+  // 2. Diagonal unmodified wheel pans both X and Y without changing zoom
+  stage.dispatch('wheel', {
+    clientX: 240,
+    clientY: 135,
+    deltaX: 96,
+    deltaY: -54,
+  });
+  const cam2 = runtime.getWhiteboardCamera(consejo.id);
+  assert.equal(cam2.zoom, cam1.zoom, 'diagonal unmodified scroll must not zoom');
+  assert.ok(cam2.centerX > cam1.centerX);
+  assert.ok(cam2.centerY < cam1.centerY);
+
+  // 3. Ctrl+scroll and Meta+scroll zoom around pointer
+  stage.dispatch('wheel', {
+    clientX: 240,
+    clientY: 135,
+    deltaX: 0,
+    deltaY: -120,
+    ctrlKey: true,
+  });
+  const cam3 = runtime.getWhiteboardCamera(consejo.id);
+  assert.ok(cam3.zoom > cam2.zoom, 'Ctrl+wheel must zoom in');
+
+  stage.dispatch('wheel', {
+    clientX: 240,
+    clientY: 135,
+    deltaX: 0,
+    deltaY: 120,
+    metaKey: true,
+  });
+  const cam4 = runtime.getWhiteboardCamera(consejo.id);
+  assert.ok(cam4.zoom < cam3.zoom, 'Cmd/Meta+wheel must zoom out');
+
+  // 4. Wheel event inside an overflowing .meeting-board-item-editor skips preventDefault and does not move camera
+  const fakeScrollableEditor = {
+    className: 'meeting-board-item-editor',
+    scrollHeight: 260,
+    clientHeight: 110,
+    closest(selector) {
+      return selector === '.meeting-board-item-editor' ? this : null;
+    },
+  };
+  let editorPrevented = false;
+  stage.dispatch('wheel', {
+    target: fakeScrollableEditor,
+    clientX: 240,
+    clientY: 135,
+    deltaX: 0,
+    deltaY: 80,
+    preventDefault() {
+      editorPrevented = true;
+    },
+  });
+  assert.equal(
+    editorPrevented,
+    false,
+    'wheel inside overflowing sticky-note editor must not call preventDefault()',
+  );
+  assert.deepEqual(
+    runtime.getWhiteboardCamera(consejo.id),
+    cam4,
+    'wheel inside overflowing sticky-note editor must not pan or zoom stage',
+  );
+
   runtime.reset();
 });

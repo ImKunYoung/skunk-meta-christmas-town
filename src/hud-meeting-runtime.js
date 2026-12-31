@@ -3488,7 +3488,7 @@ export function createPrivateZoneHudController({
     zone,
     board,
     activePage,
-    { isLockedByOther, suppressFocusRestore = false } = {},
+    { isLockedByOther, presenterLock = null, suppressFocusRestore = false } = {},
   ) {
     const pages =
       Array.isArray(board?.pages) && board.pages.length > 0 ? board.pages : [activePage];
@@ -3679,7 +3679,10 @@ export function createPrivateZoneHudController({
         if (tabBtn.dataset) {
           tabBtn.dataset.pageId = page.id;
         }
-        const nextLabel = `${i + 1} · ${page.title}`;
+        const isPresenterPage = Boolean(presenterLock && page.id === board?.activePageId);
+        const nextLabel = isPresenterPage
+          ? `${i + 1} · ${page.title} (${translate('meeting.boardPagePresenterBadge')})`
+          : `${i + 1} · ${page.title}`;
         if (tabBtn.textContent !== nextLabel) {
           tabBtn.textContent = nextLabel;
         }
@@ -4166,9 +4169,7 @@ export function createPrivateZoneHudController({
         ? board.pages
         : [resolveMeetingWhiteboardPage(board)];
     const { lock, isLockedByOther, canHostUnlock } = getPresenterLockState(zone);
-    const activePageId = isLockedByOther
-      ? board.activePageId
-      : (getWhiteboardActivePageId?.(zone.id) ?? board.activePageId);
+    const activePageId = getWhiteboardActivePageId?.(zone.id) ?? board.activePageId;
     const activePage = resolveMeetingWhiteboardPage(board, activePageId);
     const strokes = Array.isArray(activePage.strokes) ? activePage.strokes : [];
     const items = Array.isArray(activePage.items) ? activePage.items : [];
@@ -4272,7 +4273,20 @@ export function createPrivateZoneHudController({
       fallback: focusWorld,
     });
 
-    renderBoardPages(zone, board, activePage, { isLockedByOther, suppressFocusRestore });
+    renderBoardPages(zone, board, activePage, {
+      isLockedByOther,
+      presenterLock: lock,
+      suppressFocusRestore,
+    });
+
+    const followState = getWhiteboardFollowState?.(zone.id) ?? {
+      following: false,
+      presenterName: '',
+      hasPresenter: false,
+      isSelfPresenter: false,
+    };
+    const canFollow = Boolean(followState.hasPresenter && !followState.isSelfPresenter);
+    const isFollowing = Boolean(canFollow && followState.following);
 
     if (boardStatusEl) {
       const pendingStrokes = getWhiteboardPendingStrokes?.(zone.id) ?? [];
@@ -4290,19 +4304,27 @@ export function createPrivateZoneHudController({
         boardStatusEl.textContent = translate(mapBoardRejectedReasonKey(syncStatus.reason));
         if (boardStatusEl.dataset) boardStatusEl.dataset.state = 'rejected';
       } else {
+        let baseStatus;
         if (totalCount === 0) {
-          boardStatusEl.textContent = translate('meeting.boardStatusEmpty');
+          baseStatus = translate('meeting.boardStatusEmpty');
         } else if (items.length === 0) {
-          boardStatusEl.textContent =
+          baseStatus =
             strokes.length === 1
               ? translate('meeting.boardStatusSingle')
               : translate('meeting.boardStatusCount', { count: strokes.length });
         } else {
-          boardStatusEl.textContent =
+          baseStatus =
             totalCount === 1
               ? translate('meeting.boardStatusItemsSingle')
               : translate('meeting.boardStatusItemsCount', { count: totalCount });
         }
+        boardStatusEl.textContent =
+          isFollowing && followState.presenterName
+            ? `${baseStatus} · ${translate('meeting.boardStatusFollowing', {
+                name: followState.presenterName,
+                page: activePage.title,
+              })}`
+            : baseStatus;
         if (boardStatusEl.dataset) boardStatusEl.dataset.state = 'synced';
       }
     }
@@ -4327,21 +4349,23 @@ export function createPrivateZoneHudController({
       fallback: focusWorld,
     });
     if (boardFollowEl) {
-      const followState = getWhiteboardFollowState?.(zone.id) ?? {
-        following: false,
-        presenterName: '',
-      };
-      boardFollowEl.setAttribute('aria-pressed', String(Boolean(followState.following)));
-      if (followState.following) {
+      boardFollowEl.setAttribute('aria-pressed', String(isFollowing));
+      if (!followState.hasPresenter) {
+        boardFollowEl.textContent = translate('meeting.boardFollowNoPresenter');
+      } else if (followState.isSelfPresenter) {
+        boardFollowEl.textContent = translate('meeting.boardFollowPresenting');
+      } else if (isFollowing) {
         boardFollowEl.textContent = followState.presenterName
           ? translate('meeting.boardFollowing', { name: followState.presenterName })
           : translate('meeting.boardFollowingGeneric');
       } else {
-        boardFollowEl.textContent = translate('meeting.boardFollow');
+        boardFollowEl.textContent = followState.presenterName
+          ? translate('meeting.boardFollowPresenter', { name: followState.presenterName })
+          : translate('meeting.boardFollow');
       }
-      setElementDisabled(boardFollowEl, false, {
+      setElementDisabled(boardFollowEl, !canFollow, {
         doc: boardDoc,
-        candidates: [boardToggleEl],
+        candidates: [boardFitEl, boardToggleEl],
         fallback: focusWorld,
       });
     }
@@ -7836,8 +7860,9 @@ export function createPrivateMeetingRuntime({
   }
 
   function emitBoardViewportSync(spotId) {
-    if (!spotId || isSlideLockedByOther(spotId)) return;
+    if (!spotId || !isSelfMeetingPresenter(spotId)) return;
     const camera = getBoardCamera(spotId);
+    const pageId = getActiveBoardPageId(spotId);
     const now = nowFn();
     const elapsed = now - lastViewportSyncSentAt;
     if (elapsed >= MEETING_WHITEBOARD_VIEWPORT_SYNC_MIN_INTERVAL_MS) {
@@ -7845,7 +7870,7 @@ export function createPrivateMeetingRuntime({
       lastViewportSyncSentAt = now;
       triggerMeetingWhiteboardAction?.(spotId, {
         action: 'viewport_sync',
-        viewport: camera,
+        viewport: { ...camera, pageId },
       });
       return;
     }
@@ -7856,11 +7881,14 @@ export function createPrivateMeetingRuntime({
         const targetSpotId = pendingViewportSyncSpotId;
         pendingViewportSyncTimer = null;
         pendingViewportSyncSpotId = null;
-        if (!targetSpotId || isSlideLockedByOther(targetSpotId)) return;
+        if (!targetSpotId || !isSelfMeetingPresenter(targetSpotId)) return;
         lastViewportSyncSentAt = nowFn();
         triggerMeetingWhiteboardAction?.(targetSpotId, {
           action: 'viewport_sync',
-          viewport: getBoardCamera(targetSpotId),
+          viewport: {
+            ...getBoardCamera(targetSpotId),
+            pageId: getActiveBoardPageId(targetSpotId),
+          },
         });
       }, waitMs);
     }
@@ -7925,13 +7953,17 @@ export function createPrivateMeetingRuntime({
   }
 
   function getBoardFollowState(spotId) {
-    if (!spotId || !boardFollowSpots.has(spotId)) {
-      return { following: false, presenterName: '' };
+    if (!spotId) {
+      return { following: false, presenterName: '', hasPresenter: false, isSelfPresenter: false };
     }
     const presenterLock = getMeetingPresenter(spotId);
-    const storedViewport = boardPresenterViewports.get(spotId);
-    const presenterName = presenterLock?.presenterName || storedViewport?.actorName || '';
-    return { following: true, presenterName };
+    if (!presenterLock) {
+      return { following: false, presenterName: '', hasPresenter: false, isSelfPresenter: false };
+    }
+    const isSelfPresenter = isSelfMeetingPresenter(spotId);
+    const presenterName = presenterLock.presenterName || '';
+    const following = !isSelfPresenter && boardFollowSpots.has(spotId);
+    return { following, presenterName, hasPresenter: true, isSelfPresenter };
   }
 
   function getBoardPanState() {
@@ -8032,9 +8064,6 @@ export function createPrivateMeetingRuntime({
   function getActiveBoardPageId(spotId) {
     if (!spotId) return MEETING_WHITEBOARD_DEFAULT_PAGE_ID;
     const board = getMeetingWhiteboard(spotId);
-    if (isSlideLockedByOther(spotId)) {
-      return resolveMeetingWhiteboardPage(board, board.activePageId).id;
-    }
     const localId = localBoardPageIds.get(spotId);
     return resolveMeetingWhiteboardPage(board, localId ?? board.activePageId).id;
   }
@@ -8167,6 +8196,20 @@ export function createPrivateMeetingRuntime({
 
   function hydratePresenters(rawPresenters) {
     hydrateMeetingMap(meetingPresenters, rawPresenters, normalizeMeetingPresenter);
+    for (const spotId of [...boardFollowSpots]) {
+      if (!getMeetingPresenter(spotId) || isSelfMeetingPresenter(spotId)) {
+        boardFollowSpots.delete(spotId);
+        if (boardFollowTarget?.spotId === spotId) {
+          cancelBoardFollowAnimation();
+        }
+      }
+    }
+    for (const [spotId, stored] of [...boardPresenterViewports]) {
+      const lock = getMeetingPresenter(spotId);
+      if (!lock || stored?.actorId !== lock.presenterId) {
+        boardPresenterViewports.delete(spotId);
+      }
+    }
   }
 
   function hydratePolls(rawPolls) {
@@ -8853,11 +8896,17 @@ export function createPrivateMeetingRuntime({
     getSelectedBoardItemId: () => selectedBoardItemId,
     getEditingBoardItemId: () => editingBoardItemId,
     onSelectBoardPage: (spotId, pageId) => {
-      if (!spotId || !pageId || isSlideLockedByOther(spotId)) return;
+      if (!spotId || !pageId) return;
       selectedBoardItemId = null;
       editingBoardItemId = null;
       renamingBoardPageId = null;
       localBoardPageIds.set(spotId, pageId);
+      if (boardFollowSpots.has(spotId)) {
+        boardFollowSpots.delete(spotId);
+        if (boardFollowTarget?.spotId === spotId) {
+          cancelBoardFollowAnimation();
+        }
+      }
       if (isSelfMeetingPresenter(spotId)) {
         triggerMeetingWhiteboardAction?.(spotId, {
           action: 'page_select',
@@ -10698,6 +10747,14 @@ export function createPrivateMeetingRuntime({
     boardFollowEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();
       if (!activeZone) return;
+      const presenterLock = getMeetingPresenter(activeZone.id);
+      if (!presenterLock || isSelfMeetingPresenter(activeZone.id)) {
+        if (boardFollowSpots.delete(activeZone.id)) {
+          cancelBoardFollowAnimation();
+          controller.syncBoard(activeZone.id);
+        }
+        return;
+      }
       if (boardFollowSpots.has(activeZone.id)) {
         boardFollowSpots.delete(activeZone.id);
         cancelBoardFollowAnimation();
@@ -10705,7 +10762,15 @@ export function createPrivateMeetingRuntime({
       } else {
         boardFollowSpots.add(activeZone.id);
         const stored = boardPresenterViewports.get(activeZone.id);
-        if (stored?.viewport) {
+        const board = getMeetingWhiteboard(activeZone.id);
+        const targetPageId =
+          stored?.actorId === presenterLock.presenterId && stored?.viewport?.pageId
+            ? stored.viewport.pageId
+            : board.activePageId;
+        if (targetPageId && board.pages?.some((page) => page.id === targetPageId)) {
+          localBoardPageIds.set(activeZone.id, targetPageId);
+        }
+        if (stored?.actorId === presenterLock.presenterId && stored?.viewport) {
           animateBoardCameraTo(activeZone.id, stored.viewport);
         }
         controller.syncBoard(activeZone.id);
@@ -10777,16 +10842,36 @@ export function createPrivateMeetingRuntime({
     boardMinimapCanvasEl?.addEventListener('pointerup', finishMinimapDrag);
     boardMinimapCanvasEl?.addEventListener('pointercancel', finishMinimapDrag);
 
+    function isScrollableBoardEditorTarget(target) {
+      if (!target) return false;
+      const editor =
+        typeof target.closest === 'function'
+          ? target.closest('.meeting-board-item-editor')
+          : typeof target.className === 'string' &&
+              target.className.split(/\s+/).includes('meeting-board-item-editor')
+            ? target
+            : null;
+      if (!editor) return false;
+      const scrollHeight = Number(editor.scrollHeight);
+      const clientHeight = Number(editor.clientHeight);
+      return (
+        Number.isFinite(scrollHeight) &&
+        Number.isFinite(clientHeight) &&
+        scrollHeight > clientHeight + 1
+      );
+    }
+
     const wheelTargetEl = boardStageEl ?? boardCanvasEl;
     wheelTargetEl?.addEventListener(
       'wheel',
       (event) => {
         const activeZone = getActiveZone();
         if (!activeZone) return;
+        if (isScrollableBoardEditorTarget(event.target)) return;
         event.preventDefault?.();
         const deltaX = Number.isFinite(event.deltaX) ? event.deltaX : 0;
         const deltaY = Number.isFinite(event.deltaY) ? event.deltaY : 0;
-        if (event.ctrlKey || event.metaKey || deltaX === 0) {
+        if (event.ctrlKey || event.metaKey) {
           const zoomFactor = Math.exp(-deltaY * 0.0025);
           zoomBoardBy(activeZone.id, zoomFactor, event.clientX, event.clientY);
         } else {
@@ -12090,7 +12175,33 @@ export function createPrivateMeetingRuntime({
           quietMode,
           meetingPresenters,
           announcer: packetAnnouncer,
-          onPresenterUpdated: (_lock, spot) => {
+          onPresenterUpdated: (lock, spot) => {
+            const wasFollowing = boardFollowSpots.has(spot.id);
+            const storedViewport = boardPresenterViewports.get(spot.id);
+            if (!lock) {
+              boardFollowSpots.delete(spot.id);
+              boardPresenterViewports.delete(spot.id);
+              if (boardFollowTarget?.spotId === spot.id) {
+                cancelBoardFollowAnimation();
+              }
+              if (pendingViewportSyncSpotId === spot.id) {
+                cancelPendingViewportSync();
+              }
+              if (wasFollowing) {
+                packetAnnouncer?.announcePolite?.(
+                  translate('meeting.boardFollowReleasedAnnounce'),
+                  { dedupeKey: MEETING_WHITEBOARD_ANNOUNCE_KEY, forceRepeat: true },
+                );
+              }
+            } else if (isSelfMeetingPresenter(spot.id)) {
+              boardFollowSpots.delete(spot.id);
+              boardPresenterViewports.delete(spot.id);
+              if (boardFollowTarget?.spotId === spot.id) {
+                cancelBoardFollowAnimation();
+              }
+            } else if (storedViewport && storedViewport.actorId !== lock.presenterId) {
+              boardPresenterViewports.delete(spot.id);
+            }
             if (isSlideLockedByOther(spot.id)) {
               renamingBoardPageId = null;
               localBoardPageIds.delete(spot.id);
@@ -12511,7 +12622,11 @@ export function createPrivateMeetingRuntime({
                 editingBoardItemId = null;
               }
             } else if (action === 'page_select') {
-              if (meta?.isSelfActor || isSlideLockedByOther(spot.id)) {
+              if (
+                meta?.isSelfActor ||
+                (isSlideLockedByOther(spot.id) &&
+                  (boardFollowSpots.has(spot.id) || !localBoardPageIds.has(spot.id)))
+              ) {
                 localBoardPageIds.set(spot.id, board.activePageId);
                 selectedBoardItemId = null;
                 editingBoardItemId = null;
@@ -12566,17 +12681,26 @@ export function createPrivateMeetingRuntime({
             controller.syncBoard(spot.id);
           },
           onWhiteboardViewportSync: (spot, viewport, meta) => {
-            if (!meta?.isSelfActor) {
-              boardPresenterViewports.set(spot.id, {
-                viewport,
-                actorId: meta?.actorId ?? null,
-                actorName: meta?.actorName ?? '',
-              });
-              if (boardFollowSpots.has(spot.id)) {
-                animateBoardCameraTo(spot.id, viewport);
-              }
-              controller.syncBoard(spot.id);
+            if (meta?.isSelfActor) return;
+            const presenterLock = getMeetingPresenter(spot.id);
+            if (!presenterLock || !meta?.actorId || presenterLock.presenterId !== meta.actorId) {
+              return;
             }
+            boardPresenterViewports.set(spot.id, {
+              viewport,
+              actorId: meta.actorId,
+              actorName: meta.actorName || presenterLock.presenterName || '',
+            });
+            if (boardFollowSpots.has(spot.id)) {
+              if (viewport.pageId) {
+                const board = getMeetingWhiteboard(spot.id);
+                if (board.pages?.some((page) => page.id === viewport.pageId)) {
+                  localBoardPageIds.set(spot.id, viewport.pageId);
+                }
+              }
+              animateBoardCameraTo(spot.id, viewport);
+            }
+            controller.syncBoard(spot.id);
           },
           t: translate,
         });

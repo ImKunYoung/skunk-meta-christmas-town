@@ -408,7 +408,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button id="meeting-board-zoom-in" type="button" class="meeting-board-viewport-btn target-min" aria-label="Zoom in" data-i18n-aria-label="meeting.boardZoomInAria">+</button>
         <button id="meeting-board-fit" type="button" class="meeting-board-viewport-btn meeting-board-fit-btn target-min" data-i18n="meeting.boardFit">Fit</button>
         <span class="meeting-board-viewport-divider" aria-hidden="true"></span>
-        <button id="meeting-board-follow" type="button" class="meeting-board-viewport-btn meeting-board-follow-btn target-min" aria-pressed="false" data-i18n="meeting.boardFollow">Follow</button>
+        <button id="meeting-board-follow" type="button" class="meeting-board-viewport-btn meeting-board-follow-btn target-min" aria-pressed="false" data-i18n="meeting.boardFollowNoPresenter" disabled>No presenter</button>
       </div>
       <div id="meeting-board-minimap" class="meeting-board-minimap" role="region" aria-label="Whiteboard minimap" data-i18n-aria-label="meeting.boardMinimapAria">
         <canvas id="meeting-board-minimap-canvas" class="meeting-board-minimap-canvas" width="160" height="96"></canvas>
@@ -416,7 +416,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </div>
     <div class="meeting-board-footer reflow-row">
       <p id="meeting-board-status" class="meeting-board-status" role="status" aria-live="polite" aria-atomic="true" data-state="synced">Shared board · Empty · Synced</p>
-      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Arrows to move · Space/Enter to draw · Space + drag to pan · Scroll to zoom</span>
+      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Arrows to move · Space/Enter to draw · Scroll or Space + drag to pan · Ctrl/Cmd + scroll to zoom</span>
     </div>
   </div>
 </div>`;

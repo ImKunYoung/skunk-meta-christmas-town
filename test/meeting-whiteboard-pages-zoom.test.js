@@ -685,12 +685,13 @@ test('client runtime supports zoom/pan, inverse pointer projection, local vs pre
   canvas.dispatchEvent({ type: 'keydown', key: '0', preventDefault() {}, stopPropagation() {} });
   assert.equal(zoomLabel.textContent, '100%');
 
-  // Cursor-anchored wheel zoom on stage
+  // Cursor-anchored Ctrl+wheel zoom on stage
   stage.dispatchEvent({
     type: 'wheel',
     deltaY: -100,
     clientX: 120,
     clientY: 135,
+    ctrlKey: true,
     preventDefault() {},
   });
   assert.notEqual(zoomLabel.textContent, '100%');
