@@ -2047,6 +2047,261 @@ test('60Hz and 120Hz oblique sliding benchmark achieves <5% combined stall rate,
   }
 });
 
+test('multi-surface boundary normal extraction slides smoothly across curved quad seams, overlapping probes, and 120Hz steps', () => {
+  // 1. Synthetic curved multi-quad ribbon: outer boundary bends inward at seam so 120Hz steps stay inside quad 0 while footing probes cross into quad 1's outer boundary
+  {
+    const nav = createNavigation({
+      walks: [],
+      quads: [
+        ['Curve A', -2, 0, 2, 0, 2, 3, -2, 3, 0, 0],
+        ['Curve B', -2, 3, 2, 3, 0.8, 6.5, -3.2, 6.5, 0, 0],
+        ['Curve C', -3.2, 6.5, 0.8, 6.5, -0.8, 10, -4.8, 10, 0, 0],
+      ],
+    });
+    const totals = {};
+    for (const hz of [60, 120]) {
+      const dist = RUN_SPEED / hz;
+      let x = 1.65;
+      let north = 1.5;
+      let floor = 0;
+      let totalMoved = 0;
+      const angle = Math.atan2(0.5, 0.8660254);
+      for (let step = 0; step < hz; step++) {
+        const res = nav.resolveSlidingStep(x, north, floor, angle, dist);
+        assert.ok(res, `curved quad seam must not stall at ${hz}Hz step ${step}`);
+        assert.ok(res.moved <= dist + 1e-9);
+        assert.notEqual(
+          nav.moveFloor(x, north, res.x, res.north, floor),
+          undefined,
+          `curved quad seam step must pass single-segment moveFloor at ${hz}Hz`,
+        );
+        totalMoved += res.moved;
+        x = res.x;
+        north = res.north;
+        floor = res.floor;
+      }
+      assert.ok(north > 4.5, `player must glide past curved quad seam at ${hz}Hz, north=${north}`);
+      totals[hz] = totalMoved;
+    }
+    assert.ok(
+      Math.abs(totals[120] - totals[60]) / totals[60] < 0.05,
+      `120Hz and 60Hz curved seam progress must stay within 5%, got 60Hz=${totals[60].toFixed(3)}m 120Hz=${totals[120].toFixed(3)}m`,
+    );
+  }
+
+  // 2. Overlapping adjacent surface covering the perpendicular outDist probe point while a failing footing offset lands in void
+  {
+    const nav = createNavigation({
+      walks: [
+        // Adjacent surface covering the perpendicular outDist probe outside the angled quad's east edge
+        ['Adjacent Platform', 1.15, 2.4, 2.0, 3.05, 0],
+      ],
+      quads: [
+        // Angled walkway whose east outer boundary runs from (2, 0) to (0, 6)
+        ['Angled Strip', -2, 0, 2, 0, 0, 6, -4, 6, 0, 0],
+      ],
+    });
+    const ex = -2;
+    const ey = 6;
+    const len = Math.hypot(ex, ey);
+    const tx = ex / len;
+    const tn = ey / len;
+    const nx = -tn;
+    const nn = tx;
+    const angle = Math.atan2((-nx + tx) * Math.SQRT1_2, (-nn + tn) * Math.SQRT1_2);
+    for (const hz of [60, 120]) {
+      const dist = RUN_SPEED / hz;
+      let x = 1.0 + nx * 0.35;
+      let north = 3.0 + nn * 0.35;
+      let floor = 0;
+      for (let step = 0; step < Math.round(0.6 * hz); step++) {
+        const res = nav.resolveSlidingStep(x, north, floor, angle, dist);
+        assert.ok(res, `overlapping probe boundary must not stall at ${hz}Hz step ${step}`);
+        assert.ok(res.moved <= dist + 1e-9);
+        assert.notEqual(
+          nav.moveFloor(x, north, res.x, res.north, floor),
+          undefined,
+          `overlapping probe slide must pass single-segment moveFloor at ${hz}Hz`,
+        );
+        x = res.x;
+        north = res.north;
+        floor = res.floor;
+      }
+      assert.ok(
+        north > 4.5,
+        `player must advance cleanly past overlapping probe region at ${hz}Hz, north=${north}`,
+      );
+    }
+  }
+
+  // 3. Continuous 1.0s 45-degree sliding trials on district.json curved quads (quad[10] e1, quad[22] e1, quad[26] e1, quad[28] e3) at 60Hz and 120Hz
+  {
+    const nav = createNavigation(district);
+    const quads = district.quads ?? [];
+    const targetCases = [
+      [10, 1, 1],
+      [22, 1, -1],
+      [26, 1, 1],
+      [28, 3, -1],
+    ];
+    for (const [quadIdx, edgeIdx, dir] of targetCases) {
+      const q = quads[quadIdx];
+      const verts = [
+        [q[1], q[2]],
+        [q[3], q[4]],
+        [q[5], q[6]],
+        [q[7], q[8]],
+      ];
+      const h = (q[9] + (q[10] ?? q[9])) * 0.5;
+      const [ax, ay] = verts[edgeIdx];
+      const [bx, by] = verts[(edgeIdx + 1) % 4];
+      const ex = bx - ax;
+      const ey = by - ay;
+      const len = Math.hypot(ex, ey);
+      const tx = (ex / len) * dir;
+      const tn = (ey / len) * dir;
+      const cx = (q[1] + q[3] + q[5] + q[7]) * 0.25;
+      const cn = (q[2] + q[4] + q[6] + q[8]) * 0.25;
+      const mx = (ax + bx) * 0.5;
+      const mn = (ay + by) * 0.5;
+      let nx = -ey / len;
+      let nn = ex / len;
+      if ((cx - mx) * nx + (cn - mn) * nn < 0) {
+        nx = -nx;
+        nn = -nn;
+      }
+      const startX = mx + nx * 0.35;
+      const startN = mn + nn * 0.35;
+      const startFloor = nav.floorAt(startX, startN, h);
+      assert.notEqual(startFloor, undefined);
+      const dx = (-nx + tx) * Math.SQRT1_2;
+      const dn = (-nn + tn) * Math.SQRT1_2;
+      const angle = Math.atan2(dx, dn);
+
+      for (const hz of [60, 120]) {
+        const dist = RUN_SPEED / hz;
+        let x = startX;
+        let north = startN;
+        let floor = startFloor;
+        let totalMoved = 0;
+        for (let step = 0; step < hz; step++) {
+          const res = nav.resolveSlidingStep(x, north, floor, angle, dist);
+          assert.ok(res, `quad[${quadIdx}] edge ${edgeIdx} must not stall at ${hz}Hz step ${step}`);
+          assert.ok(res.moved <= dist + 1e-9);
+          assert.notEqual(
+            nav.moveFloor(x, north, res.x, res.north, floor),
+            undefined,
+            `quad[${quadIdx}] edge ${edgeIdx} step must pass single-segment moveFloor at ${hz}Hz`,
+          );
+          totalMoved += res.moved;
+          x = res.x;
+          north = res.north;
+          floor = res.floor;
+        }
+        assert.ok(
+          totalMoved >= 2.5,
+          `quad[${quadIdx}] edge ${edgeIdx} at ${hz}Hz must advance smoothly, got ${totalMoved.toFixed(3)}m`,
+        );
+      }
+    }
+  }
+
+  // 4. 200 angled-quad continuous 1.0s benchmark keeps false stall rate under 5% at both 60Hz and 120Hz
+  {
+    const nav = createNavigation(district);
+    const quads = district.quads ?? [];
+    for (const hz of [60, 120]) {
+      const dist = RUN_SPEED / hz;
+      let trials = 0;
+      let falseStalls = 0;
+      for (let i = 0; i < quads.length && trials < 200; i++) {
+        const q = quads[i];
+        const verts = [
+          [q[1], q[2]],
+          [q[3], q[4]],
+          [q[5], q[6]],
+          [q[7], q[8]],
+        ];
+        const h = (q[9] + (q[10] ?? q[9])) * 0.5;
+        for (let e = 0; e < 4 && trials < 200; e++) {
+          const [ax, ay] = verts[e];
+          const [bx, by] = verts[(e + 1) % 4];
+          const ex = bx - ax;
+          const ey = by - ay;
+          const len = Math.hypot(ex, ey);
+          if (len < 1.0) continue;
+          const tx = ex / len;
+          const tn = ey / len;
+          if (Math.abs(tx) < 0.05 || Math.abs(tn) < 0.05) continue;
+          const cx = (q[1] + q[3] + q[5] + q[7]) * 0.25;
+          const cn = (q[2] + q[4] + q[6] + q[8]) * 0.25;
+          const mx = (ax + bx) * 0.5;
+          const mn = (ay + by) * 0.5;
+          let nx = -tn;
+          let nn = tx;
+          if ((cx - mx) * nx + (cn - mn) * nn < 0) {
+            nx = -nx;
+            nn = -nn;
+          }
+          const sx = mx + nx * 0.35;
+          const sn = mn + nn * 0.35;
+          const f = nav.floorAt(sx, sn, h);
+          if (f === undefined || !nav.canStand(sx, sn, f)) continue;
+          const dx = (-nx + tx) * Math.SQRT1_2;
+          const dn = (-nn + tn) * Math.SQRT1_2;
+          if (nav.moveFloor(sx, sn, sx + dx * dist, sn + dn * dist, f) !== undefined) continue;
+          trials += 1;
+          const angle = Math.atan2(dx, dn);
+          let x = sx;
+          let north = sn;
+          let floor = f;
+          let stalled = false;
+          for (let s = 0; s < hz; s++) {
+            const res = nav.resolveSlidingStep(x, north, floor, angle, dist);
+            if (!res) {
+              stalled = true;
+              break;
+            }
+            assert.ok(res.moved <= dist + 1e-9);
+            assert.notEqual(
+              nav.moveFloor(x, north, res.x, res.north, floor),
+              undefined,
+              'continuous angled-quad slide must pass single-segment moveFloor',
+            );
+            x = res.x;
+            north = res.north;
+            floor = res.floor;
+          }
+          if (stalled) {
+            for (let deg = -80; deg <= 80; deg += 5) {
+              const a = angle + (deg * Math.PI) / 180;
+              if (
+                nav.moveFloor(
+                  x,
+                  north,
+                  x + Math.sin(a) * dist,
+                  north + Math.cos(a) * dist,
+                  floor,
+                ) !== undefined
+              ) {
+                falseStalls += 1;
+                break;
+              }
+            }
+          }
+          break;
+        }
+      }
+      assert.equal(trials, 200, `expected 200 angled-quad trials at ${hz}Hz`);
+      const falseRate = falseStalls / trials;
+      assert.ok(
+        falseRate < 0.05,
+        `${hz}Hz 200 angled-quad false stall rate must be <5%, got ${(falseRate * 100).toFixed(2)}%`,
+      );
+    }
+  }
+});
+
 test('resolveSlidingStep sub-steps large distances, caps sub-step count, clamps contacts via binary search, and stays within server MAX_CREDIT', () => {
   // 1. Sub-step count splits distances > 0.04m and caps pathological inputs at 32 sub-steps
   {
