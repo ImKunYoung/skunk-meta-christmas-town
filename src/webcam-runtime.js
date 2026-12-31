@@ -52,6 +52,7 @@ export function createWebcamRuntime({
   getVoice,
   blockedPeers,
   isQuietMode,
+  isGhostMode = () => false,
   narrowWebcamQuery,
   getIceServers,
   isCamerasLockedForSelf,
@@ -245,6 +246,7 @@ export function createWebcamRuntime({
     getVoice,
     blockedPeers,
     isQuietMode,
+    isGhostMode,
     isNarrowViewport: () => Boolean(narrowWebcamQuery?.matches),
     getIceServers,
     isCamerasLockedForSelf,
@@ -305,6 +307,7 @@ export function createWebcamRuntime({
     getWebcam: () => rtc,
     blockedPeers,
     isQuietMode,
+    isGhostMode,
     isNarrowViewport: () => Boolean(narrowWebcamQuery?.matches),
     onLocateVisitor,
     onToggleMirror: () => {
@@ -568,7 +571,7 @@ export function createWebcamRuntime({
 
   function computeSharedRange() {
     const self = getSelf?.() ?? null;
-    if (!self || !others || isQuietMode?.()) {
+    if (!self || !others || isQuietMode?.() || isGhostMode?.()) {
       return { rangeByPeer: null, selfZone: undefined };
     }
     const voice = getVoice?.() ?? null;

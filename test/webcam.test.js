@@ -2874,3 +2874,116 @@ test('expanded gallery preserves keyboard focus and emits polite announcements o
   );
   assert.equal(announcements[3].message, MESSAGES_EN_WEBCAM['webcam.galleryCollapsedAnnounce']);
 });
+
+test('createProximityWebcamController closes peers and ignores offers in ghost mode while preserving local camera state', async () => {
+  const self = { id: 'a-self', x: 0, north: 0, floor: 0, camera: true };
+  const peer = { id: 'b-peer', x: 2, north: 0, floor: 0, camera: true };
+  const others = new Map([[peer.id, peer]]);
+  let ghost = false;
+  const signals = [];
+  const createdPcs = [];
+  const fakeTrack = {
+    kind: 'video',
+    readyState: 'live',
+    stopped: false,
+    stop() {
+      this.stopped = true;
+      this.readyState = 'ended';
+    },
+  };
+  const fakeStream = {
+    getVideoTracks: () => [fakeTrack],
+    getTracks: () => [fakeTrack],
+  };
+
+  class FakePC {
+    constructor() {
+      this.closed = false;
+      this.signalingState = 'stable';
+      this.localDescription = null;
+      this.remoteDescription = null;
+      this.senders = [];
+      createdPcs.push(this);
+    }
+    addTrack(track) {
+      const sender = {
+        track,
+        getParameters: () => ({ encodings: [{}] }),
+        setParameters: async () => {},
+      };
+      this.senders.push(sender);
+      return sender;
+    }
+    async createOffer() {
+      return { type: 'offer', sdp: 'v=0-offer' };
+    }
+    async createAnswer() {
+      return { type: 'answer', sdp: 'v=0-answer' };
+    }
+    async setLocalDescription(desc) {
+      this.localDescription = desc;
+    }
+    async setRemoteDescription(desc) {
+      this.remoteDescription = desc;
+    }
+    close() {
+      this.closed = true;
+    }
+  }
+
+  const ctrl = createProximityWebcamController({
+    getSelf: () => self,
+    others,
+    isQuietMode: () => false,
+    isGhostMode: () => ghost,
+    sendRtcSignal: (payload) => {
+      signals.push(payload);
+      return true;
+    },
+    mediaDevices: {
+      getUserMedia: async () => fakeStream,
+    },
+    win: { isSecureContext: true },
+    PeerConnection: FakePC,
+  });
+
+  const enabled = await ctrl.enable();
+  assert.equal(enabled.ok, true);
+  assert.equal(ctrl.enabled, true);
+  ctrl.reconcilePeers();
+  assert.equal(createdPcs.length, 1);
+  assert.equal(createdPcs[0].closed, false);
+
+  // Activating ghost mode closes active peer connections without disabling local camera.
+  ghost = true;
+  ctrl.reconcilePeers();
+  assert.equal(createdPcs[0].closed, true);
+  assert.equal(
+    ctrl.enabled,
+    true,
+    'local camera enabled state must remain intact during ghost mode',
+  );
+  assert.equal(fakeTrack.stopped, false, 'local camera track must remain live during ghost mode');
+
+  // Incoming offers while ghosted are ignored.
+  const signalsBeforeOffer = signals.length;
+  await ctrl.handleSignal({
+    type: 'rtc_offer',
+    fromId: peer.id,
+    sdp: { type: 'offer', sdp: 'v=0-remote' },
+  });
+  assert.equal(createdPcs.length, 1, 'no new peer connection should open during ghost mode');
+  assert.equal(
+    signals.length,
+    signalsBeforeOffer,
+    'no rtc_answer should be sent during ghost mode',
+  );
+
+  // Releasing ghost mode reconnects eligible nearby peers on next reconcile.
+  ghost = false;
+  ctrl.reconcilePeers();
+  assert.equal(createdPcs.length, 2, 'eligible nearby peer should reconnect after ghost release');
+  assert.equal(createdPcs[1].closed, false);
+
+  ctrl.disable();
+});

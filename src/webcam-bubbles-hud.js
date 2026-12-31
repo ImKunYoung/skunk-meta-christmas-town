@@ -100,6 +100,7 @@ export function createWebcamBubblesHudController({
   getWebcam = () => null,
   blockedPeers = null,
   isQuietMode = () => false,
+  isGhostMode = () => false,
   isNarrowViewport = () => false,
   onLocateVisitor = () => {},
   onToggleMirror = () => {},
@@ -561,7 +562,7 @@ export function createWebcamBubblesHudController({
 
   function getEligibleRemoteEntries({ rangeByPeer = null, selfZone = undefined } = {}) {
     const self = getSelf?.() ?? null;
-    if (!self || !others || isQuietMode()) return [];
+    if (!self || !others || isQuietMode() || isGhostMode()) return [];
     const voice = getVoice?.() ?? null;
     const webcam = getWebcam?.() ?? null;
     const remoteStreams = webcam?.getRemoteStreams?.() ?? new Map();

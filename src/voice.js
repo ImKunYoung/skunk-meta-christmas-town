@@ -205,6 +205,7 @@ export function createVoice(
   let lastMutedSpeechAt = -Infinity;
   let lastInputLevel = null;
   let quietMode = false;
+  let ghostMode = false;
   let permissionStatus = null;
   let closed = false;
   const mutedPeers = new Set();
@@ -393,6 +394,19 @@ export function createVoice(
       if (capture) stop();
     }
     return quietMode;
+  }
+
+  function setGhostMode(next) {
+    ghostMode = Boolean(next);
+    if (ghostMode) {
+      scheduled.clear();
+      reclaimAllPeerPanners();
+      setBlocked(false);
+      mutedSpeechFrames = 0;
+      emitInputLevel(0);
+      updateSpeaking(false);
+    }
+    return ghostMode;
   }
 
   function setBlocked(next) {
@@ -1046,6 +1060,12 @@ export function createVoice(
           });
         },
         onMessage: (data) => {
+          if (ghostMode) {
+            emitInputLevel(0);
+            mutedSpeechFrames = 0;
+            updateSpeaking(false);
+            return;
+          }
           if (!transmitting) {
             emitInputLevel(0);
             if (
@@ -1199,7 +1219,7 @@ export function createVoice(
   }
 
   function receive(data) {
-    if (quietMode) return;
+    if (quietMode || ghostMode) return;
     if (!data || data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
     if (context?.state !== 'running') {
       if (context && !muted) setBlocked(true);
@@ -1262,6 +1282,7 @@ export function createVoice(
     setPeerBlocked,
     setBlockedPeers,
     setQuietMode,
+    setGhostMode,
     unlock: resume,
     toggle,
     stopMic,
@@ -1346,6 +1367,7 @@ export function createVoice(
       peerGainNodes.clear();
       peerGains.clear();
       quietMode = false;
+      ghostMode = false;
       if (context) void context.close();
     },
   };
