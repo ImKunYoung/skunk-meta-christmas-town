@@ -1,5 +1,5 @@
 import { spots as defaultSpots } from '../shared/navigation.js';
-import { createModalDialogShell } from './focus.js';
+import { createModalDialogShell, focusElement } from './focus.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
 import {
   hasLocaleData as defaultHasLocaleData,
@@ -369,7 +369,18 @@ export function createQuickJumpModal({
     return sections;
   }
 
-  function syncActiveSelection({ scroll = false } = {}) {
+  function getFocusedRowButtonSlot() {
+    const activeEl = doc?.activeElement ?? null;
+    if (!activeEl) return null;
+    for (const entry of rowEntries) {
+      if (entry.primaryBtn === activeEl) return 'primary';
+      if (entry.secondaryBtn === activeEl) return 'secondary';
+    }
+    return null;
+  }
+
+  function syncActiveSelection({ scroll = false, moveFocus = false } = {}) {
+    const focusedSlot = moveFocus ? getFocusedRowButtonSlot() : null;
     for (let i = 0; i < rowElements.length; i += 1) {
       const row = rowElements[i];
       const entry = rowEntries[i];
@@ -399,6 +410,16 @@ export function createQuickJumpModal({
     }
     if (scroll && activeIndex >= 0) {
       rowElements[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+    }
+    if (focusedSlot) {
+      const activeEntry = activeIndex >= 0 ? rowEntries[activeIndex] : null;
+      const candidates =
+        focusedSlot === 'secondary'
+          ? [activeEntry?.secondaryBtn, activeEntry?.primaryBtn, searchInput]
+          : [activeEntry?.primaryBtn, activeEntry?.secondaryBtn, searchInput];
+      for (const candidate of candidates) {
+        if (focusElement(candidate, { doc })) break;
+      }
     }
   }
 
@@ -623,7 +644,7 @@ export function createQuickJumpModal({
       return -1;
     }
     activeIndex = ((nextIndex % items.length) + items.length) % items.length;
-    syncActiveSelection({ scroll: true });
+    syncActiveSelection({ scroll: true, moveFocus: true });
     return activeIndex;
   }
 
