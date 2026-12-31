@@ -498,24 +498,33 @@ test('announceSpeakerStatus announces fallback politely, suppresses on announce:
   assert.equal(politeEl.textContent, fallbackText);
 });
 
-test('src/main.js and src/hud-session.js wire renderMicTestUI and renderSpeakerStatus with { announce } suppression on locale/boot/reset', () => {
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+test('src/arrival-media-check.js and src/hud-session.js wire renderMicTestUI and renderSpeakerStatus with { announce } suppression on locale/boot/reset', () => {
+  const mediaCheckSrc = readFileSync(
+    new URL('../src/arrival-media-check.js', import.meta.url),
+    'utf8',
+  );
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
-  assert.match(mainSrc, /function renderMicTestUI\(\{ announce = true \} = \{\}\)/);
-  assert.match(mainSrc, /function renderSpeakerStatus\(\{ announce = true \} = \{\}\)/);
-  assert.match(mainSrc, /announceMicTestStatus\(announcer,\s*\{[\s\S]*?isTimeout[\s\S]*?announce/);
-  assert.match(mainSrc, /announceSpeakerStatus\(announcer,\s*statusText,\s*\{\s*announce\s*\}\)/);
+  assert.match(mediaCheckSrc, /function renderMicTestUI\(\{ announce = true \} = \{\}\)/);
+  assert.match(mediaCheckSrc, /function renderSpeakerStatus\(\{ announce = true \} = \{\}\)/);
+  assert.match(
+    mediaCheckSrc,
+    /announceMicTestStatus\(announcer,\s*\{[\s\S]*?isTimeout[\s\S]*?announce/,
+  );
+  assert.match(
+    mediaCheckSrc,
+    /announceSpeakerStatus\(announcer,\s*statusText,\s*\{\s*announce\s*\}\)/,
+  );
 
   // Locale re-render suppresses announcements
-  const localeFn = mainSrc.match(/function applyLocale\(\)\s*\{[\s\S]*?\n\}/);
-  assert.ok(localeFn, 'Expected applyLocale() in src/main.js');
+  const localeFn = mediaCheckSrc.match(/function applyLocale\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(localeFn, 'Expected applyLocale() in src/arrival-media-check.js');
   assert.match(localeFn[0], /renderMicTestUI\(\{ announce: false \}\);/);
   assert.match(localeFn[0], /renderSpeakerStatus\(\{ announce: false \}\);/);
 
-  // Initial boot suppresses announcements
+  // Initial mount suppresses announcements
   assert.match(
-    mainSrc,
+    mediaCheckSrc,
     /void refreshOutputDevices\(\);\s*renderMicTestUI\(\{ announce: false \}\);\s*renderSpeakerStatus\(\{ announce: false \}\);/,
   );
 

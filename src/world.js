@@ -25,6 +25,7 @@ import {
   overlays as overlayDefs,
 } from '../shared/navigation.js';
 import {
+  ADDITIVE_FOG_FRAGMENT_GLSL,
   createAtmosphericFogUniforms,
   SHARED_ATMOSPHERIC_FOG_UNIFORMS,
   updateAtmosphericFogUniforms,
@@ -43,13 +44,6 @@ import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
 import { isSoftwareWebglRenderer, readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
-import {
-  ADDITIVE_FOG_FRAGMENT_GLSL,
-  createFireworks,
-  createFountainSparkles,
-  createSkyLanterns,
-  createWonderlandFireflies,
-} from './particles.js';
 import { expSmoothingFactor } from './smoothing.js';
 import {
   applyObjectTextureFiltering,
@@ -1386,10 +1380,7 @@ export function createWorld(canvas, names, initialGraphics) {
   }
   syncDirectDithering();
   const petals = driftingPetals();
-  const lanterns = createSkyLanterns();
-  const fireworks = createFireworks();
-  const fireflies = createWonderlandFireflies();
-  scene.add(sky, petals, lanterns.points, fireworks.points, fireflies.points);
+  scene.add(sky, petals);
 
   const screens = createLazyPresentationScreens(uiScene, {
     deferOffscreen: true,
@@ -1523,7 +1514,39 @@ export function createWorld(canvas, names, initialGraphics) {
       },
     ),
   );
+  let lanterns = null;
+  let fireworks = null;
+  let fireflies = null;
   let fountainSparkles = null;
+  const ensureAmbientParticles = createSingleFlightLoader(
+    () =>
+      import('./particles.js').then(
+        ({
+          createFireworks,
+          createFountainSparkles,
+          createSkyLanterns,
+          createWonderlandFireflies,
+        }) => {
+          if (disposed) return null;
+          lanterns = createSkyLanterns();
+          fireworks = createFireworks();
+          fireflies = createWonderlandFireflies();
+          fountainSparkles = createFountainSparkles();
+          const pointScale = getPointScale();
+          for (const p of [lanterns, fireworks, fireflies, fountainSparkles]) {
+            p.points.material.uniforms.uScale.value = pointScale;
+            p.setDensity(graphics.particleDensity);
+            scene.add(p.points);
+          }
+          return { lanterns, fireworks, fireflies, fountainSparkles };
+        },
+      ),
+    {
+      onError(error) {
+        console.error('Could not load ambient particles:', error);
+      },
+    },
+  );
   let transitSystem = null;
   let npcSystem = null;
   const districtSystems = createDistrictSystemsLoader(scene, names, {
@@ -1544,9 +1567,9 @@ export function createWorld(canvas, names, initialGraphics) {
       0,
       scaleParticleCount(petals.geometry.attributes.position.count, d),
     );
-    lanterns.setDensity(d);
-    fireflies.setDensity(d);
-    fireworks.setDensity(graphics.particleDensity);
+    lanterns?.setDensity(d);
+    fireflies?.setDensity(d);
+    if (fireworks) fireworks.setDensity(graphics.particleDensity);
     fountainSparkles?.setDensity(d);
     gothicCastle?.setCandleDensity(d);
     alebrijes?.setDensity(graphics.particleDensity);
@@ -1815,7 +1838,7 @@ export function createWorld(canvas, names, initialGraphics) {
       cameraMatrixDirty = true;
     }
     const pointScale = getPointScale();
-    fireworks.points.material.uniforms.uScale.value = pointScale;
+    if (fireworks) fireworks.points.material.uniforms.uScale.value = pointScale;
     for (const p of [lanterns, fountainSparkles, fireflies]) {
       if (p) p.points.material.uniforms.uScale.value = pointScale;
     }
@@ -2185,18 +2208,16 @@ export function createWorld(canvas, names, initialGraphics) {
       if (disposed) return Promise.resolve({ transit: null, npcs: null });
       if (!districtInitialized) {
         districtInitialized = true;
-        const pointScale = getPointScale();
-        fountainSparkles = createFountainSparkles();
-        fountainSparkles.points.material.uniforms.uScale.value = pointScale;
-        fountainSparkles.setDensity(graphics.particleDensity);
-        scene.add(fountainSparkles.points);
+        ensureAmbientParticles();
         ensureAlebrijes();
         screens.syncMounts(meetingScreenDefs);
         screens.refreshLocale();
         if (overlayDefs.length || hasRuntimeBenches()) ensureExpansionOverlays();
         if (gothicModuleDefs.length) ensureGothicCastle();
       }
-      return districtSystems.init();
+      return Promise.all([districtSystems.init(), ensureAmbientParticles()]).then(
+        ([systems]) => systems,
+      );
     },
     onStationChime(cb) {
       stationChimeCb = cb;
@@ -2332,31 +2353,31 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     celebrate(kind, x, north, floor) {
       if (kind === 'lanterns' || kind === 'shrine_lanterns' || kind === 'station_bell') {
-        lanterns.release(x, north, floor, kind === 'shrine_lanterns' ? 34 : 20);
+        lanterns?.release(x, north, floor, kind === 'shrine_lanterns' ? 34 : 20);
       }
       if (kind === 'crystal_shimmer') {
-        fireworks.spawn(x, floor + 3.2, -north, 'crystal', 0.65);
+        fireworks?.spawn(x, floor + 3.2, -north, 'crystal', 0.65);
       } else if (kind === 'tunnel_glow' || kind === 'petal_whirl') {
-        fireworks.spawn(x, floor + 2.6, -north, 'warm', 0.55);
+        fireworks?.spawn(x, floor + 2.6, -north, 'warm', 0.55);
       } else if (
         kind === 'confetti_swirl' ||
         kind === 'supermarket_chime' ||
         kind === 'meeting_slide'
       ) {
-        fireworks.spawn(x, floor + 3.5, -north, 'confetti', 0.65);
+        fireworks?.spawn(x, floor + 3.5, -north, 'confetti', 0.65);
       } else if (kind === 'concert_finale' || kind === 'alebrije_swoop') {
         if (kind === 'alebrije_swoop') {
           alebrijes?.triggerSwoop(x, north, floor, {
             reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
           });
         }
-        fireworks.spawn(x - 10, floor + 20, -north - 14, 'festive', 1.15);
-        fireworks.spawn(x + 12, floor + 24, -north - 18, 'confetti', 1.15);
-        lanterns.release(x, north, floor, 24);
+        fireworks?.spawn(x - 10, floor + 20, -north - 14, 'festive', 1.15);
+        fireworks?.spawn(x + 12, floor + 24, -north - 18, 'confetti', 1.15);
+        lanterns?.release(x, north, floor, 24);
       } else if (kind === 'firework_warm' || kind === 'shrine_lanterns') {
-        fireworks.spawn(x, floor + 20, -north - 16, 'warm', 1.0);
+        fireworks?.spawn(x, floor + 20, -north - 16, 'warm', 1.0);
       } else {
-        fireworks.spawn(x, floor + 24, -north - 18, 'festive', 1.05);
+        fireworks?.spawn(x, floor + 24, -north - 18, 'festive', 1.05);
       }
       npcSystem?.reactToCelebration?.(kind, x, north, floor);
     },
@@ -2490,7 +2511,10 @@ export function createWorld(canvas, names, initialGraphics) {
         target?.dispose();
       }
       gothicCastle?.dispose();
-      fountainSparkles =
+      lanterns =
+        fireworks =
+        fireflies =
+        fountainSparkles =
         transitSystem =
         npcSystem =
         alebrijes =
@@ -2735,10 +2759,10 @@ export function createWorld(canvas, names, initialGraphics) {
       sky.position.copy(camera.position);
       sky.material.uniforms.elapsed.value = ambientTime;
       petals.material.uniforms.elapsed.value = ambientTime;
-      lanterns.update(ambientTime);
-      fireworks.update(ambientDt);
+      lanterns?.update(ambientTime);
+      fireworks?.update(ambientDt);
       fountainSparkles?.update(ambientTime);
-      fireflies.update(ambientTime);
+      fireflies?.update(ambientTime);
       gothicCastle?.updateCandles(ambientTime, reducedMotionActive);
       const nameplateBatch = npcSystem ?? characters.nameplateBatch;
       nameplateBatch?.beginNameplateFrame?.();

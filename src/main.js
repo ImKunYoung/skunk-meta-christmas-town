@@ -10,9 +10,7 @@ import {
   normalizeRoomId,
   parseRoomSearch,
 } from '../shared/rooms.js';
-import { announceMicTestStatus, announceSpeakerStatus, createAnnouncer } from './announcer.js';
-import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
-import { supportsAudioOutputSelection } from './audio-output.js';
+import { createAnnouncer } from './announcer.js';
 import { loadCameraSettings } from './camera-settings.js';
 import { createDeferredLoader } from './deferred-loader.js';
 import { copyTextToClipboard, formatViewportString, probeCanvasWebglInfo } from './diagnostics.js';
@@ -93,30 +91,8 @@ const motionButton = get('motion-toggle');
 const motionLabel = get('motion-label');
 const arrivalAudioCheck = get('arrival-audio-check');
 const arrivalMicStateBadge = get('arrival-mic-state-badge');
-const arrivalMicDeviceSelect = get('arrival-mic-device');
 const arrivalMicTestToggle = get('arrival-mic-test-toggle');
-const arrivalMicTestLabel = get('arrival-mic-test-label');
-const arrivalMicLevelMeter = get('arrival-mic-level-meter');
-const arrivalMicLevelFill = get('arrival-mic-level-fill');
-const arrivalMicTestStatus = get('arrival-mic-test-status');
-const arrivalMicRecoveryNote = get('arrival-mic-recovery-note');
-const arrivalMicModeSelect = get('arrival-mic-mode');
-const arrivalJoinMutedLabel = get('arrival-join-muted-label');
 const arrivalJoinMutedSwitch = get('arrival-join-muted');
-const arrivalSpeakerDeviceSelect = get('arrival-speaker-device');
-const arrivalSpeakerTestButton = get('arrival-speaker-test');
-const arrivalSpeakerUnsupported = get('arrival-speaker-unsupported');
-const arrivalSpeakerStatus = get('arrival-speaker-status');
-const arrivalCameraDeviceSelect = get('arrival-camera-device');
-const arrivalCameraTestToggle = get('arrival-camera-test-toggle');
-const arrivalCameraTestLabel = get('arrival-camera-test-label');
-const arrivalCameraPreview = get('arrival-camera-preview');
-const arrivalCameraPreviewVideo = get('arrival-camera-preview-video');
-const arrivalCameraTestStatus = get('arrival-camera-test-status');
-const arrivalCameraRecoveryNote = get('arrival-camera-recovery-note');
-const arrivalCameraBlurGroup = get('arrival-camera-blur');
-const arrivalJoinCameraOffLabel = get('arrival-join-camera-off-label');
-const arrivalJoinCameraOffSwitch = get('arrival-join-camera-off');
 const webglNotice = get('webgl-notice');
 const webglNoticeMessage = get('webgl-notice-message');
 const webglReloadButton = get('webgl-reload');
@@ -231,6 +207,11 @@ function parseSavedFlag(raw) {
   return raw !== 'false';
 }
 
+function hasAudioOutputSelection() {
+  const AudioCtor = typeof window !== 'undefined' ? window.AudioContext : globalThis.AudioContext;
+  return typeof AudioCtor === 'function' && typeof AudioCtor.prototype?.setSinkId === 'function';
+}
+
 function createLazyCocoAudio() {
   let engine = null;
   let musicVolume = 1;
@@ -339,7 +320,7 @@ function createLazyCocoAudio() {
     async setOutputDevice(deviceId) {
       selectedOutputDeviceId = typeof deviceId === 'string' ? deviceId : '';
       if (engine) return engine.setOutputDevice(selectedOutputDeviceId);
-      const supported = supportsAudioOutputSelection();
+      const supported = hasAudioOutputSelection();
       return {
         supported,
         deviceId: supported ? selectedOutputDeviceId : '',
@@ -372,7 +353,7 @@ function createLazyCocoAudio() {
       return ensureEngine.peek() ?? Promise.resolve(engine);
     },
     get supportsOutputDevice() {
-      return engine ? engine.supportsOutputDevice : supportsAudioOutputSelection();
+      return engine ? engine.supportsOutputDevice : hasAudioOutputSelection();
     },
     get active() {
       return Boolean(engine?.active);
@@ -402,9 +383,7 @@ let savedCameraDeviceId = readStorage(AUDIO_STORAGE_KEYS.cameraDeviceId) || '';
 let savedWebcamLowBandwidth = readStorage(AUDIO_STORAGE_KEYS.webcamLowBandwidth) === 'true';
 let savedWebcamBlur = normalizeSavedWebcamBlur(readStorage(AUDIO_STORAGE_KEYS.webcamBlur));
 let arrivalJoinCameraOff = true;
-let arrivalCameraPreviewController = null;
-let arrivalCameraPreviewLoadGen = 0;
-let arrivalCameraPreviewPendingLoad = false;
+let arrivalMediaCheck = null;
 let savedAudioProcessing = {
   echoCancellation: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.echoCancellation)),
   noiseSuppression: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.noiseSuppression)),
@@ -429,7 +408,6 @@ let micTestState = 'off';
 let micTestMessage = '';
 let micTestMessageKey = null;
 let speakerStatusKey = null;
-let speakerTestTimer;
 let voiceBlocked = false;
 let rafId = null;
 let renderActive = false;
@@ -477,17 +455,8 @@ function updateLocaleButtons() {
   }
 }
 
-function syncMicModeOptionLabel() {
-  const key = (readStorage(AUDIO_STORAGE_KEYS.pttKey) || 'KeyB')
-    .replace(/^Key/, '')
-    .replace('CapsLock', 'Caps Lock');
-  const label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt', { key });
-  const pttOption = arrivalMicModeSelect?.querySelector('option[value="ptt"]');
-  if (pttOption) pttOption.textContent = label;
-  hudSession?.syncMicModeOptionLabel?.(label);
-}
 coarsePointer.addEventListener?.('change', () => {
-  syncMicModeOptionLabel();
+  arrivalMediaCheck?.syncMicModeOptionLabel?.();
 });
 
 let appliedArrivalStaticLocale = 'en';
@@ -547,32 +516,8 @@ function applyLocale() {
     appliedHudStaticLocale = hudStaticLocaleKey;
   }
   webglNoticeController.refreshLocale();
-  if (arrivalMicDeviceSelect?.options[0]?.value === '') {
-    arrivalMicDeviceSelect.options[0].textContent = t('hud.defaultMic');
-  }
-  if (arrivalSpeakerDeviceSelect?.options[0]?.value === '') {
-    arrivalSpeakerDeviceSelect.options[0].textContent = t('hud.defaultSpeaker');
-  }
-  renderMicTestUI({ announce: false });
-  renderSpeakerStatus({ announce: false });
   renderArrivalJoinMuteUI();
-  if (arrivalCameraPreviewController) {
-    if (!hasLocaleMessages(locale, 'hud')) {
-      void loadLocaleMessages(locale, 'hud')
-        .then(() => {
-          arrivalCameraPreviewController?.renderUI({ announce: false });
-        })
-        .catch(() => {});
-    } else {
-      arrivalCameraPreviewController.renderUI({ announce: false });
-    }
-  }
-  const speakerTestText =
-    arrivalSpeakerTestButton?.dataset.state === 'playing'
-      ? t('hud.speakerTestPlaying')
-      : t('hud.speakerTest');
-  if (arrivalSpeakerTestButton) arrivalSpeakerTestButton.textContent = speakerTestText;
-  syncMicModeOptionLabel();
+  arrivalMediaCheck?.applyLocale?.();
   updateLocaleButtons();
   entryStatus.textContent = t(entryStatusKey, entryStatusVars);
   syncRetryLoadLabel();
@@ -914,121 +859,88 @@ function renderArrivalJoinMuteUI() {
   }
 }
 
-function renderArrivalJoinCameraUI() {
-  const off = Boolean(arrivalJoinCameraOff);
-  if (arrivalJoinCameraOffSwitch) {
-    arrivalJoinCameraOffSwitch.setAttribute('aria-checked', String(off));
-    arrivalJoinCameraOffSwitch.dataset.state = off ? 'off' : 'on';
-  }
+function toggleJoinMuted() {
+  savedJoinMuted = !savedJoinMuted;
+  writeStorage(AUDIO_STORAGE_KEYS.joinMuted, String(savedJoinMuted));
+  renderArrivalJoinMuteUI();
 }
 
-function renderArrivalCameraBlurUI() {
-  if (!arrivalCameraBlurGroup) return;
-  for (const btn of arrivalCameraBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? []) {
-    btn.setAttribute('aria-pressed', String(btn.dataset?.blurMode === savedWebcamBlur));
-  }
-}
-
-function ensureHudLocaleForArrivalCamera() {
-  const locale = getLocale();
-  if (hasLocaleMessages(locale, 'hud')) return Promise.resolve();
-  return loadLocaleMessages(locale, 'hud').catch(() => {});
-}
-
-const ensureArrivalCameraPreview = createSingleFlightLoader(
+const ensureArrivalMediaCheck = createSingleFlightLoader(
   () =>
-    Promise.all([
-      import('./camera-preview.css'),
-      import('./arrival-camera-preview.js'),
-      loadLocaleMessages(getLocale(), 'webcam'),
-    ]).then(([, { createArrivalCameraPreviewController }]) => {
-      arrivalCameraPreviewController = createArrivalCameraPreviewController({
+    import('./arrival-media-check.js').then(({ createArrivalMediaCheckController }) => {
+      arrivalMediaCheck = createArrivalMediaCheckController({
+        get,
         arrivalAudioCheck,
-        arrivalCameraDeviceSelect,
-        arrivalCameraTestToggle,
-        arrivalCameraTestLabel,
-        arrivalCameraPreview,
-        arrivalCameraPreviewVideo,
-        arrivalCameraTestStatus,
-        arrivalCameraRecoveryNote,
-        syncToggleButton,
-        populateAudioDeviceSelect,
+        arrivalJoinMutedSwitch,
+        arrivalMicTestToggle,
+        coarsePointer,
         announcer,
-        t,
+        cocoAudio,
+        AUDIO_STORAGE_KEYS,
+        MIC_RECOVERY_GUIDES,
+        readStorage,
+        writeStorage,
+        parseSavedMicMode,
+        normalizeSavedWebcamBlur,
+        getVoice: () => voice,
+        getHudSession: () => hudSession,
+        ensurePrejoinVoice,
+        toggleJoinMuted,
+        getSavedMicDeviceId: () => savedMicDeviceId,
+        setSavedMicDeviceId: (value) => {
+          savedMicDeviceId = value;
+        },
+        getSavedSpeakerDeviceId: () => savedSpeakerDeviceId,
+        setSavedSpeakerDeviceId: (value) => {
+          savedSpeakerDeviceId = value;
+        },
+        getSavedMicMode: () => savedMicMode,
+        setSavedMicMode: (value) => {
+          savedMicMode = value;
+        },
         getSavedCameraDeviceId: () => savedCameraDeviceId,
+        setSavedCameraDeviceId: (value) => {
+          savedCameraDeviceId = value;
+        },
         getSavedWebcamLowBandwidth: () => savedWebcamLowBandwidth,
         getSavedWebcamBlur: () => savedWebcamBlur,
         setSavedWebcamBlur: (value) => {
-          savedWebcamBlur = normalizeSavedWebcamBlur(value);
-          writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, savedWebcamBlur);
-          renderArrivalCameraBlurUI();
+          savedWebcamBlur = value;
         },
-        getHudSession: () => hudSession,
+        getArrivalJoinCameraOff: () => arrivalJoinCameraOff,
+        setArrivalJoinCameraOff: (value) => {
+          arrivalJoinCameraOff = value;
+        },
+        getMicTestState: () => micTestState,
+        getMicTestMessage: () => micTestMessage,
+        setMicTestMessage: (value) => {
+          micTestMessage = value;
+        },
+        getMicTestMessageKey: () => micTestMessageKey,
+        setMicTestMessageKey: (value) => {
+          micTestMessageKey = value;
+        },
+        getSpeakerStatusKey: () => speakerStatusKey,
+        setSpeakerStatusKey: (value) => {
+          speakerStatusKey = value;
+        },
       });
-      return arrivalCameraPreviewController;
+      return arrivalMediaCheck;
     }),
   {
+    fallback: null,
     onError(error) {
-      console.error('Could not load arrival camera preview:', error);
+      console.error('Could not load arrival media check:', error);
     },
   },
 );
 
-function stopArrivalCameraPreview({ clearError = false } = {}) {
-  arrivalCameraPreviewLoadGen += 1;
-  arrivalCameraPreviewPendingLoad = false;
-  arrivalCameraPreviewController?.stop({ clearError });
-}
-
-async function refreshCameraDevices() {
-  const [ctrl] = await Promise.all([
-    ensureArrivalCameraPreview(),
-    ensureHudLocaleForArrivalCamera(),
-  ]);
-  if (!ctrl) return [];
-  return ctrl.refreshCameraDevices();
-}
-
-function toggleArrivalCameraPreview() {
-  if (arrivalCameraPreviewController) {
-    if (arrivalCameraPreviewController.getState() === 'off') {
-      const myGen = ++arrivalCameraPreviewLoadGen;
-      void ensureHudLocaleForArrivalCamera().then(() => {
-        if (myGen !== arrivalCameraPreviewLoadGen || !arrivalAudioCheck?.open) return;
-        arrivalCameraPreviewController?.toggle();
-      });
-      return;
-    }
-    arrivalCameraPreviewController.toggle();
-    return;
-  }
-  if (arrivalCameraPreviewPendingLoad) {
-    stopArrivalCameraPreview({ clearError: true });
-    return;
-  }
-  const myGen = ++arrivalCameraPreviewLoadGen;
-  arrivalCameraPreviewPendingLoad = true;
-  void Promise.all([ensureArrivalCameraPreview(), ensureHudLocaleForArrivalCamera()]).then(
-    ([ctrl]) => {
-      arrivalCameraPreviewPendingLoad = false;
-      if (myGen !== arrivalCameraPreviewLoadGen || !ctrl || !arrivalAudioCheck?.open) return;
-      void ctrl.start(savedCameraDeviceId);
-    },
-  );
-}
-
-function toggleJoinCameraOff() {
-  arrivalJoinCameraOff = !arrivalJoinCameraOff;
-  renderArrivalJoinCameraUI();
-}
-
-const arrivalMicLevelRenderer = createMicLevelRenderer([
-  { container: arrivalAudioCheck, fill: arrivalMicLevelFill, meter: arrivalMicLevelMeter },
-]);
-
 function renderMicLevel(level, options) {
-  arrivalMicLevelRenderer.render(level, options);
-  hudSession?.renderMicLevel?.(level, options);
+  if (arrivalMediaCheck) {
+    arrivalMediaCheck.renderMicLevel(level, options);
+  } else {
+    hudSession?.renderMicLevel?.(level, options);
+  }
 }
 
 function clearMicTestMessage() {
@@ -1037,341 +949,64 @@ function clearMicTestMessage() {
   renderMicTestUI({ announce: false });
 }
 
-function renderMicTestUI({ announce = true } = {}) {
-  const active = micTestState === 'on';
-  const pending = micTestState === 'pending';
-  const noteText = micTestMessageKey
-    ? t(micTestMessageKey)
-    : micTestMessage || (pending ? t('hud.micTestPending') : active ? t('hud.micTestActive') : '');
-  const isTimeout = micTestMessageKey === 'hud.micTestTimedOut';
-  const guideKey =
-    !active && !pending && micTestMessageKey ? MIC_RECOVERY_GUIDES[micTestMessageKey] : null;
-  const guideText = guideKey ? t(guideKey) : '';
-  if (arrivalMicTestToggle) {
-    syncToggleButton(arrivalMicTestToggle, {
-      pressed: active,
-      state: micTestState,
-      label: t('arrival.testMic'),
-      labelEl: arrivalMicTestLabel,
-      ariaLabel: null,
-      describedBy: noteText ? 'arrival-mic-test-status' : null,
-    });
-  }
-  const tone = active ? 'active' : pending ? 'warning' : isTimeout ? null : 'error';
-  if (arrivalMicTestStatus) {
-    if (!noteText) {
-      arrivalMicTestStatus.hidden = true;
-      arrivalMicTestStatus.textContent = '';
-      delete arrivalMicTestStatus.dataset.tone;
-    } else {
-      arrivalMicTestStatus.hidden = false;
-      if (tone) arrivalMicTestStatus.dataset.tone = tone;
-      else delete arrivalMicTestStatus.dataset.tone;
-      arrivalMicTestStatus.textContent = noteText;
-    }
-  }
-  if (arrivalMicRecoveryNote) {
-    if (guideText) {
-      arrivalMicRecoveryNote.hidden = false;
-      arrivalMicRecoveryNote.textContent = guideText;
-    } else {
-      arrivalMicRecoveryNote.hidden = true;
-      arrivalMicRecoveryNote.textContent = '';
-    }
-  }
-  hudSession?.renderHudMicTestUI?.({ active, pending, noteText, tone });
-  announceMicTestStatus(announcer, {
-    noteText,
-    guideText,
-    active,
-    pending,
-    isTimeout,
-    inWorld: Boolean(hudSession?.hasSelf?.()),
-    announce,
-  });
+function renderMicTestUI(options) {
+  arrivalMediaCheck?.renderMicTestUI(options);
 }
 
-function renderSpeakerStatus({ announce = true } = {}) {
-  const statusText = speakerStatusKey ? t(speakerStatusKey) : '';
-  if (arrivalSpeakerStatus) {
-    if (!statusText) {
-      arrivalSpeakerStatus.hidden = true;
-      arrivalSpeakerStatus.textContent = '';
-      delete arrivalSpeakerStatus.dataset.tone;
-    } else {
-      arrivalSpeakerStatus.hidden = false;
-      arrivalSpeakerStatus.dataset.tone = 'warning';
-      arrivalSpeakerStatus.textContent = statusText;
-    }
-  }
-  hudSession?.renderHudSpeakerStatus?.();
-  announceSpeakerStatus(announcer, statusText, { announce });
+function renderSpeakerStatus(options) {
+  arrivalMediaCheck?.renderSpeakerStatus(options);
 }
 
-async function applyOutputDevice(deviceId, { notifyFallback = true } = {}) {
-  const nextId = typeof deviceId === 'string' ? deviceId : '';
-  const [parkResult, voiceResult] = await Promise.all([
-    cocoAudio.setOutputDevice(nextId),
-    voice ? voice.setOutputDevice(nextId) : Promise.resolve(null),
-  ]);
-  const fellBack = Boolean(parkResult?.fallback || voiceResult?.fallback);
-  if (fellBack) {
-    savedSpeakerDeviceId = '';
-    writeStorage(AUDIO_STORAGE_KEYS.speakerDeviceId, '');
-    if (parkResult?.supported && parkResult.deviceId) {
-      await cocoAudio.setOutputDevice('');
-    }
-    if (voice && voiceResult?.supported && voiceResult.deviceId) {
-      await voice.setOutputDevice('');
-    }
-    if (arrivalSpeakerDeviceSelect) arrivalSpeakerDeviceSelect.value = '';
-    hudSession?.setHudSpeakerDeviceValue?.('');
-    speakerStatusKey = notifyFallback ? 'hud.speakerFallback' : null;
-  } else {
-    savedSpeakerDeviceId = nextId;
-    writeStorage(AUDIO_STORAGE_KEYS.speakerDeviceId, savedSpeakerDeviceId);
-    if (arrivalSpeakerDeviceSelect) arrivalSpeakerDeviceSelect.value = savedSpeakerDeviceId;
-    hudSession?.setHudSpeakerDeviceValue?.(savedSpeakerDeviceId);
-    speakerStatusKey = null;
-  }
-  renderSpeakerStatus();
-  return { fellBack, deviceId: savedSpeakerDeviceId };
+function applyOutputDevice(deviceId, options) {
+  if (arrivalMediaCheck) return arrivalMediaCheck.applyOutputDevice(deviceId, options);
+  return ensureArrivalMediaCheck().then(
+    (ctrl) =>
+      ctrl?.applyOutputDevice(deviceId, options) ?? {
+        fellBack: false,
+        deviceId: savedSpeakerDeviceId,
+      },
+  );
 }
 
 function populateAudioDeviceSelect(selectEl, devices, defaultLabel, activeId) {
-  if (!selectEl) return;
-  const options = [new Option(defaultLabel, '')];
-  const seen = new Set(['', 'default']);
-  for (const device of devices) {
-    if (seen.has(device.deviceId)) continue;
-    seen.add(device.deviceId);
-    options.push(new Option(device.label, device.deviceId));
-  }
-  selectEl.replaceChildren(...options);
-  selectEl.value = activeId && seen.has(activeId) ? activeId : '';
+  arrivalMediaCheck?.populateAudioDeviceSelect(selectEl, devices, defaultLabel, activeId);
 }
 
-let audioDeviceMonitor = null;
-
-const ensureAudioDeviceMonitor = createSingleFlightLoader(
-  () =>
-    import('./audio-device-monitor.js').then(({ createAudioDeviceMonitor }) => {
-      audioDeviceMonitor = createAudioDeviceMonitor({
-        onDeviceChange: () => {
-          void refreshAudioDevices({ fromDeviceChange: true });
-        },
-      });
-      return audioDeviceMonitor;
-    }),
-  { fallback: null },
-);
-
-async function refreshMicDevices() {
-  const activeVoice = voice;
-  if (!activeVoice) return null;
-  const devices = await activeVoice.listInputDevices();
-  if (voice !== activeVoice) return null;
-  const defaultLabel = t('hud.defaultMic');
-  const activeId = activeVoice.inputDeviceId || savedMicDeviceId;
-  populateAudioDeviceSelect(arrivalMicDeviceSelect, devices, defaultLabel, activeId);
-  hudSession?.populateHudMicDevices?.(devices, defaultLabel, activeId);
-  return devices;
-}
-
-async function refreshOutputDevices() {
-  const activeVoice = voice;
-  const supported = Boolean(
-    activeVoice ? activeVoice.supportsOutputDevice : cocoAudio.supportsOutputDevice,
-  );
-  if (arrivalSpeakerDeviceSelect) arrivalSpeakerDeviceSelect.hidden = !supported;
-  if (arrivalSpeakerUnsupported) arrivalSpeakerUnsupported.hidden = supported;
-  hudSession?.setHudSpeakerSupport?.(supported);
-  if (!supported || !activeVoice) return { supported, devices: [] };
-  const devices = await activeVoice.listOutputDevices();
-  if (voice !== activeVoice) return null;
-  const defaultLabel = t('hud.defaultSpeaker');
-  const activeId = activeVoice.outputDeviceId || savedSpeakerDeviceId;
-  populateAudioDeviceSelect(arrivalSpeakerDeviceSelect, devices, defaultLabel, activeId);
-  hudSession?.populateHudOutputDevices(devices, defaultLabel, activeId);
-  return { supported, devices };
-}
-
-function showNewAudioDeviceToast(
-  candidate,
-  supportsOutput,
-  { titleKey = 'toast.newAudioDeviceTitle', detailKey = null } = {},
-) {
-  if (!candidate || !hudSession?.hasSelf()) return;
-  const hasInput = Boolean(candidate.input);
-  const hasOutput = Boolean(candidate.output && supportsOutput);
-  if (!hasInput && !hasOutput) return;
-  const deviceLabel = candidate.label || t(hasInput ? 'hud.defaultMic' : 'hud.defaultSpeaker');
-  const resolvedDetailKey =
-    detailKey ||
-    (hasInput && hasOutput
-      ? 'toast.newHeadsetDetail'
-      : hasInput
-        ? 'toast.newMicDetail'
-        : 'toast.newSpeakerDetail');
-  hudSession.showToast(t(titleKey), t(resolvedDetailKey, { device: deviceLabel }), {
-    actionLabel: t('toast.switchAudioAction'),
-    actionAriaLabel: t('toast.switchAudioActionAria', { device: deviceLabel }),
-    durationMs: 8000,
-    scope: 'session',
-    key: `audio-device:${candidate.input?.deviceId || ''}:${candidate.output?.deviceId || ''}`,
-    onAction: async () => {
-      const updates = [];
-      if (hasInput) {
-        updates.push(applyMicDeviceSelection(candidate.input.deviceId));
-      }
-      let outputResult = null;
-      if (hasOutput) {
-        updates.push(
-          applyOutputDevice(candidate.output.deviceId).then((result) => {
-            outputResult = result;
-          }),
-        );
-      }
-      await Promise.all(updates);
-      await refreshAudioDevices();
-      if (!hudSession?.hasSelf()) return;
-      if (hasOutput && outputResult?.fellBack) {
-        hudSession.showToast(t('toast.speakerFallbackTitle'), t('hud.speakerFallback'), {
-          scope: 'session',
-        });
-        return;
-      }
-      const appliedInput = Boolean(hasInput && savedMicDeviceId === candidate.input.deviceId);
-      const appliedOutput = Boolean(hasOutput && !outputResult?.fellBack);
-      if (!appliedInput && !appliedOutput) return;
-      const confirmDetailKey =
-        appliedInput && appliedOutput
-          ? 'toast.audioSwitchedHeadsetDetail'
-          : appliedInput
-            ? 'toast.audioSwitchedMicDetail'
-            : 'toast.audioSwitchedSpeakerDetail';
-      hudSession.showToast(
-        t('toast.audioSwitchedTitle'),
-        t(confirmDetailKey, { device: deviceLabel }),
-        { scope: 'session' },
-      );
-    },
-  });
-}
-
-function clearMicDeviceSelection() {
-  if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
-  hudSession?.setHudMicDeviceValue('');
-}
-
-async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
-  const activeVoice = voice;
-  const [inputs, outputInfo, monitor] = await Promise.all([
-    refreshMicDevices(),
-    refreshOutputDevices(),
-    ensureAudioDeviceMonitor(),
-  ]);
-  if (!activeVoice || voice !== activeVoice || !inputs || !outputInfo || !monitor) return;
-  const { supported: supportsOutput, devices: outputs } = outputInfo;
-
-  if (!fromDeviceChange) {
-    if (!monitor.initialized) {
-      monitor.syncBaseline({ inputs, outputs, supportsOutput });
-    }
-    return;
-  }
-
-  const activeOutputId = activeVoice.outputDeviceId || savedSpeakerDeviceId;
-  const { outputDisconnected, switchCandidate } = monitor.evaluate({
-    inputs,
-    outputs,
-    activeOutputId,
-    supportsOutput,
-    allowSwitchPrompt: Boolean(hudSession?.hasSelf()),
-  });
-
-  if (
-    savedMicDeviceId &&
-    savedMicDeviceId !== 'default' &&
-    !inputs.some((device) => device.deviceId === savedMicDeviceId)
-  ) {
-    savedMicDeviceId = '';
-    writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
-    clearMicDeviceSelection();
-  }
-
-  if (outputDisconnected && supportsOutput) {
-    await applyOutputDevice('');
-    speakerStatusKey = 'hud.speakerFallback';
-    renderSpeakerStatus();
-  }
-
-  const toastPlan = monitor.resolveToastPlan({
-    outputDisconnected,
-    switchCandidate,
-    supportsOutput,
-  });
-  if (!toastPlan || !hudSession?.hasSelf()) return;
-
-  if (toastPlan.hasAction) {
-    showNewAudioDeviceToast(toastPlan.candidate, supportsOutput, {
-      titleKey: toastPlan.titleKey,
-      detailKey: toastPlan.detailKey,
-    });
-  } else {
-    hudSession.showToast(t(toastPlan.titleKey), t(toastPlan.detailKey), { scope: 'session' });
-  }
+function refreshAudioDevices(options) {
+  if (arrivalMediaCheck) return arrivalMediaCheck.refreshAudioDevices(options);
+  return ensureArrivalMediaCheck().then((ctrl) => ctrl?.refreshAudioDevices(options));
 }
 
 function applyMicModeSelection(value) {
-  savedMicMode = parseSavedMicMode(value);
-  writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
-  if (arrivalMicModeSelect) arrivalMicModeSelect.value = savedMicMode;
-  voice?.setMode(savedMicMode);
-  hudSession?.onMicModeChanged(savedMicMode);
+  arrivalMediaCheck?.applyMicModeSelection(value);
 }
 
 function applyMicDeviceSelection(deviceId) {
-  savedMicDeviceId = typeof deviceId === 'string' ? deviceId : '';
-  writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
-  if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = savedMicDeviceId;
-  hudSession?.setHudMicDeviceValue(savedMicDeviceId);
-  return voice?.setInputDevice(savedMicDeviceId) ?? Promise.resolve();
+  return arrivalMediaCheck?.applyMicDeviceSelection(deviceId) ?? Promise.resolve();
 }
 
-function setSpeakerTestButtonsState(playing) {
-  const label = playing ? t('hud.speakerTestPlaying') : t('hud.speakerTest');
-  if (arrivalSpeakerTestButton) {
-    if (playing) arrivalSpeakerTestButton.dataset.state = 'playing';
-    else delete arrivalSpeakerTestButton.dataset.state;
-    arrivalSpeakerTestButton.textContent = label;
-  }
-  hudSession?.setHudSpeakerTestButtonState(playing, label);
+function clearMicDeviceSelection() {
+  arrivalMediaCheck?.clearMicDeviceSelection();
 }
 
-async function runSpeakerTest() {
-  clearTimeout(speakerTestTimer);
-  setSpeakerTestButtonsState(true);
-  const played = await cocoAudio.playTestTone();
-  if (!played) {
-    setSpeakerTestButtonsState(false);
-    return;
-  }
-  speakerTestTimer = setTimeout(() => {
-    setSpeakerTestButtonsState(false);
-  }, 650);
+function runSpeakerTest() {
+  return arrivalMediaCheck
+    ? arrivalMediaCheck.runSpeakerTest()
+    : ensureArrivalMediaCheck().then((ctrl) => ctrl?.runSpeakerTest());
 }
 
 function clearSpeakerTest() {
-  clearTimeout(speakerTestTimer);
-  speakerTestTimer = undefined;
-  setSpeakerTestButtonsState(false);
+  arrivalMediaCheck?.clearSpeakerTest();
 }
 
-function toggleJoinMuted() {
-  savedJoinMuted = !savedJoinMuted;
-  writeStorage(AUDIO_STORAGE_KEYS.joinMuted, String(savedJoinMuted));
-  renderArrivalJoinMuteUI();
+function refreshCameraDevices() {
+  return arrivalMediaCheck
+    ? arrivalMediaCheck.refreshCameraDevices()
+    : ensureArrivalMediaCheck().then((ctrl) => ctrl?.refreshCameraDevices() ?? []);
+}
+
+function stopArrivalCameraPreview(options) {
+  arrivalMediaCheck?.stopArrivalCameraPreview(options);
 }
 
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
@@ -1379,22 +1014,18 @@ cocoAudio.setSfxVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.sfxVolume
 if (savedSpeakerDeviceId) {
   void cocoAudio.setOutputDevice(savedSpeakerDeviceId);
 }
-if (arrivalMicModeSelect) arrivalMicModeSelect.value = savedMicMode;
-void refreshOutputDevices();
-renderMicTestUI({ announce: false });
-renderSpeakerStatus({ announce: false });
 renderArrivalJoinMuteUI();
-renderArrivalJoinCameraUI();
 
 function updateMotionButton() {
   const paused = motion.paused;
-  syncToggleButton(motionButton, {
-    pressed: paused,
-    state: paused ? 'paused' : 'running',
-    label: t('hud.motionPause'),
-    labelEl: motionLabel,
-    ariaLabel: null,
-  });
+  const label = t('hud.motionPause');
+  if (motionButton) {
+    motionButton.setAttribute('aria-pressed', String(paused));
+    motionButton.dataset.state = paused ? 'paused' : 'running';
+    motionButton.removeAttribute('aria-label');
+    motionButton.title = label;
+  }
+  if (motionLabel) motionLabel.textContent = label;
   document.documentElement.dataset.motion = paused ? 'paused' : 'running';
   hudSession?.onMotionChanged?.();
 }
@@ -1605,6 +1236,7 @@ const ensureHudSession = createSingleFlightLoader(
       import('./hud-shell.js'),
       import('./hud-shell.css'),
       import('./chat-reply-pin.css'),
+      ensureArrivalMediaCheck(),
       loadDistrictNav(),
       loadLocaleMessages(activeLocale === 'ko' ? 'ko' : 'en', 'hud'),
     ]).then(([{ createHudSession }, { mountHudShell }]) => {
@@ -1697,7 +1329,7 @@ const ensureHudSession = createSingleFlightLoader(
           setSavedCameraDeviceId: (value) => {
             savedCameraDeviceId = typeof value === 'string' ? value : '';
             writeStorage(AUDIO_STORAGE_KEYS.cameraDeviceId, savedCameraDeviceId);
-            if (arrivalCameraDeviceSelect) arrivalCameraDeviceSelect.value = savedCameraDeviceId;
+            arrivalMediaCheck?.setArrivalCameraDeviceValue(savedCameraDeviceId);
           },
           getSavedWebcamLowBandwidth: () => savedWebcamLowBandwidth,
           setSavedWebcamLowBandwidth: (value) => {
@@ -1708,12 +1340,12 @@ const ensureHudSession = createSingleFlightLoader(
           setSavedWebcamBlur: (value) => {
             savedWebcamBlur = normalizeSavedWebcamBlur(value);
             writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, savedWebcamBlur);
-            renderArrivalCameraBlurUI();
+            arrivalMediaCheck?.renderArrivalCameraBlurUI();
           },
           getArrivalJoinCameraOff: () => arrivalJoinCameraOff,
           resetArrivalJoinCameraOff: () => {
             arrivalJoinCameraOff = true;
-            renderArrivalJoinCameraUI();
+            arrivalMediaCheck?.renderArrivalJoinCameraUI();
           },
           refreshCameraDevices,
           stopArrivalCameraPreview,
@@ -1886,9 +1518,11 @@ get('join-form').addEventListener('submit', async (event) => {
     if (!voice && !voiceInitPromise) {
       void loadVoiceModule().catch(() => {});
     }
-    if (!audioDeviceMonitor) {
-      void ensureAudioDeviceMonitor();
-    }
+    void ensureArrivalMediaCheck().then((ctrl) => {
+      if (ctrl && !ctrl.hasAudioDeviceMonitor()) {
+        void ctrl.ensureAudioDeviceMonitor();
+      }
+    });
     const session = await ensureHudSession();
     session.join(name, { earlyJoin });
   } catch {
@@ -1907,46 +1541,12 @@ visitorName.addEventListener('input', () => {
   }
 });
 
-arrivalMicModeSelect?.addEventListener('change', () => {
-  applyMicModeSelection(arrivalMicModeSelect.value);
-});
-arrivalMicDeviceSelect?.addEventListener('change', () => {
-  applyMicDeviceSelection(arrivalMicDeviceSelect.value);
-});
-arrivalMicTestToggle?.addEventListener('click', async () => {
-  const controller = voice ?? (await ensurePrejoinVoice());
-  if (controller) void controller.toggleTest();
-});
-arrivalSpeakerDeviceSelect?.addEventListener('change', () => {
-  void applyOutputDevice(arrivalSpeakerDeviceSelect.value);
-});
-arrivalSpeakerTestButton?.addEventListener('click', () => {
-  void runSpeakerTest();
-});
-arrivalJoinMutedSwitch?.addEventListener('click', toggleJoinMuted);
-arrivalJoinMutedLabel?.addEventListener('click', toggleJoinMuted);
-arrivalJoinCameraOffSwitch?.addEventListener('click', toggleJoinCameraOff);
-arrivalJoinCameraOffLabel?.addEventListener('click', toggleJoinCameraOff);
-arrivalCameraTestToggle?.addEventListener('click', toggleArrivalCameraPreview);
-arrivalCameraDeviceSelect?.addEventListener('change', () => {
-  savedCameraDeviceId = arrivalCameraDeviceSelect.value || '';
-  writeStorage(AUDIO_STORAGE_KEYS.cameraDeviceId, savedCameraDeviceId);
-  arrivalCameraPreviewController?.onDeviceSelected(savedCameraDeviceId);
-});
-renderArrivalCameraBlurUI();
-arrivalCameraBlurGroup?.addEventListener('click', (event) => {
-  const btn = event.target?.closest?.('[data-blur-mode]');
-  const nextMode = btn?.dataset?.blurMode;
-  if (!nextMode) return;
-  savedWebcamBlur = normalizeSavedWebcamBlur(nextMode);
-  writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, savedWebcamBlur);
-  renderArrivalCameraBlurUI();
-  arrivalCameraPreviewController?.onBlurModeSelected();
-});
 arrivalAudioCheck?.addEventListener('toggle', () => {
   if (arrivalAudioCheck.open) {
-    arrivalMicLevelRenderer.flush();
-    void refreshCameraDevices();
+    void ensureArrivalMediaCheck().then((ctrl) => {
+      if (!ctrl || !arrivalAudioCheck.open) return;
+      ctrl.onDrawerOpened();
+    });
     void ensurePrejoinVoice().then((controller) => {
       if (controller) void refreshAudioDevices();
     });
@@ -1954,13 +1554,12 @@ arrivalAudioCheck?.addEventListener('toggle', () => {
     if (voice?.testing) {
       voice.stopTest();
     }
-    stopArrivalCameraPreview({ clearError: false });
-    renderMicLevel(0, { force: true });
+    arrivalMediaCheck?.onDrawerClosed();
   }
 });
 
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
-  void ensureAudioDeviceMonitor().then((monitor) => monitor?.scheduleChange());
+  arrivalMediaCheck?.scheduleDeviceChange();
 });
 motionButton.addEventListener('click', () => {
   motion.toggle();

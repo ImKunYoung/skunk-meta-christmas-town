@@ -165,10 +165,14 @@ test('arrival screen compacts mobile layout at <=420px width or <=640px height w
 });
 
 test('renderMicTestUI keeps #arrival-mic-test-toggle label static via syncToggleButton across active and inactive states', () => {
-  const fnMatch = mainSrc.match(
-    /function renderMicTestUI\(\{ announce = true \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
+  const mediaCheckSrc = fs.readFileSync(
+    new URL('../src/arrival-media-check.js', import.meta.url),
+    'utf8',
   );
-  assert.ok(fnMatch, 'expected renderMicTestUI in src/main.js');
+  const fnMatch = mediaCheckSrc.match(
+    /function renderMicTestUI\(\{ announce = true \} = \{\}\)\s*\{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(fnMatch, 'expected renderMicTestUI in src/arrival-media-check.js');
   const body = fnMatch[1];
 
   assert.match(body, /syncToggleButton\(\s*arrivalMicTestToggle,/);
