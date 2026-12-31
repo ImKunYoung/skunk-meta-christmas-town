@@ -400,7 +400,6 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
       const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: false });
       const mesh = new THREE.Mesh(planeGeo, mat);
       mesh.position.set(mount.x, mount.y, -mount.north);
-      scene.add(mesh);
       const screen = {
         spotId: mount.spotId,
         mount,
@@ -415,6 +414,8 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
         unsubscribeImage: null,
         dirty: false,
       };
+      mesh.visible = shouldRender(screen);
+      scene.add(mesh);
       renderScreen(screen);
       screens.set(mount.spotId, screen);
     }
@@ -422,7 +423,9 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
 
   function flushVisible() {
     for (const screen of screens.values()) {
-      if (screen.dirty && shouldRender(screen)) renderScreen(screen);
+      const visible = shouldRender(screen);
+      screen.mesh.visible = visible;
+      if (visible && screen.dirty) renderScreen(screen);
     }
   }
 
