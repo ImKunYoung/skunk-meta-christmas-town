@@ -17,7 +17,7 @@ export const GRAPHICS_PRESETS = Object.freeze({
     drawDistance: 720,
     overlayLodDistance: 120,
     overlayCullDistance: 220,
-    environmentIntensity: 0.55,
+    environmentIntensity: 0.7,
     anisotropy: 2,
   }),
   medium: Object.freeze({

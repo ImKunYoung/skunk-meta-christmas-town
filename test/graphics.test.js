@@ -38,7 +38,7 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
     drawDistance: 720,
     overlayLodDistance: 120,
     overlayCullDistance: 220,
-    environmentIntensity: 0.55,
+    environmentIntensity: 0.7,
     anisotropy: 2,
   });
   assert.deepEqual(getGraphicsPreset('medium'), {
@@ -81,7 +81,7 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
   assert.equal(GRAPHICS_PRESETS.low.overlayCullDistance, 220);
   assert.equal(GRAPHICS_PRESETS.medium.overlayCullDistance, 300);
   assert.equal(GRAPHICS_PRESETS.high.overlayCullDistance, 360);
-  assert.equal(GRAPHICS_PRESETS.low.environmentIntensity, 0.55);
+  assert.equal(GRAPHICS_PRESETS.low.environmentIntensity, 0.7);
   assert.equal(GRAPHICS_PRESETS.medium.environmentIntensity, 0.8);
   assert.equal(GRAPHICS_PRESETS.high.environmentIntensity, 1.0);
   assert.equal(GRAPHICS_PRESETS.low.anisotropy, 2);
@@ -116,7 +116,7 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     drawDistance: 720,
     overlayLodDistance: 120,
     overlayCullDistance: 220,
-    environmentIntensity: 0.55,
+    environmentIntensity: 0.7,
     anisotropy: 2,
     bloom: true,
     bloomStrength: 0.075,
@@ -212,7 +212,7 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     drawDistance: 720,
     overlayLodDistance: 120,
     overlayCullDistance: 220,
-    environmentIntensity: 0.55,
+    environmentIntensity: 0.7,
     anisotropy: 2,
     bloom: true,
     bloomStrength: 0.075,
@@ -249,7 +249,7 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     drawDistance: 720,
     overlayLodDistance: 120,
     overlayCullDistance: 220,
-    environmentIntensity: 0.55,
+    environmentIntensity: 0.7,
     anisotropy: 2,
     bloom: true,
     bloomStrength: 0.075,
