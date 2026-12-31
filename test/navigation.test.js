@@ -19,6 +19,7 @@ import {
   surfaceNormalAt,
 } from '../shared/navigation.js';
 import { createNavigation, expandDistrictNav } from '../shared/navigation-core.js';
+import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   deriveOverlayColliders,
   deriveRuntimeBenchColliders,
@@ -4160,4 +4161,39 @@ test('player-scale clearance (1.76 m height, 0.33 m radius) passes cleanly throu
     0.3,
   );
   assertFloor(crownFloor, 8.1, 'Production Crown Overlook arrival');
+});
+
+test('contact clamping leaves >=1.5mm quantization-safe standoff and keeps quantized endpoints standable', () => {
+  const nav = createNavigation({
+    walks: [['Arena', -10, 10, -10, 10, 0]],
+    quads: [],
+    boxes: [[2, 4, -5, 5, -1, 3]],
+    obbs: [],
+    circles: [],
+  });
+
+  // Approach the box face at x = 2 (player radius 0.33 => contact plane at x = 1.67)
+  let x = 1.0;
+  let north = 0;
+  let floor = 0;
+  const dist = RUN_SPEED / 60;
+  for (let i = 0; i < 30; i++) {
+    const res = nav.resolveSlidingStep(x, north, floor, Math.PI / 2, dist);
+    if (!res) break;
+    x = res.x;
+    north = res.north;
+    floor = res.floor;
+    const qx = quantizeMoveCoord(x);
+    const qn = quantizeMoveCoord(north);
+    assert.equal(
+      nav.canStand(qx, qn, floor),
+      true,
+      `quantized step ${i} (${qx}, ${qn}) must remain standable`,
+    );
+  }
+  const standoff = 2 - 0.33 - x;
+  assert.ok(
+    standoff >= 0.0015 && standoff <= 0.005,
+    `expected contact standoff between 1.5mm and 5mm, got ${(standoff * 1000).toFixed(3)}mm`,
+  );
 });
