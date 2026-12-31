@@ -1,6 +1,7 @@
 import { announceMicTestStatus, announceSpeakerStatus } from './announcer.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import { supportsAudioOutputSelection } from './audio-output.js';
+import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import { getLocale, hasLocaleMessages, loadLocaleMessages, t } from './i18n-core.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 
@@ -619,6 +620,8 @@ export function createArrivalMediaCheckController({
   arrivalJoinMutedLabel?.addEventListener('click', toggleJoinMuted);
   arrivalJoinCameraOffSwitch?.addEventListener('click', toggleJoinCameraOff);
   arrivalJoinCameraOffLabel?.addEventListener('click', toggleJoinCameraOff);
+  bindBlurPrefetchIntent(arrivalCameraTestToggle);
+  bindBlurPrefetchIntent(arrivalCameraBlurGroup, { focusEvent: 'focusin' });
   arrivalCameraTestToggle?.addEventListener('click', toggleArrivalCameraPreview);
   arrivalCameraDeviceSelect?.addEventListener('change', () => {
     const nextId = arrivalCameraDeviceSelect.value || '';

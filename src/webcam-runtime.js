@@ -1,5 +1,6 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
 import { normalizeWebcamBlurMode, WEBCAM_BLUR_INIT_TIMEOUT_MS } from '../shared/webcam.js';
+import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import { setElementHidden } from './focus.js';
 import {
   computePeerVoiceRange,
@@ -585,6 +586,7 @@ export function createWebcamRuntime({
   }
 
   narrowWebcamQuery?.addEventListener?.('change', syncProximity);
+  bindBlurPrefetchIntent(cameraButton, { doc, nav });
 
   return {
     rtc,

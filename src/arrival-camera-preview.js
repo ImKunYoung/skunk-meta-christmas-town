@@ -1,3 +1,4 @@
+import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import {
   getWebcamVideoProfile,
   listWebcamDevices,
@@ -43,6 +44,9 @@ export function createArrivalCameraPreviewController({
   let previewGen = 0;
   let previewState = 'off';
   let errorKey = null;
+
+  bindBlurPrefetchIntent(arrivalCameraTestToggle, { loadBlurModule });
+  bindBlurPrefetchIntent(arrivalCameraDeviceSelect, { loadBlurModule });
 
   function renderUI({ announce = true } = {}) {
     const active = previewState === 'on';

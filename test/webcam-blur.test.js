@@ -11,8 +11,15 @@ import {
   WEBCAM_LOW_BW_WIDTH,
 } from '../shared/webcam.js';
 import {
+  bindBlurPrefetchIntent,
+  prefetchWebcamBlurAssets,
+  resetWebcamBlurPrefetchForTests,
+} from '../src/blur-prefetch.js';
+import {
+  configureWarmSegmenterCache,
   createWebcamBlurProcessor,
   defaultCreateSegmenter,
+  evictWarmSegmenterCache,
   WEBCAM_BLUR_RADIUS_PX,
 } from '../src/webcam-blur.js';
 import { createWebcamBubblesHudController } from '../src/webcam-bubbles-hud.js';
@@ -1712,4 +1719,444 @@ test('createWebcamBlurProcessor falls back to Canvas 2D when WebGL2 is available
   assert.ok(putOp, 'expected Canvas 2D fallback to rasterize CPU mask via putImageData');
 
   processor.stop();
+});
+
+test('createWebcamBlurProcessor().start() invokes createSegmenter before waitForVideoReady resolves and cleans up on early stop()', async () => {
+  const env = createMockCanvasEnv();
+  const origCreateElement = env.doc.createElement.bind(env.doc);
+  let videoReadyResolved = false;
+  let triggerVideoLoadedData = null;
+
+  env.doc.createElement = (tag) => {
+    const el = origCreateElement(tag);
+    if (tag === 'video') {
+      el.readyState = 0;
+      el.videoWidth = 0;
+      el.videoHeight = 0;
+      const listeners = new Map();
+      el.addEventListener = (type, fn) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      };
+      el.removeEventListener = (type, fn) => {
+        listeners.get(type)?.delete(fn);
+      };
+      triggerVideoLoadedData = () => {
+        el.readyState = 4;
+        el.videoWidth = 640;
+        el.videoHeight = 360;
+        videoReadyResolved = true;
+        for (const fn of [...(listeners.get('loadeddata') ?? [])]) {
+          listeners.get('loadeddata')?.delete(fn);
+          fn();
+        }
+      };
+    }
+    return el;
+  };
+
+  let createSegmenterCalledBeforeVideoReady = false;
+  let createSegmenterCalls = 0;
+  let resolveSegmenter = null;
+
+  const processor = createWebcamBlurProcessor({
+    rawStream: createFakeStream('raw-parallel'),
+    blurMode: 'light',
+    doc: env.doc,
+    win: env.win,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+    createSegmenter: () => {
+      createSegmenterCalls += 1;
+      createSegmenterCalledBeforeVideoReady = !videoReadyResolved;
+      return new Promise((resolve) => {
+        resolveSegmenter = resolve;
+      });
+    },
+  });
+
+  const startPromise = processor.start();
+  // Yield microtasks so play() and createSegmenter() initiate while waitForVideoReady is still pending.
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.equal(createSegmenterCalls, 1, 'createSegmenter must be invoked immediately');
+  assert.equal(
+    createSegmenterCalledBeforeVideoReady,
+    true,
+    'createSegmenter must start before waitForVideoReady resolves (no sequential serialization)',
+  );
+
+  // Resolve both in parallel
+  resolveSegmenter({
+    segmentForVideo() {
+      const mask = createMockConfidenceMask();
+      return {
+        confidenceMasks: [mask],
+        close() {
+          mask.close();
+        },
+      };
+    },
+    async close() {},
+  });
+  triggerVideoLoadedData();
+
+  const stream = await startPromise;
+  assert.equal(stream, env.outputStream);
+  processor.stop();
+
+  // Verify safe cancellation when stop() runs before both settle: late-resolving custom segmenter is closed.
+  videoReadyResolved = false;
+  let lateResolveSegmenter = null;
+  let lateClosed = false;
+  const cancelledProcessor = createWebcamBlurProcessor({
+    rawStream: createFakeStream('raw-parallel-cancel'),
+    blurMode: 'light',
+    doc: env.doc,
+    win: env.win,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+    createSegmenter: () =>
+      new Promise((resolve) => {
+        lateResolveSegmenter = resolve;
+      }),
+  });
+
+  const cancelledStart = cancelledProcessor.start();
+  await Promise.resolve();
+  await Promise.resolve();
+  cancelledProcessor.stop();
+  await assert.rejects(cancelledStart, /webcam_blur_cancelled/);
+
+  lateResolveSegmenter({
+    segmentForVideo() {},
+    async close() {
+      lateClosed = true;
+    },
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(lateClosed, true, 'late-resolving segmenter must be closed after early stop()');
+});
+
+test('warm segmenter cache reuses FilesetResolver and ImageSegmenter across stop/start and evicts on webglcontextlost, runtime error, idle timeout, and pagehide', async () => {
+  evictWarmSegmenterCache({ resetConfig: true });
+  try {
+    const env = createMockCanvasEnv();
+    let visionLoads = 0;
+    let segmenterCreates = 0;
+    let failNextSegmentation = false;
+    const createdSegmenters = [];
+    const seenTimestamps = [];
+    const warmTimers = new Map();
+    let nextWarmTimerId = 1;
+
+    configureWarmSegmenterCache({
+      idleTimeoutMs: 5000,
+      setTimeoutFn: (fn, delay) => {
+        const id = nextWarmTimerId++;
+        warmTimers.set(id, { fn, delay });
+        return id;
+      },
+      clearTimeoutFn: (id) => {
+        warmTimers.delete(id);
+      },
+      filesetResolver: {
+        async forVisionTasks(basePath) {
+          visionLoads += 1;
+          return { basePath, id: visionLoads };
+        },
+      },
+      imageSegmenterClass: {
+        async createFromOptions(_vision, _options) {
+          segmenterCreates += 1;
+          const seg = {
+            id: segmenterCreates,
+            closed: false,
+            segmentForVideo(_video, timestampMs) {
+              seenTimestamps.push(timestampMs);
+              if (failNextSegmentation) {
+                throw new Error('simulated_segmentation_runtime_error');
+              }
+              const mask = createMockConfidenceMask();
+              return {
+                confidenceMasks: [mask],
+                close() {
+                  mask.close();
+                },
+              };
+            },
+            async close() {
+              this.closed = true;
+            },
+          };
+          createdSegmenters.push(seg);
+          return seg;
+        },
+      },
+    });
+
+    // 1. First start -> creates vision handle & segmenter (no custom createSegmenter override)
+    const p1 = createWebcamBlurProcessor({
+      rawStream: createFakeStream('raw-warm-1'),
+      blurMode: 'light',
+      doc: env.doc,
+      win: env.win,
+      setTimeoutFn: env.setTimeoutFn,
+      clearTimeoutFn: env.clearTimeoutFn,
+      nowFn: () => 500,
+    });
+    await p1.start();
+    assert.equal(visionLoads, 1);
+    assert.equal(segmenterCreates, 1);
+    assert.equal(createdSegmenters[0].closed, false);
+
+    // 2. Normal stop() keeps warm segmenter open and schedules idle eviction
+    p1.stop();
+    assert.equal(createdSegmenters[0].closed, false, 'normal stop() must keep warm segmenter open');
+    assert.equal(warmTimers.size, 1, 'stop() must schedule idle eviction timer');
+
+    // 3. Second start (e.g. preview -> live call) reuses warm segmenter with 0 repeat creations and monotonic timestamps
+    const p2 = createWebcamBlurProcessor({
+      rawStream: createFakeStream('raw-warm-2'),
+      blurMode: 'strong',
+      doc: env.doc,
+      win: env.win,
+      setTimeoutFn: env.setTimeoutFn,
+      clearTimeoutFn: env.clearTimeoutFn,
+      nowFn: () => 100, // Lower clock value must still produce strictly greater timestamp
+    });
+    await p2.start();
+    assert.equal(visionLoads, 1, 'FilesetResolver handle must be reused');
+    assert.equal(segmenterCreates, 1, 'ImageSegmenter must be reused without repeat instantiation');
+    assert.equal(warmTimers.size, 0, 'reusing warm segmenter must clear idle eviction timer');
+    assert.ok(
+      seenTimestamps[1] > seenTimestamps[0],
+      `expected monotonic timestamps across warm reuse, got ${seenTimestamps.join(', ')}`,
+    );
+
+    // 4. webglcontextlost invalidates and closes the cached segmenter
+    env.win.dispatch('webglcontextlost', { preventDefault() {} });
+    assert.equal(
+      createdSegmenters[0].closed,
+      true,
+      'webglcontextlost must evict and close cached segmenter',
+    );
+
+    // 5. Next start after webglcontextlost recreates segmenter (reusing cached vision handle)
+    const p3 = createWebcamBlurProcessor({
+      rawStream: createFakeStream('raw-warm-3'),
+      blurMode: 'light',
+      doc: env.doc,
+      win: env.win,
+      setTimeoutFn: env.setTimeoutFn,
+      clearTimeoutFn: env.clearTimeoutFn,
+    });
+    await p3.start();
+    assert.equal(visionLoads, 1, 'FilesetResolver vision handle remains warm');
+    assert.equal(segmenterCreates, 2, 'must create a fresh ImageSegmenter after context loss');
+    assert.equal(createdSegmenters[1].closed, false);
+
+    // 6. Runtime segmentation error invalidates and closes the cached segmenter
+    failNextSegmentation = true;
+    const [[frameTimerId, frameTimer]] = [...env.scheduledTimers.entries()];
+    env.scheduledTimers.delete(frameTimerId);
+    frameTimer.fn();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    failNextSegmentation = false;
+    assert.equal(
+      createdSegmenters[1].closed,
+      true,
+      'segmentation runtime error must evict and close cached segmenter',
+    );
+
+    // 7. Configurable idle timeout evicts and closes the cached segmenter after stop()
+    const p4 = createWebcamBlurProcessor({
+      rawStream: createFakeStream('raw-warm-4'),
+      blurMode: 'light',
+      doc: env.doc,
+      win: env.win,
+      setTimeoutFn: env.setTimeoutFn,
+      clearTimeoutFn: env.clearTimeoutFn,
+    });
+    await p4.start();
+    assert.equal(segmenterCreates, 3);
+    p4.stop();
+    assert.equal(createdSegmenters[2].closed, false);
+    assert.equal(warmTimers.size, 1);
+    const [[idleId, idleEntry]] = [...warmTimers.entries()];
+    assert.equal(idleEntry.delay, 5000);
+    warmTimers.delete(idleId);
+    idleEntry.fn();
+    assert.equal(
+      createdSegmenters[2].closed,
+      true,
+      'idle timeout must evict and close cached segmenter',
+    );
+
+    // 8. pagehide evicts and closes the cached segmenter
+    const p5 = createWebcamBlurProcessor({
+      rawStream: createFakeStream('raw-warm-5'),
+      blurMode: 'light',
+      doc: env.doc,
+      win: env.win,
+      setTimeoutFn: env.setTimeoutFn,
+      clearTimeoutFn: env.clearTimeoutFn,
+    });
+    await p5.start();
+    assert.equal(segmenterCreates, 4);
+    p5.stop();
+    assert.equal(createdSegmenters[3].closed, false);
+    env.win.dispatch('pagehide');
+    assert.equal(
+      createdSegmenters[3].closed,
+      true,
+      'pagehide must evict and close cached segmenter',
+    );
+  } finally {
+    evictWarmSegmenterCache({ resetConfig: true });
+  }
+});
+
+test('createProximityWebcamController().enable() begins loadBlurProcessor() before openWebcamStream() settles when blur mode is not off', async () => {
+  let gumSettled = false;
+  let resolveGum = null;
+  let loadStartedBeforeGumSettled = false;
+  let loadCalls = 0;
+
+  const controller = createProximityWebcamController({
+    getSelf: () => ({ id: 'self', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    sendCameraState: () => true,
+    sendRtcSignal: () => true,
+    mediaDevices: {
+      getUserMedia() {
+        return new Promise((resolve) => {
+          resolveGum = () => {
+            gumSettled = true;
+            resolve(createFakeStream('raw-concurrent'));
+          };
+        });
+      },
+    },
+    PeerConnection: FakeRTCPeerConnection,
+    win: { isSecureContext: true, location: { hostname: '127.0.0.1' } },
+    loadBlurProcessor: async () => {
+      loadCalls += 1;
+      loadStartedBeforeGumSettled = !gumSettled;
+      return () => ({
+        async start() {
+          return createFakeStream('blurred-concurrent');
+        },
+        stop() {},
+      });
+    },
+  });
+
+  await controller.setBlurMode('light');
+  const enablePromise = controller.enable();
+
+  // Yield microtasks while getUserMedia is still pending
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.equal(loadCalls, 1, 'loadBlurProcessor must be invoked while openWebcamStream is pending');
+  assert.equal(
+    loadStartedBeforeGumSettled,
+    true,
+    'loadBlurProcessor must start before openWebcamStream settles',
+  );
+
+  resolveGum();
+  const res = await enablePromise;
+  assert.equal(res.ok, true);
+  assert.equal(controller.enabled, true);
+  assert.equal(controller.blurState, 'active');
+  controller.disable();
+});
+
+test('prefetchWebcamBlurAssets() runs at most once per session, skips when saveData is true, and triggers on hover/focus intent', () => {
+  resetWebcamBlurPrefetchForTests();
+  try {
+    const appendedLinks = [];
+    const mockDoc = {
+      head: {
+        appendChild(el) {
+          appendedLinks.push(el);
+        },
+      },
+      createElement(tag) {
+        return { tagName: tag.toUpperCase(), rel: '', href: '' };
+      },
+    };
+    let moduleLoads = 0;
+    const loadBlurModule = () => {
+      moduleLoads += 1;
+      return Promise.resolve({});
+    };
+
+    // 1. Skipped completely when navigator.connection.saveData is true
+    const skipped = prefetchWebcamBlurAssets({
+      assetBaseUrl: '/assets/tasks-vision-12345678/',
+      doc: mockDoc,
+      nav: { connection: { saveData: true } },
+      loadBlurModule,
+    });
+    assert.equal(skipped, false);
+    assert.equal(appendedLinks.length, 0, 'saveData must not inject prefetch links');
+    assert.equal(moduleLoads, 0, 'saveData must not prefetch webcam-blur chunk');
+
+    // 2. Runs once when saveData is false
+    const first = prefetchWebcamBlurAssets({
+      assetBaseUrl: '/assets/tasks-vision-12345678/',
+      doc: mockDoc,
+      nav: { connection: { saveData: false } },
+      loadBlurModule,
+    });
+    assert.equal(first, true);
+    assert.equal(moduleLoads, 1);
+    assert.deepEqual(
+      appendedLinks.map((l) => ({ rel: l.rel, href: l.href })),
+      [
+        { rel: 'prefetch', href: '/assets/tasks-vision-12345678/vision_wasm_internal.js' },
+        { rel: 'prefetch', href: '/assets/tasks-vision-12345678/vision_wasm_internal.wasm' },
+        {
+          rel: 'prefetch',
+          href: '/assets/tasks-vision-12345678/selfie_segmenter_landscape.tflite',
+        },
+      ],
+    );
+
+    // 3. Subsequent calls in the same session are no-ops
+    const second = prefetchWebcamBlurAssets({
+      assetBaseUrl: '/assets/tasks-vision-12345678/',
+      doc: mockDoc,
+      nav: { connection: { saveData: false } },
+      loadBlurModule,
+    });
+    assert.equal(second, false);
+    assert.equal(appendedLinks.length, 3, 'prefetch links must only be injected once per session');
+    assert.equal(moduleLoads, 1, 'webcam-blur chunk prefetch must run at most once per session');
+
+    // 4. bindBlurPrefetchIntent triggers on pointerenter / focus
+    resetWebcamBlurPrefetchForTests();
+    appendedLinks.length = 0;
+    moduleLoads = 0;
+    const btn = createMockDomElement('button');
+    bindBlurPrefetchIntent(btn, {
+      assetBaseUrl: '/assets/tasks-vision-abcdef01/',
+      doc: mockDoc,
+      nav: { connection: { saveData: false } },
+      loadBlurModule,
+    });
+    assert.equal(moduleLoads, 0, 'binding intent must not prefetch eagerly');
+    btn.dispatch('pointerenter');
+    assert.equal(moduleLoads, 1, 'pointerenter must trigger prefetch');
+    assert.equal(appendedLinks.length, 3);
+    btn.dispatch('focus');
+    assert.equal(moduleLoads, 1, 'subsequent focus must not duplicate prefetch');
+  } finally {
+    resetWebcamBlurPrefetchForTests();
+  }
 });

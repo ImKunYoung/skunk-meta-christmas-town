@@ -129,11 +129,14 @@ export function createProximityWebcamController({
     };
   }
 
-  async function resolveCreateBlurProcessor() {
+  async function resolveCreateBlurProcessor({ warm = false } = {}) {
     if (typeof loadBlurProcessor === 'function') {
       return loadBlurProcessor();
     }
     const mod = await import('./webcam-blur.js');
+    if (warm && typeof mod.warmWebcamBlurSegmenter === 'function') {
+      void mod.warmWebcamBlurSegmenter({ win, doc: win?.document ?? null }).catch(() => {});
+    }
     return mod.createWebcamBlurProcessor;
   }
 
@@ -177,10 +180,16 @@ export function createProximityWebcamController({
     pauseOutboundForBlurFailure(reason || 'blur_failed', { wasEnabled: enabled });
   }
 
-  async function createStartedBlurProcessor(stream, mode, myGen, myBlurGen) {
+  async function createStartedBlurProcessor(
+    stream,
+    mode,
+    myGen,
+    myBlurGen,
+    preloadedCreatorPromise = null,
+  ) {
     let createProcessor;
     try {
-      createProcessor = await resolveCreateBlurProcessor();
+      createProcessor = await (preloadedCreatorPromise ?? resolveCreateBlurProcessor());
     } catch (err) {
       if (myGen !== generation || myBlurGen !== blurGeneration) {
         return { ok: false, reason: 'cancelled', processor: null, stream: null };
@@ -587,6 +596,12 @@ export function createProximityWebcamController({
     lastErrorReason = null;
     emitState();
 
+    let blurCreatorPromise = null;
+    if (wantBlur) {
+      blurCreatorPromise = resolveCreateBlurProcessor({ warm: true });
+      void blurCreatorPromise.catch(() => {});
+    }
+
     const result = await openWebcamStream({
       deviceId,
       lowBandwidth,
@@ -644,7 +659,13 @@ export function createProximityWebcamController({
       enabled = false;
       emitState();
 
-      const blurRes = await createStartedBlurProcessor(nextRawStream, blurMode, myGen, myBlurGen);
+      const blurRes = await createStartedBlurProcessor(
+        nextRawStream,
+        blurMode,
+        myGen,
+        myBlurGen,
+        blurCreatorPromise,
+      );
       if (myGen !== generation) {
         blurRes.processor?.stop();
         if (rawStream !== nextRawStream) {
