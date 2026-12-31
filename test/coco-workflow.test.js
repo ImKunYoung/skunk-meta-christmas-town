@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const cocoWorkflowPath = path.join(rootDir, '.github', 'workflows', 'coco.yml');
 const dependabotPath = path.join(rootDir, '.github', 'dependabot.yml');
 const packageJsonPath = path.join(rootDir, 'package.json');
+const srcDir = path.join(rootDir, 'src');
 const agentsPath = path.join(rootDir, 'AGENTS.md');
 const readmePath = path.join(rootDir, 'README.md');
 
@@ -76,19 +77,141 @@ function extractStepBlocks(jobBlock) {
   return stepsBody.split(/\n(?= {6}- )/);
 }
 
-test('dependabot.yml monitors github-actions and npm while isolating pdfjs-dist, and coco.yml runs a full npm audit', async () => {
-  const [dependabot, workflow] = await Promise.all([
+function extractIndentedYamlBlock(yaml, key) {
+  const lines = yaml.split(/\r?\n/);
+  const keyPattern = new RegExp(`^(\\s*)${key}:\\s*$`);
+  const startIndex = lines.findIndex((line) => keyPattern.test(line));
+  assert.notEqual(startIndex, -1, `Expected ${key} block in YAML`);
+  const baseIndent = lines[startIndex].match(/^(\s*)/)[1].length;
+  const blockLines = [];
+  for (let i = startIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.trim() === '' || line.trimStart().startsWith('#')) {
+      blockLines.push(line);
+      continue;
+    }
+    const indent = line.match(/^(\s*)/)[1].length;
+    if (indent <= baseIndent) break;
+    blockLines.push(line);
+  }
+  return blockLines.join('\n');
+}
+
+function extractYamlStringList(yamlBlock, key) {
+  const listBlock = extractIndentedYamlBlock(yamlBlock, key);
+  const items = [];
+  for (const line of listBlock.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const match = trimmed.match(/^-\s+(.+)$/);
+    assert.ok(match, `Expected YAML list item under ${key}, got: ${trimmed}`);
+    const rawValue = match[1].trim();
+    const isDoubleQuoted =
+      rawValue.startsWith('"') && rawValue.endsWith('"') && rawValue.length >= 2;
+    const isSingleQuoted =
+      rawValue.startsWith("'") && rawValue.endsWith("'") && rawValue.length >= 2;
+    const value = isDoubleQuoted || isSingleQuoted ? rawValue.slice(1, -1) : rawValue;
+    if (value.startsWith('@')) {
+      assert.ok(
+        isDoubleQuoted || isSingleQuoted,
+        `Expected scoped YAML pattern ${value} under ${key} to be quoted`,
+      );
+    }
+    items.push(value);
+  }
+  return items;
+}
+
+function matchesDependabotPattern(pattern, pkgName) {
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${escaped}$`).test(pkgName);
+}
+
+function normalizeBarePackageName(specifier) {
+  if (
+    specifier.startsWith('.') ||
+    specifier.startsWith('/') ||
+    specifier.startsWith('node:') ||
+    specifier.startsWith('virtual:') ||
+    specifier.startsWith('http://') ||
+    specifier.startsWith('https://') ||
+    specifier.startsWith('data:')
+  ) {
+    return null;
+  }
+  const parts = specifier.split('/');
+  if (specifier.startsWith('@')) {
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : null;
+  }
+  return parts[0] || null;
+}
+
+async function collectSrcImportedPackages(dir) {
+  const packages = new Set();
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      for (const pkg of await collectSrcImportedPackages(fullPath)) {
+        packages.add(pkg);
+      }
+      continue;
+    }
+    if (!entry.isFile() || !/\.(?:m?js|cjs)$/.test(entry.name)) continue;
+    const source = await readFile(fullPath, 'utf8');
+    const specifierPatterns = [
+      /(?:^|[\s;}])from\s+['"]([^'"]+)['"]/gm,
+      /^\s*import\s+['"]([^'"]+)['"]/gm,
+      /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+    ];
+    for (const pattern of specifierPatterns) {
+      for (const match of source.matchAll(pattern)) {
+        const pkg = normalizeBarePackageName(match[1]);
+        if (pkg) packages.add(pkg);
+      }
+    }
+  }
+  return packages;
+}
+
+test('dependabot.yml monitors github-actions and npm while isolating browser-bundled devDependencies, and coco.yml runs a full npm audit', async () => {
+  const [dependabot, workflow, packageJsonRaw, srcImportedPackages] = await Promise.all([
     readFile(dependabotPath, 'utf8'),
     readFile(cocoWorkflowPath, 'utf8'),
+    readFile(packageJsonPath, 'utf8'),
+    collectSrcImportedPackages(srcDir),
   ]);
+  const packageJson = JSON.parse(packageJsonRaw);
+  const devDependencies = Object.keys(packageJson.devDependencies ?? {});
 
   assert.match(dependabot, /package-ecosystem:\s*"github-actions"/);
   assert.match(dependabot, /package-ecosystem:\s*"npm"/);
   assert.match(dependabot, /open-pull-requests-limit:\s*5/);
-  assert.match(
-    dependabot,
-    /development-dependencies:\n\s+dependency-type:\s*"development"\n\s+exclude-patterns:\n\s+-\s*"pdfjs-dist"/,
+
+  const devGroupBlock = extractIndentedYamlBlock(dependabot, 'development-dependencies');
+  assert.match(devGroupBlock, /^\s+dependency-type:\s*"development"$/m);
+  const excludePatterns = extractYamlStringList(devGroupBlock, 'exclude-patterns');
+
+  for (const requiredExclusion of ['pdfjs-dist', '@mediapipe/tasks-vision']) {
+    assert.ok(
+      excludePatterns.includes(requiredExclusion),
+      `Expected development-dependencies exclude-patterns to include ${requiredExclusion}`,
+    );
+  }
+
+  const browserDevDependencies = devDependencies.filter((pkg) => srcImportedPackages.has(pkg));
+  assert.ok(
+    browserDevDependencies.includes('pdfjs-dist') &&
+      browserDevDependencies.includes('@mediapipe/tasks-vision'),
+    `Expected src/ import scan to detect pdfjs-dist and @mediapipe/tasks-vision, found: ${browserDevDependencies.join(', ')}`,
   );
+  for (const pkg of browserDevDependencies) {
+    assert.ok(
+      excludePatterns.some((pattern) => matchesDependabotPattern(pattern, pkg)),
+      `Expected browser-bundled devDependency "${pkg}" imported in src/ to be excluded from Dependabot development-dependencies`,
+    );
+  }
+
   assert.match(dependabot, /production-minor-and-patch:/);
 
   const verifyJob = extractJobBlock(workflow, 'verify');
