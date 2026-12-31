@@ -275,11 +275,15 @@ export const MESSAGES_EN_MEETING = {
   'meeting.boardStatusFollowing': 'Synced to {name} on {page}.',
   'meeting.boardPagePresenterBadge': 'Presenter',
   'meeting.boardMinimapAria': 'Whiteboard minimap',
+  'meeting.boardMinimapCanvasAria':
+    'Whiteboard minimap viewport navigator. Use Arrow keys to pan, Shift+Arrow for fine steps, or Home to recenter.',
   'meeting.boardItemEditAria': 'Edit board item',
   'meeting.boardItemDeleteAria': 'Delete board item',
   'meeting.boardItemEditPlaceholder': 'Type note or label…',
   'meeting.boardKeyboardHint':
-    'Arrows to move · Space/Enter to draw · Scroll or Space + drag to pan · Ctrl/Cmd + scroll to zoom',
+    'Arrows to move · Space/Enter to draw · Hand tool or minimap + Arrows/Home to pan · Scroll or Space + drag to pan · Ctrl/Cmd + scroll to zoom',
+  'meeting.boardKeyboardPanAnnounce': 'Whiteboard view moved ({x}%, {y}%).',
+  'meeting.boardKeyboardPanResetAnnounce': 'Whiteboard view reset to center.',
   'meeting.boardKeyboardStrokeStartedAnnounce':
     'Drawing started. Use Arrow keys to draw, Space or Enter to finish, or Escape to cancel.',
   'meeting.boardKeyboardStrokeCommittedAnnounce': 'Whiteboard stroke finished.',
