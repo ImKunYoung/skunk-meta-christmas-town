@@ -5918,7 +5918,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const { spot } = auth;
 
       if (action === 'viewport_sync') {
-        const validated = validateMeetingWhiteboardViewport(message.viewport);
+        if (meetingPresenters[spot.id]?.presenterId !== peer.player.id) return;
+        const viewportBoard = ensureMeetingWhiteboardPages(
+          meetingWhiteboards[spot.id] ?? createEmptyMeetingWhiteboard(),
+        );
+        const validated = validateMeetingWhiteboardViewport(message.viewport, {
+          pages: viewportBoard.pages,
+        });
         if (!validated.ok) return;
         const nowMs = Date.now();
         if (

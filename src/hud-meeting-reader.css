@@ -1730,7 +1730,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 140px;
+  max-width: 190px;
   cursor: pointer;
 }
 .meeting-board-page-tab[aria-selected="true"] {
@@ -2234,6 +2234,8 @@
   line-height: 1.3;
   resize: none;
   outline: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .meeting-board-item-actions {
   position: absolute;

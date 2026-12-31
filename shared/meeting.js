@@ -745,11 +745,11 @@ function isValidWorldCoord(value) {
   );
 }
 
-export function validateMeetingWhiteboardViewport(rawViewport) {
+export function validateMeetingWhiteboardViewport(rawViewport, options = null) {
   if (!rawViewport || typeof rawViewport !== 'object') {
     return { ok: false, error: 'viewport_invalid' };
   }
-  const { centerX, centerY, zoom } = rawViewport;
+  const { centerX, centerY, zoom, pageId } = rawViewport;
   if (!isValidWorldCoord(centerX) || !isValidWorldCoord(centerY)) {
     return { ok: false, error: 'viewport_center_out_of_bounds' };
   }
@@ -761,13 +761,31 @@ export function validateMeetingWhiteboardViewport(rawViewport) {
   ) {
     return { ok: false, error: 'viewport_zoom_out_of_bounds' };
   }
+  let validatedPageId = null;
+  if (pageId !== undefined && pageId !== null) {
+    if (typeof pageId !== 'string') {
+      return { ok: false, error: 'viewport_page_invalid' };
+    }
+    const trimmed = pageId.trim();
+    if (!trimmed || trimmed.length > 64) {
+      return { ok: false, error: 'viewport_page_invalid' };
+    }
+    if (Array.isArray(options?.pages) && !options.pages.some((page) => page?.id === trimmed)) {
+      return { ok: false, error: 'viewport_page_not_found' };
+    }
+    validatedPageId = trimmed;
+  }
+  const viewport = {
+    centerX: roundNormalizedCoord(centerX),
+    centerY: roundNormalizedCoord(centerY),
+    zoom: Math.round(zoom * 1_000) / 1_000,
+  };
+  if (validatedPageId) {
+    viewport.pageId = validatedPageId;
+  }
   return {
     ok: true,
-    viewport: {
-      centerX: roundNormalizedCoord(centerX),
-      centerY: roundNormalizedCoord(centerY),
-      zoom: Math.round(zoom * 1_000) / 1_000,
-    },
+    viewport,
   };
 }
 
