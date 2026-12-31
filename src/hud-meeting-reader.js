@@ -199,7 +199,8 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <div id="meeting-screen-pointers-layer" class="meeting-screen-pointers-layer" aria-hidden="true"></div>
       <div id="meeting-screen-overlay" class="meeting-screen-overlay" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
         <p id="meeting-screen-overlay-title" class="meeting-screen-overlay-title" data-i18n="meeting.screenIdleTitle">Share your screen, window, or browser tab</p>
-        <p id="meeting-screen-overlay-detail" class="meeting-screen-overlay-detail" data-i18n="meeting.screenIdleDetail">Live peer-to-peer video stays direct between participants in this meeting spot.</p>
+        <p id="meeting-screen-overlay-detail" class="meeting-screen-overlay-detail" data-i18n="meeting.screenIdleDetail">Live video stays direct between participants in this meeting spot.</p>
+        <button id="meeting-screen-overlay-reconnect-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary meeting-screen-reconnect-btn target-min reflow-btn" data-i18n="meeting.screenReconnect" aria-label="Reconnect to shared screen" data-i18n-aria-label="meeting.screenReconnectAria" hidden>Reconnect</button>
       </div>
       <div id="meeting-screen-autoplay-prompt" class="meeting-screen-autoplay-prompt" hidden>
         <button id="meeting-screen-unmute-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary meeting-screen-unmute-btn target-min reflow-btn" data-i18n="meeting.screenUnmuteAudio" aria-label="Unmute audio for shared screen" data-i18n-aria-label="meeting.screenUnmuteAudioAria">Unmute audio</button>
@@ -232,6 +233,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
           <input id="meeting-screen-audio-toggle" class="meeting-screen-audio-checkbox" type="checkbox" checked aria-label="Share audio from tab or system" data-i18n-aria-label="meeting.screenShareAudioToggleAria" />
           <span data-i18n="meeting.screenShareAudioToggle">Share audio</span>
         </label>
+        <button id="meeting-screen-reconnect-btn" type="button" class="meeting-tool-btn meeting-screen-reconnect-btn target-min reflow-btn" data-i18n="meeting.screenReconnect" aria-label="Reconnect to shared screen" data-i18n-aria-label="meeting.screenReconnectAria" hidden>Reconnect</button>
         <button id="meeting-screen-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenShareStop" hidden>Stop sharing</button>
         <button id="meeting-screen-force-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenHostForceStop" hidden>Force stop</button>
       </div>

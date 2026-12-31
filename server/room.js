@@ -6896,13 +6896,44 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
 
-      if (peer.riding || peer.player.afk) return;
+      const sendScreenError = (reason, targetSpotId = null) => {
+        const resolvedSpotId =
+          targetSpotId ??
+          (typeof message.spotId === 'string' && message.spotId ? message.spotId : null);
+        send(
+          socket,
+          JSON.stringify({
+            type: 'meeting_screen',
+            action: 'error',
+            ...(resolvedSpotId ? { spotId: resolvedSpotId } : {}),
+            reason,
+          }),
+        );
+      };
+
+      if (peer.riding) {
+        if (action === 'start') sendScreenError('riding');
+        return;
+      }
+      if (peer.player.afk) {
+        if (action === 'start') sendScreenError('afk');
+        return;
+      }
       const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
-      if (!spot) return;
-      if (!isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)) return;
+      if (!spot) {
+        if (action === 'start') sendScreenError('outside_spot');
+        return;
+      }
+      if (!isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)) {
+        if (action === 'start') sendScreenError('not_admitted', spot.id);
+        return;
+      }
 
       if (action === 'start') {
-        if (!consumeToken(peer.rateLimits.meetingScreenControl)) return;
+        if (!consumeToken(peer.rateLimits.meetingScreenControl)) {
+          sendScreenError('rate_limited', spot.id);
+          return;
+        }
         const spotEntries = meetingScreens[spot.id];
         const existingOwn = findSpotScreenByPresenter(spot.id, peer.player.id);
         if (!existingOwn && spotEntries.length >= MEETING_SCREEN_MAX_SHARERS) {

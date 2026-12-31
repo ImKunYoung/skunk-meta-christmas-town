@@ -328,6 +328,7 @@ export const MESSAGES_EN_MEETING = {
   'meeting.screenStatusIdle': 'Ready',
   'meeting.screenStatusLive': 'Live',
   'meeting.screenStatusLiveCount': 'Live · {count} sharing',
+  'meeting.screenStatusStarting': 'Starting…',
   'meeting.screenStatusConnecting': 'Connecting…',
   'meeting.screenStatusFailed': 'Unavailable',
   'meeting.screenSharerTabsAria': 'Active screen shares',
@@ -354,10 +355,14 @@ export const MESSAGES_EN_MEETING = {
   'meeting.screenPointerDisabledAnnounce': 'Screen pointer disabled.',
   'meeting.screenFsToolbarAria': 'Fullscreen screen annotation controls',
   'meeting.screenIdleTitle': 'Share your screen, window, or browser tab',
-  'meeting.screenIdleDetail':
-    'Live peer-to-peer video stays direct between participants in this meeting spot.',
+  'meeting.screenIdleDetail': 'Live video stays direct between participants in this meeting spot.',
+  'meeting.screenStartingTitle': 'Starting screen share…',
+  'meeting.screenStartingDetail':
+    'Confirming with the meeting spot before showing your screen to others.',
   'meeting.screenConnectingTitle': 'Connecting to {name}’s screen…',
-  'meeting.screenConnectingDetail': 'Establishing direct peer-to-peer WebRTC stream.',
+  'meeting.screenConnectingDetail': 'Waiting for the shared video stream to connect.',
+  'meeting.screenReconnect': 'Reconnect',
+  'meeting.screenReconnectAria': 'Reconnect to shared screen',
   'meeting.screenShareStart': 'Share screen',
   'meeting.screenShareStop': 'Stop sharing',
   'meeting.screenShareAudioToggle': 'Share audio',
@@ -385,17 +390,36 @@ export const MESSAGES_EN_MEETING = {
   'meeting.screenInsecureTitle': 'HTTPS required for screen sharing',
   'meeting.screenInsecureDetail':
     'Screen capture requires HTTPS or localhost. Open Coco over HTTPS to share your screen.',
-  'meeting.screenUnsupportedTitle': 'Screen sharing unsupported',
+  'meeting.screenUnsupportedTitle': 'Screen sharing isn’t available in this browser',
   'meeting.screenUnsupportedDetail':
-    'This browser does not support screen capture (getDisplayMedia).',
-  'meeting.screenIceFailedTitle': 'Peer connection failed',
+    'This browser cannot share a screen, but you can still watch shared screens from other participants.',
+  'meeting.screenIceFailedTitle': 'Could not connect to shared screen',
   'meeting.screenIceFailedDetail':
-    'Could not connect directly. A restrictive firewall or missing TURN server may be blocking WebRTC video.',
+    'The video connection dropped or could not be established. Try reconnecting or check your network.',
+  'meeting.screenConnectTimeoutTitle': 'Connection timed out',
+  'meeting.screenConnectTimeoutDetail':
+    'Could not reach the shared screen in time. Select Reconnect to try again.',
   'meeting.screenViewerLimitTitle': 'Viewer limit reached',
   'meeting.screenViewerLimitDetail':
-    'This live screen share is already at its {max}-viewer direct peer limit.',
+    'This shared screen already has the maximum of {max} viewers. Try reconnecting in a moment.',
   'meeting.screenCaptureFailedTitle': 'Screen capture failed',
   'meeting.screenCaptureFailedDetail': 'Could not start capturing the selected screen.',
+  'meeting.screenStartTimeoutTitle': 'Could not start screen share',
+  'meeting.screenStartTimeoutDetail':
+    'The meeting spot did not confirm your screen share in time. Try sharing again.',
+  'meeting.screenRidingTitle': 'Step off to share your screen',
+  'meeting.screenRidingDetail':
+    'Leave your ride before starting a screen share in this meeting spot.',
+  'meeting.screenAfkTitle': 'Return from AFK to share',
+  'meeting.screenAfkDetail': 'Move or clear your AFK status before sharing your screen.',
+  'meeting.screenOutsideSpotTitle': 'Move into the meeting spot',
+  'meeting.screenOutsideSpotDetail':
+    'You need to be inside this meeting spot to share your screen.',
+  'meeting.screenNotAdmittedTitle': 'Entry required to share',
+  'meeting.screenNotAdmittedDetail':
+    'You must be admitted to this locked meeting spot before sharing your screen.',
+  'meeting.screenRateLimitedTitle': 'Too many share requests',
+  'meeting.screenRateLimitedDetail': 'Wait a few seconds before starting another screen share.',
   'meeting.screenOfflineTitle': 'Reconnecting to room',
   'meeting.screenOfflineDetail': 'Reconnect to the room before starting a live screen share.',
   'meeting.screenStartedToast': '{name} started sharing their screen.',

@@ -16,6 +16,7 @@ import {
   validateMeetingScreenSignal,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
+import { getTransitVehicle, TROLLEY_SPECS } from '../shared/transit.js';
 import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import {
   createPrivateMeetingRuntime,
@@ -615,6 +616,8 @@ test('MEETING_SLIDE_READER_HTML exposes Screen tab, 16:9 video stage, and share/
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-switcher-hint"/);
   assert.match(MEETING_SLIDE_READER_HTML, /<video[^>]*id="meeting-screen-video"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-share-btn"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-overlay-reconnect-btn"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-reconnect-btn"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-audio-toggle"[^>]*type="checkbox"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-stop-btn"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-force-stop-btn"/);
@@ -1760,7 +1763,7 @@ test('createPrivateZoneHudController announces local screen share transitions an
   assert.equal(overlayEl.getAttribute('role'), 'status');
   assert.equal(overlayEl.getAttribute('aria-live'), 'polite');
 
-  // 2. Local presenter start announces politely once; starting->live and telemetry ticks stay silent
+  // 2. Local presenter starting shows Starting pill without announcing live; server-confirmed live announces politely once and telemetry ticks stay silent
   mockState = {
     ...mockState,
     role: 'presenter',
@@ -1771,17 +1774,23 @@ test('createPrivateZoneHudController announces local screen share transitions an
     viewerCount: 0,
   };
   controller.syncScreen(CONSEJO.id);
+  assert.equal(announcements.length, 0, 'starting state must not announce live prematurely');
+  assert.equal(liveLabelEl.textContent, 'Starting…');
+  assert.equal(livePillEl.dataset.state, 'starting');
+  assert.equal(overlayEl.hidden, false);
+  assert.equal(overlayTitleEl.textContent, 'Starting screen share…');
+
+  mockState = { ...mockState, status: 'live', sessionId: 'sess-1', fps: 24, viewerCount: 1 };
+  controller.syncScreen(CONSEJO.id);
   assert.equal(announcements.length, 1);
   assert.equal(announcements[0].politeness, 'polite');
   assert.equal(announcements[0].text, 'Screen sharing started.');
   assert.equal(announcements[0].opts.dedupeKey, MEETING_SCREEN_ANNOUNCE_KEY);
   assert.equal(liveLabelEl.textContent, 'Live');
 
-  mockState = { ...mockState, status: 'live', sessionId: 'sess-1', fps: 24, viewerCount: 1 };
-  controller.syncScreen(CONSEJO.id);
   mockState = { ...mockState, fps: 30, viewerCount: 2 };
   controller.syncScreen(CONSEJO.id);
-  assert.equal(announcements.length, 1, 'starting->live and telemetry ticks must not re-announce');
+  assert.equal(announcements.length, 1, 'telemetry ticks must not re-announce');
 
   // 3. Local presenter stop announces politely once
   mockState = {
@@ -1800,7 +1809,7 @@ test('createPrivateZoneHudController announces local screen share transitions an
   assert.equal(announcements[1].text, 'Screen sharing ended.');
   assert.equal(announcements[1].opts.dedupeKey, MEETING_SCREEN_ANNOUNCE_KEY);
 
-  // 4. All 7 failure reasons switch overlay to role="alert" / aria-live="assertive" and announce title + detail assertively
+  // 4. All failure reasons switch overlay to role="alert" / aria-live="assertive" and announce title + detail assertively
   const failureCases = [
     {
       status: 'failed',
@@ -1810,7 +1819,7 @@ test('createPrivateZoneHudController announces local screen share transitions an
     {
       status: 'failed',
       errorReason: 'unsupported_browser',
-      expectedTitle: 'Screen sharing unsupported',
+      expectedTitle: 'Screen sharing isn’t available in this browser',
     },
     {
       status: 'failed',
@@ -1818,9 +1827,48 @@ test('createPrivateZoneHudController announces local screen share transitions an
       expectedTitle: 'Presenter lock active (Maya)',
     },
     { status: 'viewer_limit', errorReason: 'viewer_limit', expectedTitle: 'Viewer limit reached' },
+    {
+      status: 'failed',
+      errorReason: 'connect_timeout',
+      expectedTitle: 'Connection timed out',
+    },
     { status: 'failed', errorReason: 'capture_failed', expectedTitle: 'Screen capture failed' },
+    {
+      status: 'failed',
+      errorReason: 'start_timeout',
+      expectedTitle: 'Could not start screen share',
+    },
+    {
+      status: 'failed',
+      errorReason: 'riding',
+      expectedTitle: 'Step off to share your screen',
+    },
+    {
+      status: 'failed',
+      errorReason: 'afk',
+      expectedTitle: 'Return from AFK to share',
+    },
+    {
+      status: 'failed',
+      errorReason: 'outside_spot',
+      expectedTitle: 'Move into the meeting spot',
+    },
+    {
+      status: 'failed',
+      errorReason: 'not_admitted',
+      expectedTitle: 'Entry required to share',
+    },
+    {
+      status: 'failed',
+      errorReason: 'rate_limited',
+      expectedTitle: 'Too many share requests',
+    },
     { status: 'failed', errorReason: 'offline', expectedTitle: 'Reconnecting to room' },
-    { status: 'failed', errorReason: 'ice_failed', expectedTitle: 'Peer connection failed' },
+    {
+      status: 'failed',
+      errorReason: 'ice_failed',
+      expectedTitle: 'Could not connect to shared screen',
+    },
   ];
 
   for (const failure of failureCases) {
@@ -1875,7 +1923,7 @@ test('createPrivateZoneHudController announces local screen share transitions an
   assert.equal(overlayEl.getAttribute('aria-live'), 'polite');
   assert.equal(announcements.length, 0);
 
-  // 6. Korean locale announces localized Hangul string on local start
+  // 6. Korean locale stays silent on starting and announces localized Hangul string on confirmed live
   setLocale('ko');
   mockState = {
     ...mockState,
@@ -1883,6 +1931,14 @@ test('createPrivateZoneHudController announces local screen share transitions an
     status: 'starting',
     spotId: CONSEJO.id,
     stream: { id: 'local-ko' },
+  };
+  controller.syncScreen(CONSEJO.id);
+  assert.equal(announcements.length, 0);
+  assert.equal(liveLabelEl.textContent, '시작 중…');
+  mockState = {
+    ...mockState,
+    status: 'live',
+    sessionId: 'sess-ko',
   };
   controller.syncScreen(CONSEJO.id);
   assert.equal(announcements.length, 1);
@@ -2084,14 +2140,14 @@ test('createPrivateMeetingRuntime announces peer-block teardown, track onended, 
     assert.equal(announcements[1].text, 'Screen sharing ended.');
     assert.equal(announcements[1].opts.dedupeKey, MEETING_SCREEN_ANNOUNCE_KEY);
 
-    // 5. Local share button start -> track onended announces stop; self-echo stop packet does not duplicate
+    // 5. Local share button enters starting silently; server start confirms live and announces once; track onended announces stop
     announcements.length = 0;
     elements.get('meeting-screen-share-btn').click();
     await new Promise((r) => setTimeout(r, 10));
-    assert.equal(announcements.length, 1);
-    assert.equal(announcements[0].text, 'Screen sharing started.');
+    assert.equal(announcements.length, 0, 'starting before server confirmation must stay silent');
+    assert.equal(elements.get('meeting-screen-live-label').textContent, 'Starting…');
 
-    // Simulate server start echo for self -> no duplicate
+    // Simulate server start confirmation for self -> announces once
     runtime.applyPacket(
       {
         type: 'meeting_screen',
@@ -2107,7 +2163,9 @@ test('createPrivateMeetingRuntime announces peer-block teardown, track onended, 
       },
       { allowFeedback: true },
     );
-    assert.equal(announcements.length, 1, 'self start echo must not double-announce');
+    assert.equal(announcements.length, 1, 'server start confirmation must announce live once');
+    assert.equal(announcements[0].text, 'Screen sharing started.');
+    assert.equal(elements.get('meeting-screen-live-label').textContent, 'Live · 1 sharing');
 
     // Simulate browser native Stop sharing bar (videoTrack.onended)
     activeVideoTrack.onended();
@@ -2130,10 +2188,26 @@ test('createPrivateMeetingRuntime announces peer-block teardown, track onended, 
     );
     assert.equal(announcements.length, 2, 'self stop echo must not double-announce');
 
-    // 6. Local share start -> handleSelfAfk announces stop
+    // 6. Local share confirmed live -> handleSelfAfk announces stop
     announcements.length = 0;
     elements.get('meeting-screen-share-btn').click();
     await new Promise((r) => setTimeout(r, 10));
+    assert.equal(announcements.length, 0);
+    runtime.applyPacket(
+      {
+        type: 'meeting_screen',
+        action: 'start',
+        spotId: CONSEJO.id,
+        screen: {
+          sessionId: 'sess-self-2',
+          presenterId: 'self-1',
+          presenterName: 'Alex',
+          startedAt: 4000,
+        },
+        viewerIds: [],
+      },
+      { allowFeedback: true },
+    );
     assert.equal(announcements.length, 1);
     assert.equal(announcements[0].text, 'Screen sharing started.');
 
@@ -2155,4 +2229,474 @@ test('createPrivateMeetingRuntime announces peer-block teardown, track onended, 
       });
     }
   }
+});
+
+test('server/room.js sends structured action: error packets when start fails for riding, AFK, outside spot, locked spot, or rate limit', async (t) => {
+  const { origin } = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    meetingScreenControlBurst: 1,
+    meetingScreenControlIntervalMs: 60_000,
+  });
+
+  const host = await joinRoomClient(t, origin, 'Host', {
+    roomId: 'screen-error-room',
+    spotId: CONSEJO.id,
+  });
+  const peer = await joinRoomClient(t, origin, 'Peer', {
+    roomId: 'screen-error-room',
+  });
+
+  // 1. Outside meeting spot -> outside_spot
+  peer.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+  const outsideErr = await peer.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'error',
+  );
+  assert.equal(outsideErr.reason, 'outside_spot');
+  assert.equal(outsideErr.spotId, CONSEJO.id);
+
+  // 2. AFK peer -> afk
+  peer.send({ type: 'status', afk: true });
+  await peer.nextPacket((m) => m.type === 'status' && m.id === peer.id && m.afk === true);
+  peer.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+  const afkErr = await peer.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'error');
+  assert.equal(afkErr.reason, 'afk');
+  assert.equal(afkErr.spotId, CONSEJO.id);
+
+  peer.send({ type: 'status', afk: false });
+  await peer.nextPacket((m) => m.type === 'status' && m.id === peer.id && m.afk === false);
+
+  // 3. Riding peer -> riding
+  const vehicles = [
+    getTransitVehicle('teleferico-norte-0'),
+    ...TROLLEY_SPECS.map((spec) => getTransitVehicle(spec.id)),
+  ].filter(Boolean);
+  let boardableVehicle = null;
+  let boardableSpot = null;
+  for (const v of vehicles) {
+    for (const s of spots) {
+      if (
+        v.platforms.some(
+          (p) => Math.hypot(s.x - p.x, s.north - p.north) <= 14 && Math.abs(s.floor - p.floor) <= 4,
+        )
+      ) {
+        boardableVehicle = v;
+        boardableSpot = s;
+        break;
+      }
+    }
+    if (boardableVehicle) break;
+  }
+  assert.ok(boardableVehicle && boardableSpot, 'expected a spot near a transit platform');
+  const rider = await joinRoomClient(t, origin, 'Rider', {
+    roomId: 'screen-error-room',
+    spotId: boardableSpot.id,
+  });
+  rider.send({ type: 'transit', mode: 'board', vehicle: boardableVehicle.id });
+  rider.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+  const rideErr = await rider.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'error',
+  );
+  assert.equal(rideErr.reason, 'riding');
+  assert.equal(rideErr.spotId, CONSEJO.id);
+
+  // 4. Not admitted to locked meeting spot -> not_admitted
+  host.send({ type: 'meeting_zone_lock', spotId: CONSEJO.id, action: 'lock' });
+  await host.nextPacket(
+    (m) => m.type === 'meeting_zone_lock' && m.spotId === CONSEJO.id && m.locked === true,
+  );
+  peer.send({ type: 'teleport', targetType: 'spot', spotId: CONSEJO.id });
+  await peer.nextPacket('teleport');
+  peer.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+  const notAdmittedErr = await peer.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'error',
+  );
+  assert.equal(notAdmittedErr.reason, 'not_admitted');
+  assert.equal(notAdmittedErr.spotId, CONSEJO.id);
+
+  // Unlock spot so peer is admitted
+  host.send({ type: 'meeting_zone_lock', spotId: CONSEJO.id, action: 'unlock' });
+  await host.nextPacket(
+    (m) => m.type === 'meeting_zone_lock' && m.spotId === CONSEJO.id && m.locked === false,
+  );
+
+  // 5. Rate limit exceeded (burst=1): first start succeeds, second returns rate_limited
+  peer.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+  await peer.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
+  peer.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+  const rateErr = await peer.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'error');
+  assert.equal(rateErr.reason, 'rate_limited');
+  assert.equal(rateErr.spotId, CONSEJO.id);
+});
+
+test('createMeetingScreenShareController handles retryWatch, stale presenter peer replacement, 5s disconnected grace, remote video onended, and 8s start ack timeout', async () => {
+  const timers = [];
+  let nextTimerId = 1;
+  const fakeSetTimeout = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.push({ id, fn, ms, cleared: false });
+    return id;
+  };
+  const fakeClearTimeout = (id) => {
+    const entry = timers.find((t) => t.id === id);
+    if (entry) entry.cleared = true;
+  };
+  const fireTimersByMs = (ms) => {
+    for (const t of [...timers]) {
+      if (!t.cleared && t.ms === ms) {
+        t.cleared = true;
+        t.fn();
+      }
+    }
+  };
+
+  let tracksStopped = 0;
+  const makeLocalStream = () => {
+    const vt = {
+      kind: 'video',
+      onended: null,
+      getSettings: () => ({ frameRate: 15 }),
+      stop() {
+        tracksStopped += 1;
+      },
+    };
+    const at = {
+      kind: 'audio',
+      onended: null,
+      stop() {
+        tracksStopped += 1;
+      },
+    };
+    return {
+      getVideoTracks: () => [vt],
+      getAudioTracks: () => [at],
+      getTracks: () => [vt, at],
+    };
+  };
+
+  const createdPcs = [];
+  class ReconnectMockPC {
+    constructor() {
+      this.iceConnectionState = 'new';
+      this.connectionState = 'new';
+      this.closed = false;
+      this.senderParams = { encodings: [{}] };
+      createdPcs.push(this);
+    }
+    addTrack() {
+      return {
+        getParameters: () => this.senderParams,
+        setParameters: async (p) => {
+          this.senderParams = p;
+        },
+      };
+    }
+    async createOffer() {
+      return { type: 'offer', sdp: 'v=0\r\noffer' };
+    }
+    async createAnswer() {
+      return { type: 'answer', sdp: 'v=0\r\nanswer' };
+    }
+    async setLocalDescription(d) {
+      this.localDescription = d;
+    }
+    async setRemoteDescription(d) {
+      this.remoteDescription = d;
+    }
+    async addIceCandidate() {}
+    close() {
+      this.closed = true;
+    }
+  }
+
+  // 1. Presenter 8-second start acknowledgment timeout stops all local capture tracks
+  const presenterSentActions = [];
+  const presenterSentSignals = [];
+  const presenterCtrl = createMeetingScreenShareController({
+    getSelfId: () => 'p1',
+    getActiveZoneId: () => CONSEJO.id,
+    sendScreenAction: (spotId, payload) => {
+      presenterSentActions.push({ spotId, payload });
+      return true;
+    },
+    sendScreenSignal: (spotId, payload) => {
+      presenterSentSignals.push({ spotId, payload });
+      return true;
+    },
+    mediaDevices: { getDisplayMedia: async () => makeLocalStream() },
+    PeerConnection: ReconnectMockPC,
+    win: { isSecureContext: true, location: { hostname: 'localhost' } },
+    nav: { mediaDevices: { getDisplayMedia: async () => makeLocalStream() } },
+    setTimeoutFn: fakeSetTimeout,
+    clearTimeoutFn: fakeClearTimeout,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  await presenterCtrl.startShare(CONSEJO.id);
+  assert.equal(presenterCtrl.getState().status, 'starting');
+  assert.equal(tracksStopped, 0);
+  fireTimersByMs(8_000);
+  assert.equal(tracksStopped, 2, 'all local video and audio capture tracks must stop on timeout');
+  assert.equal(presenterCtrl.getState().status, 'failed');
+  assert.equal(presenterCtrl.getState().errorReason, 'start_timeout');
+
+  // 2. Presenter replaces stale peer on viewer_joined instead of dropping re-offer
+  await presenterCtrl.startShare(CONSEJO.id);
+  presenterCtrl.handleScreenPacket({
+    type: 'meeting_screen',
+    action: 'start',
+    spotId: CONSEJO.id,
+    screen: { sessionId: 'sess-p1', presenterId: 'p1', presenterName: 'Maria', startedAt: 1000 },
+    viewerIds: ['v1'],
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(createdPcs.length, 1);
+  const stalePc = createdPcs[0];
+  assert.equal(stalePc.closed, false);
+  assert.equal(presenterSentSignals.filter((s) => s.payload.signalType === 'offer').length, 1);
+
+  // Viewer retries -> server re-emits viewer_joined -> presenter closes stale PC & sends fresh offer
+  presenterCtrl.handleScreenPacket({
+    type: 'meeting_screen',
+    action: 'viewer_joined',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-p1',
+    viewerId: 'v1',
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(stalePc.closed, true, 'stale presenter peer must be closed before re-offer');
+  assert.equal(createdPcs.length, 2);
+  assert.equal(presenterSentSignals.filter((s) => s.payload.signalType === 'offer').length, 2);
+
+  // 3. Viewer 5s disconnected grace timer, remote video track onended, and retryWatch
+  const viewerSentActions = [];
+  const viewerPcs = [];
+  class ViewerReconnectPC extends ReconnectMockPC {
+    constructor() {
+      super();
+      viewerPcs.push(this);
+    }
+  }
+  const viewerCtrl = createMeetingScreenShareController({
+    getSelfId: () => 'v1',
+    getActiveZoneId: () => CONSEJO.id,
+    sendScreenAction: (spotId, payload) => {
+      viewerSentActions.push({ spotId, payload });
+      return true;
+    },
+    sendScreenSignal: () => true,
+    PeerConnection: ViewerReconnectPC,
+    win: { isSecureContext: true, location: { hostname: 'localhost' } },
+    nav: { mediaDevices: { getDisplayMedia: async () => makeLocalStream() } },
+    setTimeoutFn: fakeSetTimeout,
+    clearTimeoutFn: fakeClearTimeout,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  viewerCtrl.handleScreenPacket({
+    type: 'meeting_screen',
+    action: 'start',
+    spotId: CONSEJO.id,
+    screen: { sessionId: 'sess-p1', presenterId: 'p1', presenterName: 'Maria', startedAt: 1000 },
+  });
+  viewerCtrl.handleSignalPacket({
+    type: 'meeting_screen_signal',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-p1',
+    fromId: 'p1',
+    signalType: 'offer',
+    sdp: { type: 'offer', sdp: 'v=0\r\n' },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+
+  const remoteVideoTrack = { id: 'rv-1', kind: 'video', readyState: 'live', onended: null };
+  viewerPcs[0].ontrack({ track: remoteVideoTrack, streams: [] });
+  assert.equal(viewerCtrl.getState().status, 'live');
+
+  // Transient disconnected that recovers before 5s stays live
+  viewerPcs[0].iceConnectionState = 'disconnected';
+  viewerPcs[0].oniceconnectionstatechange();
+  viewerPcs[0].iceConnectionState = 'connected';
+  viewerPcs[0].oniceconnectionstatechange();
+  fireTimersByMs(5_000);
+  assert.equal(viewerCtrl.getState().status, 'live');
+
+  // Prolonged disconnected (>5s) transitions cleanly to failed
+  viewerPcs[0].iceConnectionState = 'disconnected';
+  viewerPcs[0].oniceconnectionstatechange();
+  assert.equal(viewerCtrl.getState().status, 'live');
+  fireTimersByMs(5_000);
+  assert.equal(viewerCtrl.getState().status, 'failed');
+  assert.equal(viewerCtrl.getState().errorReason, 'ice_failed');
+
+  // retryWatch resets failed state, sends action: 'watch' with sessionId, and arms 15s connect timeout
+  assert.equal(viewerCtrl.retryWatch('sess-p1'), true);
+  assert.equal(viewerCtrl.getState().status, 'connecting');
+  assert.deepEqual(viewerSentActions.at(-1), {
+    spotId: CONSEJO.id,
+    payload: { action: 'watch', sessionId: 'sess-p1' },
+  });
+
+  // 15s connect timeout fires if no offer arrives
+  fireTimersByMs(15_000);
+  assert.equal(viewerCtrl.getState().status, 'failed');
+  assert.equal(viewerCtrl.getState().errorReason, 'connect_timeout');
+
+  // Retry again, receive offer & live remote video track, then end remote video track -> failed
+  assert.equal(viewerCtrl.retryWatch('sess-p1'), true);
+  viewerCtrl.handleSignalPacket({
+    type: 'meeting_screen_signal',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-p1',
+    fromId: 'p1',
+    signalType: 'offer',
+    sdp: { type: 'offer', sdp: 'v=0\r\n' },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  const remoteVideoTrack2 = { id: 'rv-2', kind: 'video', readyState: 'live', onended: null };
+  viewerPcs.at(-1).ontrack({ track: remoteVideoTrack2, streams: [] });
+  assert.equal(viewerCtrl.getState().status, 'live');
+  remoteVideoTrack2.onended();
+  assert.equal(viewerCtrl.getState().status, 'failed');
+  assert.equal(viewerCtrl.getState().errorReason, 'ice_failed');
+});
+
+test('HUD shows Reconnect controls for failed/viewer_limit viewers, keeps sharer tabs & Share screen visible, and uses plain EN/KO copy with zero WebRTC/TURN/getDisplayMedia jargon', async () => {
+  const { MESSAGES_EN_MEETING } = await import('../src/i18n-en-meeting.js');
+  const { MESSAGES_KO_MEETING } = await import('../src/i18n-ko-meeting.js');
+  const jargonRe = /\b(webrtc|turn|getdisplaymedia)\b/i;
+
+  for (const [key, val] of Object.entries(MESSAGES_EN_MEETING)) {
+    if (!key.startsWith('meeting.screen')) continue;
+    assert.doesNotMatch(val, jargonRe, `EN key ${key} must not contain jargon: ${val}`);
+  }
+  for (const [key, val] of Object.entries(MESSAGES_KO_MEETING)) {
+    if (!key.startsWith('meeting.screen')) continue;
+    assert.doesNotMatch(val, jargonRe, `KO key ${key} must not contain jargon: ${val}`);
+  }
+  assert.match(MESSAGES_EN_MEETING['meeting.screenUnsupportedDetail'], /watch shared screens/i);
+  assert.match(MESSAGES_KO_MEETING['meeting.screenUnsupportedDetail'], /시청/);
+
+  setLocale('en');
+  function makeEl(id = '') {
+    const attrs = new Map();
+    const children = [];
+    return {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      dataset: {},
+      children,
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      replaceChildren(...els) {
+        children.length = 0;
+        children.push(...els);
+      },
+      appendChild(el) {
+        children.push(el);
+      },
+    };
+  }
+  const fakeDoc = {
+    createElement: () => makeEl('tab'),
+  };
+  const switcherEl = makeEl('meeting-screen-switcher');
+  const sharerTabsEl = makeEl('meeting-screen-sharer-tabs');
+  sharerTabsEl.ownerDocument = fakeDoc;
+  const overlayEl = makeEl('meeting-screen-overlay');
+  const overlayTitleEl = makeEl('meeting-screen-overlay-title');
+  const overlayDetailEl = makeEl('meeting-screen-overlay-detail');
+  const overlayReconnectBtnEl = makeEl('meeting-screen-overlay-reconnect-btn');
+  const reconnectBtnEl = makeEl('meeting-screen-reconnect-btn');
+  const shareBtnEl = makeEl('meeting-screen-share-btn');
+  shareBtnEl.ownerDocument = fakeDoc;
+  const audioToggleLabelEl = makeEl('meeting-screen-audio-toggle-label');
+  const audioToggleEl = makeEl('meeting-screen-audio-toggle');
+  const liveLabelEl = makeEl('meeting-screen-live-label');
+
+  let mockState = {
+    role: 'viewer',
+    status: 'failed',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-maria',
+    selectedSessionId: 'sess-maria',
+    presenterId: 'p-maria',
+    presenterName: 'Maria',
+    stream: null,
+    hasAudio: false,
+    viewerCount: 0,
+    fps: null,
+    errorReason: 'connect_timeout',
+    isSupported: true,
+    supportReason: 'ok',
+    isPresenting: false,
+    shares: [
+      { sessionId: 'sess-maria', presenterId: 'p-maria', presenterName: 'Maria', startedAt: 1000 },
+      { sessionId: 'sess-alex', presenterId: 'p-alex', presenterName: 'Alex', startedAt: 2000 },
+    ],
+    maxSharers: MEETING_SCREEN_MAX_SHARERS,
+  };
+
+  const hud = createPrivateZoneHudController({
+    slideReaderEl: makeEl('meeting-slide-reader'),
+    screenLiveLabelEl: liveLabelEl,
+    screenSwitcherEl: switcherEl,
+    screenSharerTabsEl: sharerTabsEl,
+    screenOverlayEl: overlayEl,
+    screenOverlayTitleEl: overlayTitleEl,
+    screenOverlayDetailEl: overlayDetailEl,
+    screenOverlayReconnectBtnEl: overlayReconnectBtnEl,
+    screenReconnectBtnEl: reconnectBtnEl,
+    screenShareBtnEl: shareBtnEl,
+    screenAudioToggleLabelEl: audioToggleLabelEl,
+    screenAudioToggleEl: audioToggleEl,
+    getScreenState: () => mockState,
+    getSelfId: () => 'v1',
+  });
+
+  hud.setActiveZone(CONSEJO);
+  assert.equal(liveLabelEl.textContent, 'Unavailable');
+  assert.equal(switcherEl.hidden, false, 'sharer tabs must stay visible on failure');
+  assert.equal(sharerTabsEl.children.length, 2);
+  assert.equal(overlayReconnectBtnEl.hidden, false, 'overlay Reconnect button must be visible');
+  assert.equal(reconnectBtnEl.hidden, false, 'action bar Reconnect button must be visible');
+  assert.equal(shareBtnEl.hidden, false, 'Share screen must remain visible below 4 sharers');
+  assert.equal(shareBtnEl.disabled, false);
+  assert.equal(audioToggleLabelEl.hidden, false, 'Share audio must remain visible');
+
+  // viewer_limit also shows Reconnect buttons
+  mockState = { ...mockState, status: 'viewer_limit', errorReason: 'viewer_limit' };
+  hud.syncScreen(CONSEJO.id);
+  assert.equal(overlayReconnectBtnEl.hidden, false);
+  assert.equal(reconnectBtnEl.hidden, false);
+
+  // Connecting hides Reconnect buttons
+  mockState = { ...mockState, status: 'connecting', errorReason: null };
+  hud.syncScreen(CONSEJO.id);
+  assert.equal(overlayReconnectBtnEl.hidden, true);
+  assert.equal(reconnectBtnEl.hidden, true);
+
+  // Mobile/unsupported idle state explains viewing is still available and hides Reconnect
+  mockState = {
+    ...mockState,
+    role: 'idle',
+    status: 'idle',
+    sessionId: null,
+    selectedSessionId: null,
+    errorReason: null,
+    isSupported: false,
+    supportReason: 'unsupported_browser',
+    shares: [],
+  };
+  hud.syncScreen(CONSEJO.id);
+  assert.equal(overlayReconnectBtnEl.hidden, true);
+  assert.equal(reconnectBtnEl.hidden, true);
+  assert.match(overlayDetailEl.textContent, /watch shared screens/i);
 });
