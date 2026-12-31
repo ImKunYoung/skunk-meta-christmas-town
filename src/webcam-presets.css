@@ -1,0 +1,118 @@
+/* Curated virtual background preset thumbnail strip (loaded lazily with pre-join & HUD settings) */
+.webcam-preset-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.webcam-preset-option {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dim);
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.webcam-preset-option:hover {
+  color: var(--cream);
+}
+
+.webcam-preset-option:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: 2px;
+}
+
+.webcam-preset-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1.5px solid var(--input-border);
+  background: #1b0f29;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.12s ease;
+}
+
+.webcam-preset-option:hover .webcam-preset-thumb {
+  border-color: rgba(255, 200, 128, 0.7);
+}
+
+.webcam-preset-option[aria-pressed="true"] .webcam-preset-thumb {
+  border-width: 2px;
+  border-color: #f5a623;
+  box-shadow: 0 0 0 1px rgba(255, 198, 64, 0.35);
+}
+
+.webcam-preset-option[aria-pressed="true"] .webcam-preset-name {
+  color: #ffc880;
+  font-weight: 600;
+}
+
+.webcam-preset-name {
+  display: block;
+  width: 100%;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.webcam-preset-thumb[data-preset="plaza-de-flores"] {
+  background:
+    radial-gradient(circle at 22% 28%, #ffddb4 0 5%, rgba(255, 185, 81, 0.55) 14%, transparent 32%),
+    radial-gradient(circle at 50% 22%, #ffddb4 0 5%, rgba(255, 185, 81, 0.5) 14%, transparent 30%),
+    radial-gradient(circle at 78% 28%, #ffddb4 0 5%, rgba(255, 185, 81, 0.55) 14%, transparent 32%),
+    radial-gradient(circle at 14% 88%, #f59e0b 0 10%, transparent 28%),
+    radial-gradient(circle at 86% 88%, #f59e0b 0 10%, transparent 28%),
+    linear-gradient(180deg, #160b24 0%, #2e1842 58%, #1d0f2a 100%);
+}
+
+.webcam-preset-thumb[data-preset="candlelit-courtyard"] {
+  background:
+    radial-gradient(circle at 20% 68%, #ffe8b6 0 4%, rgba(255, 185, 81, 0.55) 16%, transparent 34%),
+    radial-gradient(circle at 50% 72%, #ffe8b6 0 4%, rgba(255, 185, 81, 0.45) 14%, transparent 30%),
+    radial-gradient(circle at 80% 68%, #ffe8b6 0 4%, rgba(255, 185, 81, 0.55) 16%, transparent 34%),
+    linear-gradient(180deg, #13091d 0%, #2b183a 62%, #1b0e26 100%);
+}
+
+.webcam-preset-thumb[data-preset="marigold-bridge"] {
+  background:
+    radial-gradient(circle at 30% 26%, #ffddb4 0 3%, transparent 18%),
+    radial-gradient(circle at 70% 26%, #ffddb4 0 3%, transparent 18%),
+    radial-gradient(
+      ellipse at 50% 62%,
+      rgba(245, 166, 35, 0.9) 0%,
+      rgba(245, 158, 11, 0.35) 36%,
+      transparent 66%
+    ),
+    linear-gradient(180deg, #0f0a20 0%, #24143a 58%, #120a22 100%);
+}
+
+.webcam-preset-thumb[data-preset="warm-studio"] {
+  background:
+    radial-gradient(circle at 18% 44%, rgba(245, 166, 35, 0.65) 0%, transparent 40%),
+    radial-gradient(circle at 82% 38%, rgba(255, 185, 81, 0.55) 0%, transparent 38%),
+    repeating-linear-gradient(90deg, rgba(255, 214, 153, 0.06) 0 8px, transparent 8px 18px),
+    linear-gradient(145deg, #1c1128 0%, #2d1e3e 55%, #170d22 100%);
+}
+
+@media (pointer: coarse) {
+  .webcam-preset-option {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+}

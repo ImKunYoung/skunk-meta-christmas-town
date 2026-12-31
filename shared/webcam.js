@@ -15,15 +15,14 @@ export const WEBCAM_LOW_BW_MAX_BITRATE_BPS = 150_000;
 export const WEBCAM_MAX_REMOTE_DESKTOP = 4;
 export const WEBCAM_MAX_REMOTE_NARROW = 2;
 
-export const WEBCAM_BLUR_MODES = Object.freeze(['off', 'light', 'strong']);
+export {
+  isWebcamBackgroundPreset,
+  normalizeWebcamBlurMode,
+  WEBCAM_BACKGROUND_MODES,
+  WEBCAM_BACKGROUND_PRESETS,
+  WEBCAM_BLUR_MODES,
+} from './webcam-background.js';
 export const WEBCAM_BLUR_INIT_TIMEOUT_MS = 12_000;
-const WEBCAM_BLUR_MODE_SET = new Set(WEBCAM_BLUR_MODES);
-
-export function normalizeWebcamBlurMode(value) {
-  if (typeof value !== 'string') return 'off';
-  const normalized = value.trim().toLowerCase();
-  return WEBCAM_BLUR_MODE_SET.has(normalized) ? normalized : 'off';
-}
 
 export const WEBCAM_SDP_MAX_LENGTH = 32 * 1024;
 export const WEBCAM_ICE_CANDIDATE_MAX_LENGTH = 4 * 1024;

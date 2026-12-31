@@ -10,6 +10,7 @@ import {
   normalizeRoomId,
   parseRoomSearch,
 } from '../shared/rooms.js';
+import { normalizeWebcamBlurMode } from '../shared/webcam-background.js';
 import { createAnnouncer } from './announcer.js';
 import { loadCameraSettings } from './camera-settings.js';
 import { createDeferredLoader } from './deferred-loader.js';
@@ -374,9 +375,7 @@ let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? ''
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
 let savedJoinMuted = parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.joinMuted));
 function normalizeSavedWebcamBlur(value) {
-  if (typeof value !== 'string') return 'off';
-  const normalized = value.trim().toLowerCase();
-  return normalized === 'light' || normalized === 'strong' ? normalized : 'off';
+  return normalizeWebcamBlurMode(value);
 }
 
 let savedCameraDeviceId = readStorage(AUDIO_STORAGE_KEYS.cameraDeviceId) || '';

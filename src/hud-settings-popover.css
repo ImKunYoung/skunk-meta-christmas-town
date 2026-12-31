@@ -1,4 +1,5 @@
 @import "./hud-popover-tabs.css";
+@import "./webcam-presets.css";
 
 .quiet-toggle[aria-pressed="true"] {
   background: linear-gradient(135deg, #f59e0b, #f6ba70);

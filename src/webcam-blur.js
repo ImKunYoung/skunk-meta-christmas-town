@@ -1,7 +1,12 @@
 import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
-import { normalizeWebcamBlurMode, WEBCAM_BLUR_INIT_TIMEOUT_MS } from '../shared/webcam.js';
+import {
+  isWebcamBackgroundPreset,
+  normalizeWebcamBlurMode,
+  WEBCAM_BLUR_INIT_TIMEOUT_MS,
+} from '../shared/webcam.js';
 import { prefetchWebcamBlurAssets } from './blur-prefetch.js';
 import { getWebcamVideoProfile, stopWebcamStream } from './webcam.js';
+import { renderWebcamBackgroundPreset } from './webcam-backgrounds.js';
 
 export { prefetchWebcamBlurAssets };
 
@@ -200,6 +205,8 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
   let videoTex = null;
   let blurTempTex = null;
   let blurOutTex = null;
+  let presetTex = null;
+  let uploadedPresetVersion = -1;
   let blurTempFbo = null;
   let blurOutFbo = null;
   let blurWidth = 0;
@@ -305,7 +312,11 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
           restoreWebGL2State(gl, state);
         }
       },
-      render(image, maskTexture, { width, height, blurPx }) {
+      render(
+        image,
+        maskTexture,
+        { width, height, blurPx, presetCanvas = null, presetVersion = -1 },
+      ) {
         if (disposed || gl.isContextLost?.()) return;
         const sigma = Math.max(blurPx * BLUR_CANVAS_SCALE, 0.25);
         const state = saveWebGL2State(gl);
@@ -322,24 +333,40 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
           gl.bindTexture(gl.TEXTURE_2D, videoTex);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
 
-          // Pass 1: Horizontal separable Gaussian blur into quarter-scale temp FBO
-          gl.useProgram(blurProgram);
-          gl.uniform1f(blurLoc.flipY, 0);
-          gl.uniform1i(blurLoc.texture, 0);
-          gl.uniform1f(blurLoc.sigma, sigma);
-          gl.viewport(0, 0, blurWidth, blurHeight);
+          let backgroundTex = blurOutTex;
+          if (presetCanvas) {
+            if (!presetTex) {
+              gl.activeTexture(gl.TEXTURE1);
+              presetTex = createLinearTexture(gl);
+              uploadedPresetVersion = -1;
+            }
+            if (presetVersion !== uploadedPresetVersion) {
+              gl.activeTexture(gl.TEXTURE1);
+              gl.bindTexture(gl.TEXTURE_2D, presetTex);
+              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, presetCanvas);
+              uploadedPresetVersion = presetVersion;
+            }
+            backgroundTex = presetTex;
+          } else {
+            // Pass 1: Horizontal separable Gaussian blur into quarter-scale temp FBO
+            gl.useProgram(blurProgram);
+            gl.uniform1f(blurLoc.flipY, 0);
+            gl.uniform1i(blurLoc.texture, 0);
+            gl.uniform1f(blurLoc.sigma, sigma);
+            gl.viewport(0, 0, blurWidth, blurHeight);
 
-          gl.bindFramebuffer(gl.FRAMEBUFFER, blurTempFbo);
-          gl.uniform2f(blurLoc.direction, 1 / blurWidth, 0);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, blurTempFbo);
+            gl.uniform2f(blurLoc.direction, 1 / blurWidth, 0);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-          // Pass 2: Vertical separable Gaussian blur into quarter-scale output FBO
-          gl.bindFramebuffer(gl.FRAMEBUFFER, blurOutFbo);
-          gl.bindTexture(gl.TEXTURE_2D, blurTempTex);
-          gl.uniform2f(blurLoc.direction, 0, 1 / blurHeight);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            // Pass 2: Vertical separable Gaussian blur into quarter-scale output FBO
+            gl.bindFramebuffer(gl.FRAMEBUFFER, blurOutFbo);
+            gl.bindTexture(gl.TEXTURE_2D, blurTempTex);
+            gl.uniform2f(blurLoc.direction, 0, 1 / blurHeight);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          }
 
-          // Pass 3: Composite sharp foreground over blurred background onto default framebuffer
+          // Pass 3: Composite sharp foreground over background onto default framebuffer
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
           gl.viewport(0, 0, width, height);
           gl.useProgram(compositeProgram);
@@ -352,7 +379,7 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, videoTex);
           gl.activeTexture(gl.TEXTURE1);
-          gl.bindTexture(gl.TEXTURE_2D, blurOutTex);
+          gl.bindTexture(gl.TEXTURE_2D, backgroundTex);
           gl.activeTexture(gl.TEXTURE2);
           gl.bindTexture(gl.TEXTURE_2D, maskTexture || null);
 
@@ -372,6 +399,7 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
           if (videoTex) gl.deleteTexture(videoTex);
           if (blurTempTex) gl.deleteTexture(blurTempTex);
           if (blurOutTex) gl.deleteTexture(blurOutTex);
+          if (presetTex) gl.deleteTexture(presetTex);
           if (vao) gl.deleteVertexArray(vao);
           if (quadVbo) gl.deleteBuffer(quadVbo);
         } catch {
@@ -384,6 +412,8 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
         videoTex = null;
         blurTempTex = null;
         blurOutTex = null;
+        presetTex = null;
+        uploadedPresetVersion = -1;
         vao = null;
         quadVbo = null;
       },
@@ -397,6 +427,7 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
       if (videoTex) gl.deleteTexture(videoTex);
       if (blurTempTex) gl.deleteTexture(blurTempTex);
       if (blurOutTex) gl.deleteTexture(blurOutTex);
+      if (presetTex) gl.deleteTexture(presetTex);
       if (vao) gl.deleteVertexArray(vao);
       if (quadVbo) gl.deleteBuffer(quadVbo);
     } catch {
@@ -775,6 +806,12 @@ export function createWebcamBlurProcessor({
   let webglCompositor = null;
   let blurCanvas = null;
   let blurCtx = null;
+  let presetCanvas = null;
+  let presetCtx = null;
+  let renderedPresetId = null;
+  let renderedPresetWidth = 0;
+  let renderedPresetHeight = 0;
+  let presetVersion = 0;
   let maskCanvas = null;
   let maskCtx = null;
   let maskImageData = null;
@@ -847,13 +884,58 @@ export function createWebcamBlurProcessor({
     );
   }
 
+  function ensurePresetCanvas() {
+    if (!isWebcamBackgroundPreset(activeBlurMode)) return null;
+    const width = Math.max(1, Math.round(outputCanvas?.width || activeProfile.width || 640));
+    const height = Math.max(1, Math.round(outputCanvas?.height || activeProfile.height || 360));
+    if (!presetCanvas) {
+      if (!doc || typeof doc.createElement !== 'function') return null;
+      presetCanvas = doc.createElement('canvas');
+      presetCtx = presetCanvas.getContext?.('2d') ?? null;
+    }
+    if (!presetCtx) return null;
+    if (
+      renderedPresetId !== activeBlurMode ||
+      renderedPresetWidth !== width ||
+      renderedPresetHeight !== height
+    ) {
+      presetCanvas.width = width;
+      presetCanvas.height = height;
+      if (!renderWebcamBackgroundPreset(presetCtx, activeBlurMode, width, height)) {
+        return null;
+      }
+      renderedPresetId = activeBlurMode;
+      renderedPresetWidth = width;
+      renderedPresetHeight = height;
+      presetVersion += 1;
+    }
+    return presetCanvas;
+  }
+
   function compositeFrameWebGL(image, maskTexture) {
     if (stopped || !webglCompositor || !outputCanvas || !image) return;
     const width = outputCanvas.width;
     const height = outputCanvas.height;
-    const blurPx = WEBCAM_BLUR_RADIUS_PX[activeBlurMode] || WEBCAM_BLUR_RADIUS_PX.light;
+    const isPreset = isWebcamBackgroundPreset(activeBlurMode);
+    let activePresetCanvas = null;
+    if (isPreset) {
+      activePresetCanvas = ensurePresetCanvas();
+      if (!activePresetCanvas) {
+        failAndStop('webcam_blur_canvas_unsupported');
+        return;
+      }
+    }
+    const blurPx = isPreset
+      ? 0
+      : WEBCAM_BLUR_RADIUS_PX[activeBlurMode] || WEBCAM_BLUR_RADIUS_PX.light;
     try {
-      webglCompositor.render(image, maskTexture, { width, height, blurPx });
+      webglCompositor.render(image, maskTexture, {
+        width,
+        height,
+        blurPx,
+        presetCanvas: activePresetCanvas,
+        presetVersion,
+      });
       resolveFirstFrame();
     } catch (err) {
       failAndStop('blur_composite_failed', err);
@@ -1027,6 +1109,9 @@ export function createWebcamBlurProcessor({
       blurCanvas.width = Math.max(1, Math.round(width * BLUR_CANVAS_SCALE));
       blurCanvas.height = Math.max(1, Math.round(height * BLUR_CANVAS_SCALE));
     }
+    if (isWebcamBackgroundPreset(activeBlurMode) && presetCanvas) {
+      ensurePresetCanvas();
+    }
   }
 
   function compositeFrame(results) {
@@ -1035,12 +1120,41 @@ export function createWebcamBlurProcessor({
     const height = outputCanvas.height;
     const image = results?.image ?? sourceVideo;
     const mask = results?.segmentationMask ?? null;
-    const blurPx = WEBCAM_BLUR_RADIUS_PX[activeBlurMode] || WEBCAM_BLUR_RADIUS_PX.light;
+    const isPreset = isWebcamBackgroundPreset(activeBlurMode);
+    const blurPx = isPreset
+      ? 0
+      : WEBCAM_BLUR_RADIUS_PX[activeBlurMode] || WEBCAM_BLUR_RADIUS_PX.light;
     const scaledBlurPx = blurPx * BLUR_CANVAS_SCALE;
 
     if (!image) return;
 
     try {
+      if (isPreset) {
+        const activePresetCanvas = ensurePresetCanvas();
+        if (!activePresetCanvas) {
+          failAndStop('webcam_blur_canvas_unsupported');
+          return;
+        }
+        outputCtx.save();
+        outputCtx.clearRect(0, 0, width, height);
+        if (mask) {
+          // 1. Draw crisp foreground masked by person segmentation mask
+          outputCtx.drawImage(mask, 0, 0, width, height);
+          outputCtx.globalCompositeOperation = 'source-in';
+          outputCtx.drawImage(image, 0, 0, width, height);
+
+          // 2. Draw cached virtual background preset behind foreground
+          outputCtx.globalCompositeOperation = 'destination-over';
+          outputCtx.drawImage(activePresetCanvas, 0, 0, width, height);
+        } else {
+          // Safe privacy fallback if a frame omits the mask: show preset only
+          outputCtx.drawImage(activePresetCanvas, 0, 0, width, height);
+        }
+        outputCtx.restore();
+        resolveFirstFrame();
+        return;
+      }
+
       outputCtx.save();
       outputCtx.clearRect(0, 0, width, height);
 
@@ -1251,6 +1365,11 @@ export function createWebcamBlurProcessor({
       throw new Error('webcam_blur_canvas_unsupported');
     }
 
+    if (isWebcamBackgroundPreset(activeBlurMode) && !ensurePresetCanvas()) {
+      stop();
+      throw new Error('webcam_blur_canvas_unsupported');
+    }
+
     sourceVideo = doc.createElement('video');
     sourceVideo.muted = true;
     sourceVideo.autoplay = true;
@@ -1377,6 +1496,9 @@ export function createWebcamBlurProcessor({
     const normalized = normalizeWebcamBlurMode(nextMode);
     if (normalized === 'off') return activeBlurMode;
     activeBlurMode = normalized;
+    if (isWebcamBackgroundPreset(activeBlurMode) && outputCanvas) {
+      ensurePresetCanvas();
+    }
     return activeBlurMode;
   }
 
@@ -1440,6 +1562,12 @@ export function createWebcamBlurProcessor({
     outputCtx = null;
     blurCanvas = null;
     blurCtx = null;
+    presetCanvas = null;
+    presetCtx = null;
+    renderedPresetId = null;
+    renderedPresetWidth = 0;
+    renderedPresetHeight = 0;
+    presetVersion = 0;
     maskCanvas = null;
     maskCtx = null;
     maskImageData = null;

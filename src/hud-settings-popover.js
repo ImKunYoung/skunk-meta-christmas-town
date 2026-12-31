@@ -7,6 +7,7 @@ import { createSettingsTabsController } from './hud-controls.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
 import { getLocale, t } from './i18n-core.js';
 import { formatPttKeyLabel, parseSavedPttKey, validatePttKeyEvent } from './ptt-key.js';
+import { getWebcamBackgroundPresetLabelKey } from './webcam-backgrounds.js';
 
 export {
   clampLookSensitivity,
@@ -235,16 +236,35 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
           </select>
           <div id="webcam-settings-preview" class="camera-preview-frame" hidden>
             <video id="webcam-settings-preview-video" class="camera-preview-video" autoplay muted playsinline aria-label="Local camera preview" data-i18n-aria-label="arrival.cameraPreviewAria"></video>
+            <span id="webcam-settings-preview-badge" class="camera-preview-badge" hidden></span>
           </div>
           <p id="webcam-settings-status" class="audio-field-note" role="status" aria-live="polite" aria-atomic="true"></p>
           <p id="webcam-settings-recovery" class="audio-field-note entry-audio-recovery" role="alert" aria-live="assertive" aria-atomic="true"></p>
         </div>
-        <div class="webcam-blur-field">
-          <span id="webcam-blur-label" class="webcam-blur-label" data-i18n="webcam.blurLabel">Background blur</span>
-          <div id="webcam-blur-group" class="webcam-blur-segmented" role="group" aria-labelledby="webcam-blur-label">
+        <div id="webcam-blur-group" class="webcam-blur-field">
+          <span id="webcam-blur-label" class="webcam-blur-label" data-i18n="webcam.blurLabel">Background</span>
+          <div class="webcam-blur-segmented" role="group" aria-labelledby="webcam-blur-label">
             <button type="button" class="webcam-blur-option" data-blur-mode="off" aria-pressed="true" data-i18n="webcam.blurOff">Off</button>
             <button type="button" class="webcam-blur-option" data-blur-mode="light" aria-pressed="false" data-i18n="webcam.blurLight">Light blur</button>
             <button type="button" class="webcam-blur-option" data-blur-mode="strong" aria-pressed="false" data-i18n="webcam.blurStrong">Strong blur</button>
+          </div>
+          <div class="webcam-preset-strip" role="group" aria-label="Virtual background presets" data-i18n-aria-label="webcam.presetsGroupAria">
+            <button type="button" class="webcam-preset-option" data-blur-mode="plaza-de-flores" aria-pressed="false" title="Plaza de Flores" data-i18n-title="webcam.presetPlazaDeFlores">
+              <span class="webcam-preset-thumb" data-preset="plaza-de-flores" aria-hidden="true"></span>
+              <span class="webcam-preset-name" data-i18n="webcam.presetPlazaDeFlores">Plaza de Flores</span>
+            </button>
+            <button type="button" class="webcam-preset-option" data-blur-mode="candlelit-courtyard" aria-pressed="false" title="Candlelit Courtyard" data-i18n-title="webcam.presetCandlelitCourtyard">
+              <span class="webcam-preset-thumb" data-preset="candlelit-courtyard" aria-hidden="true"></span>
+              <span class="webcam-preset-name" data-i18n="webcam.presetCandlelitCourtyard">Candlelit Courtyard</span>
+            </button>
+            <button type="button" class="webcam-preset-option" data-blur-mode="marigold-bridge" aria-pressed="false" title="Marigold Bridge" data-i18n-title="webcam.presetMarigoldBridge">
+              <span class="webcam-preset-thumb" data-preset="marigold-bridge" aria-hidden="true"></span>
+              <span class="webcam-preset-name" data-i18n="webcam.presetMarigoldBridge">Marigold Bridge</span>
+            </button>
+            <button type="button" class="webcam-preset-option" data-blur-mode="warm-studio" aria-pressed="false" title="Warm Studio" data-i18n-title="webcam.presetWarmStudio">
+              <span class="webcam-preset-thumb" data-preset="warm-studio" aria-hidden="true"></span>
+              <span class="webcam-preset-name" data-i18n="webcam.presetWarmStudio">Warm Studio</span>
+            </button>
           </div>
         </div>
         <label class="settings-checkbox" for="webcam-low-bandwidth">
@@ -576,6 +596,7 @@ export function createHudSettingsPopoverController(bridge) {
   const webcamPreviewLabel = get('webcam-preview-label');
   const webcamSettingsPreview = get('webcam-settings-preview');
   const webcamSettingsPreviewVideo = get('webcam-settings-preview-video');
+  const webcamSettingsPreviewBadge = get('webcam-settings-preview-badge');
   const webcamSettingsStatus = get('webcam-settings-status');
   const webcamSettingsRecovery = get('webcam-settings-recovery');
   const webcamBlurGroup = get('webcam-blur-group');
@@ -950,11 +971,25 @@ export function createHudSettingsPopoverController(bridge) {
     releaseHudFocus(event);
   });
   function syncWebcamBlurButtons(mode) {
-    if (!webcamBlurGroup) return;
     const active = mode === null ? null : mode || 'off';
-    const buttons = webcamBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? [];
-    for (const btn of buttons) {
-      btn.setAttribute('aria-pressed', String(active !== null && btn.dataset?.blurMode === active));
+    if (webcamBlurGroup) {
+      const buttons = webcamBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? [];
+      for (const btn of buttons) {
+        btn.setAttribute(
+          'aria-pressed',
+          String(active !== null && btn.dataset?.blurMode === active),
+        );
+      }
+    }
+    if (webcamSettingsPreviewBadge) {
+      const presetKey = active ? getWebcamBackgroundPresetLabelKey(active) : null;
+      if (presetKey) {
+        webcamSettingsPreviewBadge.textContent = t(presetKey);
+        webcamSettingsPreviewBadge.hidden = false;
+      } else {
+        webcamSettingsPreviewBadge.textContent = '';
+        webcamSettingsPreviewBadge.hidden = true;
+      }
     }
   }
   function renderWebcamPreviewState(snapshot) {
@@ -1022,6 +1057,25 @@ export function createHudSettingsPopoverController(bridge) {
       void rt.handleBlurModeChange(nextMode);
     }
     releaseHudFocus(event);
+  });
+  webcamBlurGroup?.addEventListener('keydown', (event) => {
+    const key = event?.key;
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'Home' && key !== 'End') return;
+    const btn = event.target?.closest?.('[data-blur-mode]');
+    if (!btn) return;
+    const group = btn.closest?.('[role="group"]');
+    const items = Array.from(group?.querySelectorAll?.('[data-blur-mode]') ?? []);
+    if (items.length <= 1) return;
+    const idx = items.indexOf(btn);
+    if (idx < 0) return;
+    event.preventDefault?.();
+    const nextIdx =
+      key === 'Home'
+        ? 0
+        : key === 'End'
+          ? items.length - 1
+          : (idx + (key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
+    items[nextIdx]?.focus?.();
   });
   webcamLowBandwidthInput?.addEventListener('change', () => {
     const next = Boolean(webcamLowBandwidthInput.checked);
