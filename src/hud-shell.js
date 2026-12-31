@@ -240,7 +240,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         <video id="webcam-blur-gate-video" class="webcam-blur-gate-video is-mirrored" autoplay muted playsinline aria-label="Your webcam preview" data-i18n-aria-label="webcam.selfPreviewAria"></video>
         <span id="webcam-blur-gate-badge" class="webcam-blur-gate-badge" data-i18n="webcam.blurGateNotShared">Not shared yet</span>
       </div>
-      <div id="webcam-blur-gate-progress" class="webcam-blur-gate-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden>
+      <div id="webcam-blur-gate-progress" class="webcam-blur-gate-progress" role="progressbar" aria-labelledby="webcam-blur-gate-title" aria-valuemin="0" aria-valuemax="100" hidden>
         <span class="webcam-blur-gate-progress-bar"></span>
       </div>
       <p id="webcam-blur-gate-body" class="webcam-blur-gate-body" data-i18n="webcam.blurGatePreparingBody">Preparing background blur… Your camera stays private until blur is ready.</p>

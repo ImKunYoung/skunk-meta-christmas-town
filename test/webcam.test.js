@@ -1910,3 +1910,268 @@ test('webcam overflow labels satisfy Label in Name in EN/KO and webcam-bubbles.c
     '.webcam-bubble-action:focus-visible must stay inside the overflow:hidden bubble bounds',
   );
 });
+
+test('blur gate restores focus on dismiss/auto-hide/mode transitions, labels progressbar, and announces preflight once in EN and KO', async () => {
+  const hudShellSource = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const progressMatch = hudShellSource.match(/<div id="webcam-blur-gate-progress"[^>]*>/);
+  assert.ok(progressMatch, '#webcam-blur-gate-progress must exist in src/hud-shell.js');
+  assert.match(progressMatch[0], /role="progressbar"/);
+  assert.match(progressMatch[0], /aria-labelledby="webcam-blur-gate-title"/);
+  assert.match(progressMatch[0], /aria-valuemin="0"/);
+  assert.match(progressMatch[0], /aria-valuemax="100"/);
+  assert.doesNotMatch(
+    progressMatch[0],
+    /aria-valuenow=/,
+    'indeterminate CSS timer progressbar must not set aria-valuenow',
+  );
+  const gateMatch = hudShellSource.match(/<div id="webcam-blur-gate"[^>]*>/);
+  assert.ok(gateMatch, '#webcam-blur-gate must exist in src/hud-shell.js');
+  assert.match(gateMatch[0], /role="region"/);
+  assert.doesNotMatch(gateMatch[0], /aria-live=/);
+
+  for (const [localeName, messages] of [
+    ['en', MESSAGES_EN_WEBCAM],
+    ['ko', MESSAGES_KO_WEBCAM],
+  ]) {
+    let activeMessages = messages;
+    const t = (key) => activeMessages[key] ?? key;
+
+    const doc = createFocusableDoc();
+    const strip = doc.createElement('section');
+    const cameraButton = doc.createElement('button');
+    const blurGate = {
+      root: doc.createElement('div'),
+      titleEl: doc.createElement('p'),
+      bodyEl: doc.createElement('p'),
+      videoEl: doc.createElement('video'),
+      badgeEl: doc.createElement('span'),
+      progressEl: doc.createElement('div'),
+      keepOffBtn: doc.createElement('button'),
+      streamRawBtn: doc.createElement('button'),
+      closeBtn: doc.createElement('button'),
+    };
+    blurGate.root.hidden = true;
+    blurGate.progressEl.hidden = true;
+    blurGate.streamRawBtn.hidden = true;
+    blurGate.root.append(
+      blurGate.titleEl,
+      blurGate.closeBtn,
+      blurGate.videoEl,
+      blurGate.badgeEl,
+      blurGate.progressEl,
+      blurGate.bodyEl,
+      blurGate.keepOffBtn,
+      blurGate.streamRawBtn,
+    );
+    doc.body.append(strip, cameraButton, blurGate.root);
+
+    let savedBlur = 'light';
+    let focusWorldCalls = 0;
+    const announcements = [];
+    const resetKeys = [];
+    let nextBlurOutcome = 'pending';
+    let resolveBlurStart = null;
+    let rejectBlurStart = null;
+
+    const runtime = createWebcamRuntime({
+      strip,
+      cameraButton,
+      blurGate,
+      onRestoreFocus: () => {
+        focusWorldCalls += 1;
+      },
+      getSelf: () => ({ id: 'self', x: 0, north: 0, floor: 0 }),
+      others: new Map(),
+      getVoice: () => null,
+      blockedPeers: new Set(),
+      isQuietMode: () => false,
+      getIceServers: () => [],
+      isCamerasLockedForSelf: () => false,
+      getSavedWebcamBlur: () => savedBlur,
+      setSavedWebcamBlur: (next) => {
+        savedBlur = next;
+      },
+      sendCameraState: () => true,
+      sendRtcSignal: () => true,
+      announcer: {
+        announcePolite(message, opts) {
+          announcements.push({ message, opts });
+          return true;
+        },
+        resetKey(key) {
+          resetKeys.push(key);
+        },
+      },
+      t,
+      doc,
+      mediaDevices: {
+        async getUserMedia() {
+          return createFakeStream([createFakeTrack('video')]);
+        },
+      },
+      win: { isSecureContext: true },
+      loadBlurProcessor: async () => () => ({
+        start() {
+          if (nextBlurOutcome === 'fail') {
+            return Promise.reject(new Error('blur_init_timeout'));
+          }
+          return new Promise((resolve, reject) => {
+            resolveBlurStart = () => resolve(createFakeStream([createFakeTrack('video')]));
+            rejectBlurStart = reject;
+          });
+        },
+        stop() {},
+      }),
+    });
+
+    // 1. Entering preparing mode announces once, sets localized aria-valuetext, and does not spam on repeated ticks/locale refresh
+    nextBlurOutcome = 'pending';
+    const pendingToggle = runtime.toggleCamera();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(blurGate.root.hidden, false, `${localeName}: gate should show during preflight`);
+    assert.equal(blurGate.root.dataset.mode, 'preparing');
+    assert.equal(blurGate.progressEl.hidden, false);
+    assert.equal(
+      blurGate.progressEl.getAttribute('aria-valuetext'),
+      messages['webcam.blurPreparing'],
+      `${localeName}: progressEl must expose localized aria-valuetext while preparing`,
+    );
+    assert.deepEqual(announcements, [
+      {
+        message: messages['webcam.blurGatePreparingBody'],
+        opts: { dedupeKey: 'webcam-blur-gate-preparing', forceRepeat: true },
+      },
+    ]);
+
+    // Repeated state change and locale refresh must not re-announce preflight
+    runtime.rtc.toggleMirrored();
+    const otherMessages = localeName === 'en' ? MESSAGES_KO_WEBCAM : MESSAGES_EN_WEBCAM;
+    activeMessages = otherMessages;
+    runtime.refreshLocale();
+    assert.equal(
+      blurGate.progressEl.getAttribute('aria-valuetext'),
+      otherMessages['webcam.blurPreparing'],
+      `${localeName}: refreshLocale must update aria-valuetext`,
+    );
+    assert.equal(
+      announcements.length,
+      1,
+      `${localeName}: repeated ticks/refreshLocale must not spam preflight announcement`,
+    );
+    activeMessages = messages;
+    runtime.refreshLocale();
+
+    // Auto-hide when blur preflight succeeds while focus is inside gate restores focus to cameraButton
+    blurGate.keepOffBtn.focus();
+    assert.equal(doc.activeElement, blurGate.keepOffBtn);
+    resolveBlurStart();
+    await pendingToggle;
+
+    assert.equal(blurGate.root.hidden, true);
+    assert.equal(blurGate.progressEl.hidden, true);
+    assert.equal(blurGate.progressEl.getAttribute('aria-valuetext'), null);
+    assert.equal(
+      doc.activeElement,
+      cameraButton,
+      `${localeName}: auto-hide on blur success must restore focus to cameraButton`,
+    );
+    assert.deepEqual(resetKeys, ['webcam-blur-gate-preparing']);
+
+    // Turn camera off before testing cancel/fallback paths
+    await runtime.toggleCamera();
+    announcements.length = 0;
+    resetKeys.length = 0;
+
+    // 2. Auto-hide falls back to onRestoreFocus when cameraButton is hidden
+    cameraButton.hidden = true;
+    const pendingToggle2 = runtime.toggleCamera();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(
+      announcements.length,
+      1,
+      `${localeName}: subsequent preflight must announce again after resetKey`,
+    );
+    blurGate.closeBtn.focus();
+    resolveBlurStart();
+    await pendingToggle2;
+    assert.equal(blurGate.root.hidden, true);
+    assert.equal(focusWorldCalls, 1, `${localeName}: must fall back to onRestoreFocus`);
+    cameraButton.hidden = false;
+    await runtime.toggleCamera();
+
+    // 3. Blur failure -> paused fallback removes aria-valuetext, resets preparing key, announces fallback once
+    announcements.length = 0;
+    resetKeys.length = 0;
+    nextBlurOutcome = 'fail';
+    await runtime.toggleCamera();
+    assert.equal(blurGate.root.hidden, false);
+    assert.equal(blurGate.root.dataset.mode, 'paused');
+    assert.equal(blurGate.progressEl.hidden, true);
+    assert.equal(blurGate.progressEl.getAttribute('aria-valuetext'), null);
+    assert.equal(blurGate.streamRawBtn.hidden, false);
+    assert.deepEqual(resetKeys, ['webcam-blur-gate-preparing']);
+    assert.deepEqual(
+      announcements.map((a) => ({ message: a.message, dedupeKey: a.opts?.dedupeKey })),
+      [
+        {
+          message: messages['webcam.blurGatePreparingBody'],
+          dedupeKey: 'webcam-blur-gate-preparing',
+        },
+        {
+          message: messages['webcam.blurFallback'],
+          dedupeKey: 'webcam-blur-fallback',
+        },
+      ],
+    );
+
+    // Clicking keepOffBtn restores focus to cameraButton
+    blurGate.keepOffBtn.focus();
+    announcements.length = 0;
+    blurGate.keepOffBtn.dispatch('click');
+    assert.equal(blurGate.root.hidden, true);
+    assert.equal(doc.activeElement, cameraButton);
+    assert.deepEqual(
+      announcements.map((a) => a.message),
+      [messages['webcam.cameraOffAnnounce']],
+    );
+
+    // Clicking closeBtn restores focus to cameraButton
+    await runtime.toggleCamera();
+    blurGate.closeBtn.focus();
+    blurGate.closeBtn.dispatch('click');
+    assert.equal(blurGate.root.hidden, true);
+    assert.equal(doc.activeElement, cameraButton);
+
+    // Mode transition from paused -> preparing while streamRawBtn is focused moves focus to keepOffBtn
+    await runtime.toggleCamera();
+    blurGate.streamRawBtn.focus();
+    assert.equal(doc.activeElement, blurGate.streamRawBtn);
+    nextBlurOutcome = 'pending';
+    const retryEnable = runtime.rtc.enable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(blurGate.root.dataset.mode, 'preparing');
+    assert.equal(blurGate.streamRawBtn.hidden, true);
+    assert.equal(
+      doc.activeElement,
+      blurGate.keepOffBtn,
+      `${localeName}: hiding focused streamRawBtn during mode transition must move focus to keepOffBtn`,
+    );
+    rejectBlurStart(new Error('blur_init_timeout'));
+    await retryEnable;
+
+    // Clicking streamRawBtn restores focus to cameraButton and announces camera on once
+    assert.equal(blurGate.root.dataset.mode, 'paused');
+    blurGate.streamRawBtn.focus();
+    announcements.length = 0;
+    blurGate.streamRawBtn.dispatch('click');
+    assert.equal(blurGate.root.hidden, true);
+    assert.equal(doc.activeElement, cameraButton);
+    assert.deepEqual(
+      announcements.map((a) => a.message),
+      [messages['webcam.cameraOnAnnounce']],
+    );
+
+    runtime.reset();
+  }
+});
