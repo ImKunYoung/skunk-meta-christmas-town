@@ -364,7 +364,7 @@ const SLOT_LEG_L = 1;
 const SLOT_LEG_R = 2;
 const SLOT_ARM_L = 3;
 const SLOT_ARM_R = 4;
-const SLOT_ACCORDION = 5;
+const SLOT_PROP = 5;
 const SLOT_HEAD = 6;
 const SLOT_ROOT = 7;
 
@@ -383,7 +383,7 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
     basePieces,
   } = assets;
   const pieces = [];
-  let hasAccordion = false;
+  let hasArticulatedProp = false;
 
   function addPiece(
     slot,
@@ -434,12 +434,12 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
 
   // Distinctive Coco Musical Instruments & Props!
   if (prop === 'guitar') {
-    const gMat = makePieceMatrix(0.05, 0.96, -0.24, 1, 1, 1, 0, 0, 0.48);
-    addPiece(SLOT_BODY, headGeo, woodMat, 0, 0, 0, 0.2, 0.25, 0.07, gMat);
-    addPiece(SLOT_BODY, headGeo, eyeMat, 0, 0.02, -0.066, 0.065, 0.065, 0.012, gMat);
-    addPiece(SLOT_BODY, boxGeo, shoeMat, 0, -0.1, -0.068, 0.11, 0.025, 0.018, gMat);
-    addPiece(SLOT_BODY, boxGeo, goldMat, 0, 0.35, 0, 0.06, 0.42, 0.04, gMat);
-    addPiece(SLOT_BODY, boxGeo, woodMat, 0, 0.59, 0, 0.095, 0.1, 0.045, gMat);
+    hasArticulatedProp = true;
+    addPiece(SLOT_PROP, headGeo, woodMat, 0, 0, 0, 0.2, 0.25, 0.07);
+    addPiece(SLOT_PROP, headGeo, eyeMat, 0, 0.02, -0.066, 0.065, 0.065, 0.012);
+    addPiece(SLOT_PROP, boxGeo, shoeMat, 0, -0.1, -0.068, 0.11, 0.025, 0.018);
+    addPiece(SLOT_PROP, boxGeo, goldMat, 0, 0.35, 0, 0.06, 0.42, 0.04);
+    addPiece(SLOT_PROP, boxGeo, woodMat, 0, 0.59, 0, 0.095, 0.1, 0.045);
     addPiece(
       SLOT_BODY,
       boxGeo,
@@ -456,20 +456,20 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
       -0.58,
     );
   } else if (prop === 'violin') {
-    const vMat = makePieceMatrix(-0.14, 1.28, -0.24, 1, 1, 1, 0.32, 0.38, 0.42);
-    addPiece(SLOT_BODY, headGeo, woodMat, 0, 0, 0, 0.11, 0.18, 0.045, vMat);
-    addPiece(SLOT_BODY, boxGeo, goldMat, 0, 0.24, 0, 0.035, 0.24, 0.025, vMat);
+    hasArticulatedProp = true;
+    addPiece(SLOT_PROP, headGeo, woodMat, 0, 0, 0, 0.11, 0.18, 0.045);
+    addPiece(SLOT_PROP, boxGeo, goldMat, 0, 0.24, 0, 0.035, 0.24, 0.025);
     // Violin bow in right hand!
     addPiece(SLOT_ARM_R, boxGeo, paperMat, -0.14, -0.46, -0.05, 0.48, 0.018, 0.018);
   } else if (prop === 'trumpet') {
-    const trMat = makePieceMatrix(0.0, 1.4, -0.34, 1, 1, 1, PI / 2 - 0.18, 0, 0);
-    addPiece(SLOT_BODY, torsoGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14, trMat);
-    addPiece(SLOT_BODY, coneGeo, brassMat, 0, -0.26, 0, 1, 1, 1, trMat);
+    hasArticulatedProp = true;
+    addPiece(SLOT_PROP, torsoGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14);
+    addPiece(SLOT_PROP, coneGeo, brassMat, 0, -0.26, 0, 1, 1, 1);
   } else if (prop === 'accordion') {
-    hasAccordion = true;
-    addPiece(SLOT_ACCORDION, boxGeo, paperMat, 0, 0, 0, 0.34, 0.3, 0.16);
-    addPiece(SLOT_ACCORDION, boxGeo, fuchsiaMat, -0.19, 0, 0, 0.08, 0.34, 0.19);
-    addPiece(SLOT_ACCORDION, boxGeo, aquaMat, 0.19, 0, 0, 0.08, 0.34, 0.19);
+    hasArticulatedProp = true;
+    addPiece(SLOT_PROP, boxGeo, paperMat, 0, 0, 0, 0.34, 0.3, 0.16);
+    addPiece(SLOT_PROP, boxGeo, fuchsiaMat, -0.19, 0, 0, 0.08, 0.34, 0.19);
+    addPiece(SLOT_PROP, boxGeo, aquaMat, 0.19, 0, 0, 0.08, 0.34, 0.19);
   } else if (prop === 'maracas') {
     addPiece(SLOT_ARM_L, headGeo, fuchsiaMat, -0.02, -0.58, -0.1, 0.09, 0.11, 0.09);
     addPiece(SLOT_ARM_L, boxGeo, woodMat, -0.02, -0.53, -0.04, 0.028, 0.14, 0.028, null, 0.65);
@@ -479,7 +479,7 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
     for (const p of armRProps[prop]) addPiece(SLOT_ARM_R, ...p);
   }
 
-  return { pieces, hasAccordion };
+  return { pieces, hasArticulatedProp };
 }
 
 export function createNpcSystem(scene, namesContainer, options = {}) {
@@ -537,7 +537,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
   for (let i = 0; i < npcs.length; i++) {
     const def = npcs[i];
-    const { pieces, hasAccordion } = buildNpcDescriptors(def, getBucketIndex, assets);
+    const { pieces, hasArticulatedProp } = buildNpcDescriptors(def, getBucketIndex, assets);
     const start = def.path[0] ?? [0, 0, def.floor];
     const isMoving = canMoveDef(def);
     const initialBaseYaw = isMoving ? 0 : (findNearestSpotYaw(start[0], start[1], start[2]) ?? 0);
@@ -566,7 +566,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       id: def.id,
       def,
       pieces,
-      hasAccordion,
+      hasAccordion: def.prop === 'accordion',
+      hasArticulatedProp,
       hasInstrument: INSTRUMENT_PROPS.has(def.prop),
       nameplateY: assets.hatNameplateY[def.hat] ?? BASE_NAMEPLATE_Y,
       coatColor: new THREE.Color(def.color),
@@ -1520,17 +1521,50 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         tmpLocalMat.setPosition(0, HEAD_PIVOT_Y, 0);
         slotMats[SLOT_HEAD].multiplyMatrices(bodyMat, tmpLocalMat);
 
-        // Optional accordion transform
-        if (a.hasAccordion) {
-          const accScaleX = talkT > 0 ? 1.0 : 1.0 + sin(rPhase * 0.5) * 0.24;
-          tmpLocalMat.makeScale(accScaleX, 1, 1);
-          tmpLocalMat.setPosition(0, 1.04, -0.26);
-          slotMats[SLOT_ACCORDION].multiplyMatrices(bodyMat, tmpLocalMat);
+        // Optional articulated instrument transform (playing vs grounded dialogue rest pose)
+        const prop = a.def.prop;
+        const sound = a.def.sound;
+        if (a.hasArticulatedProp) {
+          if (prop === 'accordion') {
+            const accScaleX = talkT > 0 ? 1.0 : 1.0 + sin(rPhase * 0.5) * 0.24;
+            tmpLocalMat.makeScale(accScaleX, 1, 1);
+            tmpLocalMat.setPosition(0, 1.04, -0.26);
+          } else if (prop === 'guitar') {
+            if (talkT > 0) {
+              tmpEuler.set(-0.06, -0.12, 0.56, 'XYZ');
+              tmpLocalMat.makeRotationFromEuler(tmpEuler);
+              tmpLocalMat.setPosition(0.04, 0.88, -0.25);
+            } else {
+              tmpEuler.set(-0.22, -0.48, 0.7, 'XYZ');
+              tmpLocalMat.makeRotationFromEuler(tmpEuler);
+              tmpLocalMat.setPosition(0.04, 0.9, -0.29);
+            }
+          } else if (prop === 'violin') {
+            if (talkT > 0) {
+              tmpEuler.set(0.18, 0.2, 0.12, 'XYZ');
+              tmpLocalMat.makeRotationFromEuler(tmpEuler);
+              tmpLocalMat.setPosition(-0.26, 0.8, -0.08);
+            } else {
+              tmpEuler.set(-1.42, 0.12, 0.1, 'XYZ');
+              tmpLocalMat.makeRotationFromEuler(tmpEuler);
+              tmpLocalMat.setPosition(-0.15, 1.28, -0.24);
+            }
+          } else if (prop === 'trumpet') {
+            if (talkT > 0) {
+              tmpEuler.set(0.35, 0, 0.15, 'XYZ');
+              tmpLocalMat.makeRotationFromEuler(tmpEuler);
+              tmpLocalMat.setPosition(-0.26, 0.78, -0.1);
+            } else {
+              const trumpetSway = sin(rPhase * 0.5) * 0.05;
+              tmpEuler.set(PI / 2 - 0.3 - trumpetSway, 0, 0, 'XYZ');
+              tmpLocalMat.makeRotationFromEuler(tmpEuler);
+              tmpLocalMat.setPosition(0, 1.35 + trumpetSway * 0.22, -0.34);
+            }
+          }
+          slotMats[SLOT_PROP].multiplyMatrices(bodyMat, tmpLocalMat);
         }
 
         // Compose 4 limb world matrices (side = -1 left, +1 right)
-        const prop = a.def.prop;
-        const sound = a.def.sound;
         for (let li = 0; li < 2; li++) {
           const side = li === 0 ? -1 : 1;
           const sw = moving ? sin(a.stride) * side : 0;
@@ -1540,18 +1574,26 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
           if (talkT <= 0 && prop === 'guitar') {
             if (side > 0) {
-              armRx = 0.75 + sin(rPhase) * 0.22;
+              armRx = 0.8 + sin(rPhase) * 0.14;
+              armRz = -0.34;
             } else {
-              armRx = 0.95;
-              armRz = 0.16;
+              armRx = 1.44;
+              armRz = 0.12;
             }
           } else if (talkT <= 0 && prop === 'violin') {
-            armRx = side > 0 ? 1.25 + sin(rPhase) * 0.36 : 1.15;
+            if (side > 0) {
+              armRx = 1.62 + sin(rPhase) * 0.08;
+              armRz = -0.34 + sin(rPhase) * 0.16;
+            } else {
+              armRx = 1.72;
+              armRz = 0.08;
+            }
           } else if (talkT <= 0 && prop === 'trumpet') {
-            armRx = 1.52 + sin(rPhase * 0.5) * 0.08;
+            armRx = 1.72 + sin(rPhase * 0.5) * 0.05;
+            armRz = -side * 0.44;
           } else if (talkT <= 0 && prop === 'accordion') {
             armRx = 0.82;
-            armRz = side * (0.2 + sin(rPhase * 0.5) * 0.12);
+            armRz = side * (-0.04 + sin(rPhase * 0.5) * 0.11);
           } else if (talkT <= 0 && (prop === 'maracas' || sound === 'maracas')) {
             armRx = 1.15 + sin(rPhase * 2 + side * 1.4) * 0.42;
           } else if (talkT <= 0 && sound === 'singer') {
