@@ -184,6 +184,11 @@ const MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES = 32 * 1024;
 const MEETING_WHITEBOARD_SYNC_CHUNK_MAX_STROKES = 16;
 const MEETING_WHITEBOARD_SYNC_MAX_BUFFERED = 48 * 1024;
 const MEETING_WHITEBOARD_SYNC_DRAIN_POLL_MS = 10;
+const WHITEBOARD_SYNC_ENVELOPE_MIN_BYTES = 200;
+const WHITEBOARD_SYNC_PAGE_MIN_BYTES = 44;
+const WHITEBOARD_SYNC_STROKE_MIN_BYTES = 62;
+const WHITEBOARD_SYNC_POINT_MIN_BYTES = 5;
+const WHITEBOARD_SYNC_ITEM_MIN_BYTES = 77;
 const MEETING_POINTER_INTERVAL = 50;
 const MEETING_POINTER_BURST = 12;
 const MEETING_SCREEN_CONTROL_INTERVAL = 500;
@@ -634,6 +639,52 @@ function isPlayerInMeetingScreenRadius(player, spot) {
   const dn = player.north - spot.north;
   const maxRadius = spot.radius + MEETING_SCREEN_VISIBILITY_HALO;
   return dx * dx + dn * dn <= maxRadius * maxRadius;
+}
+
+export function estimateMeetingWhiteboardSingleFrameMinBytes(board) {
+  if (!board || typeof board !== 'object') return WHITEBOARD_SYNC_ENVELOPE_MIN_BYTES;
+  let minBytes = WHITEBOARD_SYNC_ENVELOPE_MIN_BYTES;
+  const pages = Array.isArray(board.pages) ? board.pages : [];
+  const activePageId = board.activePageId;
+  let activePageMatched = false;
+
+  const accumulateCollection = (strokes, items, multiplier) => {
+    if (Array.isArray(strokes)) {
+      for (let i = 0; i < strokes.length; i += 1) {
+        const stroke = strokes[i];
+        const pointCount = Array.isArray(stroke?.points) ? stroke.points.length : 0;
+        const pointsBytes =
+          pointCount > 0 ? pointCount * WHITEBOARD_SYNC_POINT_MIN_BYTES + (pointCount - 1) : 0;
+        minBytes += (WHITEBOARD_SYNC_STROKE_MIN_BYTES + pointsBytes) * multiplier;
+      }
+    }
+    if (Array.isArray(items)) {
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        const textBytes = typeof item?.text === 'string' ? item.text.length : 0;
+        minBytes += (WHITEBOARD_SYNC_ITEM_MIN_BYTES + textBytes) * multiplier;
+      }
+    }
+  };
+
+  for (let p = 0; p < pages.length; p += 1) {
+    const page = pages[p];
+    minBytes += WHITEBOARD_SYNC_PAGE_MIN_BYTES;
+    const isActive =
+      !activePageMatched && (activePageId != null ? page?.id === activePageId : p === 0);
+    if (isActive) activePageMatched = true;
+    accumulateCollection(page?.strokes, page?.items, isActive ? 2 : 1);
+  }
+
+  if (!activePageMatched && pages.length > 0) {
+    const fallback = pages[0];
+    accumulateCollection(fallback?.strokes, fallback?.items, 1);
+  } else if (pages.length === 0) {
+    minBytes += WHITEBOARD_SYNC_PAGE_MIN_BYTES;
+    accumulateCollection(board.strokes, board.items, 2);
+  }
+
+  return minBytes;
 }
 
 export function attachRoom(http, publicOrigin, options = {}) {
@@ -1621,6 +1672,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
     );
     const meetingWhiteboards = Object.fromEntries(
       MEETING_SPOTS.map((spot) => [spot.id, createEmptyMeetingWhiteboard()]),
+    );
+    const meetingWhiteboardSyncCache = Object.fromEntries(
+      MEETING_SPOTS.map((spot) => [spot.id, null]),
     );
     const meetingWhiteboardHistory = Object.fromEntries(
       MEETING_SPOTS.map((spot) => [spot.id, new Map()]),
@@ -3134,6 +3188,38 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function buildMeetingWhiteboardSyncCacheEntry(spotId, board) {
+      const serialized = serializeMeetingWhiteboard(board);
+      if (
+        estimateMeetingWhiteboardSingleFrameMinBytes(serialized) <=
+        MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES
+      ) {
+        const singleFrame = Buffer.from(
+          JSON.stringify({
+            type: 'meeting_whiteboard',
+            action: 'sync',
+            spotId,
+            revision: serialized.revision,
+            board: serialized,
+          }),
+          'utf8',
+        );
+        if (singleFrame.length <= MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES) {
+          return {
+            revision: serialized.revision,
+            frames: [singleFrame],
+            isSingleFrame: true,
+          };
+        }
+      }
+      const chunkFrames = buildMeetingWhiteboardSyncChunks(spotId, serialized);
+      return {
+        revision: serialized.revision,
+        frames: chunkFrames,
+        isSingleFrame: false,
+      };
+    }
+
     function syncMeetingWhiteboardsForPeer(socket, peer) {
       if (socket.readyState !== WebSocket.OPEN) return;
       const { player, syncedWhiteboardRevisions, pendingWhiteboardSyncs } = peer;
@@ -3146,32 +3232,29 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const inFlight = pendingWhiteboardSyncs.get(spot.id);
         if (inFlight && inFlight.revision === current.revision) continue;
 
-        const serialized = serializeMeetingWhiteboard(current);
-        const singleFrame = Buffer.from(
-          JSON.stringify({
-            type: 'meeting_whiteboard',
-            action: 'sync',
-            spotId: spot.id,
-            revision: serialized.revision,
-            board: serialized,
-          }),
-          'utf8',
-        );
-        if (singleFrame.length <= MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES) {
+        const currentRevision =
+          Number.isInteger(current.revision) && current.revision >= 0 ? current.revision : 0;
+        let cached = meetingWhiteboardSyncCache[spot.id];
+        if (!cached || cached.revision !== currentRevision) {
+          cached = buildMeetingWhiteboardSyncCacheEntry(spot.id, current);
+          meetingWhiteboardSyncCache[spot.id] = cached;
+        }
+
+        if (cached.isSingleFrame) {
+          const singleFrame = cached.frames[0];
           if (
             socket.bufferedAmount === 0 ||
             socket.bufferedAmount + singleFrame.length <= MEETING_WHITEBOARD_SYNC_MAX_BUFFERED
           ) {
             cancelPendingWhiteboardSync(peer, spot.id);
             send(socket, singleFrame);
-            syncedWhiteboardRevisions[spot.id] = serialized.revision;
+            syncedWhiteboardRevisions[spot.id] = cached.revision;
           } else {
-            pumpMeetingWhiteboardSync(socket, peer, spot, [singleFrame], serialized.revision);
+            pumpMeetingWhiteboardSync(socket, peer, spot, cached.frames, cached.revision);
           }
           continue;
         }
-        const chunkFrames = buildMeetingWhiteboardSyncChunks(spot.id, serialized);
-        pumpMeetingWhiteboardSync(socket, peer, spot, chunkFrames, serialized.revision);
+        pumpMeetingWhiteboardSync(socket, peer, spot, cached.frames, cached.revision);
       }
     }
 
@@ -9007,6 +9090,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         meetingZoneLocks[spot.id] = null;
         clearMeetingDeck(spot.id);
         clearWhiteboardHistoryForSpot(spot.id);
+        meetingWhiteboardSyncCache[spot.id] = null;
       }
       kickedByIp.clear();
       expireAllPendingKnocks('room_closed');
