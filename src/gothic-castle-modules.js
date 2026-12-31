@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
-import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
+import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
 import { createGothicHallCandles } from './gothic-hall-candles.js';
 import { GRAPHICS_PRESETS } from './graphics.js';
+import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
 
 export { createGothicHallCandles, deriveGothicHallZones } from './gothic-hall-candles.js';
 
@@ -68,18 +68,6 @@ function positiveOr(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-function parseHexColor(value, fallback) {
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 0xffffff) {
-    return Math.trunc(value);
-  }
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    const match = trimmed.match(/^(?:#|0x)([0-9a-f]{6})$/i);
-    if (match) return Number.parseInt(match[1], 16);
-  }
-  return fallback;
-}
-
 function resolveGothicLodPreset(graphicsSettings) {
   if (typeof graphicsSettings === 'string') {
     return GRAPHICS_PRESETS[graphicsSettings] ?? GRAPHICS_PRESETS.high;
@@ -105,35 +93,28 @@ function resolveGothicLodPreset(graphicsSettings) {
   return GRAPHICS_PRESETS.high;
 }
 
-function createResourcePool(createValue) {
-  const pool = new Map();
+function resolveGothicLodDistances(graphicsSettings) {
+  const lodPreset = resolveGothicLodPreset(graphicsSettings);
+  const fallbackPreset =
+    typeof lodPreset?.preset === 'string' && GRAPHICS_PRESETS[lodPreset.preset]
+      ? GRAPHICS_PRESETS[lodPreset.preset]
+      : GRAPHICS_PRESETS.high;
+  const nearCullDist = Number.isFinite(lodPreset.overlayCullDistance)
+    ? lodPreset.overlayCullDistance
+    : fallbackPreset.overlayCullDistance;
+  const farCullDist = Number.isFinite(lodPreset.gothicFarCullDistance)
+    ? lodPreset.gothicFarCullDistance
+    : Number.isFinite(lodPreset.drawDistance)
+      ? lodPreset.drawDistance
+      : fallbackPreset.drawDistance;
+  const rawLodDist = Number.isFinite(lodPreset.overlayLodDistance)
+    ? lodPreset.overlayLodDistance
+    : fallbackPreset.overlayLodDistance;
   return {
-    get(key, arg) {
-      let value = pool.get(key);
-      if (!value) {
-        value = createValue(arg, key);
-        pool.set(key, value);
-      }
-      return value;
-    },
-    size() {
-      return pool.size;
-    },
-    dispose() {
-      for (const value of pool.values()) {
-        value.dispose();
-      }
-      pool.clear();
-    },
+    lodDist: Math.min(rawLodDist, farCullDist),
+    nearCullDist,
+    farCullDist,
   };
-}
-
-function geometryTriangleCount(geometry) {
-  if (!geometry) return 0;
-  const index = geometry.getIndex();
-  if (index) return index.count / 3;
-  const pos = geometry.getAttribute('position');
-  return pos ? pos.count / 3 : 0;
 }
 
 function getGothicMaterialPreset(key) {
@@ -180,19 +161,10 @@ function getGothicMaterialPreset(key) {
 }
 
 const GOTHIC_EMISSIVE_MATERIALS = new Set(['stained-glass']);
-
-function applyGothicBatchedEmissiveShader(material) {
-  if (material.userData?.gothicBatchedEmissiveApplied) return material;
-  material.customProgramCacheKey = () => 'gothic-batched-emissive-vcolor';
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n#if defined( USE_BATCHING_COLOR ) || defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR )\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
-    );
-  };
-  material.userData = { ...material.userData, gothicBatchedEmissiveApplied: true };
-  return material;
-}
+const GOTHIC_EMISSIVE_SHADER = Object.freeze({
+  cacheKey: 'gothic-batched-emissive-vcolor',
+  userDataFlag: 'gothicBatchedEmissiveApplied',
+});
 
 // All shared geometries are indexed with matching (position, normal, uv)
 // attributes so instances sharing a material pool into a single BatchedMesh.
@@ -213,33 +185,6 @@ function getGothicMaterial(materials, key) {
 
 function getGothicGeometry(geometries, key) {
   return geometries.get(key, GOTHIC_GEOMETRY_FACTORIES[key]);
-}
-
-function createGothicCollector(boxGeo) {
-  const helper = new THREE.Object3D();
-  const instances = [];
-
-  const push = (
-    geometry,
-    material,
-    position,
-    { rotation = [0, 0, 0], scale = [1, 1, 1], color, order = 'XYZ' } = {},
-  ) => {
-    helper.position.set(position[0], position[1], position[2]);
-    helper.rotation.order = order;
-    helper.rotation.set(rotation[0], rotation[1], rotation[2]);
-    helper.scale.set(scale[0], scale[1], scale[2]);
-    helper.updateMatrix();
-    const inst = { geometry, material, matrix: helper.matrix.clone() };
-    if (color !== undefined && color !== null) inst.color = color;
-    instances.push(inst);
-  };
-
-  const pushBox = (position, scale, material, options) => {
-    push(boxGeo, material, position, { ...options, scale });
-  };
-
-  return { instances, push, pushBox };
 }
 
 function createLocalTransform(x, north, yaw) {
@@ -279,7 +224,7 @@ function buildConicalTurret(def, { geometries, materials }) {
   const glassMat = getGothicMaterial(materials, 'stained-glass');
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
   const foundationBase =
     typeof def.foundationBase === 'number' &&
     Number.isFinite(def.foundationBase) &&
@@ -405,7 +350,7 @@ function buildConicalTurret(def, { geometries, materials }) {
     instanceCount: collector.instances.length,
   };
   if (def.farLod !== false) {
-    const far = createGothicCollector(boxGeo);
+    const far = createInstanceCollector(boxGeo);
     far.push(shaftGeo, stoneMat, [x, foundationBase + totalShaftH * 0.5, z], {
       rotation: [0, yaw, 0],
       scale: [radius, totalShaftH, radius],
@@ -438,7 +383,7 @@ function buildPointedArchway(def, { geometries, materials }) {
   const glassMat = getGothicMaterial(materials, 'stained-glass');
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
 
   const halfOpen = openingWidth * 0.5;
   const pierOffset = halfOpen + pierWidth * 0.5;
@@ -514,7 +459,7 @@ function buildPointedArchway(def, { geometries, materials }) {
     instanceCount: collector.instances.length,
   };
   if (def.farLod !== false) {
-    const far = createGothicCollector(boxGeo);
+    const far = createInstanceCollector(boxGeo);
     for (const side of [-1, 1]) {
       const [px, pz] = toWorldXZ(side * pierOffset, 0);
       far.pushBox([px, floor + springH * 0.5, pz], [pierWidth, springH, depth], stoneMat, {
@@ -549,7 +494,7 @@ function buildRibbedCorridor(def, { geometries, materials }) {
   const glassMat = getGothicMaterial(materials, 'stained-glass');
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
 
   const halfW = width * 0.5;
   const halfL = length * 0.5;
@@ -697,7 +642,7 @@ function buildRibbedCorridor(def, { geometries, materials }) {
     instanceCount: collector.instances.length,
   };
   if (def.farLod !== false) {
-    const far = createGothicCollector(boxGeo);
+    const far = createInstanceCollector(boxGeo);
     for (const side of [-1, 1]) {
       const [wx, wz] = toWorldXZ(side * wallOffset, 0);
       far.pushBox([wx, floor + wallH * 0.5, wz], [wallThickness, wallH, length], stoneMat, {
@@ -743,7 +688,7 @@ function buildCrenellatedParapet(def, { geometries, materials }) {
   const slateMat = getGothicMaterial(materials, 'dark-slate');
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
 
   const baseH = height * 0.66;
   const merlonH = height - baseH;
@@ -873,7 +818,7 @@ function buildCrenellatedParapet(def, { geometries, materials }) {
     instanceCount: collector.instances.length,
   };
   if (def.farLod !== false) {
-    const far = createGothicCollector(boxGeo);
+    const far = createInstanceCollector(boxGeo);
     far.pushBox([x, floor + height * 0.5, z], [length, height, thickness], stoneMat, {
       rotation: [0, yaw, 0],
     });
@@ -908,7 +853,7 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
   const glassMat = getGothicMaterial(materials, 'stained-glass');
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
 
   const sillH = 0.42;
   const lintelH = 0.28;
@@ -995,7 +940,7 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
     instanceCount: collector.instances.length,
   };
   if (def.farLod !== false) {
-    const far = createGothicCollector(boxGeo);
+    const far = createInstanceCollector(boxGeo);
     far.pushBox([x, floor + height * 0.5, z], [width, height, thickness * 0.4], glassMat, {
       rotation: [0, yaw, 0],
       color: primaryColor,
@@ -1030,7 +975,7 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
   const glassMat = getGothicMaterial(materials, 'stained-glass');
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
   const halfW = width * 0.5;
   const foundationBase =
     typeof def.foundationBase === 'number' &&
@@ -1243,7 +1188,7 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
     instanceCount: collector.instances.length,
   };
   if (def.farLod !== false) {
-    const far = createGothicCollector(boxGeo);
+    const far = createInstanceCollector(boxGeo);
     far.pushBox([x, foundationBase + totalShaftH * 0.5, z], [width, totalShaftH, width], stoneMat, {
       rotation: [0, yaw, 0],
     });
@@ -1290,7 +1235,7 @@ function buildGothicStaircase(def, { geometries, materials }) {
   const glassMat = getGothicMaterial(materials, 'stained-glass');
 
   const { toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
 
   const halfW = width * 0.5;
   const halfRun = run * 0.5;
@@ -1538,7 +1483,7 @@ function buildGothicBalcony(def, { geometries, materials }) {
   const ironMat = getGothicMaterial(materials, 'wrought-iron');
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
 
   const halfW = width * 0.5;
   const halfD = depth * 0.5;
@@ -1705,7 +1650,7 @@ function buildArchedViaduct(def, { geometries, materials }) {
   const glassMat = getGothicMaterial(materials, 'stained-glass');
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
 
   const halfW = width * 0.5;
   const halfL = length * 0.5;
@@ -1833,7 +1778,7 @@ function buildArchedViaduct(def, { geometries, materials }) {
     instanceCount: collector.instances.length,
   };
   if (def.farLod !== false) {
-    const far = createGothicCollector(boxGeo);
+    const far = createInstanceCollector(boxGeo);
     far.pushBox([x, floor - 0.28, z], [totalDeckW, 0.9, length], stoneMat, {
       rotation: [0, yaw, 0],
     });
@@ -1912,7 +1857,7 @@ function buildCastleCourtyard(def, { geometries, materials }) {
   const glassMat = getGothicMaterial(materials, 'stained-glass');
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
 
   const halfW = width * 0.5;
   const halfD = depth * 0.5;
@@ -2027,7 +1972,7 @@ function buildCastleCourtyard(def, { geometries, materials }) {
     instanceCount: collector.instances.length,
   };
   if (def.farLod !== false) {
-    const far = createGothicCollector(boxGeo);
+    const far = createInstanceCollector(boxGeo);
     far.pushBox([x, floor - 0.5, z], [width + wallT * 2, 1.4, depth + wallT * 2], stoneMat, {
       rotation: [0, yaw, 0],
     });
@@ -2069,7 +2014,7 @@ function buildCandlelitHall(def, { geometries, materials }) {
   const glassMat = getGothicMaterial(materials, 'stained-glass');
 
   const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createGothicCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo);
 
   const halfW = width * 0.5;
   const halfL = length * 0.5;
@@ -2215,7 +2160,7 @@ function buildCandlelitHall(def, { geometries, materials }) {
     instanceCount: collector.instances.length,
   };
   if (def.farLod !== false) {
-    const far = createGothicCollector(boxGeo);
+    const far = createInstanceCollector(boxGeo);
     far.pushBox([x, floor + height * 0.5, z], [width + wallT * 2, height, length], stoneMat, {
       rotation: [0, yaw, 0],
     });
@@ -2266,651 +2211,28 @@ export function buildGothicCastleModules(
   registry = createGothicCastleRegistry(),
   options = {},
 ) {
-  const cellSize =
-    Number.isFinite(options?.cellSize) && options.cellSize > 0
-      ? options.cellSize
-      : GOTHIC_SPATIAL_CELL_SIZE;
-  const maxChunks =
-    Number.isFinite(options?.maxChunks) && options.maxChunks > 0
-      ? Math.trunc(options.maxChunks)
-      : GOTHIC_MAX_CHUNKS;
-  const minCellInstances =
-    Number.isFinite(options?.minCellInstances) && options.minCellInstances > 0
-      ? Math.trunc(options.minCellInstances)
-      : GOTHIC_MIN_CELL_INSTANCES;
-  const lodHysteresis =
-    Number.isFinite(options?.lodHysteresis) && options.lodHysteresis >= 0
-      ? options.lodHysteresis
-      : GOTHIC_LOD_HYSTERESIS;
-  const halfHysteresis = lodHysteresis * 0.5;
-
-  const geometries = createResourcePool((factory) => factory());
-  const materials = createResourcePool((optionsArg, key) => {
-    const material = new THREE.MeshStandardMaterial(optionsArg);
-    if (GOTHIC_EMISSIVE_MATERIALS.has(key)) {
-      applyGothicBatchedEmissiveShader(material);
-    }
-    return applyAtmosphericFogShader(material);
+  return createSpatialBatchedRuntime({
+    scene,
+    defs: moduleDefs,
+    registry,
+    options,
+    defaults: {
+      cellSize: GOTHIC_SPATIAL_CELL_SIZE,
+      maxChunks: GOTHIC_MAX_CHUNKS,
+      minCellInstances: GOTHIC_MIN_CELL_INSTANCES,
+      lodHysteresis: GOTHIC_LOD_HYSTERESIS,
+    },
+    groupName: 'GothicCastleDistrict',
+    chunkNamePrefix: 'Gothic_',
+    defaultIdPrefix: 'gothic',
+    statsEntryKey: 'modules',
+    emissiveMaterialKeys: GOTHIC_EMISSIVE_MATERIALS,
+    emissiveShader: GOTHIC_EMISSIVE_SHADER,
+    sparseCellMergePolicy: 'overflow-coarsen',
+    resolveLodDistances: resolveGothicLodDistances,
+    lodMoveThresholdSq: 0,
+    trackTriangles: true,
   });
-
-  const group = new THREE.Group();
-  group.name = 'GothicCastleDistrict';
-  group.matrixAutoUpdate = false;
-
-  const builtIds = new Set();
-  const entries = [];
-  const rawCells = new Map();
-  const builtBuckets = new Map();
-  const spatialCells = [];
-  const directMeshes = [];
-
-  let drawCalls = 0;
-  let totalInstances = 0;
-  let totalTriangles = 0;
-  let visibleTriangles = 0;
-  let totalChunks = 0;
-  let nearChunks = 0;
-  let farChunks = 0;
-  let culledChunks = 0;
-
-  const tempColor = new THREE.Color();
-  const tempBox = new THREE.Box3();
-
-  function addInstanceToRawCells(inst, tier) {
-    if (!inst?.geometry || !inst?.material || !inst?.matrix) return 0;
-    const attrSig = geometryAttributeSignature(inst.geometry);
-    if (!attrSig) return 0;
-
-    if (!inst.geometry.boundingBox) inst.geometry.computeBoundingBox();
-    const geoBox = inst.geometry.boundingBox;
-    let cx;
-    let cz;
-    let hasBounds = false;
-    if (geoBox && !geoBox.isEmpty()) {
-      tempBox.copy(geoBox).applyMatrix4(inst.matrix);
-      cx = (tempBox.min.x + tempBox.max.x) * 0.5;
-      cz = (tempBox.min.z + tempBox.max.z) * 0.5;
-      hasBounds = true;
-    } else {
-      cx = inst.matrix.elements[12];
-      cz = inst.matrix.elements[14];
-    }
-
-    const gx = Math.floor(cx / cellSize);
-    const gz = Math.floor(cz / cellSize);
-    const cellKey = `${gx},${gz}`;
-    let rawCell = rawCells.get(cellKey);
-    if (!rawCell) {
-      rawCell = { gx, gz, totalInstances: 0, buckets: new Map() };
-      rawCells.set(cellKey, rawCell);
-    }
-
-    const subKey = `${tier}|${inst.material.uuid}|${attrSig}`;
-    let rawBucket = rawCell.buckets.get(subKey);
-    if (!rawBucket) {
-      rawBucket = {
-        tier,
-        material: inst.material,
-        attrSig,
-        geometries: [],
-        matrices: [],
-        colors: [],
-        hasColor: false,
-        triangles: 0,
-        bounds: new THREE.Box3().makeEmpty(),
-        revision: 0,
-      };
-      rawCell.buckets.set(subKey, rawBucket);
-    }
-
-    const tris = geometryTriangleCount(inst.geometry);
-    rawBucket.geometries.push(inst.geometry);
-    rawBucket.matrices.push(inst.matrix.clone());
-    rawBucket.triangles += tris;
-    if (inst.color !== undefined && inst.color !== null) {
-      rawBucket.hasColor = true;
-      rawBucket.colors.push(inst.color instanceof THREE.Color ? inst.color.clone() : inst.color);
-    } else {
-      rawBucket.colors.push(null);
-    }
-    if (hasBounds) {
-      rawBucket.bounds.union(tempBox);
-    }
-    rawBucket.revision += 1;
-    rawCell.totalInstances += 1;
-    return tris;
-  }
-
-  function computeSpatialCellKeys() {
-    let rawBucketCount = 0;
-    for (const rawCell of rawCells.values()) {
-      rawBucketCount += rawCell.buckets.size;
-    }
-
-    const cellKeyMap = new Map();
-    if (rawBucketCount <= maxChunks) {
-      for (const [key, rawCell] of rawCells) {
-        cellKeyMap.set(key, `${rawCell.gx},${rawCell.gz}`);
-      }
-      return cellKeyMap;
-    }
-
-    const coords = new Map();
-    for (const [key, rawCell] of rawCells) {
-      if (rawCell.totalInstances < minCellInstances) {
-        coords.set(key, {
-          kx: Math.floor(rawCell.gx / 2),
-          kz: Math.floor(rawCell.gz / 2),
-          level: 1,
-        });
-      } else {
-        coords.set(key, { kx: rawCell.gx, kz: rawCell.gz, level: 0 });
-      }
-    }
-
-    const formatCoordKey = (c) =>
-      c.level === 0 ? `${c.kx},${c.kz}` : `c${c.level}_${c.kx}_${c.kz}`;
-
-    const countMergedBuckets = () => {
-      const seen = new Set();
-      for (const [key, rawCell] of rawCells) {
-        const sKey = formatCoordKey(coords.get(key));
-        for (const subKey of rawCell.buckets.keys()) {
-          seen.add(`${sKey}|${subKey}`);
-        }
-      }
-      return seen.size;
-    };
-
-    let mergedCount = countMergedBuckets();
-    while (mergedCount > maxChunks) {
-      for (const c of coords.values()) {
-        c.kx = Math.floor(c.kx / 2);
-        c.kz = Math.floor(c.kz / 2);
-        c.level += 1;
-      }
-      const nextCount = countMergedBuckets();
-      if (nextCount >= mergedCount) break;
-      mergedCount = nextCount;
-    }
-
-    for (const [key, c] of coords) {
-      cellKeyMap.set(key, formatCoordKey(c));
-    }
-    return cellKeyMap;
-  }
-
-  function buildChunkMesh(spatialKey, tier, material, sourceBuckets) {
-    let totalCount = 0;
-    let hasColor = false;
-    let chunkTriangles = 0;
-    const combinedBounds = new THREE.Box3().makeEmpty();
-    for (let i = 0; i < sourceBuckets.length; i++) {
-      const rb = sourceBuckets[i];
-      totalCount += rb.matrices.length;
-      chunkTriangles += rb.triangles;
-      if (rb.hasColor) hasColor = true;
-      if (!rb.bounds.isEmpty()) combinedBounds.union(rb.bounds);
-    }
-    if (totalCount === 0) return null;
-
-    let geoList;
-    let matList;
-    let colList;
-    if (sourceBuckets.length === 1) {
-      geoList = sourceBuckets[0].geometries;
-      matList = sourceBuckets[0].matrices;
-      colList = sourceBuckets[0].colors;
-    } else {
-      geoList = new Array(totalCount);
-      matList = new Array(totalCount);
-      colList = hasColor ? new Array(totalCount) : null;
-      let offset = 0;
-      for (let i = 0; i < sourceBuckets.length; i++) {
-        const rb = sourceBuckets[i];
-        const len = rb.matrices.length;
-        for (let j = 0; j < len; j++) {
-          geoList[offset] = rb.geometries[j];
-          matList[offset] = rb.matrices[j];
-          if (colList) colList[offset] = rb.colors[j];
-          offset += 1;
-        }
-      }
-    }
-
-    const mesh = buildStaticBatchedMesh({
-      count: totalCount,
-      material,
-      name: `Gothic_${spatialKey}_${tier}`,
-      matrixAutoUpdate: false,
-      assignBoundingBox: true,
-      precomputedBounds: combinedBounds.isEmpty() ? null : combinedBounds,
-      scratchBox: tempBox,
-      getGeometry: (i) => geoList[i],
-      getMatrix: (i) => matList[i],
-      getColor: hasColor
-        ? (i) => {
-            const c = colList[i];
-            if (c instanceof THREE.Color) return c;
-            if (typeof c === 'number' && Number.isFinite(c)) return tempColor.setHex(c);
-            if (typeof c === 'string') return tempColor.set(c);
-            return tempColor.setHex(0xffffff);
-          }
-        : null,
-    });
-    return mesh ? { mesh, triangles: chunkTriangles } : null;
-  }
-
-  function directMeshTriangles() {
-    let tris = 0;
-    for (let i = 0; i < directMeshes.length; i++) {
-      const m = directMeshes[i];
-      if (!m?.geometry) continue;
-      const perInstance = geometryTriangleCount(m.geometry);
-      tris += m.isInstancedMesh ? perInstance * m.count : perInstance;
-    }
-    return tris;
-  }
-
-  function syncSpatialCells() {
-    const prevStates = new Map();
-    for (let i = 0; i < spatialCells.length; i++) {
-      prevStates.set(spatialCells[i].spatialKey, spatialCells[i].lodState);
-    }
-
-    const cellMap = new Map();
-    for (const built of builtBuckets.values()) {
-      if (!built.mesh) continue;
-      let cell = cellMap.get(built.spatialKey);
-      if (!cell) {
-        cell = {
-          spatialKey: built.spatialKey,
-          bounds: new THREE.Box3().makeEmpty(),
-          nearMeshes: [],
-          farMeshes: [],
-          nearTriangles: 0,
-          farTriangles: 0,
-        };
-        cellMap.set(built.spatialKey, cell);
-      }
-      if (built.mesh.boundingBox && !built.mesh.boundingBox.isEmpty()) {
-        cell.bounds.union(built.mesh.boundingBox);
-      }
-      if (built.tier === 'far') {
-        cell.farMeshes.push(built.mesh);
-        cell.farTriangles += built.triangles;
-      } else {
-        cell.nearMeshes.push(built.mesh);
-        cell.nearTriangles += built.triangles;
-      }
-    }
-
-    spatialCells.length = 0;
-    totalChunks = 0;
-    nearChunks = 0;
-    farChunks = 0;
-    culledChunks = 0;
-    visibleTriangles = directMeshTriangles();
-
-    for (const cell of cellMap.values()) {
-      const hasNear = cell.nearMeshes.length > 0;
-      const hasFar = cell.farMeshes.length > 0;
-      let cx = 0;
-      let cz = 0;
-      let radiusXZ = 0;
-      if (!cell.bounds.isEmpty()) {
-        cx = (cell.bounds.min.x + cell.bounds.max.x) * 0.5;
-        cz = (cell.bounds.min.z + cell.bounds.max.z) * 0.5;
-        const hx = (cell.bounds.max.x - cell.bounds.min.x) * 0.5;
-        const hz = (cell.bounds.max.z - cell.bounds.min.z) * 0.5;
-        radiusXZ = Math.hypot(hx, hz);
-      }
-
-      let lodState = prevStates.get(cell.spatialKey);
-      if (lodState === 'near' && !hasNear) lodState = hasFar ? 'far' : 'culled';
-      else if (lodState === 'far' && !hasFar) lodState = hasNear ? 'near' : 'culled';
-      else if (!lodState) lodState = hasNear ? 'near' : 'far';
-
-      const showNear = lodState === 'near';
-      const showFar = lodState === 'far';
-      for (let i = 0; i < cell.nearMeshes.length; i++) {
-        cell.nearMeshes[i].visible = showNear;
-      }
-      for (let i = 0; i < cell.farMeshes.length; i++) {
-        cell.farMeshes[i].visible = showFar;
-      }
-
-      const cellChunkCount = cell.nearMeshes.length + cell.farMeshes.length;
-      totalChunks += cellChunkCount;
-      if (lodState === 'near') {
-        nearChunks += cell.nearMeshes.length;
-        visibleTriangles += cell.nearTriangles;
-      } else if (lodState === 'far') {
-        farChunks += cell.farMeshes.length;
-        visibleTriangles += cell.farTriangles;
-      } else {
-        culledChunks += cellChunkCount;
-      }
-
-      spatialCells.push({
-        spatialKey: cell.spatialKey,
-        cx,
-        cz,
-        radiusXZ,
-        lodState,
-        hasNear,
-        hasFar,
-        nearMeshes: cell.nearMeshes,
-        farMeshes: cell.farMeshes,
-        nearTriangles: cell.nearTriangles,
-        farTriangles: cell.farTriangles,
-      });
-    }
-
-    drawCalls = nearChunks + farChunks + directMeshes.length;
-  }
-
-  function rebuildDirtyChunks() {
-    const cellKeyMap = computeSpatialCellKeys();
-    const desired = new Map();
-
-    for (const [rawKey, rawCell] of rawCells) {
-      const spatialKey = cellKeyMap.get(rawKey);
-      for (const [subKey, rawBucket] of rawCell.buckets) {
-        const fullKey = `${spatialKey}|${subKey}`;
-        let target = desired.get(fullKey);
-        if (!target) {
-          target = {
-            spatialKey,
-            tier: rawBucket.tier,
-            material: rawBucket.material,
-            attrSig: rawBucket.attrSig,
-            rawBuckets: [],
-            sigParts: [],
-          };
-          desired.set(fullKey, target);
-        }
-        target.rawBuckets.push(rawBucket);
-        target.sigParts.push(`${rawKey}:${rawBucket.revision}`);
-      }
-    }
-
-    for (const [fullKey, existing] of builtBuckets) {
-      if (!desired.has(fullKey)) {
-        if (existing.mesh) {
-          group.remove(existing.mesh);
-          existing.mesh.dispose();
-        }
-        builtBuckets.delete(fullKey);
-      }
-    }
-
-    for (const [fullKey, target] of desired) {
-      const signature = target.sigParts.join(',');
-      const existing = builtBuckets.get(fullKey);
-      if (existing && existing.signature === signature) {
-        continue;
-      }
-      if (existing?.mesh) {
-        group.remove(existing.mesh);
-        existing.mesh.dispose();
-      }
-      const builtChunk = buildChunkMesh(
-        target.spatialKey,
-        target.tier,
-        target.material,
-        target.rawBuckets,
-      );
-      if (builtChunk) {
-        group.add(builtChunk.mesh);
-        builtBuckets.set(fullKey, {
-          spatialKey: target.spatialKey,
-          tier: target.tier,
-          material: target.material,
-          attrSig: target.attrSig,
-          mesh: builtChunk.mesh,
-          triangles: builtChunk.triangles,
-          signature,
-        });
-      } else {
-        builtBuckets.delete(fullKey);
-      }
-    }
-
-    syncSpatialCells();
-  }
-
-  function updateLod(cameraPosition, graphicsSettings) {
-    if (!cameraPosition || spatialCells.length === 0) return;
-    const camX = cameraPosition.x;
-    const camZ = cameraPosition.z;
-    if (!Number.isFinite(camX) || !Number.isFinite(camZ)) return;
-
-    const lodPreset = resolveGothicLodPreset(graphicsSettings);
-    const fallbackPreset =
-      typeof lodPreset?.preset === 'string' && GRAPHICS_PRESETS[lodPreset.preset]
-        ? GRAPHICS_PRESETS[lodPreset.preset]
-        : GRAPHICS_PRESETS.high;
-    const nearCullDist = Number.isFinite(lodPreset.overlayCullDistance)
-      ? lodPreset.overlayCullDistance
-      : fallbackPreset.overlayCullDistance;
-    const farCullDist = Number.isFinite(lodPreset.gothicFarCullDistance)
-      ? lodPreset.gothicFarCullDistance
-      : Number.isFinite(lodPreset.drawDistance)
-        ? lodPreset.drawDistance
-        : fallbackPreset.drawDistance;
-    const rawLodDist = Number.isFinite(lodPreset.overlayLodDistance)
-      ? lodPreset.overlayLodDistance
-      : fallbackPreset.overlayLodDistance;
-    const lodDist = Math.min(rawLodDist, farCullDist);
-
-    let nextNear = 0;
-    let nextFar = 0;
-    let nextCulled = 0;
-    let nextVisibleTris = directMeshTriangles();
-
-    for (let i = 0; i < spatialCells.length; i++) {
-      const cell = spatialCells[i];
-      const dx = cell.cx - camX;
-      const dz = cell.cz - camZ;
-      const distSq = dx * dx + dz * dz;
-      const r = cell.radiusXZ;
-      const cellCullDist = cell.hasFar ? farCullDist : nearCullDist;
-      const toCull = cellCullDist + halfHysteresis + r;
-      const fromCull = cellCullDist - halfHysteresis + r;
-      const toCullSq = toCull > 0 ? toCull * toCull : 0;
-      const fromCullSq = fromCull > 0 ? fromCull * fromCull : 0;
-
-      let nextState = cell.lodState;
-      if (cell.hasNear && cell.hasFar) {
-        const nearToFar = lodDist + halfHysteresis + r;
-        const farToNear = lodDist - halfHysteresis + r;
-        const nearToFarSq = nearToFar > 0 ? nearToFar * nearToFar : 0;
-        const farToNearSq = farToNear > 0 ? farToNear * farToNear : 0;
-
-        if (nextState === 'near') {
-          if (distSq > toCullSq) nextState = 'culled';
-          else if (distSq > nearToFarSq) nextState = 'far';
-        } else if (nextState === 'far') {
-          if (distSq > toCullSq) nextState = 'culled';
-          else if (distSq < farToNearSq) nextState = 'near';
-        } else {
-          if (distSq < farToNearSq) nextState = 'near';
-          else if (distSq < fromCullSq) nextState = 'far';
-        }
-      } else if (cell.hasNear) {
-        if (nextState === 'near') {
-          if (distSq > toCullSq) nextState = 'culled';
-        } else if (distSq < fromCullSq) {
-          nextState = 'near';
-        }
-      } else if (cell.hasFar) {
-        if (nextState === 'far') {
-          if (distSq > toCullSq) nextState = 'culled';
-        } else if (distSq < fromCullSq) {
-          nextState = 'far';
-        }
-      }
-
-      if (nextState !== cell.lodState) {
-        cell.lodState = nextState;
-        const showNear = nextState === 'near';
-        const showFar = nextState === 'far';
-        for (let j = 0; j < cell.nearMeshes.length; j++) {
-          cell.nearMeshes[j].visible = showNear;
-        }
-        for (let j = 0; j < cell.farMeshes.length; j++) {
-          cell.farMeshes[j].visible = showFar;
-        }
-      }
-
-      if (nextState === 'near') {
-        nextNear += cell.nearMeshes.length;
-        nextVisibleTris += cell.nearTriangles;
-      } else if (nextState === 'far') {
-        nextFar += cell.farMeshes.length;
-        nextVisibleTris += cell.farTriangles;
-      } else {
-        nextCulled += cell.nearMeshes.length + cell.farMeshes.length;
-      }
-    }
-
-    nearChunks = nextNear;
-    farChunks = nextFar;
-    culledChunks = nextCulled;
-    visibleTriangles = nextVisibleTris;
-    drawCalls = nextNear + nextFar + directMeshes.length;
-  }
-
-  function mount(defs) {
-    if (!Array.isArray(defs) || defs.length === 0) return entries.length;
-    let addedAnyInstance = false;
-
-    for (const def of defs) {
-      if (!def || typeof def !== 'object') continue;
-      const id = def.id ?? `${def.kind ?? 'gothic'}-${entries.length}`;
-      if (builtIds.has(id)) continue;
-      const builder = registry.get(def.kind);
-      if (!builder) continue;
-      const built = builder(def, { geometries, materials });
-      if (!built) continue;
-      const hasInstances = Array.isArray(built.instances);
-      const hasFarInstances = Array.isArray(built.farInstances);
-      const hasMeshes = Array.isArray(built.meshes);
-      if (!hasInstances && !hasFarInstances && !hasMeshes) continue;
-
-      builtIds.add(id);
-      let addedInstances = 0;
-
-      if (hasInstances) {
-        for (const inst of built.instances) {
-          const tris = addInstanceToRawCells(inst, 'near');
-          if (tris > 0) {
-            addedInstances += 1;
-            totalTriangles += tris;
-            addedAnyInstance = true;
-          }
-        }
-      }
-
-      if (hasFarInstances) {
-        for (const inst of built.farInstances) {
-          const tris = addInstanceToRawCells(inst, 'far');
-          if (tris > 0) {
-            addedInstances += 1;
-            totalTriangles += tris;
-            addedAnyInstance = true;
-          }
-        }
-      }
-
-      if (hasMeshes) {
-        for (const mesh of built.meshes) {
-          group.add(mesh);
-          directMeshes.push(mesh);
-          const perInstance = geometryTriangleCount(mesh.geometry);
-          totalTriangles += mesh.isInstancedMesh ? perInstance * mesh.count : perInstance;
-        }
-        addedInstances += built.instanceCount ?? 0;
-      }
-
-      totalInstances += addedInstances;
-      entries.push({ id, kind: def.kind });
-    }
-
-    if (addedAnyInstance) {
-      rebuildDirtyChunks();
-    } else {
-      visibleTriangles =
-        directMeshTriangles() +
-        spatialCells.reduce(
-          (sum, c) =>
-            sum +
-            (c.lodState === 'near' ? c.nearTriangles : c.lodState === 'far' ? c.farTriangles : 0),
-          0,
-        );
-      drawCalls = nearChunks + farChunks + directMeshes.length;
-    }
-    return entries.length;
-  }
-
-  mount(moduleDefs);
-  scene.add(group);
-
-  return {
-    group,
-    mount,
-    updateLod,
-    getStats() {
-      return {
-        modules: entries.length,
-        drawCalls,
-        totalInstances,
-        triangles: totalTriangles,
-        visibleTriangles,
-        sharedGeometries: geometries.size(),
-        sharedMaterials: materials.size(),
-        chunks: totalChunks,
-        nearChunks,
-        farChunks,
-        culledChunks,
-      };
-    },
-    dispose() {
-      scene.remove(group);
-      for (const built of builtBuckets.values()) {
-        if (built.mesh) {
-          built.mesh.dispose();
-          group.remove(built.mesh);
-          built.mesh = null;
-        }
-      }
-      builtBuckets.clear();
-      rawCells.clear();
-      spatialCells.length = 0;
-      for (const mesh of directMeshes) {
-        mesh.dispose?.();
-        group.remove(mesh);
-      }
-      directMeshes.length = 0;
-      for (const child of [...group.children]) {
-        child.dispose?.();
-        group.remove(child);
-      }
-      geometries.dispose();
-      materials.dispose();
-      builtIds.clear();
-      entries.length = 0;
-      drawCalls = 0;
-      totalInstances = 0;
-      totalTriangles = 0;
-      visibleTriangles = 0;
-      totalChunks = 0;
-      nearChunks = 0;
-      farChunks = 0;
-      culledChunks = 0;
-    },
-  };
 }
 
 export function buildGothicCastleRuntime(

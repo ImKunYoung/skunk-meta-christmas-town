@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
-import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
+import {
+  buildStaticBatchedMesh,
+  geometryAttributeSignature,
+  geometryTriangleCount,
+} from './batched-mesh-utils.js';
 import { applyPbrWorldSpaceShader } from './city-pbr.js';
 import {
   applyCityTriplanarShader,
@@ -60,13 +64,6 @@ function collectStaticMeshes(node, out) {
   for (let i = 0; i < children.length; i++) {
     collectStaticMeshes(children[i], out);
   }
-}
-
-function geometryTriangleCount(geometry) {
-  const index = geometry.getIndex();
-  if (index) return index.count / 3;
-  const pos = geometry.getAttribute('position');
-  return pos ? pos.count / 3 : 0;
 }
 
 const BUCKET_YIELD_CHUNK_MASK = 255;
