@@ -153,9 +153,10 @@ export function createSkyLanterns() {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setAttribute('aParams', paramsAttr);
 
+  const baseOpacity = 0.94;
   const mat = createParticleShaderMaterial({
     size: 0.92,
-    opacity: 0.94,
+    opacity: baseOpacity,
     vertexShader: buildParticleVertexShader({
       attributes: 'attribute vec4 aParams;',
       body: /* glsl */ `
@@ -191,6 +192,11 @@ export function createSkyLanterns() {
 
   return {
     points,
+    setOpacityScale(scale) {
+      const s = Number.isFinite(scale) ? Math.max(0, Math.min(2, scale)) : 1;
+      mat.uniforms.uOpacity.value = baseOpacity * s;
+      return mat.uniforms.uOpacity.value;
+    },
     setDensity(density) {
       activeCount = scaleParticleCount(count, density);
       geo.setDrawRange(0, activeCount);
@@ -266,9 +272,10 @@ export function createFountainSparkles() {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setAttribute('aParams', new THREE.BufferAttribute(params, 3));
 
+  const baseOpacity = 0.9;
   const mat = createParticleShaderMaterial({
     size: 0.24,
-    opacity: 0.9,
+    opacity: baseOpacity,
     vertexShader: buildParticleVertexShader({
       attributes: 'attribute vec3 aParams;',
       body: /* glsl */ `
@@ -288,6 +295,11 @@ export function createFountainSparkles() {
 
   return {
     points,
+    setOpacityScale(scale) {
+      const s = Number.isFinite(scale) ? Math.max(0, Math.min(2, scale)) : 1;
+      mat.uniforms.uOpacity.value = baseOpacity * s;
+      return mat.uniforms.uOpacity.value;
+    },
     setDensity(density) {
       if (!fountainDefs.length) {
         geo.setDrawRange(0, 0);
@@ -338,9 +350,10 @@ export function createWonderlandFireflies() {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
 
+  const baseOpacity = 0.85;
   const mat = createParticleShaderMaterial({
     size: 0.34,
-    opacity: 0.85,
+    opacity: baseOpacity,
     vertexShader: buildParticleVertexShader({
       attributes: 'attribute float aPhase;',
       body: /* glsl */ `
@@ -357,6 +370,11 @@ export function createWonderlandFireflies() {
 
   return {
     points,
+    setOpacityScale(scale) {
+      const s = Number.isFinite(scale) ? Math.max(0, Math.min(2, scale)) : 1;
+      mat.uniforms.uOpacity.value = baseOpacity * s;
+      return mat.uniforms.uOpacity.value;
+    },
     setDensity(density) {
       const activeCount = scaleParticleCount(count, density);
       geo.setDrawRange(0, activeCount);
@@ -406,9 +424,10 @@ export function createFireworks() {
   geo.setAttribute('color', colAttr);
   geo.setAttribute('aTiming', timingAttr);
 
+  const baseOpacity = 0.96;
   const mat = createParticleShaderMaterial({
     size: 1.25,
-    opacity: 0.96,
+    opacity: baseOpacity,
     vertexShader: buildParticleVertexShader({
       attributes: 'attribute vec3 aVelocity;\nattribute vec2 aTiming;',
       colorExpression: 'color * fade',
@@ -499,6 +518,11 @@ export function createFireworks() {
 
   return {
     points,
+    setOpacityScale(scale) {
+      const s = Number.isFinite(scale) ? Math.max(0, Math.min(2, scale)) : 1;
+      mat.uniforms.uOpacity.value = baseOpacity * s;
+      return mat.uniforms.uOpacity.value;
+    },
     setDensity,
     spawn,
     update(dt) {

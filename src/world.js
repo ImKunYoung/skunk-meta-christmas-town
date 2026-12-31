@@ -1081,7 +1081,10 @@ export function driftingPetals() {
   geo.setAttribute('position', new THREE.BufferAttribute(points, 3));
   geo.setAttribute('seed', new THREE.BufferAttribute(seeds, 1));
   const material = new THREE.ShaderMaterial({
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { elapsed: { value: 0 } }]),
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      { elapsed: { value: 0 }, uOpacity: { value: 1 } },
+    ]),
     vertexShader: `uniform float elapsed; attribute float seed; varying float tint, opacity;
 #include <fog_pars_vertex>
       void main() {
@@ -1102,14 +1105,15 @@ export function driftingPetals() {
         gl_PointSize = clamp(120. * (.52 + seed*.72) / max(0.001, -mvPosition.z), 1.2, 10.);
         #include <fog_vertex>
       }`,
-    fragmentShader: `varying float tint, opacity;
+    fragmentShader: `uniform float uOpacity;
+varying float tint, opacity;
 #include <fog_pars_fragment>
 void main() {
 float l = length(gl_PointCoord-.5);
 if (l > 0.5) discard;
 vec3 col = mix(vec3(1.,.26,.02), vec3(1.,.82,.32), tint);
 ${ADDITIVE_FOG_FRAGMENT_GLSL}
-gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity);
+gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity*uOpacity);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`,
@@ -1624,6 +1628,7 @@ export function createWorld(canvas, names, initialGraphics) {
             p.setDensity(graphics.particleDensity);
             scene.add(p.points);
           }
+          moodController?.sync(postProcessing?.bloomPass, graphics);
           return { lanterns, fireworks, fireflies, fountainSparkles };
         },
       ),
@@ -1673,6 +1678,7 @@ export function createWorld(canvas, names, initialGraphics) {
   }
 
   let targetMood = 'outdoor';
+  let targetEnclosed = false;
   let sitting = false;
   let sittingDrop = null;
   let riding = false;
@@ -2073,6 +2079,7 @@ export function createWorld(canvas, names, initialGraphics) {
       } else if (postProcessing) {
         postProcessing.setBloomSettings(graphics);
       }
+      moodController?.sync(postProcessing?.bloomPass, graphics);
       syncDirectDithering();
       resize();
       return { ...graphics };
@@ -2353,12 +2360,26 @@ export function createWorld(canvas, names, initialGraphics) {
         ] = await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
         moodController = createMoodAtmosphereController({
           scene,
+          renderer,
           hemiLight,
           personalLight,
+          keyLight: key,
+          rimVioletLight: rimViolet,
+          rimAquaLight: rimAqua,
+          accentLight,
+          sky,
+          getParticles: () => ({
+            petals,
+            lanterns,
+            fountainSparkles,
+            fireflies,
+            fireworks,
+          }),
           altitudeFogStrength,
           updateAtmosphericFogUniforms,
           sharedFogUniforms: SHARED_ATMOSPHERIC_FOG_UNIFORMS,
         });
+        moodController.sync(postProcessing?.bloomPass, graphics);
         setProgressListener?.(null);
         if (disposed) {
           disposeObjectSubtree(city);
@@ -2439,8 +2460,9 @@ export function createWorld(canvas, names, initialGraphics) {
         ktx2?.dispose?.();
       }
     },
-    setMood(mood) {
+    setMood(mood, options = null) {
       targetMood = mood;
+      targetEnclosed = Boolean(options?.enclosed);
     },
     setSitting(active, lookYaw = null, sitDrop = null) {
       sitting = Boolean(active);
@@ -2561,6 +2583,7 @@ export function createWorld(canvas, names, initialGraphics) {
       eyeHeight = EYE_HEIGHT;
       displayFloor = null;
       targetMood = 'outdoor';
+      targetEnclosed = false;
       moodController?.reset(postProcessing?.bloomPass, graphics);
       armDistance = 0;
       selfieOrbit = false;
@@ -2860,6 +2883,7 @@ export function createWorld(canvas, names, initialGraphics) {
         fogStep,
         postProcessing?.bloomPass,
         graphics,
+        { enclosed: targetEnclosed },
       );
       cityFarLod?.update(camera.position, graphics.preset, { softwareRenderer });
       expansionOverlays?.updateLod?.(camera.position, graphics);

@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  BASELINE_ATMOSPHERE,
+  getZoneAtmospherePreset,
+  PARTICLE_EMITTER_KEYS,
+  SKY_UNIFORM_KEYS,
+} from './atmosphere-presets.js';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import {
   buildStaticBatchedMesh,
@@ -17,6 +23,7 @@ import {
   syncCityTriplanarQuality,
 } from './city-triplanar.js';
 import { applyFresnelRimToObject, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
+import { scaleParticleCount } from './graphics.js';
 
 export {
   applyCityTriplanarShader,
@@ -797,15 +804,12 @@ export const FOG_DENSITY = Object.freeze({
 });
 
 export function resolveMoodFogTarget({ mood = 'outdoor', player = null, cameraDir = null } = {}) {
-  if (mood === 'cave') {
-    return { density: FOG_DENSITY.cave, altitudeStrength: 0 };
+  const preset = getZoneAtmospherePreset(mood);
+  if (preset.enclosed) {
+    return { density: preset.fog.density, altitudeStrength: preset.fog.altitudeStrength };
   }
-  if (mood === 'tunnel') {
-    return { density: FOG_DENSITY.tunnel, altitudeStrength: 0 };
-  }
-  if (mood === 'gothic_hall') {
-    return { density: FOG_DENSITY.gothicHall, altitudeStrength: 0 };
-  }
+  const streetDensity = preset.fog.density;
+  const vistaDensity = preset.fog.vistaDensity ?? FOG_DENSITY.outdoorVista;
   let clarity = 1;
   if (player) {
     const northAlign = cameraDir ? THREE.MathUtils.clamp(-cameraDir.z, 0, 1) : 0.5;
@@ -814,9 +818,8 @@ export function resolveMoodFogTarget({ mood = 'outdoor', player = null, cameraDi
     const vantage = Math.max(corridor, elevation);
     clarity = THREE.MathUtils.clamp(vantage * (0.45 + 0.55 * northAlign) + northAlign * 0.35, 0, 1);
   }
-  const density =
-    FOG_DENSITY.outdoorStreet + (FOG_DENSITY.outdoorVista - FOG_DENSITY.outdoorStreet) * clarity;
-  return { density, altitudeStrength: 1 };
+  const density = streetDensity + (vistaDensity - streetDensity) * clarity;
+  return { density, altitudeStrength: preset.fog.altitudeStrength };
 }
 
 export const ALTITUDE_FOG_CONFIG = Object.freeze({
@@ -1369,61 +1372,203 @@ export function applyMoodAtmosphereValues(
 
 export function createMoodAtmosphereController({
   scene,
+  renderer = null,
   hemiLight,
   personalLight,
+  keyLight = null,
+  rimVioletLight = null,
+  rimAquaLight = null,
+  accentLight = null,
+  sky = null,
+  getParticles = null,
   altitudeFogStrength,
   updateAtmosphericFogUniforms,
   sharedFogUniforms,
 }) {
+  const scratchColor = new THREE.Color();
   let zoneFill = 0;
   let gothicMoodBlend = 0;
+  let bloomStrengthScale = BASELINE_ATMOSPHERE.bloom.strengthScale;
+  let bloomRadiusScale = BASELINE_ATMOSPHERE.bloom.radiusScale;
+  let bloomThresholdOffset = BASELINE_ATMOSPHERE.bloom.thresholdOffset;
+  let bloomMinThreshold = BASELINE_ATMOSPHERE.bloom.minThreshold;
+  let exposure = BASELINE_ATMOSPHERE.exposure;
+  let envIntensityScale = BASELINE_ATMOSPHERE.environmentIntensityScale;
 
-  function computeZoneFill(player, targetMood) {
+  const keyColor = new THREE.Color(BASELINE_ATMOSPHERE.keyColor);
+  let keyIntensity = BASELINE_ATMOSPHERE.keyIntensity;
+  const rimVioletColor = new THREE.Color(BASELINE_ATMOSPHERE.rimVioletColor);
+  let rimVioletIntensity = BASELINE_ATMOSPHERE.rimVioletIntensity;
+  const rimAquaColor = new THREE.Color(BASELINE_ATMOSPHERE.rimAquaColor);
+  let rimAquaIntensity = BASELINE_ATMOSPHERE.rimAquaIntensity;
+  const accentColor = new THREE.Color(BASELINE_ATMOSPHERE.accentColor);
+  let accentIntensity = BASELINE_ATMOSPHERE.accentIntensity;
+
+  const skyColors = Object.fromEntries(
+    SKY_UNIFORM_KEYS.map((k) => [k, new THREE.Color(BASELINE_ATMOSPHERE.sky[k])]),
+  );
+  const particleState = Object.fromEntries(
+    PARTICLE_EMITTER_KEYS.map((k) => [k, { density: 1, opacity: 1 }]),
+  );
+
+  function computeZoneFill(player, targetMood, enclosed = false) {
     if (!player) return 0;
     if (targetMood === 'cave' || targetMood === 'tunnel') return 1;
     const f = player.floor;
     const depthFill = Number.isFinite(f) ? Math.min(1, Math.max(0, (-0.2 - f) / 3.4)) : 0;
-    if (targetMood === 'interior') return Math.max(INTERIOR_ZONE_FILL, depthFill);
+    if (targetMood === 'interior' || (enclosed && targetMood !== 'gothic_hall')) {
+      return Math.max(INTERIOR_ZONE_FILL, depthFill);
+    }
     return depthFill;
+  }
+
+  function applyBloom(bloomPass, graphics) {
+    if (!bloomPass) return;
+    const rawStrength = graphics?.bloomStrength ?? graphics?.strength;
+    const rawRadius = graphics?.bloomRadius ?? graphics?.radius;
+    const rawThreshold = graphics?.bloomThreshold ?? graphics?.threshold;
+    const bs = Number.isFinite(rawStrength) ? rawStrength : 0.095;
+    const br = Number.isFinite(rawRadius) ? rawRadius : 0.16;
+    const bt = Number.isFinite(rawThreshold) ? rawThreshold : 1.6;
+    bloomPass.strength = bs * bloomStrengthScale;
+    bloomPass.radius = br * bloomRadiusScale;
+    bloomPass.threshold = Math.max(bloomMinThreshold, bt + bloomThresholdOffset);
+  }
+
+  function applyParticles(graphics) {
+    if (typeof getParticles !== 'function') return;
+    const emitters = getParticles();
+    if (!emitters) return;
+    const userDensity = Number.isFinite(graphics?.particleDensity)
+      ? Math.max(0, Math.min(1, graphics.particleDensity))
+      : 1;
+
+    const petals = emitters.petals;
+    if (petals) {
+      const ps = particleState.petals;
+      const total = petals.geometry?.attributes?.position?.count ?? 0;
+      if (total > 0) {
+        petals.geometry.setDrawRange(0, scaleParticleCount(total, userDensity * ps.density));
+      }
+      if (petals.material?.uniforms?.uOpacity) {
+        petals.material.uniforms.uOpacity.value = ps.opacity;
+      }
+    }
+
+    for (const key of ['lanterns', 'fountainSparkles', 'fireflies', 'fireworks']) {
+      const emitter = emitters[key];
+      if (!emitter) continue;
+      const ps = particleState[key];
+      emitter.setDensity?.(userDensity * ps.density);
+      emitter.setOpacityScale?.(ps.opacity);
+    }
+  }
+
+  function applyExtendedOutputs(bloomPass, graphics) {
+    applyMoodAtmosphereValues(hemiLight, personalLight, null, zoneFill, gothicMoodBlend, graphics);
+    applyBloom(bloomPass, graphics);
+
+    if (keyLight) {
+      keyLight.color.copy(keyColor);
+      keyLight.intensity = keyIntensity;
+    }
+    if (rimVioletLight) {
+      rimVioletLight.color.copy(rimVioletColor);
+      rimVioletLight.intensity = rimVioletIntensity;
+    }
+    if (rimAquaLight) {
+      rimAquaLight.color.copy(rimAquaColor);
+      rimAquaLight.intensity = rimAquaIntensity;
+    }
+    if (accentLight) {
+      accentLight.color.copy(accentColor);
+      accentLight.intensity = accentIntensity;
+    }
+    if (renderer) {
+      renderer.toneMappingExposure = exposure;
+    }
+    if (scene && Number.isFinite(graphics?.environmentIntensity)) {
+      scene.environmentIntensity = graphics.environmentIntensity * envIntensityScale;
+    }
+    const skyUniforms = sky?.material?.uniforms;
+    if (skyUniforms) {
+      for (let i = 0; i < SKY_UNIFORM_KEYS.length; i++) {
+        const k = SKY_UNIFORM_KEYS[i];
+        skyUniforms[k]?.value?.copy?.(skyColors[k]);
+      }
+    }
+    applyParticles(graphics);
   }
 
   return {
     reset(bloomPass, graphics) {
       zoneFill = 0;
       gothicMoodBlend = 0;
-      applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, graphics);
+      bloomStrengthScale = BASELINE_ATMOSPHERE.bloom.strengthScale;
+      bloomRadiusScale = BASELINE_ATMOSPHERE.bloom.radiusScale;
+      bloomThresholdOffset = BASELINE_ATMOSPHERE.bloom.thresholdOffset;
+      bloomMinThreshold = BASELINE_ATMOSPHERE.bloom.minThreshold;
+      exposure = BASELINE_ATMOSPHERE.exposure;
+      envIntensityScale = BASELINE_ATMOSPHERE.environmentIntensityScale;
+      keyColor.setHex(BASELINE_ATMOSPHERE.keyColor);
+      keyIntensity = BASELINE_ATMOSPHERE.keyIntensity;
+      rimVioletColor.setHex(BASELINE_ATMOSPHERE.rimVioletColor);
+      rimVioletIntensity = BASELINE_ATMOSPHERE.rimVioletIntensity;
+      rimAquaColor.setHex(BASELINE_ATMOSPHERE.rimAquaColor);
+      rimAquaIntensity = BASELINE_ATMOSPHERE.rimAquaIntensity;
+      accentColor.setHex(BASELINE_ATMOSPHERE.accentColor);
+      accentIntensity = BASELINE_ATMOSPHERE.accentIntensity;
+      for (let i = 0; i < SKY_UNIFORM_KEYS.length; i++) {
+        const k = SKY_UNIFORM_KEYS[i];
+        skyColors[k].setHex(BASELINE_ATMOSPHERE.sky[k]);
+      }
+      for (let i = 0; i < PARTICLE_EMITTER_KEYS.length; i++) {
+        const k = PARTICLE_EMITTER_KEYS[i];
+        particleState[k].density = 1;
+        particleState[k].opacity = 1;
+      }
+      applyExtendedOutputs(bloomPass, graphics);
     },
     sync(bloomPass, graphics) {
-      applyMoodAtmosphereValues(
-        hemiLight,
-        personalLight,
-        bloomPass,
-        zoneFill,
-        gothicMoodBlend,
-        graphics,
-      );
+      applyExtendedOutputs(bloomPass, graphics);
     },
-    step(targetMood, player, cameraDir, fogStep, bloomPass, graphics) {
+    step(targetMood, player, cameraDir, fogStep, bloomPass, graphics, options = null) {
+      const t = THREE.MathUtils.clamp(fogStep || 0, 0, 1);
+      const preset = getZoneAtmospherePreset(targetMood);
       const fogTarget = resolveMoodFogTarget({ mood: targetMood, player, cameraDir });
-      updateAtmosphericFogUniforms(
-        sharedFogUniforms,
-        targetMood,
-        fogStep,
-        scene.fog,
-        fogTarget.density,
-      );
-      altitudeFogStrength.value +=
-        (fogTarget.altitudeStrength - altitudeFogStrength.value) * fogStep;
-      zoneFill += (computeZoneFill(player, targetMood) - zoneFill) * fogStep;
-      gothicMoodBlend += (+(targetMood === 'gothic_hall') - gothicMoodBlend) * fogStep;
-      applyMoodAtmosphereValues(
-        hemiLight,
-        personalLight,
-        bloomPass,
-        zoneFill,
-        gothicMoodBlend,
-        graphics,
-      );
+      updateAtmosphericFogUniforms(sharedFogUniforms, targetMood, t, scene.fog, fogTarget.density);
+      altitudeFogStrength.value += (fogTarget.altitudeStrength - altitudeFogStrength.value) * t;
+      zoneFill += (computeZoneFill(player, targetMood, Boolean(options?.enclosed)) - zoneFill) * t;
+      gothicMoodBlend += (+(targetMood === 'gothic_hall') - gothicMoodBlend) * t;
+
+      bloomStrengthScale += (preset.bloom.strengthScale - bloomStrengthScale) * t;
+      bloomRadiusScale += (preset.bloom.radiusScale - bloomRadiusScale) * t;
+      bloomThresholdOffset += (preset.bloom.thresholdOffset - bloomThresholdOffset) * t;
+      bloomMinThreshold += (preset.bloom.minThreshold - bloomMinThreshold) * t;
+      exposure += (preset.exposure - exposure) * t;
+      envIntensityScale += (preset.environmentIntensityScale - envIntensityScale) * t;
+
+      keyColor.lerp(scratchColor.setHex(preset.lights.keyColor), t);
+      keyIntensity += (preset.lights.keyIntensity - keyIntensity) * t;
+      rimVioletColor.lerp(scratchColor.setHex(preset.lights.rimVioletColor), t);
+      rimVioletIntensity += (preset.lights.rimVioletIntensity - rimVioletIntensity) * t;
+      rimAquaColor.lerp(scratchColor.setHex(preset.lights.rimAquaColor), t);
+      rimAquaIntensity += (preset.lights.rimAquaIntensity - rimAquaIntensity) * t;
+      accentColor.lerp(scratchColor.setHex(preset.lights.accentColor), t);
+      accentIntensity += (preset.lights.accentIntensity - accentIntensity) * t;
+
+      for (let i = 0; i < SKY_UNIFORM_KEYS.length; i++) {
+        const k = SKY_UNIFORM_KEYS[i];
+        skyColors[k].lerp(scratchColor.setHex(preset.sky[k]), t);
+      }
+      for (let i = 0; i < PARTICLE_EMITTER_KEYS.length; i++) {
+        const k = PARTICLE_EMITTER_KEYS[i];
+        const targetP = preset.particles[k];
+        particleState[k].density += (targetP.density - particleState[k].density) * t;
+        particleState[k].opacity += (targetP.opacity - particleState[k].opacity) * t;
+      }
+
+      applyExtendedOutputs(bloomPass, graphics);
     },
   };
 }

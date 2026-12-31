@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getZoneAtmospherePreset } from './atmosphere-presets.js';
 
 export const ADDITIVE_FOG_FRAGMENT_GLSL = /* glsl */ `
 #ifdef USE_FOG
@@ -19,17 +20,15 @@ const K = [
   'uFogHorizonColor',
 ];
 
-// Horizon color blends firmament() horizon (#5a2d8c) with its #d4378e orchid-magenta glow band.
-const P = {
-  outdoor: [-1.5, 0.065, 0.0024, 0x251858, 0x7e3296, 0.0024],
-  cave: [0, 0, 0.011, 0x123d5c, 0x123d5c, 0.011],
-  tunnel: [0, 0, 0.0085, 0x3b194d, 0x3b194d, 0.0085],
-  gothic_hall: [0, 0, 0.0068, 0x3a2114, 0x4f2c16, 0.0068],
-};
 const C = new THREE.Color();
 
+function fogTupleFor(mood) {
+  const f = getZoneAtmospherePreset(mood).fog;
+  return [f.heightBase, f.heightFalloff, f.density, f.nearColor, f.horizonColor, f.sceneDensity];
+}
+
 export function createAtmosphericFogUniforms(mood) {
-  const p = P[mood] || P.outdoor;
+  const p = fogTupleFor(mood);
   const u = {};
   for (let i = 0; i < 5; i++) u[K[i]] = { value: i < 3 ? p[i] : new THREE.Color(p[i]) };
   return u;
@@ -38,7 +37,7 @@ export function createAtmosphericFogUniforms(mood) {
 export const SHARED_ATMOSPHERIC_FOG_UNIFORMS = createAtmosphericFogUniforms();
 
 export function updateAtmosphericFogUniforms(u, mood, step, fog, densityOverride) {
-  const p = P[mood] || P.outdoor;
+  const p = fogTupleFor(mood);
   const t = THREE.MathUtils.clamp(step || 0, 0, 1);
   const hasOverride = typeof densityOverride === 'number' && Number.isFinite(densityOverride);
   for (let i = 0; i < 5; i++) {
