@@ -153,6 +153,7 @@ export const MESSAGES_KO_HUD = {
   'connection.retryNow': '지금 다시 연결',
   'connection.rejoinIn': '{time} 후 다시 입장',
   'connection.rejoinRoom': '방에 다시 입장',
+  'connection.tryRejoining': '다시 입장 시도',
   'connection.returnArrival': '입장 화면으로',
   'emote.barAria': '아바타 감정표현',
   'emote.waveAria': '손 흔들기 1',
@@ -762,7 +763,7 @@ export const MESSAGES_KO_HUD = {
   'connection.kickedReady':
     '호스트에 의해 이 방에서 내보내졌습니다. 지금 다시 입장하거나 메인 광장으로 이동할 수 있습니다.',
   'connection.bannedByHost':
-    '이 세션 동안 이 방에서 차단되었습니다. 메인 광장으로 이동하거나 입장 화면으로 돌아갈 수 있습니다.',
+    '이 세션 동안 이 방에서 차단되었습니다. 호스트가 차단을 해제하면 다시 입장을 시도하거나 메인 광장으로 이동할 수 있습니다.',
   'connection.voiceDegraded': '연결 상태가 불안정해 일부 송신 음성이 누락되고 있습니다.',
   'connection.signalBadgeInitialAria': '연결 품질',
   'connection.signalGood': '양호',
@@ -1041,6 +1042,7 @@ export const MESSAGES_KO_HUD = {
   'webcam.retry': '카메라 다시 시도',
   'room.hostCamerasLockToggle': '참가자 카메라 잠금',
   'room.hostMegaphoneToggle': '확성기',
+  'room.hostSpotlightLimitNote': '스포트라이트 한도에 도달했습니다 ({count}/{max})',
   'moderation.cameraLockedTitle': '참가자 카메라 잠김',
   'moderation.cameraLockedDetail':
     '방 호스트가 참가자 카메라를 잠갔습니다. 지금은 진행자만 비디오를 공유할 수 있습니다.',

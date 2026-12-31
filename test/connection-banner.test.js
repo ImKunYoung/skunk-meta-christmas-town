@@ -6,6 +6,11 @@ import {
   formatCooldownClock,
   isAriaDisabled,
 } from '../src/connection-banner.js';
+import {
+  BANNED_RETRY_COOLDOWN_MS,
+  createHudConnectionBannerSession,
+} from '../src/hud-connection-banner.js';
+import { getLocale, setLocale, t } from '../src/i18n.js';
 import { createReconnectController } from '../src/reconnect.js';
 
 function createMockElement(id, docState) {
@@ -484,4 +489,168 @@ test('kicked state shows Main Plaza action, disables retry during cooldown, anno
   assert.equal(h.bannerEl.hidden, true);
   assert.equal(h.mainPlazaButtonEl.hidden, true);
   assert.equal(h.docState.activeElement, h.hudTitleEl);
+});
+
+test('showBanned runs 10s retry cooldown, enables Try rejoining at zero, invokes onRetryKicked, and restarts cooldown if still banned', () => {
+  setLocale('en');
+  const docState = { activeElement: null };
+  const elementsById = new Map();
+
+  function makeInteractiveEl(id) {
+    const base = createMockElement(id, docState);
+    const listeners = new Map();
+    const classes = new Set();
+    base.style = {};
+    base.classList = {
+      add(...names) {
+        for (const n of names) classes.add(n);
+      },
+      remove(...names) {
+        for (const n of names) classes.delete(n);
+      },
+      toggle(name, force) {
+        if (force === undefined) {
+          if (classes.has(name)) {
+            classes.delete(name);
+            return false;
+          }
+          classes.add(name);
+          return true;
+        }
+        if (force) classes.add(name);
+        else classes.delete(name);
+        return Boolean(force);
+      },
+      contains(name) {
+        return classes.has(name);
+      },
+    };
+    base.addEventListener = (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    };
+    base.click = () => {
+      for (const fn of listeners.get('click') ?? []) fn();
+    };
+    elementsById.set(id, base);
+    return base;
+  }
+
+  const hudStackEl = makeInteractiveEl('hud-stack');
+  const bannerEl = hudStackEl.addChild(makeInteractiveEl('connection-banner'));
+  bannerEl.hidden = true;
+  const messageEl = bannerEl.addChild(makeInteractiveEl('connection-message'));
+  const actionsEl = bannerEl.addChild(makeInteractiveEl('connection-actions'));
+  const joinMainPlazaEl = actionsEl.addChild(makeInteractiveEl('join-main-plaza'));
+  joinMainPlazaEl.hidden = true;
+  const retryEl = actionsEl.addChild(makeInteractiveEl('retry-connect'));
+  const returnEl = actionsEl.addChild(makeInteractiveEl('return-arrival'));
+  const hudTitleEl = makeInteractiveEl('hud-title');
+
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    set activeElement(el) {
+      docState.activeElement = el;
+    },
+    getElementById: (id) => elementsById.get(id) ?? null,
+  };
+
+  const politeAnnouncements = [];
+  const assertiveAnnouncements = [];
+  const intervals = new Map();
+  let nextIntervalId = 1;
+  let retryKickedCalls = 0;
+
+  const session = createHudConnectionBannerSession({
+    hudStack: hudStackEl,
+    doc,
+    t,
+    getLocale,
+    applyStaticLocale: () => {},
+    focusFallback: () => hudTitleEl.focus({ preventScroll: true }),
+    announcer: {
+      announcePolite: (text) => politeAnnouncements.push(text),
+      announceAssertive: (text) => assertiveAnnouncements.push(text),
+    },
+    canAct: () => true,
+    onJoinMainPlaza: () => {},
+    onRetryKicked: () => {
+      retryKickedCalls += 1;
+    },
+    onRetryNow: () => {},
+    onReturnArrival: () => {},
+    scheduleInterval: (fn, ms) => {
+      const id = nextIntervalId++;
+      intervals.set(id, { fn, ms });
+      return id;
+    },
+    unscheduleInterval: (id) => {
+      intervals.delete(id);
+    },
+  });
+
+  function tickInterval() {
+    for (const [id, { fn }] of [...intervals.entries()]) {
+      if (intervals.has(id)) fn();
+    }
+  }
+
+  assert.equal(BANNED_RETRY_COOLDOWN_MS, 10_000);
+  session.showBanned();
+
+  assert.equal(bannerEl.hidden, false);
+  assert.equal(bannerEl.dataset.state, 'kicked');
+  assert.equal(joinMainPlazaEl.hidden, false, 'Main Plaza action must remain visible');
+  assert.equal(returnEl.hidden, false, 'Return to arrival must remain visible');
+  assert.equal(messageEl.textContent, t('connection.bannedByHost'));
+  assert.match(messageEl.textContent, /if the host unbans you/i);
+  assert.equal(retryEl.textContent, 'Rejoin in 0:10');
+  assert.equal(isAriaDisabled(retryEl), true);
+  assert.equal(retryEl.disabled, false, 'must use aria-disabled to preserve keyboard focus');
+  assert.equal(assertiveAnnouncements.at(-1), t('connection.bannedByHost'));
+
+  // Clicking during cooldown is ignored and focus stays on #retry-connect
+  retryEl.focus();
+  retryEl.click();
+  assert.equal(retryKickedCalls, 0);
+  assert.equal(docState.activeElement, retryEl);
+
+  // Tick once and check locale switching mid-countdown
+  tickInterval();
+  assert.equal(retryEl.textContent, 'Rejoin in 0:09');
+  setLocale('ko');
+  session.renderLocale();
+  assert.equal(messageEl.textContent, t('connection.bannedByHost'));
+  assert.equal(retryEl.textContent, '0:09 후 다시 입장');
+  setLocale('en');
+  session.renderLocale();
+  assert.equal(retryEl.textContent, 'Rejoin in 0:09');
+
+  // Tick remaining 9 seconds to reach 0
+  for (let i = 0; i < 9; i += 1) {
+    tickInterval();
+  }
+  assert.equal(intervals.size, 0);
+  assert.equal(isAriaDisabled(retryEl), false);
+  assert.equal(retryEl.textContent, 'Try rejoining');
+  assert.equal(docState.activeElement, retryEl);
+  assert.equal(politeAnnouncements.at(-1), 'Try rejoining');
+
+  // Clicking Try rejoining invokes onRetryKicked
+  retryEl.click();
+  assert.equal(retryKickedCalls, 1);
+  assert.equal(bannerEl.dataset.state, 'reconnecting');
+
+  // If server rejects with banned_by_host again, showBanned restarts the 10-second cooldown
+  session.showBanned();
+  assert.equal(bannerEl.dataset.state, 'kicked');
+  assert.equal(joinMainPlazaEl.hidden, false);
+  assert.equal(isAriaDisabled(retryEl), true);
+  assert.equal(retryEl.textContent, 'Rejoin in 0:10');
+  assert.equal(intervals.size, 1);
+
+  session.destroy();
+  setLocale('en');
 });

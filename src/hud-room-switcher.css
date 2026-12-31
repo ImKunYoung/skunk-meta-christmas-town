@@ -296,9 +296,13 @@
   font-weight: 600;
   cursor: pointer;
 }
-.hud-room-toggle-btn:hover {
+.hud-room-toggle-btn:hover:not(:disabled) {
   border-color: #f6ba70a6;
   background: #2f1f48;
+}
+.hud-room-toggle-btn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
 }
 .hud-room-toggle-btn.is-active {
   border-color: #ffcf8f;

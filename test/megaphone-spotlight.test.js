@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../shared/voice.js';
 import { createActiveSpeakerHudController } from '../src/active-speaker-hud.js';
+import {
+  createHudRoomSwitcherController,
+  HOST_MODERATION_CONTROLS_HTML,
+} from '../src/hud-room-switcher.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
@@ -581,11 +585,135 @@ test('client: visitor-card syncVisitorHostActions toggles Spotlight Speaker / En
   assert.ok(rows.hostSpotlightButton.title.includes('3'));
 });
 
+test('client: Room Host Controls disable Megaphone at 3-speaker spotlight cap with inline note, tooltip, focus safety, and click guard', () => {
+  setLocale('en');
+  assert.match(HOST_MODERATION_CONTROLS_HTML, /id="hud-room-spotlight-limit-note"/);
+  assert.doesNotMatch(
+    HOST_MODERATION_CONTROLS_HTML,
+    /id="hud-room-spotlight-limit-note"[^>]*aria-live=/,
+  );
+  assert.doesNotMatch(
+    HOST_MODERATION_CONTROLS_HTML,
+    /id="hud-room-spotlight-limit-note"[^>]*role=/,
+  );
+
+  const doc = { activeElement: null };
+  function makeHostEl(tagName, id = '') {
+    const el = makeMockElement(tagName, id);
+    el.ownerDocument = doc;
+    el.disabled = false;
+    el.title = '';
+    el.focus = () => {
+      doc.activeElement = el;
+    };
+    el.contains = (target) => target === el || el.children.some((c) => c.contains?.(target));
+    el.querySelector = (selector) => {
+      if (!selector.startsWith('#')) return null;
+      const targetId = selector.slice(1);
+      if (el.id === targetId) return el;
+      for (const child of el.children) {
+        const found = child.querySelector?.(selector);
+        if (found) return found;
+      }
+      return null;
+    };
+    return el;
+  }
+
+  const switcherEl = makeHostEl('details', 'hud-room-switcher');
+  switcherEl.open = true;
+  const summaryEl = makeHostEl('summary', 'hud-room-summary');
+  const hostControlsEl = makeHostEl('div', 'hud-room-host-controls');
+  const megaphoneToggleEl = makeHostEl('button', 'hud-room-megaphone-toggle');
+  const spotlightLimitNoteEl = makeHostEl('p', 'hud-room-spotlight-limit-note');
+  spotlightLimitNoteEl.hidden = true;
+  const gatherAllEl = makeHostEl('button', 'hud-room-gather-all');
+  const muteAllEl = makeHostEl('button', 'hud-room-mute-all');
+  hostControlsEl.append(megaphoneToggleEl, spotlightLimitNoteEl, gatherAllEl, muteAllEl);
+  switcherEl.append(summaryEl, hostControlsEl);
+
+  const megaphoneCalls = [];
+  let state = {
+    selfId: 'host-1',
+    activeRoomId: 'studio-a',
+    roomSettings: {
+      unlisted: false,
+      locked: false,
+      hasPasscode: false,
+      isHost: true,
+      topic: '',
+      spotlightSpeakerIds: ['guest-1', 'guest-2'],
+    },
+    roomSummary: null,
+    roomFetchFailed: false,
+  };
+
+  const ctrl = createHudRoomSwitcherController({
+    switcherEl,
+    summaryEl,
+    formatRoomName: (id) => id,
+    getState: () => state,
+    onSetMegaphone: (enabled) => megaphoneCalls.push(enabled),
+  });
+
+  // Below cap (2/3): enabled, no tooltip, limit note hidden, click toggles on.
+  assert.equal(megaphoneToggleEl.disabled, false);
+  assert.equal(megaphoneToggleEl.title, '');
+  assert.equal(spotlightLimitNoteEl.hidden, true);
+  assert.equal(megaphoneToggleEl.getAttribute('aria-describedby'), null);
+  megaphoneToggleEl.click();
+  assert.deepEqual(megaphoneCalls, [true]);
+
+  // At cap (3/3 other speakers): focus moves safely, button disables with tooltip + inline note, clicks ignored.
+  megaphoneToggleEl.focus();
+  assert.equal(doc.activeElement, megaphoneToggleEl);
+  state = {
+    ...state,
+    roomSettings: {
+      ...state.roomSettings,
+      spotlightSpeakerIds: ['guest-1', 'guest-2', 'guest-3'],
+    },
+  };
+  ctrl.handleRoomSettingsUpdated();
+
+  assert.equal(megaphoneToggleEl.disabled, true);
+  assert.equal(
+    doc.activeElement,
+    gatherAllEl,
+    'focus must move to sibling when Megaphone disables',
+  );
+  assert.equal(megaphoneToggleEl.title, t('moderation.spotlightLimitReached', { max: 3 }));
+  assert.equal(spotlightLimitNoteEl.hidden, false);
+  assert.equal(spotlightLimitNoteEl.textContent, 'Spotlight limit reached (3/3)');
+  assert.equal(megaphoneToggleEl.getAttribute('aria-describedby'), 'hud-room-spotlight-limit-note');
+  megaphoneToggleEl.click();
+  assert.deepEqual(megaphoneCalls, [true], 'clicks must be ignored at 3-speaker spotlight cap');
+
+  // If host is one of the 3 spotlighted speakers: Megaphone stays enabled so host can turn it off.
+  state = {
+    ...state,
+    roomSettings: {
+      ...state.roomSettings,
+      spotlightSpeakerIds: ['host-1', 'guest-1', 'guest-2'],
+    },
+  };
+  ctrl.handleRoomSettingsUpdated();
+
+  assert.equal(megaphoneToggleEl.disabled, false);
+  assert.equal(megaphoneToggleEl.getAttribute('aria-pressed'), 'true');
+  assert.equal(megaphoneToggleEl.title, '');
+  assert.equal(spotlightLimitNoteEl.hidden, true);
+  assert.equal(megaphoneToggleEl.getAttribute('aria-describedby'), null);
+  megaphoneToggleEl.click();
+  assert.deepEqual(megaphoneCalls, [true, false]);
+});
+
 test('i18n: all megaphone and speaker spotlight keys have English and Korean translations', () => {
   const keys = [
     'hud.megaphone',
     'hud.megaphoneAria',
     'room.hostMegaphoneToggle',
+    'room.hostSpotlightLimitNote',
     'activeSpeakers.megaphoneTag',
     'activeSpeakers.guestSpotlightTag',
     'voice.megaphoneActiveBadge',

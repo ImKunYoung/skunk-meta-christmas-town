@@ -4,6 +4,8 @@ import { mountTemplateRoot } from './hud-template-mount.js';
 
 export { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 
+export const BANNED_RETRY_COOLDOWN_MS = 10_000;
+
 export const CONNECTION_BANNER_HTML = `<div id="connection-banner" class="connection-banner plaque" role="region" aria-label="Connection status" data-i18n-aria-label="connection.regionAria" hidden>
   <span id="connection-message" class="connection-message"></span>
   <div id="connection-actions" class="connection-actions">
@@ -36,6 +38,10 @@ export function createHudConnectionBannerSession({
   onRetryKicked,
   onRetryNow,
   onReturnArrival,
+  schedule,
+  unschedule,
+  scheduleInterval,
+  unscheduleInterval,
 }) {
   const bannerEl = mountConnectionBanner(hudStack, doc);
   if (bannerEl && getLocale() !== 'en') {
@@ -56,6 +62,10 @@ export function createHudConnectionBannerSession({
     doc,
     focusFallback,
     announcer,
+    ...(schedule ? { schedule } : {}),
+    ...(unschedule ? { unschedule } : {}),
+    ...(scheduleInterval ? { scheduleInterval } : {}),
+    ...(unscheduleInterval ? { unscheduleInterval } : {}),
   });
 
   function resolveMessage(payload) {
@@ -163,17 +173,59 @@ export function createHudConnectionBannerSession({
     });
   }
 
-  function showBanned() {
+  function showBanned(retryAfterMs = BANNED_RETRY_COOLDOWN_MS) {
+    const normalizedMs =
+      typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs)
+        ? Math.max(0, retryAfterMs)
+        : BANNED_RETRY_COOLDOWN_MS;
+    const countdownSeconds = normalizedMs > 0 ? Math.max(1, Math.ceil(normalizedMs / 1_000)) : 0;
+    if (countdownSeconds > 0) {
+      const payload = {
+        state: 'kicked',
+        key: 'connection.bannedByHost',
+        vars: { time: formatCooldownClock(countdownSeconds) },
+        retryLabelKey: 'connection.rejoinIn',
+      };
+      controller.show('kicked', resolveMessage(payload), {
+        showActions: true,
+        showMainPlaza: true,
+        retryDisabled: true,
+        enableRetryOnCountdownEnd: true,
+        payload,
+        countdownSeconds,
+        formatCountdown: (seconds) => {
+          payload.vars = seconds > 0 ? { time: formatCooldownClock(seconds) } : null;
+          return resolveMessage(payload);
+        },
+        formatRetryLabel: (seconds) => {
+          if (seconds <= 0) {
+            payload.retryLabelKey = 'connection.tryRejoining';
+            payload.vars = null;
+            return t('connection.tryRejoining');
+          }
+          payload.retryLabelKey = 'connection.rejoinIn';
+          payload.vars = { time: formatCooldownClock(seconds) };
+          return t('connection.rejoinIn', { time: formatCooldownClock(seconds) });
+        },
+        onCountdownEnd: () => {
+          payload.vars = null;
+          payload.retryLabelKey = 'connection.tryRejoining';
+          announcer?.announcePolite?.(t('connection.tryRejoining'));
+        },
+      });
+      return;
+    }
     const payload = {
       state: 'kicked',
       key: 'connection.bannedByHost',
       vars: null,
-      retryLabelKey: 'connection.retryNow',
+      retryLabelKey: 'connection.tryRejoining',
     };
     controller.show('kicked', resolveMessage(payload), {
       showActions: true,
       showMainPlaza: true,
-      retryDisabled: true,
+      retryDisabled: false,
+      retryLabel: t('connection.tryRejoining'),
       payload,
     });
   }
