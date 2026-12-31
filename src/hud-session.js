@@ -114,6 +114,7 @@ import {
   releaseHudFocusOnClick,
   syncLazyOverlayTriggers,
 } from './hud-controls.js';
+import { createHudDeferredUi } from './hud-deferred-ui.js';
 import {
   getLocale,
   hasDistrictKoData,
@@ -2607,7 +2608,9 @@ export function createHudSession(bridge) {
     syncChatTabBadges();
     updateChatJumpLatest();
     renderChatTyping({ announce: false });
-    if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
+    if (typeof outbox !== 'undefined' && outbox) {
+      outbox.refreshLocale();
+    } else if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
       offlineChatOutbox.render();
     }
   }
@@ -2875,6 +2878,37 @@ export function createHudSession(bridge) {
     syncHostNameplates();
   }
 
+  function openSettingsPopover() {
+    void ensureSettingsPopover().then((mod) => {
+      if (!mod || !audioSettings?.open) return;
+      micLevelRenderer.flush();
+      void refreshAudioDevices();
+    });
+  }
+
+  const {
+    roomStatus,
+    settingsStatus,
+    outbox,
+    refreshLocale: refreshDeferredLocale,
+  } = createHudDeferredUi({
+    t,
+    showChatStatus,
+    announcer,
+    canWarmup: () => Boolean(self),
+    openOverlay: (id, opts) => overlayManager.open(id, opts),
+    showHudDeferredLoadError,
+    onRetryRoom: () => {
+      void ensureHudRoomSwitcher().then((ctrl) => {
+        if (!ctrl?.isSwitching()) ctrl?.clearError();
+        ctrl?.render();
+        flushPendingRosterSync();
+      });
+    },
+    onRetrySettings: openSettingsPopover,
+    getOutboxLoader: () => ensureOfflineChatOutbox,
+  });
+
   const ensureHudRoomSwitcher = createDeferredLoader(
     () =>
       Promise.all([import('./hud-room-switcher.css'), import('./hud-room-switcher.js')]).then(
@@ -3089,6 +3123,7 @@ export function createHudSession(bridge) {
             updateQuietModeUI();
             renderConnectionQuality();
           }
+          roomStatus.remove();
           return hudRoomController;
         },
       ),
@@ -3096,14 +3131,7 @@ export function createHudSession(bridge) {
       fallback: null,
       triggers: () => [hudRoomSummary].filter(Boolean),
       logLabel: 'room switcher',
-      onError() {
-        if (hudRoomSwitcher?.open) {
-          overlayManager.close('room-switcher', { reason: 'programmatic' });
-        }
-        showHudDeferredLoadError('room', () => {
-          overlayManager.open('room-switcher', { opener: hudRoomSummary });
-        });
-      },
+      onError: roomStatus.handleLoadError,
     },
   );
 
@@ -5207,6 +5235,9 @@ export function createHudSession(bridge) {
     fallbackTrigger: audioSettingsSummary,
     isDetails: true,
     onOpen: () => {
+      if (typeof roomStatus !== 'undefined' && !ensureHudRoomSwitcher.isLoaded?.()) {
+        roomStatus.setLoading();
+      }
       void ensureHudRoomSwitcher().then((ctrl) => {
         if (!ctrl?.isSwitching()) ctrl?.clearError();
         ctrl?.render();
@@ -5624,6 +5655,7 @@ export function createHudSession(bridge) {
               });
             }
           }
+          settingsStatus.remove();
           return mod;
         },
       ),
@@ -5631,14 +5663,7 @@ export function createHudSession(bridge) {
       fallback: null,
       triggers: () => [audioSettingsSummary].filter(Boolean),
       logLabel: 'settings popover',
-      onError() {
-        if (audioSettings?.open) {
-          overlayManager.close('audio-settings', { reason: 'programmatic' });
-        }
-        showHudDeferredLoadError('settings', () => {
-          overlayManager.open('audio-settings', { opener: audioSettingsSummary });
-        });
-      },
+      onError: settingsStatus.handleLoadError,
     },
   );
 
@@ -5647,11 +5672,8 @@ export function createHudSession(bridge) {
     trigger: audioSettingsSummary,
     isDetails: true,
     onOpen: () => {
-      void ensureSettingsPopover().then((mod) => {
-        if (!mod || !audioSettings?.open) return;
-        micLevelRenderer.flush();
-        void refreshAudioDevices();
-      });
+      if (!ensureSettingsPopover.isLoaded?.()) settingsStatus.setLoading();
+      openSettingsPopover();
     },
     onClose: () => {
       pttKeyController?.stopCapture({ clearError: true });
@@ -9047,8 +9069,6 @@ export function createHudSession(bridge) {
   const MAX_OFFLINE_CHAT_OUTBOX = 5;
   const OFFLINE_CHAT_FLUSH_INTERVAL_MS = 480;
   let offlineChatOutbox = null;
-  let pendingOutboxEnqueues = [];
-  let pendingOutboxReconnect = null;
 
   const ensureOfflineChatOutbox = createDeferredLoader(
     () =>
@@ -9081,49 +9101,16 @@ export function createHudSession(bridge) {
               flushIntervalMs: OFFLINE_CHAT_FLUSH_INTERVAL_MS,
             });
           }
-          if (pendingOutboxEnqueues.length > 0) {
-            const buffered = pendingOutboxEnqueues;
-            pendingOutboxEnqueues = [];
-            for (const entry of buffered) {
-              offlineChatOutbox.enqueue(entry);
-            }
-          }
-          if (pendingOutboxReconnect) {
-            const reconnectOpts = pendingOutboxReconnect;
-            pendingOutboxReconnect = null;
-            offlineChatOutbox.handleReconnect(reconnectOpts);
-          }
-          return offlineChatOutbox;
+          return outbox.onLoaded(offlineChatOutbox);
         },
       ),
     {
       fallback: null,
       triggers: () => [chatSubmit].filter(Boolean),
       logLabel: 'offline chat outbox',
+      onError: outbox.onLoadError,
     },
   );
-
-  function enqueueOfflineChatEntry(entry) {
-    if (offlineChatOutbox) {
-      return offlineChatOutbox.enqueue(entry);
-    }
-    if (pendingOutboxEnqueues.length >= MAX_OFFLINE_CHAT_OUTBOX) {
-      return { queued: false, count: pendingOutboxEnqueues.length };
-    }
-    pendingOutboxEnqueues.push(entry);
-    void ensureOfflineChatOutbox();
-    return { queued: true, count: pendingOutboxEnqueues.length };
-  }
-
-  function stopOfflineChatFlush() {
-    offlineChatOutbox?.stopFlush();
-  }
-
-  function clearOfflineChatOutbox() {
-    pendingOutboxEnqueues = [];
-    pendingOutboxReconnect = null;
-    offlineChatOutbox?.clear();
-  }
 
   function setChatEnabled(enabled) {
     const online = Boolean(enabled);
@@ -9437,7 +9424,7 @@ export function createHudSession(bridge) {
     renderedChatKeys.clear();
     chatImageController?.reset();
     if (clearOfflineOutbox) {
-      clearOfflineChatOutbox();
+      outbox.clear();
     }
     clearChatStatus();
     cancelScheduledChatScroll();
@@ -9515,6 +9502,7 @@ export function createHudSession(bridge) {
     setRespawnEnabled(true);
     setEmotesEnabled(true);
     void ensureConnectionBanner({ silent: true });
+    outbox.scheduleWarmup();
     const preservedQuietMode = isRoomSwitch ? quietMode : false;
     const preservedMicActive = isRoomSwitch && micState === 'on' && !isRoomMicsLockedForSelf();
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
@@ -9898,22 +9886,12 @@ export function createHudSession(bridge) {
       void ensureConnectionBanner();
     }
     if (isReconnect) {
-      if (offlineChatOutbox) {
-        offlineChatOutbox.handleReconnect({
-          previousRoomId,
-          assignedRoomId,
-          others,
-          blockedPeers,
-        });
-      } else if (pendingOutboxEnqueues.length > 0) {
-        pendingOutboxReconnect = {
-          previousRoomId,
-          assignedRoomId,
-          others,
-          blockedPeers,
-        };
-        void ensureOfflineChatOutbox();
-      }
+      outbox.handleReconnect({
+        previousRoomId,
+        assignedRoomId,
+        others,
+        blockedPeers,
+      });
     }
   }
 
@@ -9967,7 +9945,7 @@ export function createHudSession(bridge) {
 
   function disconnectSocket(sendLeave = false) {
     hudRoomController?.cancelPendingSwitch({ notifyFailure: false });
-    stopOfflineChatFlush();
+    outbox.stopFlush();
     rttProbe.stop({ reset: true });
     const current = socket;
     socket = undefined;
@@ -10029,7 +10007,8 @@ export function createHudSession(bridge) {
     reconnect.cancel();
     rttProbe.stop({ reset: true });
     hideConnectionBanner();
-    clearOfflineChatOutbox();
+    outbox.cancelWarmup();
+    outbox.clear();
     clearInput();
     releaseLook();
     disconnectSocket(false);
@@ -11097,7 +11076,7 @@ export function createHudSession(bridge) {
         : chatScope === 'nearby'
           ? t('chat.nearbyBadge')
           : t('chat.scopeRoom');
-      const queued = enqueueOfflineChatEntry({
+      const queued = outbox.enqueue({
         roomId: getActiveRoomId(),
         to: chatTarget ? chatTarget.id : null,
         targetLabel,
@@ -12270,6 +12249,7 @@ export function createHudSession(bridge) {
     updateShortcutsUI();
     setChatOpen(!chatBody.hidden);
     refreshChatLocale();
+    refreshDeferredLocale();
     syncEmoteSelfBadge();
     renderConnectionBanner();
     renderConnectionQuality();
