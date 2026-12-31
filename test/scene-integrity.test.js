@@ -8,9 +8,16 @@ import district from '../shared/district.json' with { type: 'json' };
 import { canStand, floorAt } from '../shared/navigation.js';
 import { deriveOverlayColliders } from '../shared/overlay-colliders.js';
 import { buildExpansionOverlays } from '../src/expansion-overlays.js';
+import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
 import { setLocale } from '../src/i18n-core.js';
 import { createNpcSystem } from '../src/npcs.js';
+import { buildWizardingVillageModules } from '../src/wizarding-village-modules.js';
 import { parseVisualAuditCliArgs } from './browser/visual-audit.js';
+import {
+  auditTransformDeterminants,
+  auditTriangleMeshesCoplanar,
+  extractBatchedGroupMeshes,
+} from './helpers/geometry-audit.js';
 import {
   VISUAL_AUDIT_CATEGORIES,
   VISUAL_AUDIT_EXPANSION_DISTRICTS,
@@ -19,6 +26,11 @@ import {
 } from './helpers/visual-audit-manifest.js';
 
 const rootDir = new URL('../', import.meta.url);
+
+// Explicit ratchet ceilings for pre-existing procedural cross-material coplanar pairs
+// (dot > 0.99, plane delta <= 4 mm, overlap area >= 0.05 m²); new regressions fail CI immediately.
+const GOTHIC_COPLANAR_RATCHET_MAX = 219;
+const WIZARDING_COPLANAR_RATCHET_MAX = 0;
 
 // ---------------------------------------------------------------------------
 // 1. GLB integrity helpers (transforms, degenerate triangles, coplanar faces)
@@ -156,138 +168,19 @@ function auditDecodedMeshTriangles(
   meshes,
   {
     minArea = 1e-10,
-    normalDotThreshold = 0.999,
-    planeTolerance = 0.002,
-    centroidTolerance = 0.005,
+    normalDotThreshold = 0.99,
+    planeTolerance = 0.004,
+    minOverlapArea = 0.05,
+    maxSamples = 20,
   } = {},
 ) {
-  let totalTriangles = 0;
-  const nonFiniteTriangles = [];
-  const degenerateTriangles = [];
-  const coplanarDiffMaterialFaces = [];
-
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c = new THREE.Vector3();
-  const ab = new THREE.Vector3();
-  const ac = new THREE.Vector3();
-  const n = new THREE.Vector3();
-
-  for (const mesh of meshes) {
-    const buckets = new Map();
-
-    for (const prim of mesh.primitives) {
-      const { positions, indices, materialIndex, materialName } = prim;
-      const triCount = Math.floor(indices.length / 3);
-      totalTriangles += triCount;
-
-      for (let f = 0; f < triCount; f += 1) {
-        const i0 = indices[f * 3] * 3;
-        const i1 = indices[f * 3 + 1] * 3;
-        const i2 = indices[f * 3 + 2] * 3;
-        a.set(positions[i0], positions[i0 + 1], positions[i0 + 2]);
-        b.set(positions[i1], positions[i1 + 1], positions[i1 + 2]);
-        c.set(positions[i2], positions[i2 + 1], positions[i2 + 2]);
-
-        if (
-          !Number.isFinite(a.x) ||
-          !Number.isFinite(a.y) ||
-          !Number.isFinite(a.z) ||
-          !Number.isFinite(b.x) ||
-          !Number.isFinite(b.y) ||
-          !Number.isFinite(b.z) ||
-          !Number.isFinite(c.x) ||
-          !Number.isFinite(c.y) ||
-          !Number.isFinite(c.z)
-        ) {
-          if (nonFiniteTriangles.length < 10) {
-            nonFiniteTriangles.push({ mesh: mesh.name, material: materialName, faceIndex: f });
-          }
-          continue;
-        }
-
-        ab.subVectors(b, a);
-        ac.subVectors(c, a);
-        n.crossVectors(ab, ac);
-        const crossLen = n.length();
-        const area = 0.5 * crossLen;
-        if (area <= minArea) {
-          if (degenerateTriangles.length < 10) {
-            degenerateTriangles.push({
-              mesh: mesh.name,
-              material: materialName,
-              faceIndex: f,
-              area,
-              centroid: [
-                Number(((a.x + b.x + c.x) / 3).toFixed(3)),
-                Number(((a.y + b.y + c.y) / 3).toFixed(3)),
-                Number(((a.z + b.z + c.z) / 3).toFixed(3)),
-              ],
-            });
-          }
-          continue;
-        }
-
-        n.divideScalar(crossLen);
-        const d = n.dot(a);
-        const cx = (a.x + b.x + c.x) / 3;
-        const cy = (a.y + b.y + c.y) / 3;
-        const cz = (a.z + b.z + c.z) / 3;
-        const key = `${Math.round(n.x * 200)}_${Math.round(n.y * 200)}_${Math.round(n.z * 200)}_${Math.round(d * 200)}_${Math.round(cx * 100)}_${Math.round(cy * 100)}_${Math.round(cz * 100)}`;
-        let arr = buckets.get(key);
-        if (!arr) {
-          arr = [];
-          buckets.set(key, arr);
-        }
-        arr.push({
-          mat: materialIndex,
-          materialName,
-          nx: n.x,
-          ny: n.y,
-          nz: n.z,
-          d,
-          cx,
-          cy,
-          cz,
-        });
-      }
-    }
-
-    for (const arr of buckets.values()) {
-      if (arr.length < 2) continue;
-      for (let i = 0; i < arr.length; i += 1) {
-        for (let j = i + 1; j < arr.length; j += 1) {
-          if (arr[i].mat === arr[j].mat) continue;
-          const dot = arr[i].nx * arr[j].nx + arr[i].ny * arr[j].ny + arr[i].nz * arr[j].nz;
-          if (dot < normalDotThreshold) continue;
-          if (Math.abs(arr[i].d - arr[j].d) > planeTolerance) continue;
-          const dist = Math.hypot(
-            arr[i].cx - arr[j].cx,
-            arr[i].cy - arr[j].cy,
-            arr[i].cz - arr[j].cz,
-          );
-          if (dist < centroidTolerance && coplanarDiffMaterialFaces.length < 10) {
-            coplanarDiffMaterialFaces.push({
-              mesh: mesh.name,
-              materials: [arr[i].materialName, arr[j].materialName],
-              centroid: [
-                Number(arr[i].cx.toFixed(3)),
-                Number(arr[i].cy.toFixed(3)),
-                Number(arr[i].cz.toFixed(3)),
-              ],
-            });
-          }
-        }
-      }
-    }
-  }
-
-  return {
-    totalTriangles,
-    nonFiniteTriangles,
-    degenerateTriangles,
-    coplanarDiffMaterialFaces,
-  };
+  return auditTriangleMeshesCoplanar(meshes, {
+    minArea,
+    normalDotThreshold,
+    planeTolerance,
+    minOverlapArea,
+    maxSamples,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -838,6 +731,164 @@ test('GLB integrity auditors fail on synthetic invalid transforms, degenerate tr
   assert.equal(coplanarAudit.coplanarDiffMaterialFaces.length, 1);
   assert.equal(coplanarAudit.coplanarDiffMaterialFaces[0].mesh, 'synthetic-zfight-mesh');
   assert.deepEqual(coplanarAudit.coplanarDiffMaterialFaces[0].materials, ['stone', 'trim']);
+
+  // 4. Coplanar overlapping triangles of different sizes with centroids > 1 m apart
+  const offsetCentroidAudit = auditDecodedMeshTriangles([
+    {
+      meshIndex: 0,
+      name: 'synthetic-large-vs-small-zfight',
+      primitives: [
+        {
+          primitiveIndex: 0,
+          materialIndex: 0,
+          materialName: 'paving',
+          // Large 10 m x 10 m triangle; centroid at (3.333, 0, 3.333)
+          positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 0, 10]),
+          indices: new Uint32Array([0, 1, 2]),
+        },
+        {
+          primitiveIndex: 1,
+          materialIndex: 1,
+          materialName: 'masonry',
+          // Smaller 1 m x 1 m triangle inside the large one; centroid at (0.833, 0.001, 0.833) (> 3.5 m away)
+          positions: new Float32Array([0.5, 0.001, 0.5, 1.5, 0.001, 0.5, 0.5, 0.001, 1.5]),
+          indices: new Uint32Array([0, 1, 2]),
+        },
+      ],
+    },
+  ]);
+  assert.equal(
+    offsetCentroidAudit.coplanarDiffMaterialPairCount,
+    1,
+    'expected plane-bucket polygon clipping to catch overlapping triangles with centroids > 1 m apart',
+  );
+  assert.equal(offsetCentroidAudit.coplanarDiffMaterialFaces.length, 1);
+  assert.equal(
+    offsetCentroidAudit.coplanarDiffMaterialFaces[0].mesh,
+    'synthetic-large-vs-small-zfight',
+  );
+  assert.deepEqual(offsetCentroidAudit.coplanarDiffMaterialFaces[0].materials, [
+    'paving',
+    'masonry',
+  ]);
+  assert.ok(
+    offsetCentroidAudit.coplanarDiffMaterialFaces[0].overlapArea >= 0.49,
+    `expected ~0.5 m² overlap area, got ${offsetCentroidAudit.coplanarDiffMaterialFaces[0].overlapArea}`,
+  );
+
+  // 5. Separated coplanar triangles (> 4 mm plane delta) must not trigger false positives
+  const separatedAudit = auditDecodedMeshTriangles([
+    {
+      meshIndex: 0,
+      name: 'synthetic-separated-mesh',
+      primitives: [
+        {
+          primitiveIndex: 0,
+          materialIndex: 0,
+          materialName: 'paving',
+          positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 0, 10]),
+          indices: new Uint32Array([0, 1, 2]),
+        },
+        {
+          primitiveIndex: 1,
+          materialIndex: 1,
+          materialName: 'masonry',
+          positions: new Float32Array([0.5, 0.006, 0.5, 1.5, 0.006, 0.5, 0.5, 0.006, 1.5]),
+          indices: new Uint32Array([0, 1, 2]),
+        },
+      ],
+    },
+  ]);
+  assert.equal(separatedAudit.coplanarDiffMaterialPairCount, 0);
+});
+
+test('all Gothic castle and Wizarding village modules pass finite vertex, degenerate triangle, determinant, and coplanar ratchet audits', () => {
+  assert.equal(
+    district.gothicModules.length,
+    25,
+    `expected 25 gothicModules in shared/district.json, got ${district.gothicModules.length}`,
+  );
+  assert.equal(
+    district.wizardingModules.length,
+    16,
+    `expected 16 wizardingModules in shared/district.json, got ${district.wizardingModules.length}`,
+  );
+
+  const gothicScene = new THREE.Scene();
+  const gothicBuilt = buildGothicCastleModules(gothicScene, district.gothicModules);
+  try {
+    const gothicDets = auditTransformDeterminants(gothicBuilt.group, {
+      label: 'gothic-castle-modules',
+    });
+    assert.equal(
+      gothicDets.negativeDeterminants.length,
+      0,
+      `gothicModules contain negative-determinant transforms: ${JSON.stringify(gothicDets.negativeDeterminants.slice(0, 5))}`,
+    );
+
+    const gothicMeshes = extractBatchedGroupMeshes(gothicBuilt.group, {
+      label: 'gothic-castle-modules',
+    });
+    const gothicTriAudit = auditDecodedMeshTriangles(gothicMeshes);
+    assert.ok(
+      gothicTriAudit.totalTriangles > 10_000,
+      `expected >10k near-tier triangles in gothicModules, got ${gothicTriAudit.totalTriangles}`,
+    );
+    assert.equal(
+      gothicTriAudit.nonFiniteTriangles.length,
+      0,
+      `gothicModules have non-finite triangles: ${JSON.stringify(gothicTriAudit.nonFiniteTriangles)}`,
+    );
+    assert.equal(
+      gothicTriAudit.degenerateTriangles.length,
+      0,
+      `gothicModules have degenerate triangles: ${JSON.stringify(gothicTriAudit.degenerateTriangles)}`,
+    );
+    assert.ok(
+      gothicTriAudit.coplanarDiffMaterialPairCount <= GOTHIC_COPLANAR_RATCHET_MAX,
+      `gothicModules coplanar cross-material pairs (${gothicTriAudit.coplanarDiffMaterialPairCount}) exceeded ratchet ceiling (${GOTHIC_COPLANAR_RATCHET_MAX}); sample: ${JSON.stringify(gothicTriAudit.coplanarDiffMaterialFaces.slice(0, 5))}`,
+    );
+  } finally {
+    gothicBuilt.dispose();
+  }
+
+  const wizardingScene = new THREE.Scene();
+  const wizardingBuilt = buildWizardingVillageModules(wizardingScene, district.wizardingModules);
+  try {
+    const wizardingDets = auditTransformDeterminants(wizardingBuilt.group, {
+      label: 'wizarding-village-modules',
+    });
+    assert.equal(
+      wizardingDets.negativeDeterminants.length,
+      0,
+      `wizardingModules contain negative-determinant transforms: ${JSON.stringify(wizardingDets.negativeDeterminants.slice(0, 5))}`,
+    );
+
+    const wizardingMeshes = extractBatchedGroupMeshes(wizardingBuilt.group, {
+      label: 'wizarding-village-modules',
+    });
+    const wizardingTriAudit = auditDecodedMeshTriangles(wizardingMeshes);
+    assert.ok(
+      wizardingTriAudit.totalTriangles > 5_000,
+      `expected >5k near-tier triangles in wizardingModules, got ${wizardingTriAudit.totalTriangles}`,
+    );
+    assert.equal(
+      wizardingTriAudit.nonFiniteTriangles.length,
+      0,
+      `wizardingModules have non-finite triangles: ${JSON.stringify(wizardingTriAudit.nonFiniteTriangles)}`,
+    );
+    assert.equal(
+      wizardingTriAudit.degenerateTriangles.length,
+      0,
+      `wizardingModules have degenerate triangles: ${JSON.stringify(wizardingTriAudit.degenerateTriangles)}`,
+    );
+    assert.ok(
+      wizardingTriAudit.coplanarDiffMaterialPairCount <= WIZARDING_COPLANAR_RATCHET_MAX,
+      `wizardingModules coplanar cross-material pairs (${wizardingTriAudit.coplanarDiffMaterialPairCount}) exceeded ratchet ceiling (${WIZARDING_COPLANAR_RATCHET_MAX}); sample: ${JSON.stringify(wizardingTriAudit.coplanarDiffMaterialFaces.slice(0, 5))}`,
+    );
+  } finally {
+    wizardingBuilt.dispose();
+  }
 });
 
 test('all overlays pass pier/sub-part grounding, 3D bounding-box overlap, and visual-vs-collider yaw parity audits', () => {
