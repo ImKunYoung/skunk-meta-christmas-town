@@ -6,6 +6,7 @@ import {
   applyCityTriplanarShader,
   CITY_TRIPLANAR_CACHE_KEY,
   CITY_TRIPLANAR_QUALITY,
+  disposeCityTriplanarLuts,
   getCityTriplanarLuts,
   isEligibleTriplanarMaterial,
   SHARED_CITY_TRIPLANAR_UNIFORMS,
@@ -17,6 +18,7 @@ export {
   applyCityTriplanarShader,
   CITY_TRIPLANAR_CACHE_KEY,
   CITY_TRIPLANAR_QUALITY,
+  disposeCityTriplanarLuts,
   getCityTriplanarLuts,
   isEligibleTriplanarMaterial,
   SHARED_CITY_TRIPLANAR_UNIFORMS,
@@ -1036,7 +1038,10 @@ export function classifyFarLodBatch(mesh) {
  * northern Gothic castle towers and stained-glass windows visible without
  * regressing submitted triangle counts.
  */
-export function createCityFarLodController(root) {
+export function createCityFarLodController(
+  root,
+  { softwareRenderer: defaultSoftwareRenderer = false } = {},
+) {
   const entries = [];
   if (root) {
     root.traverse((obj) => {
@@ -1055,15 +1060,22 @@ export function createCityFarLodController(root) {
   }
 
   let lastPreset = null;
+  let lastSoftwareRenderer = null;
   let lastX = Number.NaN;
   let lastY = Number.NaN;
   let lastZ = Number.NaN;
   let culledCount = 0;
   const MOVE_THRESHOLD_SQ = 4; // 2 m hysteresis avoids per-frame churn
 
-  function update(cameraPosition, preset = 'high', { force = false, anisotropy = null } = {}) {
-    if (force || preset !== lastPreset) {
-      syncCityTriplanarQuality(preset, anisotropy);
+  function update(
+    cameraPosition,
+    preset = 'high',
+    { force = false, anisotropy = null, softwareRenderer = defaultSoftwareRenderer } = {},
+  ) {
+    const resolvedSoftwareRenderer = Boolean(softwareRenderer);
+    if (force || preset !== lastPreset || resolvedSoftwareRenderer !== lastSoftwareRenderer) {
+      syncCityTriplanarQuality(preset, anisotropy, { softwareRenderer: resolvedSoftwareRenderer });
+      lastSoftwareRenderer = resolvedSoftwareRenderer;
     }
     if (!cameraPosition || entries.length === 0) return { culled: 0, total: entries.length };
     const x = cameraPosition.x;
@@ -1115,6 +1127,7 @@ export function createCityFarLodController(root) {
       entries[i].mesh.visible = true;
     }
     lastPreset = null;
+    lastSoftwareRenderer = null;
     lastX = Number.NaN;
     lastY = Number.NaN;
     lastZ = Number.NaN;

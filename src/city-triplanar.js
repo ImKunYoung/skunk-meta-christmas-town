@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerCityTriplanarDisposal } from './city-triplanar-lifecycle.js';
 import { parseGraphicsPreset } from './graphics.js';
 
 export const CITY_TRIPLANAR_LUT_SIZE = 256;
@@ -107,21 +108,6 @@ function samplePeriodicOctave(grid, table, x, y) {
   return ab + (cd - ab) * sy;
 }
 
-function periodicPaverPattern(u, v, period, fineNoise) {
-  const row = Math.floor(v * period);
-  const uShifted = u * period + (row & 1) * 0.5 + (fineNoise - 0.5) * 0.08;
-  const vShifted = v * period + (fineNoise - 0.5) * 0.06;
-  const fu = uShifted - Math.floor(uShifted);
-  const fv = vShifted - Math.floor(vShifted);
-  const edgeU = Math.min(fu, 1 - fu);
-  const edgeV = Math.min(fv, 1 - fv);
-  const edge = Math.min(edgeU, edgeV);
-  const mortar = Math.min(1, Math.max(0, (edge - 0.03) / 0.07));
-  const mortarSmooth = mortar * mortar * (3 - 2 * mortar);
-  const cellTint = hash2PeriodicFast(Math.floor(uShifted), row, period, 91);
-  return 0.25 + 0.75 * mortarSmooth * (0.78 + 0.22 * cellTint);
-}
-
 function configureTriplanarLut(texture, name) {
   texture.name = name;
   texture.wrapS = THREE.RepeatWrapping;
@@ -154,15 +140,17 @@ function buildCityTriplanarLuts(size = CITY_TRIPLANAR_LUT_SIZE) {
   const mG0 = buildPeriodicNoiseGrid(4, 47);
   const mG1 = buildPeriodicNoiseGrid(8, 48);
   const mG2 = buildPeriodicNoiseGrid(16, 49);
+  const gG0 = buildPeriodicNoiseGrid(16, 91);
+  const gG1 = buildPeriodicNoiseGrid(32, 92);
+  const gG2 = buildPeriodicNoiseGrid(64, 93);
 
   const fineNorm = 1 / 0.9375;
   const macroNorm = 1 / 0.875;
+  const grainNorm = 1 / 0.875;
 
   for (let y = 0; y < size; y++) {
-    const v = (y + 0.5) / size;
     const rowOffset = y * size;
     for (let x = 0; x < size; x++) {
-      const u = (x + 0.5) / size;
       const idx = rowOffset + x;
       const fine =
         (0.5 * samplePeriodicOctave(fG0, t8, x, y) +
@@ -175,20 +163,24 @@ function buildCityTriplanarLuts(size = CITY_TRIPLANAR_LUT_SIZE) {
           0.25 * samplePeriodicOctave(mG1, t8, x, y) +
           0.125 * samplePeriodicOctave(mG2, t16, x, y)) *
         macroNorm;
-      const paver = periodicPaverPattern(u, v, 8, fine);
-      const roughness = Math.min(1, Math.max(0, fine * 0.55 + (1 - paver) * 0.3 + macro * 0.15));
-      const height = fine * 0.52 + paver * 0.38 + macro * 0.1;
+      const grain =
+        (0.5 * samplePeriodicOctave(gG0, t16, x, y) +
+          0.25 * samplePeriodicOctave(gG1, t32, x, y) +
+          0.125 * samplePeriodicOctave(gG2, t64, x, y)) *
+        grainNorm;
+      const roughness = Math.min(1, Math.max(0, fine * 0.5 + grain * 0.35 + macro * 0.15));
+      const height = fine * 0.55 + grain * 0.35 + macro * 0.1;
       heightField[idx] = height;
 
       const base = idx * 4;
       noiseData[base] = Math.round(fine * 255);
       noiseData[base + 1] = Math.round(macro * 255);
-      noiseData[base + 2] = Math.round(paver * 255);
+      noiseData[base + 2] = Math.round(grain * 255);
       noiseData[base + 3] = Math.round(roughness * 255);
     }
   }
 
-  const slopeStrength = 2.6;
+  const slopeStrength = 1.1;
   for (let y = 0; y < size; y++) {
     const ym = (y - 1 + size) % size;
     const yp = (y + 1) % size;
@@ -236,6 +228,15 @@ export function getCityTriplanarLuts() {
   return cachedTriplanarLuts;
 }
 
+export function disposeCityTriplanarLuts() {
+  if (!cachedTriplanarLuts) return;
+  cachedTriplanarLuts.noiseLut?.dispose?.();
+  cachedTriplanarLuts.normalLut?.dispose?.();
+  cachedTriplanarLuts = null;
+}
+
+registerCityTriplanarDisposal(disposeCityTriplanarLuts);
+
 export function syncCityTriplanarQuality(
   preset = 'high',
   maxAnisotropy = null,
@@ -274,12 +275,33 @@ export function syncCityTriplanarQuality(
 }
 
 export function isEligibleTriplanarMaterial(material) {
-  return Boolean(
-    material?.isMeshStandardMaterial &&
-      !material.transparent &&
-      material.opacity === 1 &&
-      !(material.alphaTest > 0),
-  );
+  if (
+    !material?.isMeshStandardMaterial ||
+    material.transparent ||
+    material.opacity !== 1 ||
+    material.alphaTest > 0
+  ) {
+    return false;
+  }
+  const ud = material.userData;
+  if (
+    ud?.pbrSet ||
+    ud?.pbrWorldSpaceShaderApplied ||
+    ud?.pbrMacroShaderApplied ||
+    ud?.emissiveVColor ||
+    material.map ||
+    material.normalMap
+  ) {
+    return false;
+  }
+  if (
+    material.emissiveIntensity > 0 &&
+    material.emissive &&
+    (material.emissive.r > 0 || material.emissive.g > 0 || material.emissive.b > 0)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 const TRIPLANAR_VERTEX_PARS = /* glsl */ `#include <common>
@@ -409,12 +431,13 @@ const TRIPLANAR_MICRO_NORMAL_FRAGMENT = /* glsl */ `if ( uTriNormalStrength * tr
  */
 export function applyCityTriplanarShader(
   material,
-  { luts = getCityTriplanarLuts(), uniforms = SHARED_CITY_TRIPLANAR_UNIFORMS } = {},
+  { luts = null, uniforms = SHARED_CITY_TRIPLANAR_UNIFORMS } = {},
 ) {
   if (!isEligibleTriplanarMaterial(material) || material.userData?.cityTriplanarShaderApplied) {
     return material;
   }
 
+  const resolvedLuts = luts ?? getCityTriplanarLuts();
   const prevBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey;
 
@@ -432,8 +455,8 @@ export function applyCityTriplanarShader(
     }
     if (!shader) return;
     if (shader.uniforms) {
-      shader.uniforms.uTriNoiseLut = { value: luts.noiseLut };
-      shader.uniforms.uTriNormalLut = { value: luts.normalLut };
+      shader.uniforms.uTriNoiseLut = { value: resolvedLuts.noiseLut };
+      shader.uniforms.uTriNormalLut = { value: resolvedLuts.normalLut };
       shader.uniforms.uTriDetailStrength = uniforms.uTriDetailStrength;
       shader.uniforms.uTriNormalStrength = uniforms.uTriNormalStrength;
       shader.uniforms.uTriMicroFade = uniforms.uTriMicroFade;
