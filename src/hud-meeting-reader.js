@@ -431,12 +431,12 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button id="meeting-board-follow" type="button" class="meeting-board-viewport-btn meeting-board-follow-btn target-min" aria-pressed="false" data-i18n="meeting.boardFollowNoPresenter" disabled>No presenter</button>
       </div>
       <div id="meeting-board-minimap" class="meeting-board-minimap" role="region" aria-label="Whiteboard minimap" data-i18n-aria-label="meeting.boardMinimapAria">
-        <canvas id="meeting-board-minimap-canvas" class="meeting-board-minimap-canvas" width="160" height="96"></canvas>
+        <canvas id="meeting-board-minimap-canvas" class="meeting-board-minimap-canvas" width="160" height="96" tabindex="0" role="img" aria-label="Whiteboard minimap viewport navigator" data-i18n-aria-label="meeting.boardMinimapCanvasAria" aria-describedby="meeting-board-hint"></canvas>
       </div>
     </div>
     <div class="meeting-board-footer reflow-row">
       <p id="meeting-board-status" class="meeting-board-status" role="status" aria-live="polite" aria-atomic="true" data-state="synced">Shared board · Empty · Synced</p>
-      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Arrows to move · Space/Enter to draw · Scroll or Space + drag to pan · Ctrl/Cmd + scroll to zoom</span>
+      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Arrows to move · Space/Enter to draw · Hand tool or minimap + Arrows/Home to pan · Scroll or Space + drag to pan · Ctrl/Cmd + scroll to zoom</span>
     </div>
   </div>
 </div>`;

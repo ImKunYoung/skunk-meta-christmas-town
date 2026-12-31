@@ -8380,6 +8380,7 @@ export function createPrivateMeetingRuntime({
   let boardCanvasFocused = false;
   let slidePointerSurface = null;
   let boardKeyboardSurface = null;
+  let boardMinimapKeyboardSurface = null;
 
   function getMeetingPresenter(spotId) {
     return spotId ? (meetingPresenters.get(spotId) ?? null) : null;
@@ -10008,16 +10009,42 @@ export function createPrivateMeetingRuntime({
       return true;
     }
 
-    function isInteractiveDescendantTarget(target, container) {
-      if (!target || target === container) return false;
-      const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+    const INTERACTIVE_DESCENDANT_SELECTOR =
+      'button, a, input, select, textarea, [contenteditable="true"], [contenteditable=""], [role="button"], [role="tab"]';
+
+    function isInteractiveNode(node) {
+      if (!node || typeof node !== 'object') return false;
+      const tag = typeof node.tagName === 'string' ? node.tagName.toUpperCase() : '';
+      const role =
+        typeof node.getAttribute === 'function' ? node.getAttribute('role') : (node.role ?? null);
       return (
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
         tag === 'BUTTON' ||
-        Boolean(target.isContentEditable)
+        tag === 'A' ||
+        role === 'button' ||
+        role === 'tab' ||
+        Boolean(node.isContentEditable)
       );
+    }
+
+    function isInteractiveDescendantTarget(target, container) {
+      if (!target || target === container) return false;
+      if (isInteractiveNode(target)) return true;
+      if (typeof target.closest === 'function') {
+        const interactiveAncestor = target.closest(INTERACTIVE_DESCENDANT_SELECTOR);
+        if (interactiveAncestor && interactiveAncestor !== container) {
+          if (!container || typeof container.contains !== 'function') return true;
+          return container.contains(interactiveAncestor);
+        }
+      }
+      let node = target.parentNode ?? target.parentElement ?? null;
+      while (node && node !== container) {
+        if (isInteractiveNode(node)) return true;
+        node = node.parentNode ?? node.parentElement ?? null;
+      }
+      return false;
     }
 
     function emitLocalPointerPosition(event, { immediate = false } = {}) {
@@ -11019,24 +11046,80 @@ export function createPrivateMeetingRuntime({
       );
     });
 
+    function announceBoardPan(camera, { isHome = false } = {}) {
+      if (!announcer?.announcePolite) return;
+      if (isHome) {
+        announcer.announcePolite(translate('meeting.boardKeyboardPanResetAnnounce'), {
+          dedupeKey: MEETING_WHITEBOARD_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+        return;
+      }
+      if (!camera) return;
+      const x = Math.round(
+        ((camera.centerX - MEETING_WHITEBOARD_WORLD_MIN) / MEETING_WHITEBOARD_WORLD_SPAN) * 100,
+      );
+      const y = Math.round(
+        ((camera.centerY - MEETING_WHITEBOARD_WORLD_MIN) / MEETING_WHITEBOARD_WORLD_SPAN) * 100,
+      );
+      announcer.announcePolite(translate('meeting.boardKeyboardPanAnnounce', { x, y }), {
+        dedupeKey: MEETING_WHITEBOARD_ANNOUNCE_KEY,
+        forceRepeat: true,
+      });
+    }
+
     boardKeyboardSurface = createKeyboard2DSurfaceController({
       initialX: 0.5,
       initialY: 0.5,
+      panCoarseStep: 0.15,
+      panFineStep: 0.03,
       isEnabled: () => {
         const activeZone = getActiveZone();
-        return Boolean(activeZone && !isSlideLockedByOther(activeZone.id));
+        if (!activeZone) return false;
+        if (boardTool === 'hand') return true;
+        return !isSlideLockedByOther(activeZone.id);
       },
+      panMode: () => boardTool === 'hand',
       allowActionKey: () => boardTool !== 'select' && boardTool !== 'hand',
       allowEscapeKey: () => Boolean(activeBoardStroke),
+      onPan: ({ dx, dy, isHome }) => {
+        const activeZone = getActiveZone();
+        if (!activeZone) return;
+        boardCanvasFocused = true;
+        if (isHome) {
+          setBoardCamera(activeZone.id, MEETING_WHITEBOARD_DEFAULT_CAMERA, {
+            userInitiated: true,
+            broadcast: true,
+          });
+          announceBoardPan(MEETING_WHITEBOARD_DEFAULT_CAMERA, { isHome: true });
+          return;
+        }
+        const cam = getBoardCamera(activeZone.id);
+        const zoom = Number.isFinite(cam.zoom) && cam.zoom > 0 ? cam.zoom : 1;
+        const nextCamera = setBoardCamera(
+          activeZone.id,
+          {
+            centerX: cam.centerX + dx / zoom,
+            centerY: cam.centerY + dy / zoom,
+            zoom: cam.zoom,
+          },
+          { userInitiated: true, broadcast: true },
+        );
+        if (nextCamera) {
+          announceBoardPan(nextCamera, { isHome: false });
+        }
+      },
       onMove: ({ x, y }) => {
         const activeZone = getActiveZone();
         if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
         boardCanvasFocused = true;
         if (activeBoardStroke && activeBoardStroke.spotId === activeZone.id) {
+          const cam = getBoardCamera(activeZone.id);
+          const [wx, wy] = screenToWorld(x, y, cam, 1, 1);
           const pts = activeBoardStroke.stroke.points;
           const prev = pts[pts.length - 1];
-          if (!prev || prev[0] !== x || prev[1] !== y) {
-            pts.push([x, y]);
+          if (!prev || prev[0] !== wx || prev[1] !== wy) {
+            pts.push([wx, wy]);
             if (pts.length > WHITEBOARD_PREVIEW_MAX_POINTS) {
               activeBoardStroke.stroke.points = compactWhiteboardPreviewPoints(
                 pts,
@@ -11077,6 +11160,8 @@ export function createPrivateMeetingRuntime({
             boardTool === 'eraser'
               ? MEETING_WHITEBOARD_DEFAULT_ERASER_WIDTH
               : MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH;
+          const cam = getBoardCamera(activeZone.id);
+          const [wx, wy] = screenToWorld(x, y, cam, 1, 1);
           activeBoardStroke = {
             spotId: activeZone.id,
             pageId: getActiveBoardPageId(activeZone.id),
@@ -11087,7 +11172,7 @@ export function createPrivateMeetingRuntime({
               tool: boardTool,
               color: boardColor,
               width,
-              points: [[x, y]],
+              points: [[wx, wy]],
             },
           };
           controller.syncBoardPreview(activeZone.id, { rect });
@@ -11098,18 +11183,23 @@ export function createPrivateMeetingRuntime({
           return;
         }
         if (WHITEBOARD_ITEM_TOOL_SET.has(boardTool)) {
+          const cam = getBoardCamera(activeZone.id);
+          const [wx, wy] = screenToWorld(x, y, cam, 1, 1);
           if (boardTool === 'arrow') {
             addBoardItem(activeZone.id, 'arrow', {
-              x,
-              y,
-              x2: Math.min(1, x + MEETING_WHITEBOARD_ITEM_DEFAULTS.arrow.dx),
-              y2: y,
+              x: wx,
+              y: wy,
+              x2: Math.min(
+                MEETING_WHITEBOARD_WORLD_MAX,
+                wx + MEETING_WHITEBOARD_ITEM_DEFAULTS.arrow.dx,
+              ),
+              y2: wy,
             });
           } else {
             const defaults = MEETING_WHITEBOARD_ITEM_DEFAULTS[boardTool];
             addBoardItem(activeZone.id, boardTool, {
-              x: x - defaults.w / 2,
-              y: y - defaults.h / 2,
+              x: wx - defaults.w / 2,
+              y: wy - defaults.h / 2,
             });
           }
         }
@@ -11189,20 +11279,45 @@ export function createPrivateMeetingRuntime({
         releaseSpacePan();
       }
     });
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('keyup', (event) => {
+    const boardWin =
+      resolveDoc(boardCanvasEl, boardBodyEl)?.defaultView ??
+      (typeof window !== 'undefined' ? window : null);
+    if (boardWin && typeof boardWin.addEventListener === 'function') {
+      boardWin.addEventListener('keyup', (event) => {
         if (event.key === ' ' || event.code === 'Space') {
           releaseSpacePan();
         }
       });
-      window.addEventListener('blur', releaseSpacePan);
+      boardWin.addEventListener('blur', releaseSpacePan);
     }
     boardBodyEl?.addEventListener('keydown', (event) => {
       const activeZone = getActiveZone();
       if (!activeZone) return;
-      const tag = event?.target?.tagName?.toUpperCase?.() ?? '';
-      const isTextInput = tag === 'INPUT' || tag === 'TEXTAREA';
-      if (!isTextInput && (event.code === 'Space' || event.key === ' ')) {
+      const isSpaceKey = event.code === 'Space' || event.key === ' ';
+      if (isSpaceKey) {
+        if (isInteractiveDescendantTarget(event.target, boardBodyEl)) {
+          return;
+        }
+        const target = event.target;
+        const isMinimapTarget = Boolean(
+          boardMinimapCanvasEl &&
+            target &&
+            (target === boardMinimapCanvasEl ||
+              (typeof boardMinimapCanvasEl.contains === 'function' &&
+                boardMinimapCanvasEl.contains(target))),
+        );
+        if (isMinimapTarget) {
+          return;
+        }
+        const isCanvasOrStageTarget =
+          !target ||
+          target === boardCanvasEl ||
+          target === boardStageEl ||
+          target === boardBodyEl ||
+          target === boardItemsLayerEl;
+        if (!isCanvasOrStageTarget) {
+          return;
+        }
         if (!boardSpacePanHeld) {
           boardSpacePanHeld = true;
           controller.syncBoard(activeZone.id);
@@ -11231,11 +11346,10 @@ export function createPrivateMeetingRuntime({
     });
     boardBodyEl?.addEventListener('keyup', (event) => {
       if (event.code === 'Space' || event.key === ' ') {
-        if (boardSpacePanHeld) {
-          boardSpacePanHeld = false;
-          const activeZone = getActiveZone();
-          if (activeZone) controller.syncBoard(activeZone.id);
+        if (isInteractiveDescendantTarget(event.target, boardBodyEl)) {
+          return;
         }
+        releaseSpacePan();
       }
     });
 
@@ -11383,6 +11497,42 @@ export function createPrivateMeetingRuntime({
     };
     boardMinimapCanvasEl?.addEventListener('pointerup', finishMinimapDrag);
     boardMinimapCanvasEl?.addEventListener('pointercancel', finishMinimapDrag);
+    boardMinimapKeyboardSurface = createKeyboard2DSurfaceController({
+      panMode: true,
+      panCoarseStep: 0.1,
+      panFineStep: 0.02,
+      isEnabled: () => Boolean(getActiveZone()),
+      allowActionKey: false,
+      allowEscapeKey: false,
+      onPan: ({ dx, dy, isHome }) => {
+        const activeZone = getActiveZone();
+        if (!activeZone) return;
+        if (isHome) {
+          setBoardCamera(activeZone.id, MEETING_WHITEBOARD_DEFAULT_CAMERA, {
+            userInitiated: true,
+            broadcast: true,
+          });
+          announceBoardPan(MEETING_WHITEBOARD_DEFAULT_CAMERA, { isHome: true });
+          return;
+        }
+        const cam = getBoardCamera(activeZone.id);
+        const nextCamera = setBoardCamera(
+          activeZone.id,
+          {
+            centerX: cam.centerX + dx * MEETING_WHITEBOARD_WORLD_SPAN,
+            centerY: cam.centerY + dy * MEETING_WHITEBOARD_WORLD_SPAN,
+            zoom: cam.zoom,
+          },
+          { userInitiated: true, broadcast: true },
+        );
+        if (nextCamera) {
+          announceBoardPan(nextCamera, { isHome: false });
+        }
+      },
+    });
+    boardMinimapCanvasEl?.addEventListener('keydown', (event) => {
+      boardMinimapKeyboardSurface.handleKeyDown(event);
+    });
 
     function isScrollableBoardEditorTarget(target) {
       if (!target) return false;
@@ -13451,6 +13601,7 @@ export function createPrivateMeetingRuntime({
     boardCanvasFocused = false;
     slidePointerSurface?.reset?.();
     boardKeyboardSurface?.reset?.();
+    boardMinimapKeyboardSurface?.reset?.();
     meetingPresenters.clear();
     meetingZoneLocks.clear();
     incomingZoneKnocks.clear();

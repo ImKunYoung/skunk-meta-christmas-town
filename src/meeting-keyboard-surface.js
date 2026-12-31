@@ -16,10 +16,12 @@ function resolveFlag(flagOrFn, event) {
 }
 
 /**
- * Shared 2D keyboard cursor controller for spatial surfaces (slide laser pointer
- * and shared whiteboard). Tracks normalized coordinates in [0, 1], supports
- * Arrow coarse steps (0.05), Shift+Arrow fine steps (0.01), Home center reset
- * (0.5, 0.5), and optional Space/Enter action and Escape cancel/exit keys.
+ * Shared 2D keyboard cursor controller for spatial surfaces (slide laser pointer,
+ * shared whiteboard canvas, and whiteboard minimap). Tracks normalized coordinates
+ * in [0, 1], supports Arrow coarse steps (0.05), Shift+Arrow fine steps (0.01),
+ * Home center reset (0.5, 0.5), optional Space/Enter action and Escape cancel/exit
+ * keys, and an optional pan mode (`panMode` + `onPan`) that emits unclamped step
+ * deltas (`dx`, `dy`, `fine`, `isHome`) for infinite-canvas panning.
  *
  * Only calls preventDefault/stopPropagation on handled keys and never intercepts
  * Tab or modifier shortcuts (Ctrl/Meta/Alt), preserving WCAG 2.2 SC 2.1.2.
@@ -29,11 +31,15 @@ export function createKeyboard2DSurfaceController({
   initialY = 0.5,
   coarseStep = DEFAULT_COARSE_STEP,
   fineStep = DEFAULT_FINE_STEP,
+  panCoarseStep = coarseStep,
+  panFineStep = fineStep,
   precision = DEFAULT_PRECISION,
   isEnabled = () => true,
+  panMode = false,
   allowActionKey = false,
   allowEscapeKey = false,
   onMove = null,
+  onPan = null,
   onAction = null,
   onEscape = null,
 } = {}) {
@@ -71,7 +77,8 @@ export function createKeyboard2DSurfaceController({
 
     const key = event.key;
     const fine = Boolean(event.shiftKey);
-    const step = fine ? fineStep : coarseStep;
+    const isPanActive = resolveFlag(panMode, event);
+    const step = isPanActive ? (fine ? panFineStep : panCoarseStep) : fine ? fineStep : coarseStep;
 
     let dx = 0;
     let dy = 0;
@@ -98,6 +105,10 @@ export function createKeyboard2DSurfaceController({
     if (isMove) {
       event.preventDefault?.();
       event.stopPropagation?.();
+      if (isPanActive) {
+        onPan?.({ dx, dy, key, fine, isHome, event });
+        return { handled: true, action: 'pan', dx, dy, fine, isHome, x, y };
+      }
       const prevX = x;
       const prevY = y;
       if (isHome) {

@@ -1958,6 +1958,11 @@
   cursor: pointer;
   touch-action: none;
 }
+.meeting-board-minimap-canvas:focus-visible,
+#meeting-board-minimap-canvas:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: -2px;
+}
 .meeting-board-items-layer {
   position: absolute;
   inset: 0;

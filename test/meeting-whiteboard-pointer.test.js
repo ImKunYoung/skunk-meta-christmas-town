@@ -8,8 +8,12 @@ import {
   MEETING_POINTER_STALE_MS,
   MEETING_POINTER_THROTTLE_MS,
   MEETING_WHITEBOARD_COLORS,
+  MEETING_WHITEBOARD_DEFAULT_CAMERA,
   MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE,
   MEETING_WHITEBOARD_MAX_STROKES,
+  MEETING_WHITEBOARD_WORLD_MAX,
+  MEETING_WHITEBOARD_WORLD_MIN,
+  MEETING_WHITEBOARD_WORLD_SPAN,
   normalizeMeetingPointer,
   normalizeMeetingWhiteboard,
   validateMeetingPointerCoords,
@@ -2380,4 +2384,335 @@ test('slide pointer anchors vertical coordinates to scrollTop and scrollHeight a
   });
   assert.equal(pointerOverlay.style.height, '');
   assert.equal(pointerCursor.style.transform, 'translate3d(240px, 135px, 0) translate(-6px, -6px)');
+});
+
+test('createKeyboard2DSurfaceController panMode emits unclamped step deltas, Home reset, and never traps Tab', () => {
+  let panEnabled = true;
+  const pans = [];
+  const moves = [];
+  const surface = createKeyboard2DSurfaceController({
+    initialX: 0.5,
+    initialY: 0.5,
+    coarseStep: 0.05,
+    fineStep: 0.01,
+    panCoarseStep: 0.2,
+    panFineStep: 0.04,
+    panMode: () => panEnabled,
+    onPan: (ev) => pans.push(ev),
+    onMove: (ev) => moves.push(ev),
+  });
+
+  // Repeated ArrowRight calls emit unclamped pan deltas beyond [0, 1] without mutating cursor position
+  for (let i = 0; i < 8; i += 1) {
+    const ev = createKeyEvent('ArrowRight');
+    const res = surface.handleKeyDown(ev);
+    assert.equal(res.handled, true);
+    assert.equal(res.action, 'pan');
+    assert.equal(res.dx, 0.2);
+    assert.equal(res.dy, 0);
+    assert.equal(res.fine, false);
+    assert.equal(res.isHome, false);
+    assert.equal(ev.prevented, true);
+    assert.equal(ev.stopped, true);
+  }
+  assert.equal(pans.length, 8);
+  assert.equal(moves.length, 0);
+  assert.deepEqual(surface.getPosition(), { x: 0.5, y: 0.5 });
+
+  // Shift+ArrowUp emits fine pan delta
+  const fineUp = createKeyEvent('ArrowUp', { shiftKey: true });
+  const fineRes = surface.handleKeyDown(fineUp);
+  assert.equal(fineRes.handled, true);
+  assert.equal(fineRes.action, 'pan');
+  assert.equal(fineRes.dx, 0);
+  assert.equal(fineRes.dy, -0.04);
+  assert.equal(fineRes.fine, true);
+  assert.equal(fineRes.isHome, false);
+
+  // Home emits isHome: true with zero delta
+  const homeEv = createKeyEvent('Home');
+  const homeRes = surface.handleKeyDown(homeEv);
+  assert.equal(homeRes.handled, true);
+  assert.equal(homeRes.action, 'pan');
+  assert.equal(homeRes.isHome, true);
+  assert.equal(homeRes.dx, 0);
+  assert.equal(homeRes.dy, 0);
+
+  // Tab and Ctrl shortcuts are never trapped in panMode
+  const tabEv = createKeyEvent('Tab');
+  assert.equal(surface.handleKeyDown(tabEv).handled, false);
+  assert.equal(tabEv.prevented, false);
+  assert.equal(tabEv.stopped, false);
+
+  const ctrlEv = createKeyEvent('ArrowLeft', { ctrlKey: true });
+  assert.equal(surface.handleKeyDown(ctrlEv).handled, false);
+  assert.equal(ctrlEv.prevented, false);
+
+  // Disabling panMode resumes clamped [0, 1] cursor movement
+  panEnabled = false;
+  const moveRes = surface.handleKeyDown(createKeyEvent('ArrowLeft'));
+  assert.equal(moveRes.handled, true);
+  assert.equal(moveRes.action, 'move');
+  assert.deepEqual(surface.getPosition(), { x: 0.45, y: 0.5 });
+  assert.equal(moves.length, 1);
+});
+
+test('whiteboard Space-pan skips interactive descendants while preserving canvas/stage Space+drag and window blur cleanup', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { byId, swatches, getElementById, win } = createFakeMeetingDom({
+    preset: 'whiteboard-canvas',
+  });
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({ id: 'self-1', name: 'Mina' }),
+    getIsRoomHost: () => false,
+    triggerMeetingWhiteboardAction: () => true,
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+    requestAnimationFrameFn: (fn) => {
+      fn();
+      return 1;
+    },
+    cancelAnimationFrameFn: () => {},
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-board-toggle').click();
+
+  const boardBody = byId.get('meeting-board-body');
+  const boardStage = byId.get('meeting-board-stage');
+  const canvas = byId.get('meeting-board-canvas');
+  const minimapCanvas = byId.get('meeting-board-minimap-canvas');
+
+  // Native buttons, swatch child span, role="tab", link, select, input, textarea, contenteditable are NOT intercepted
+  const stickyBtn = byId.get('meeting-board-tool-sticky');
+  const swatchDot = {
+    tagName: 'SPAN',
+    parentNode: swatches[0],
+    closest(selector) {
+      return selector.includes('button') ? swatches[0] : null;
+    },
+  };
+  const pageTab = {
+    tagName: 'DIV',
+    getAttribute(attr) {
+      return attr === 'role' ? 'tab' : null;
+    },
+  };
+  const interactiveTargets = [
+    stickyBtn,
+    swatches[0],
+    swatchDot,
+    byId.get('meeting-board-undo'),
+    byId.get('meeting-board-zoom-in'),
+    pageTab,
+    { tagName: 'A' },
+    { tagName: 'SELECT' },
+    { tagName: 'INPUT' },
+    { tagName: 'TEXTAREA' },
+    { tagName: 'DIV', isContentEditable: true },
+  ];
+
+  for (const target of interactiveTargets) {
+    const spaceDown = createKeyEvent(' ', { code: 'Space', target });
+    boardBody.dispatchEvent(spaceDown);
+    assert.equal(
+      spaceDown.prevented,
+      false,
+      `Expected Space keydown not to preventDefault on ${target.id || target.tagName}`,
+    );
+    assert.equal(
+      canvas.dataset.panning,
+      'none',
+      `Expected boardSpacePanHeld to stay false for ${target.id || target.tagName}`,
+    );
+  }
+
+  // Minimap canvas target does not activate canvas Space-pan
+  const minimapSpace = createKeyEvent(' ', { code: 'Space', target: minimapCanvas });
+  boardBody.dispatchEvent(minimapSpace);
+  assert.equal(minimapSpace.prevented, false);
+  assert.equal(canvas.dataset.panning, 'none');
+
+  // Stage background target activates Space-pan and releases on keyup
+  const stageSpaceDown = createKeyEvent(' ', { code: 'Space', target: boardStage });
+  boardBody.dispatchEvent(stageSpaceDown);
+  assert.equal(stageSpaceDown.prevented, true);
+  assert.equal(canvas.dataset.panning, 'ready');
+
+  boardBody.dispatchEvent(
+    createKeyEvent(' ', { type: 'keyup', code: 'Space', target: boardStage }),
+  );
+  assert.equal(canvas.dataset.panning, 'none');
+
+  // Canvas Space hold + pointer drag pans camera, and window blur clears boardSpacePanHeld
+  const canvasSpaceDown = createKeyEvent(' ', { code: 'Space', target: canvas });
+  boardBody.dispatchEvent(canvasSpaceDown);
+  assert.equal(canvasSpaceDown.prevented, true);
+  assert.equal(canvas.dataset.panning, 'ready');
+
+  win.dispatchEvent({ type: 'blur' });
+  assert.equal(canvas.dataset.panning, 'none');
+});
+
+test('whiteboard Hand tool keyboard panning, screenToWorld edits in panned viewport, and minimap keyboard navigation work without trapping Tab', () => {
+  setLocale('en');
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /<canvas id="meeting-board-minimap-canvas"[^>]*tabindex="0"[^>]*role="img"[^>]*data-i18n-aria-label="meeting\.boardMinimapCanvasAria"[^>]*aria-describedby="meeting-board-hint"/,
+  );
+  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  assert.match(css, /#meeting-board-minimap-canvas:focus-visible/);
+
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-canvas' });
+
+  const sentWhiteboard = [];
+  const announcements = [];
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({ id: 'self-1', name: 'Mina' }),
+    getIsRoomHost: () => false,
+    triggerMeetingWhiteboardAction: (spotId, payload) => {
+      sentWhiteboard.push({ spotId, ...payload });
+      return true;
+    },
+    announcer: {
+      announcePolite: (msg) => announcements.push(msg),
+      resetKey: () => {},
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+    requestAnimationFrameFn: (fn) => {
+      fn();
+      return 1;
+    },
+    cancelAnimationFrameFn: () => {},
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-board-toggle').click();
+
+  const canvas = byId.get('meeting-board-canvas');
+  const minimapCanvas = byId.get('meeting-board-minimap-canvas');
+
+  // 1. Hand tool keyboard panning at zoom 1.0 (coarse 0.15, fine 0.03)
+  byId.get('meeting-board-tool-hand').click();
+  canvas.focus();
+
+  const panRight = createKeyEvent('ArrowRight');
+  canvas.dispatchEvent(panRight);
+  assert.equal(panRight.prevented, true);
+  assert.equal(panRight.stopped, true);
+  assert.match(announcements[announcements.length - 1], /Whiteboard view moved/i);
+
+  // Pan multiple coarse steps right and down so camera moves beyond [0, 1]
+  for (let i = 0; i < 6; i += 1) {
+    canvas.dispatchEvent(createKeyEvent('ArrowRight'));
+  }
+  canvas.dispatchEvent(createKeyEvent('ArrowDown', { shiftKey: true }));
+  // centerX = 0.5 + 7 * 0.15 = 1.55, centerY = 0.5 + 0.03 = 0.53
+
+  // 2. Switch to Pen and draw via keyboard -> stroke lands in panned world coordinates (~1.55, 0.53)
+  byId.get('meeting-board-tool-pen').click();
+  canvas.dispatchEvent(createKeyEvent(' '));
+  canvas.dispatchEvent(createKeyEvent('ArrowRight'));
+  canvas.dispatchEvent(createKeyEvent('Enter'));
+  assert.equal(sentWhiteboard.length, 1);
+  assert.equal(sentWhiteboard[0].action, 'stroke');
+  assert.deepEqual(sentWhiteboard[0].stroke.points, [
+    [1.55, 0.53],
+    [1.6, 0.53],
+  ]);
+
+  // 3. Switch to Sticky and place via keyboard -> item lands in panned world coordinates
+  byId.get('meeting-board-tool-sticky').click();
+  canvas.dispatchEvent(createKeyEvent('Enter'));
+  assert.equal(sentWhiteboard.length, 2);
+  assert.equal(sentWhiteboard[1].action, 'item_add');
+  assert.equal(sentWhiteboard[1].item.type, 'sticky');
+  assert.ok(
+    sentWhiteboard[1].item.x > 1.0,
+    `Expected sticky note in panned viewport (x=${sentWhiteboard[1].item.x})`,
+  );
+
+  // 4. Switch to Hand tool and verify zoom-scaled panning and Home reset
+  byId.get('meeting-board-tool-hand').click();
+  byId.get('meeting-board-zoom-in').click(); // zoom = 1.25
+  canvas.dispatchEvent(createKeyEvent('ArrowRight')); // +0.15 / 1.25 = +0.12 -> centerX = 1.67
+  const homeEv = createKeyEvent('Home');
+  canvas.dispatchEvent(homeEv);
+  assert.equal(homeEv.prevented, true);
+  assert.match(announcements[announcements.length - 1], /reset to center/i);
+
+  // Confirm camera reset to default by placing a pen stroke at cursor (0.55, 0.5)
+  byId.get('meeting-board-tool-pen').click();
+  canvas.dispatchEvent(createKeyEvent(' '));
+  canvas.dispatchEvent(createKeyEvent('Enter'));
+  assert.deepEqual(sentWhiteboard[2].stroke.points, [[0.55, 0.5]]);
+
+  // 5. Minimap keyboard navigation jumps across MEETING_WHITEBOARD_WORLD_SPAN without trapping Tab
+  const miniTab = createKeyEvent('Tab');
+  minimapCanvas.dispatchEvent(miniTab);
+  assert.equal(miniTab.prevented, false);
+  assert.equal(miniTab.stopped, false);
+
+  // Coarse step on minimap = 0.1 * WORLD_SPAN (0.9 world units); 6 presses reaches WORLD_MAX (5)
+  for (let i = 0; i < 6; i += 1) {
+    const miniRight = createKeyEvent('ArrowRight');
+    minimapCanvas.dispatchEvent(miniRight);
+    assert.equal(miniRight.prevented, true);
+    assert.equal(miniRight.stopped, true);
+  }
+  // Fine step up = -0.02 * WORLD_SPAN (-0.18 world units) -> centerY = 0.5 - 0.18 = 0.32
+  minimapCanvas.dispatchEvent(createKeyEvent('ArrowUp', { shiftKey: true }));
+  assert.match(announcements[announcements.length - 1], /100%/);
+
+  // Draw at center cursor (Home cursor first) to verify camera is at WORLD_MAX = 5, centerY = 0.32
+  canvas.dispatchEvent(createKeyEvent('Home'));
+  canvas.dispatchEvent(createKeyEvent(' '));
+  canvas.dispatchEvent(createKeyEvent('Enter'));
+  assert.deepEqual(sentWhiteboard[3].stroke.points, [[MEETING_WHITEBOARD_WORLD_MAX, 0.32]]);
+
+  // Pan all the way left to WORLD_MIN (-4) via minimap
+  for (let i = 0; i < 12; i += 1) {
+    minimapCanvas.dispatchEvent(createKeyEvent('ArrowLeft'));
+  }
+  canvas.dispatchEvent(createKeyEvent(' '));
+  canvas.dispatchEvent(createKeyEvent('Enter'));
+  assert.deepEqual(sentWhiteboard[4].stroke.points, [[MEETING_WHITEBOARD_WORLD_MIN, 0.32]]);
+
+  // Minimap Home resets camera back to default (0.5, 0.5)
+  const miniHome = createKeyEvent('Home');
+  minimapCanvas.dispatchEvent(miniHome);
+  assert.equal(miniHome.prevented, true);
+  assert.match(announcements[announcements.length - 1], /reset to center/i);
+  canvas.dispatchEvent(createKeyEvent(' '));
+  canvas.dispatchEvent(createKeyEvent('Enter'));
+  assert.deepEqual(sentWhiteboard[5].stroke.points, [
+    [MEETING_WHITEBOARD_DEFAULT_CAMERA.centerX, MEETING_WHITEBOARD_DEFAULT_CAMERA.centerY],
+  ]);
+
+  // Verify hint text and KO locale strings
+  assert.match(t('meeting.boardKeyboardHint'), /Hand tool/i);
+  assert.match(t('meeting.boardKeyboardHint'), /minimap/i);
+  setLocale('ko');
+  assert.match(t('meeting.boardMinimapCanvasAria'), /[가-힣]/);
+  assert.match(t('meeting.boardKeyboardHint'), /[가-힣]/);
+  assert.match(t('meeting.boardKeyboardPanAnnounce', { x: 50, y: 50 }), /[가-힣]/);
+  assert.match(t('meeting.boardKeyboardPanResetAnnounce'), /[가-힣]/);
+  setLocale('en');
+  assert.equal(MEETING_WHITEBOARD_WORLD_SPAN, 9);
 });
