@@ -1031,6 +1031,7 @@ export const MESSAGES_EN_HUD = {
   'visitorCard.closedAnnounce': 'Closed visitor actions',
   'visitorCard.linksAria': 'Visitor links',
   'visitorCard.linkOpensNewTabAria': '{label} (opens in a new tab)',
+  'visitorCard.linkWithHostOpensNewTabAria': '{label}, {host} (opens in a new tab)',
   'profile.sectionTitle': 'Your profile',
   'profile.roleLabel': 'Role / title',
   'profile.rolePlaceholder': 'e.g. Frontend Engineer',

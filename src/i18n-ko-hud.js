@@ -1038,6 +1038,7 @@ export const MESSAGES_KO_HUD = {
   'visitorCard.closedAnnounce': '방문자 작업을 닫았습니다',
   'visitorCard.linksAria': '방문자 링크',
   'visitorCard.linkOpensNewTabAria': '{label} (새 탭에서 열림)',
+  'visitorCard.linkWithHostOpensNewTabAria': '{label}, {host} (새 탭에서 열림)',
   'profile.sectionTitle': '내 프로필',
   'profile.roleLabel': '역할 / 직함',
   'profile.rolePlaceholder': '예: 프론트엔드 개발자',
