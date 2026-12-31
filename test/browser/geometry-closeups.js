@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join as joinPath, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launchBrowser, startCityServer } from '../helpers/browser.js';
+import { validateRenderedFrame } from '../helpers/photometrics.js';
 import {
   createAuditContext,
   diffAndWriteBaselinePng,
@@ -58,6 +59,26 @@ export const CLOSEUP_VIEWS = Object.freeze([
     name: 'bridge-terrace-east-approach',
     category: 'bridge',
     query: '?x=-37.5&z=42.05&floor=7.2&yaw=-1.5708',
+  }),
+  Object.freeze({
+    name: 'gothic-castle-courtyard-portal',
+    category: 'gothic-castle',
+    query: '?x=0&z=556&floor=18.9&yaw=0',
+  }),
+  Object.freeze({
+    name: 'gothic-castle-candlelit-hall',
+    category: 'gothic-castle',
+    query: '?x=0&z=584&floor=18.9&yaw=0',
+  }),
+  Object.freeze({
+    name: 'wizarding-village-high-street',
+    category: 'wizarding-village',
+    query: '?x=-252&z=225.5&floor=8.1&yaw=-1.35',
+  }),
+  Object.freeze({
+    name: 'wizarding-village-square',
+    category: 'wizarding-village',
+    query: '?x=-290&z=232&floor=8.1&yaw=-1.5708',
   }),
 ]);
 
@@ -141,6 +162,7 @@ export async function runGeometryCloseups(options = {}) {
         const filePath = joinPath(outDir, fileName);
         const pngBytes = await page.screenshot({ type: 'png', animations: 'disabled' });
         await writeFile(filePath, pngBytes);
+        const frame = validateRenderedFrame(pngBytes);
 
         const diffSummary = baselineDir
           ? await diffAndWriteBaselinePng({
@@ -157,13 +179,15 @@ export async function runGeometryCloseups(options = {}) {
           category: view.category,
           query: view.query,
           bytes: pngBytes.length,
+          frame,
           diff: diffSummary,
         };
         const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
         const diffNote = diffSummary
           ? ` [diff ${(diffSummary.changedRatio * 100).toFixed(2)}%]`
           : '';
-        console.log(`  captured ${view.name} (${elapsed}s)${diffNote}`);
+        const frameNote = frame.valid ? '' : ` [FRAME INVALID: ${frame.reasons.join('; ')}]`;
+        console.log(`  captured ${view.name} (${elapsed}s)${diffNote}${frameNote}`);
       }
     } finally {
       await context.close();
@@ -184,6 +208,13 @@ export async function runGeometryCloseups(options = {}) {
     }
   }
 
+  const frameFailures = [];
+  for (const [name, entry] of Object.entries(captures)) {
+    if (entry.frame && !entry.frame.valid) {
+      frameFailures.push({ name, reasons: entry.frame.reasons, metrics: entry.frame.metrics });
+    }
+  }
+
   const exceeded = [];
   if (baselineDir && maxDiffRatio !== null) {
     for (const [name, entry] of Object.entries(captures)) {
@@ -199,6 +230,10 @@ export async function runGeometryCloseups(options = {}) {
     reducedMotion: true,
     captures,
     errors,
+    frameCheck: {
+      passed: frameFailures.length === 0,
+      failed: frameFailures,
+    },
     diffCheck: baselineDir
       ? { baselineDir, maxDiffRatio, channelTolerance, passed: exceeded.length === 0, exceeded }
       : null,
@@ -212,6 +247,13 @@ export async function runGeometryCloseups(options = {}) {
     console.warn(`Captured with ${errors.length} browser error(s):`);
     for (const err of errors) console.warn(`  - ${err}`);
     if (assertDiff) process.exitCode = 1;
+  }
+  if (assertDiff && frameFailures.length > 0) {
+    console.error(`Frame integrity validation failed on ${frameFailures.length} view(s):`);
+    for (const failure of frameFailures) {
+      console.error(`  - ${failure.name}: ${failure.reasons.join('; ')}`);
+    }
+    process.exitCode = 1;
   }
   if (assertDiff && exceeded.length > 0) {
     console.error(`Pixel diff threshold exceeded on ${exceeded.length} view(s):`, exceeded);

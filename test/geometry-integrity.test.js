@@ -457,11 +457,47 @@ test('close-up harness covers multi-angle standable viewpoints for ramps, benche
     );
   }
 
-  for (const category of ['ramp', 'bench', 'hearth', 'bridge']) {
+  for (const category of [
+    'ramp',
+    'bench',
+    'hearth',
+    'bridge',
+    'gothic-castle',
+    'wizarding-village',
+  ]) {
     assert.ok(
       (countsByCategory[category] ?? 0) >= 2,
       `expected >= 2 close-up angles for "${category}", got ${countsByCategory[category] ?? 0}`,
     );
+  }
+
+  const gothicXs = district.gothicModules.map((m) => m.x).filter(Number.isFinite);
+  const gothicNorths = district.gothicModules.map((m) => m.north).filter(Number.isFinite);
+  const wizardingXs = district.wizardingModules.map((m) => m.x).filter(Number.isFinite);
+  const wizardingNorths = district.wizardingModules.map((m) => m.north).filter(Number.isFinite);
+
+  for (const view of CLOSEUP_VIEWS) {
+    const params = new URLSearchParams(view.query);
+    const x = Number(params.get('x'));
+    const north = Number(params.get('z'));
+    if (view.category === 'gothic-castle') {
+      assert.ok(
+        x >= Math.min(...gothicXs) &&
+          x <= Math.max(...gothicXs) &&
+          north >= Math.min(...gothicNorths) &&
+          north <= Math.max(...gothicNorths),
+        `gothic-castle close-up "${view.name}" (${x}, ${north}) outside gothicModules bounds`,
+      );
+    }
+    if (view.category === 'wizarding-village') {
+      assert.ok(
+        x >= Math.min(...wizardingXs) &&
+          x <= Math.max(...wizardingXs) &&
+          north >= Math.min(...wizardingNorths) &&
+          north <= Math.max(...wizardingNorths),
+        `wizarding-village close-up "${view.name}" (${x}, ${north}) outside wizardingModules bounds`,
+      );
+    }
   }
 
   const parsed = parseCloseupCliArgs(

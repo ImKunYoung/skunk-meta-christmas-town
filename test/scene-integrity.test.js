@@ -13,6 +13,7 @@ import { createNpcSystem } from '../src/npcs.js';
 import { parseVisualAuditCliArgs } from './browser/visual-audit.js';
 import {
   VISUAL_AUDIT_CATEGORIES,
+  VISUAL_AUDIT_EXPANSION_DISTRICTS,
   VISUAL_AUDIT_MANIFEST,
   validateVisualAuditManifest,
 } from './helpers/visual-audit-manifest.js';
@@ -1003,9 +1004,16 @@ test('visual-audit manifest covers all 6 scene categories with >= 2 distinct sta
       `expected at least 1 viewpoint in category "${cat}"`,
     );
   }
+  for (const expansion of VISUAL_AUDIT_EXPANSION_DISTRICTS) {
+    assert.ok(
+      validation.expansionDistrictCounts[expansion.id] >= 1,
+      `expected at least 1 multi-angle viewpoint in expansion district "${expansion.id}"`,
+    );
+  }
   assert.ok(
-    validation.angleCount >= VISUAL_AUDIT_CATEGORIES.length * 2,
-    `expected at least ${VISUAL_AUDIT_CATEGORIES.length * 2} multi-angle captures`,
+    validation.angleCount >=
+      (VISUAL_AUDIT_CATEGORIES.length + VISUAL_AUDIT_EXPANSION_DISTRICTS.length) * 2,
+    `expected at least ${(VISUAL_AUDIT_CATEGORIES.length + VISUAL_AUDIT_EXPANSION_DISTRICTS.length) * 2} multi-angle captures`,
   );
 
   // Synthetic invalid manifest: missing categories, single angle, duplicate angles, unstandable coords
@@ -1033,6 +1041,16 @@ test('visual-audit manifest covers all 6 scene categories with >= 2 distinct sta
   assert.ok(badValidation.errors.some((e) => e.includes('at least 2 camera angles')));
   assert.ok(badValidation.errors.some((e) => e.includes('not distinct')));
   assert.ok(badValidation.errors.some((e) => e.includes('Missing required visual audit category')));
+  assert.ok(
+    badValidation.errors.some((e) =>
+      e.includes('Missing required expansion district "gothic-castle"'),
+    ),
+  );
+  assert.ok(
+    badValidation.errors.some((e) =>
+      e.includes('Missing required expansion district "wizarding-village"'),
+    ),
+  );
 
   // CLI argument parser checks
   const parsed = parseVisualAuditCliArgs(
