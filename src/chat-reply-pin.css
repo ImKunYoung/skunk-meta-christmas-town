@@ -152,12 +152,12 @@
 }
 .chat-pinned-item-jump:hover,
 .chat-pinned-item-jump:focus-visible {
-  background: #362552;
+  background: var(--chat-pinned-hover-bg, #2a1d42);
   color: #ffffff;
 }
 .chat-pinned-item-author {
   flex: none;
-  color: var(--avatar-color, #ffda9e);
+  color: var(--chat-author-color, var(--avatar-color, #ffda9e));
   font-weight: 700;
 }
 .chat-pinned-item-text {

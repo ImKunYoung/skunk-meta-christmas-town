@@ -1299,7 +1299,7 @@
   background: none;
   font: inherit;
   font-weight: 700;
-  color: var(--avatar-color);
+  color: var(--chat-author-color, var(--avatar-color, #ffda9e));
   cursor: pointer;
 }
 .chat-author-btn:hover,
@@ -1752,7 +1752,7 @@
   border: 1px solid #4ad8c888;
 }
 #chat-log strong {
-  color: var(--avatar-color);
+  color: var(--chat-author-color, var(--avatar-color, #ffda9e));
 }
 .chat-target {
   display: flex;
