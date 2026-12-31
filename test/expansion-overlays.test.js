@@ -1036,8 +1036,8 @@ test('shared lantern-glow and trim materials inject BatchedMesh emissive color h
     const cacheKey = mat.customProgramCacheKey();
     assert.equal(
       cacheKey,
-      'coco-atmospheric-fog-v1',
-      'expected stone and iron to share atmospheric fog cache key without emissive vColor',
+      'coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
+      'expected stone and iron to share composed atmospheric fog and Fresnel rim cache key without emissive vColor',
     );
     const mockShader = {
       fragmentShader: THREE.ShaderLib.standard.fragmentShader,
@@ -1052,6 +1052,11 @@ test('shared lantern-glow and trim materials inject BatchedMesh emissive color h
       mockShader.fragmentShader,
       /uFogHeightFalloff/,
       'expected stone and iron to include atmospheric height fog shader',
+    );
+    assert.match(
+      mockShader.fragmentShader,
+      /cocoRimRadiance/,
+      'expected stone and iron to include Fresnel rim shader',
     );
   }
 

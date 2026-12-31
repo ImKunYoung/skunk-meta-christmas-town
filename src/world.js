@@ -48,6 +48,11 @@ import {
 import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
 import { disposeCityTriplanarLuts } from './city-triplanar-lifecycle.js';
 import { isSoftwareWebglRenderer, readWebglRendererInfo } from './diagnostics.js';
+import {
+  registerDirectDitherMaterial,
+  setDirectDitheringEnabled,
+  unregisterDirectDitherMaterial,
+} from './direct-dithering.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 import { expSmoothingFactor } from './smoothing.js';
@@ -1355,15 +1360,9 @@ export function createWorld(canvas, names, initialGraphics) {
   scene.add(accentLight);
 
   const sky = firmament();
-  const directDitherMaterials = new Set([sky.material]);
+  registerDirectDitherMaterial(sky.material, { allowUnfogged: true });
   function syncDirectDithering() {
-    const enabled = !graphics.bloom;
-    for (const mat of directDitherMaterials) {
-      if (mat.dithering !== enabled) {
-        mat.dithering = enabled;
-        mat.needsUpdate = true;
-      }
-    }
+    setDirectDitheringEnabled(!graphics.bloom);
   }
   syncDirectDithering();
   const petals = driftingPetals();
@@ -2418,9 +2417,7 @@ export function createWorld(canvas, names, initialGraphics) {
         let batches = 0;
         let nodes = 0;
         const collectDirectDither = (mat) => {
-          if (mat && !mat.transparent && mat.fog !== false && 'dithering' in mat) {
-            directDitherMaterials.add(mat);
-          }
+          registerDirectDitherMaterial(mat);
         };
         city.traverse((obj) => {
           nodes++;
@@ -2677,7 +2674,7 @@ export function createWorld(canvas, names, initialGraphics) {
         cityRoot = null;
         cityStats = { batches: 0, nodes: 0 };
       }
-      directDitherMaterials.clear();
+      unregisterDirectDitherMaterial(sky.material);
 
       releaseCharacterPbrLifecycle();
       renderer.dispose();

@@ -6,13 +6,16 @@ import { boneMat, cheekMat, eyeMat, pantsMat, shoeMat } from '../src/calavera.js
 import { createCharacter, createCharacterSystem } from '../src/character.js';
 import { createMoodAtmosphereController, INTERIOR_ZONE_FILL } from '../src/city-batching.js';
 import { applyPbrMacroVariationShader } from '../src/city-pbr.js';
+import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
 import {
   applyFresnelRimShader,
   applyFresnelRimToObject,
   buildFresnelRimCacheKey,
   FRESNEL_RIM_PRESETS,
 } from '../src/fresnel-rim.js';
+import { buildGothicCastleModules, GOTHIC_MATERIAL_CEILING } from '../src/gothic-castle-modules.js';
 import { createNpcSystem } from '../src/npcs.js';
+import { createTransitSystem } from '../src/transit.js';
 import { BLOOM_CONFIG } from '../src/world.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
@@ -292,4 +295,152 @@ test('applyFresnelRimToObject patches unique opaque MeshStandardMaterials across
   geo.dispose();
   sharedMat.dispose();
   glassMat.dispose();
+});
+
+test('expansion overlays, runtime benches, Gothic castle, and transit materials chain fog and architecture Fresnel rim', () => {
+  const archKey = buildFresnelRimCacheKey(FRESNEL_RIM_PRESETS.architecture);
+  const assertFogAndRimCompile = (mat, label) => {
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    mat.onBeforeCompile(shader, null);
+    assert.match(
+      shader.fragmentShader,
+      /uFogHeightFalloff/,
+      `${label} must include atmospheric fog`,
+    );
+    assert.match(shader.fragmentShader, /cocoRimRadiance/, `${label} must include Fresnel rim`);
+    const rimIdx = shader.fragmentShader.indexOf('outgoingLight += cocoRimRadiance;');
+    const fogIdx = shader.fragmentShader.indexOf('atmosFogColor');
+    assert.ok(
+      rimIdx !== -1 && fogIdx !== -1 && rimIdx < fogIdx,
+      `${label} must inject Fresnel rim before atmospheric fog attenuation`,
+    );
+  };
+
+  // Expansion overlays (4-material pool)
+  const overlayScene = new THREE.Scene();
+  const overlays = buildExpansionOverlays(overlayScene, [
+    {
+      id: 'rim-pavilion',
+      kind: 'lantern-pavilion',
+      x: 0,
+      north: 10,
+      floor: 0,
+      lanternCount: 4,
+      accent: '#45fff4',
+      secondary: '#ff5e8a',
+    },
+    {
+      id: 'rim-stair',
+      kind: 'station-stair',
+      bounds: [10, 14, 10, 16],
+      z0: 0,
+      z1: 3,
+      axis: 'y',
+      accent: '#ff968a',
+    },
+  ]);
+  const overlayMats = [...new Set(overlays.group.children.map((m) => m.material))];
+  assert.equal(overlayMats.length, 4);
+  for (const mat of overlayMats) {
+    const key = mat.customProgramCacheKey();
+    assert.ok(
+      key.includes('coco-atmospheric-fog-v1') && key.endsWith(`|${archKey}`),
+      `unexpected overlay cache key: ${key}`,
+    );
+    assertFogAndRimCompile(mat, `overlay(${key})`);
+  }
+  overlays.dispose();
+
+  // Runtime benches
+  const benchScene = new THREE.Scene();
+  const benches = createRuntimeBenches(benchScene, [
+    { id: 'rim-bench', x: 0, north: 5, floor: 0, yaw: 0, runtime: true },
+  ]);
+  assert.ok(benches);
+  assert.equal(benches.mesh.material.customProgramCacheKey(), `coco-atmospheric-fog-v1|${archKey}`);
+  assertFogAndRimCompile(benches.mesh.material, 'runtime-bench');
+  benches.dispose();
+
+  // Gothic castle modules (4-material pool)
+  const gothicScene = new THREE.Scene();
+  const gothic = buildGothicCastleModules(gothicScene, [
+    {
+      id: 'rim-gothic-corridor',
+      kind: 'ribbed-corridor',
+      x: 0,
+      north: 7,
+      floor: 0,
+      width: 4.4,
+      length: 12,
+      height: 4.8,
+      glassColor: '#d9487b',
+    },
+    {
+      id: 'rim-gothic-balcony',
+      kind: 'gothic-balcony',
+      x: 0,
+      north: 20,
+      floor: 3.6,
+      width: 5.4,
+      depth: 2.8,
+    },
+    {
+      id: 'rim-gothic-turret',
+      kind: 'conical-turret',
+      x: -10,
+      north: 20,
+      floor: 0,
+      radius: 2.8,
+      shaftHeight: 7.2,
+      spireHeight: 5.4,
+      entrySide: 'south',
+    },
+  ]);
+  const gothicMats = new Set();
+  gothic.group.traverse((obj) => {
+    if (obj.isMesh && obj.material) gothicMats.add(obj.material);
+  });
+  assert.ok(
+    gothicMats.size === GOTHIC_MATERIAL_CEILING,
+    `expected ${GOTHIC_MATERIAL_CEILING} Gothic materials, got ${gothicMats.size}`,
+  );
+  const gothicKeys = new Set();
+  for (const mat of gothicMats) {
+    const key = mat.customProgramCacheKey();
+    gothicKeys.add(key);
+    assert.ok(
+      key.includes('coco-atmospheric-fog-v1') && key.endsWith(`|${archKey}`),
+      `unexpected Gothic cache key: ${key}`,
+    );
+    assertFogAndRimCompile(mat, `gothic(${key})`);
+  }
+  assert.deepEqual([...gothicKeys].sort(), [
+    `coco-atmospheric-fog-v1|${archKey}`,
+    `gothic-batched-emissive-vcolor|coco-atmospheric-fog-v1|${archKey}`,
+  ]);
+  gothic.dispose();
+
+  // Transit vehicles (trolleys and cable cars)
+  const transitScene = new THREE.Scene();
+  const transitSys = createTransitSystem(transitScene);
+  const transitMats = new Set();
+  transitScene.traverse((obj) => {
+    if (obj.isMesh && obj.material?.isMeshStandardMaterial && !obj.material.transparent) {
+      transitMats.add(obj.material);
+    }
+  });
+  assert.ok(transitMats.size > 0, 'expected opaque MeshStandardMaterials on transit vehicles');
+  for (const mat of transitMats) {
+    const key = mat.customProgramCacheKey();
+    assert.ok(
+      key.includes('coco-atmospheric-fog-v1') && key.endsWith(`|${archKey}`),
+      `unexpected transit cache key: ${key}`,
+    );
+    assertFogAndRimCompile(mat, `transit(${key})`);
+  }
+  transitSys.dispose();
 });

@@ -7,6 +7,7 @@ import {
   geometryAttributeSignature,
   geometryTriangleCount,
 } from './batched-mesh-utils.js';
+import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 
 const DEFAULT_MAX_MERGED_SPHERE_RADIUS = 120;
 const DEFAULT_MOUNT_FRAME_BUDGET_MS = 8;
@@ -31,6 +32,7 @@ export function createSpatialBatchedRuntime({
   statsEntryKey,
   emissiveMaterialKeys = null,
   emissiveShader = null,
+  fresnelRimPreset = FRESNEL_RIM_PRESETS.architecture,
   sparseCellMergePolicy = 'overflow-coarsen',
   maxMergedSphereRadius = DEFAULT_MAX_MERGED_SPHERE_RADIUS,
   resolveLodDistances,
@@ -64,7 +66,11 @@ export function createSpatialBatchedRuntime({
     if (emissiveMaterialKeys?.has(key)) {
       applyBatchedEmissiveColorShader(material, emissiveShader ?? undefined);
     }
-    return applyAtmosphericFogShader(material);
+    applyAtmosphericFogShader(material);
+    if (fresnelRimPreset) {
+      applyFresnelRimShader(material, fresnelRimPreset);
+    }
+    return material;
   });
 
   const group = new THREE.Group();

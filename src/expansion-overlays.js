@@ -15,6 +15,7 @@ import {
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
+import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { GRAPHICS_PRESETS } from './graphics.js';
 import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
 
@@ -1814,15 +1815,18 @@ export function createRuntimeBenches(scene, defs = districtBenches) {
   if (runtimeDefs.length === 0) return null;
   const { wood: woodPbr } = getCharacterPbrTextures();
   const geo = buildRuntimeBenchGeometry();
-  const mat = applyAtmosphericFogShader(
-    new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.62,
-      metalness: 0.14,
-      roughnessMap: woodPbr.roughnessMap,
-      bumpMap: woodPbr.bumpMap,
-      bumpScale: 0.022,
-    }),
+  const mat = applyFresnelRimShader(
+    applyAtmosphericFogShader(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.62,
+        metalness: 0.14,
+        roughnessMap: woodPbr.roughnessMap,
+        bumpMap: woodPbr.bumpMap,
+        bumpScale: 0.022,
+      }),
+    ),
+    FRESNEL_RIM_PRESETS.architecture,
   );
   const mesh = new THREE.InstancedMesh(geo, mat, runtimeDefs.length);
   mesh.name = 'runtime-hillside-benches';
