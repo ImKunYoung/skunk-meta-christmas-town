@@ -93,8 +93,6 @@ export function computeCableCarEta(lineCars, endKey) {
   return Number.isFinite(bestEta) ? Math.max(0, bestEta) : null;
 }
 
-const { brushedMetal: metalPbr, wood: woodPbr } = getCharacterPbrTextures();
-
 function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55, options = {}) {
   const { metalness = 0, map, roughnessMap, bumpMap, bumpScale } = options;
   return applyAtmosphericFogShader(
@@ -835,6 +833,7 @@ function buildCableBoardingPlatformsGeometry(lineEntries) {
 }
 
 export function createTransitSystem(scene) {
+  const { brushedMetal: metalPbr, wood: woodPbr } = getCharacterPbrTextures();
   const trolleys = [];
   const cablecars = [];
   const trolleyInstancedMeshes = [];

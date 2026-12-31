@@ -122,41 +122,48 @@ function geometryTriangleCount(geometry) {
   return pos ? pos.count / 3 : 0;
 }
 
-const { bone: stonePbr, brushedMetal: ironPbr } = getCharacterPbrTextures();
-
-const GOTHIC_MATERIAL_PRESETS = {
-  'weathered-stone': {
-    color: 0x5a5d6e,
-    roughness: 0.84,
-    metalness: 0.04,
-    roughnessMap: stonePbr.roughnessMap,
-    bumpMap: stonePbr.bumpMap,
-    bumpScale: 0.025,
-  },
-  'dark-slate': {
-    color: 0x24293a,
-    roughness: 0.68,
-    metalness: 0.14,
-    roughnessMap: stonePbr.roughnessMap,
-    bumpMap: stonePbr.bumpMap,
-    bumpScale: 0.018,
-  },
-  'wrought-iron': {
-    color: 0x1b1e28,
-    roughness: 0.45,
-    metalness: 0.72,
-    roughnessMap: ironPbr.roughnessMap,
-    bumpMap: ironPbr.bumpMap,
-    bumpScale: 0.015,
-  },
-  'stained-glass': {
-    color: 0xffffff,
-    emissive: 0xffffff,
-    emissiveIntensity: 1.35,
-    roughness: 0.22,
-    metalness: 0.05,
-  },
-};
+function getGothicMaterialPreset(key) {
+  const { bone: stonePbr, brushedMetal: ironPbr } = getCharacterPbrTextures();
+  switch (key) {
+    case 'weathered-stone':
+      return {
+        color: 0x5a5d6e,
+        roughness: 0.84,
+        metalness: 0.04,
+        roughnessMap: stonePbr.roughnessMap,
+        bumpMap: stonePbr.bumpMap,
+        bumpScale: 0.025,
+      };
+    case 'dark-slate':
+      return {
+        color: 0x24293a,
+        roughness: 0.68,
+        metalness: 0.14,
+        roughnessMap: stonePbr.roughnessMap,
+        bumpMap: stonePbr.bumpMap,
+        bumpScale: 0.018,
+      };
+    case 'wrought-iron':
+      return {
+        color: 0x1b1e28,
+        roughness: 0.45,
+        metalness: 0.72,
+        roughnessMap: ironPbr.roughnessMap,
+        bumpMap: ironPbr.bumpMap,
+        bumpScale: 0.015,
+      };
+    case 'stained-glass':
+      return {
+        color: 0xffffff,
+        emissive: 0xffffff,
+        emissiveIntensity: 1.35,
+        roughness: 0.22,
+        metalness: 0.05,
+      };
+    default:
+      return undefined;
+  }
+}
 
 const GOTHIC_EMISSIVE_MATERIALS = new Set(['stained-glass']);
 
@@ -187,7 +194,7 @@ const GOTHIC_GEOMETRY_FACTORIES = {
 };
 
 function getGothicMaterial(materials, key) {
-  return materials.get(key, GOTHIC_MATERIAL_PRESETS[key]);
+  return materials.get(key, getGothicMaterialPreset(key));
 }
 
 function getGothicGeometry(geometries, key) {

@@ -2,7 +2,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { benches, gothicModules, overlays, wizardingModules } from '../shared/navigation.js';
+import { boneMat, cheekMat, eyeMat, pantsMat, shoeMat } from '../src/calavera.js';
+import {
+  contactShadowMat,
+  disposeCharacterPbrTextures,
+  getCharacterPbrTextureRefCount,
+  getCharacterPbrTextures,
+  getContactShadowResources,
+} from '../src/character-pbr-textures.js';
 import { optimizeInstancingAsync } from '../src/city-batching.js';
+import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
+import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
 import { createNpcSystem } from '../src/npcs.js';
 import {
   createFireworks,
@@ -14,6 +25,7 @@ import { createPresentationScreens } from '../src/presentation-screens.js';
 import { createSlideImageLoader } from '../src/slide-image-loader.js';
 import { createTransitSystem } from '../src/transit.js';
 import { createWayfindingController } from '../src/wayfinding.js';
+import { buildWizardingVillageModules } from '../src/wizarding-village-modules.js';
 import {
   createDistrictSystemsLoader,
   createLazyCharacterController,
@@ -897,4 +909,153 @@ test('hud-session.js invokes wayfinding?.dispose?.() on controller dispose while
     /wayfinding\?\.reset\(\);\s*\n\s*world\.clear\(/,
     'room reset path must continue calling wayfinding?.reset() and world.clear()',
   );
+});
+
+test('world.dispose() releases all character PBR textures and contact shadow resources and rebinds cleanly on subsequent worlds', async () => {
+  disposeCharacterPbrTextures();
+  const prevWindow = globalThis.window;
+  globalThis.window = createEventTargetMock({ devicePixelRatio: 1 });
+
+  try {
+    await withFakeDocument(async () => {
+      const makeCanvas = () => {
+        const canvas = createEventTargetMock({
+          width: 320,
+          height: 180,
+          clientWidth: 320,
+          clientHeight: 180,
+          style: {},
+          focus() {},
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 180 }),
+        });
+        const mockGl = createMockWebGL2Context(canvas);
+        canvas.getContext = () => mockGl;
+        return canvas;
+      };
+
+      const canvas = makeCanvas();
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+      const names = createFakeElement('div');
+      const world1 = createWorld(canvas, names, { bloom: false });
+      assert.equal(getCharacterPbrTextureRefCount(), 1);
+
+      const bundle1 = getCharacterPbrTextures();
+      const shadow1 = getContactShadowResources();
+      assert.equal(boneMat.map, bundle1.bone.map);
+      assert.equal(pantsMat.map, bundle1.fabric.map);
+      assert.equal(shoeMat.roughnessMap, bundle1.leather.roughnessMap);
+
+      const { scene, camera } = world1.getBeaconHost();
+      const transitHandle = createTransitSystem(scene);
+      const benchHandle = createRuntimeBenches(scene, benches);
+      const overlayHandle = buildExpansionOverlays(scene, overlays.slice(0, 2));
+      const gothicHandle = buildGothicCastleModules(scene, gothicModules.slice(0, 1));
+      const wizardingHandle = buildWizardingVillageModules(scene, wizardingModules.slice(0, 1));
+      const shadowMesh = new THREE.Mesh(shadow1.geo, shadow1.mat);
+      scene.add(shadowMesh);
+
+      renderer.compile(scene, camera);
+      renderer.render(scene, camera);
+      assert.ok(renderer.info.memory.geometries > 0);
+      assert.ok(renderer.info.memory.textures > 0);
+
+      scene.remove(shadowMesh);
+      transitHandle.dispose();
+      benchHandle.dispose();
+      overlayHandle.dispose();
+      gothicHandle.dispose();
+      wizardingHandle.dispose();
+
+      world1.dispose();
+      // Calling dispose() twice must be idempotent and not underflow ref-count
+      world1.dispose();
+
+      assert.equal(getCharacterPbrTextureRefCount(), 0);
+      assert.equal(
+        renderer.info.memory.geometries,
+        0,
+        'renderer.info.memory.geometries must return to 0 including contactShadowGeo',
+      );
+      assert.equal(
+        renderer.info.memory.textures,
+        0,
+        'renderer.info.memory.textures must return to 0 including all 17 character PBR DataTextures',
+      );
+      assert.equal(boneMat.map, null);
+      assert.equal(cheekMat.roughnessMap, null);
+      assert.equal(pantsMat.map, null);
+      assert.equal(eyeMat.roughnessMap, null);
+      assert.equal(shoeMat.roughnessMap, null);
+      assert.equal(contactShadowMat.alphaMap, null);
+
+      // Recreate world: textures, contact shadows, and consumer materials must rebind cleanly
+      const world2 = createWorld(makeCanvas(), createFakeElement('div'), { bloom: false });
+      assert.equal(getCharacterPbrTextureRefCount(), 1);
+      const bundle2 = getCharacterPbrTextures();
+      const shadow2 = getContactShadowResources();
+      assert.notEqual(bundle2, bundle1);
+      assert.notEqual(shadow2.geo, shadow1.geo);
+      assert.notEqual(shadow2.mat, shadow1.mat);
+      assert.equal(shadow2.mat.alphaMap, bundle2.contactShadow);
+      assert.equal(boneMat.map, bundle2.bone.map);
+      assert.equal(pantsMat.map, bundle2.fabric.map);
+      assert.equal(shoeMat.roughnessMap, bundle2.leather.roughnessMap);
+
+      world2.dispose();
+      assert.equal(getCharacterPbrTextureRefCount(), 0);
+      renderer.dispose();
+    });
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});
+
+test('two concurrent createWorld() instances keep character PBR textures alive until the last world disposes', async () => {
+  disposeCharacterPbrTextures();
+  const prevWindow = globalThis.window;
+  globalThis.window = createEventTargetMock({ devicePixelRatio: 1 });
+
+  try {
+    await withFakeDocument(async () => {
+      const makeCanvas = () => {
+        const canvas = createEventTargetMock({
+          width: 320,
+          height: 180,
+          clientWidth: 320,
+          clientHeight: 180,
+          style: {},
+          focus() {},
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 180 }),
+        });
+        const mockGl = createMockWebGL2Context(canvas);
+        canvas.getContext = () => mockGl;
+        return canvas;
+      };
+
+      const worldA = createWorld(makeCanvas(), createFakeElement('div'), { bloom: false });
+      const worldB = createWorld(makeCanvas(), createFakeElement('div'), { bloom: false });
+      assert.equal(getCharacterPbrTextureRefCount(), 2);
+
+      const activeBundle = getCharacterPbrTextures();
+      const activeShadow = getContactShadowResources();
+
+      // Disposing worldA twice must only decrement once and keep worldB textures alive
+      worldA.dispose();
+      worldA.dispose();
+      assert.equal(getCharacterPbrTextureRefCount(), 1);
+      assert.equal(getCharacterPbrTextures(), activeBundle);
+      assert.equal(boneMat.map, activeBundle.bone.map);
+      assert.equal(activeShadow.mat.alphaMap, activeBundle.contactShadow);
+
+      // Disposing worldB drops ref-count to 0 and releases everything
+      worldB.dispose();
+      assert.equal(getCharacterPbrTextureRefCount(), 0);
+      assert.equal(boneMat.map, null);
+      assert.equal(activeShadow.mat.alphaMap, null);
+    });
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
 });
