@@ -125,54 +125,63 @@ function geometryTriangleCount(geometry) {
   return pos ? pos.count / 3 : 0;
 }
 
-const { bone: stonePbr, brushedMetal: ironPbr } = getCharacterPbrTextures();
-
-const WIZARDING_MATERIAL_PRESETS = {
-  'cobble-stone': {
-    color: 0x736b7b,
-    roughness: 0.86,
-    metalness: 0.04,
-    roughnessMap: stonePbr.roughnessMap,
-    bumpMap: stonePbr.bumpMap,
-    bumpScale: 0.026,
-  },
-  'aged-brick': {
-    color: 0xffffff,
-    roughness: 0.82,
-    metalness: 0.03,
-    roughnessMap: stonePbr.roughnessMap,
-    bumpMap: stonePbr.bumpMap,
-    bumpScale: 0.022,
-  },
-  'dark-timber': {
-    color: 0x3a2820,
-    roughness: 0.78,
-    metalness: 0.05,
-  },
-  'slate-roof': {
-    color: 0x262e42,
-    roughness: 0.66,
-    metalness: 0.14,
-    roughnessMap: stonePbr.roughnessMap,
-    bumpMap: stonePbr.bumpMap,
-    bumpScale: 0.018,
-  },
-  'wrought-iron': {
-    color: 0x1b1e28,
-    roughness: 0.42,
-    metalness: 0.74,
-    roughnessMap: ironPbr.roughnessMap,
-    bumpMap: ironPbr.bumpMap,
-    bumpScale: 0.015,
-  },
-  'bay-window-glow': {
-    color: 0xffffff,
-    emissive: 0xffffff,
-    emissiveIntensity: 1.45,
-    roughness: 0.2,
-    metalness: 0.05,
-  },
-};
+function getWizardingMaterialPreset(key) {
+  const { bone: stonePbr, brushedMetal: ironPbr } = getCharacterPbrTextures();
+  switch (key) {
+    case 'cobble-stone':
+      return {
+        color: 0x736b7b,
+        roughness: 0.86,
+        metalness: 0.04,
+        roughnessMap: stonePbr.roughnessMap,
+        bumpMap: stonePbr.bumpMap,
+        bumpScale: 0.026,
+      };
+    case 'aged-brick':
+      return {
+        color: 0xffffff,
+        roughness: 0.82,
+        metalness: 0.03,
+        roughnessMap: stonePbr.roughnessMap,
+        bumpMap: stonePbr.bumpMap,
+        bumpScale: 0.022,
+      };
+    case 'dark-timber':
+      return {
+        color: 0x3a2820,
+        roughness: 0.78,
+        metalness: 0.05,
+      };
+    case 'slate-roof':
+      return {
+        color: 0x262e42,
+        roughness: 0.66,
+        metalness: 0.14,
+        roughnessMap: stonePbr.roughnessMap,
+        bumpMap: stonePbr.bumpMap,
+        bumpScale: 0.018,
+      };
+    case 'wrought-iron':
+      return {
+        color: 0x1b1e28,
+        roughness: 0.42,
+        metalness: 0.74,
+        roughnessMap: ironPbr.roughnessMap,
+        bumpMap: ironPbr.bumpMap,
+        bumpScale: 0.015,
+      };
+    case 'bay-window-glow':
+      return {
+        color: 0xffffff,
+        emissive: 0xffffff,
+        emissiveIntensity: 1.45,
+        roughness: 0.2,
+        metalness: 0.05,
+      };
+    default:
+      return undefined;
+  }
+}
 
 const WIZARDING_EMISSIVE_MATERIALS = new Set(['bay-window-glow']);
 
@@ -199,7 +208,7 @@ const WIZARDING_GEOMETRY_FACTORIES = {
 };
 
 function getMaterial(materials, key) {
-  return materials.get(key, WIZARDING_MATERIAL_PRESETS[key]);
+  return materials.get(key, getWizardingMaterialPreset(key));
 }
 
 function getGeometry(geometries, key) {

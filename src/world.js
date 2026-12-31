@@ -41,6 +41,10 @@ import {
   DEFAULT_LOOK_SENSITIVITY,
   stepCameraZoom,
 } from './camera-settings.js';
+import {
+  acquireCharacterPbrLifecycle,
+  releaseCharacterPbrLifecycle,
+} from './character-pbr-lifecycle.js';
 import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
 import { isSoftwareWebglRenderer, readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
@@ -1309,6 +1313,7 @@ export function createWorld(canvas, names, initialGraphics) {
     canvas,
     ...RENDERER_OPTIONS,
   });
+  acquireCharacterPbrLifecycle();
   renderer.info.autoReset = false;
   function applyPixelRatio() {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, graphics.pixelRatioCap));
@@ -2591,6 +2596,7 @@ export function createWorld(canvas, names, initialGraphics) {
       }
       directDitherMaterials.clear();
 
+      releaseCharacterPbrLifecycle();
       renderer.dispose();
     },
     turnBy(dYaw, dPitch = 0) {

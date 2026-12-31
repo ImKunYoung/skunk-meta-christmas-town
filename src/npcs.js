@@ -25,11 +25,7 @@ import {
   shoeMat,
   torsoGeo,
 } from './calavera.js';
-import {
-  contactShadowGeo,
-  contactShadowMat,
-  getCharacterPbrTextures,
-} from './character-pbr-textures.js';
+import { getCharacterPbrTextures, getContactShadowResources } from './character-pbr-textures.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { scaleParticleCount } from './graphics.js';
 import { getLocale, localizeNpc } from './i18n-core.js';
@@ -47,13 +43,6 @@ import { createLocalPathfinder } from './pathfinding.js';
 // Shared low-poly NPC accessory geometries & materials per system so 55+ animated skeleton NPCs stay ultra-fast and cleanly disposable!
 const { PI, abs, atan2, cos, hypot, max, min, sin, sqrt } = Math;
 
-const {
-  brushedMetal: metalPbr,
-  fabric: fabricPbr,
-  straw: strawPbr,
-  wood: woodPbr,
-} = getCharacterPbrTextures();
-
 const stdMat = (opts) =>
   applyFresnelRimShader(
     applyAtmosphericFogShader(new THREE.MeshStandardMaterial(opts)),
@@ -63,6 +52,12 @@ const emMat = (color, emissive, emissiveIntensity, roughness, metalness = 0, ext
   stdMat({ color, emissive, emissiveIntensity, roughness, metalness, ...extra });
 
 function createNpcAssets() {
+  const {
+    brushedMetal: metalPbr,
+    fabric: fabricPbr,
+    straw: strawPbr,
+    wood: woodPbr,
+  } = getCharacterPbrTextures();
   const coneGeo = new THREE.ConeGeometry(0.11, 0.24, 8);
   const brimGeo = new THREE.CylinderGeometry(0.46, 0.48, 0.055, 12);
   const crownGeo = new THREE.TorusGeometry(0.165, 0.045, 6, 12);
@@ -413,6 +408,7 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
   // Calavera torso, waist, neck & festive skull head (head pieces pivot on SLOT_HEAD at HEAD_PIVOT_Y)
   for (const p of basePieces) addPiece(...p);
   // Grounded contact shadow disc on SLOT_ROOT (no walk bob)
+  const { geo: contactShadowGeo, mat: contactShadowMat } = getContactShadowResources();
   addPiece(SLOT_ROOT, contactShadowGeo, contactShadowMat, 0, 0.016, 0, 1, 1, 1, null, -PI / 2);
   for (const s of [-1, 1]) {
     addPiece(SLOT_HEAD, headGeo, eyeMat, s * 0.088, 0.17, -0.142, 0.062, 0.072, 0.032);

@@ -1,17 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { benches } from '../shared/navigation.js';
+import { benches, gothicModules, overlays, wizardingModules } from '../shared/navigation.js';
 import { boneMat, cheekMat, eyeMat, pantsMat, shoeMat } from '../src/calavera.js';
+import { createCharacter, createCharacterSystem } from '../src/character.js';
 import {
+  acquireCharacterPbrTextures,
   contactShadowGeo,
   contactShadowMat,
   disposeCharacterPbrTextures,
+  getCharacterPbrTextureRefCount,
   getCharacterPbrTextures,
+  getContactShadowResources,
+  releaseCharacterPbrTextures,
 } from '../src/character-pbr-textures.js';
-import { createRuntimeBenches } from '../src/expansion-overlays.js';
+import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
+import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
 import '../src/i18n.js';
+import { createNpcSystem } from '../src/npcs.js';
 import { createTransitSystem } from '../src/transit.js';
+import { buildWizardingVillageModules } from '../src/wizarding-village-modules.js';
+import { withMockDom } from './helpers/mock-dom.js';
 
 function assertHasPixelVariation(tex, label) {
   assert.ok(tex instanceof THREE.DataTexture, `${label} must be a DataTexture`);
@@ -175,4 +184,242 @@ test('disposeCharacterPbrTextures disposes cached textures idempotently and allo
   const rebuilt = getCharacterPbrTextures();
   assert.notEqual(rebuilt, bundle);
   assert.equal(contactShadowMat.alphaMap, rebuilt.contactShadow);
+});
+
+test('acquireCharacterPbrTextures and releaseCharacterPbrTextures ref-count concurrent holders and guard against underflow', () => {
+  disposeCharacterPbrTextures();
+  assert.equal(getCharacterPbrTextureRefCount(), 0);
+  assert.equal(releaseCharacterPbrTextures(), false, 'release at 0 must not underflow');
+  assert.equal(getCharacterPbrTextureRefCount(), 0);
+
+  const first = acquireCharacterPbrTextures();
+  assert.equal(getCharacterPbrTextureRefCount(), 1);
+  const second = acquireCharacterPbrTextures();
+  assert.equal(getCharacterPbrTextureRefCount(), 2);
+  assert.equal(second, first, 'concurrent acquire must share active texture bundle');
+
+  const shadow = getContactShadowResources();
+  let fabricDisposeCount = 0;
+  let shadowGeoDisposeCount = 0;
+  let shadowMatDisposeCount = 0;
+  const origFabricDispose = first.fabric.map.dispose.bind(first.fabric.map);
+  first.fabric.map.dispose = () => {
+    fabricDisposeCount += 1;
+    return origFabricDispose();
+  };
+  const origShadowGeoDispose = shadow.geo.dispose.bind(shadow.geo);
+  shadow.geo.dispose = () => {
+    shadowGeoDisposeCount += 1;
+    return origShadowGeoDispose();
+  };
+  const origShadowMatDispose = shadow.mat.dispose.bind(shadow.mat);
+  shadow.mat.dispose = () => {
+    shadowMatDisposeCount += 1;
+    return origShadowMatDispose();
+  };
+
+  assert.equal(
+    releaseCharacterPbrTextures(),
+    false,
+    'releasing first of two holders must keep textures alive',
+  );
+  assert.equal(getCharacterPbrTextureRefCount(), 1);
+  assert.equal(fabricDisposeCount, 0);
+  assert.equal(shadowGeoDisposeCount, 0);
+  assert.equal(shadowMatDisposeCount, 0);
+  assert.equal(boneMat.map, first.bone.map);
+
+  assert.equal(
+    releaseCharacterPbrTextures(),
+    true,
+    'releasing final holder must dispose textures and contact shadow resources',
+  );
+  assert.equal(getCharacterPbrTextureRefCount(), 0);
+  assert.equal(fabricDisposeCount, 1);
+  assert.equal(shadowGeoDisposeCount, 1);
+  assert.equal(shadowMatDisposeCount, 1);
+  assert.equal(boneMat.map, null);
+  assert.equal(cheekMat.roughnessMap, null);
+  assert.equal(pantsMat.map, null);
+  assert.equal(eyeMat.roughnessMap, null);
+  assert.equal(shoeMat.roughnessMap, null);
+  assert.equal(shadow.mat.alphaMap, null);
+
+  assert.equal(releaseCharacterPbrTextures(), false, 'extra release must be a safe no-op');
+  assert.equal(getCharacterPbrTextureRefCount(), 0);
+  assert.equal(shadowGeoDisposeCount, 1);
+  assert.equal(shadowMatDisposeCount, 1);
+});
+
+test('all consumer modules rebind to fresh PBR textures and contact shadows after dispose and re-acquire', () => {
+  disposeCharacterPbrTextures();
+
+  const bundle1 = acquireCharacterPbrTextures();
+  const shadow1 = getContactShadowResources();
+  assert.equal(boneMat.map, bundle1.bone.map);
+  assert.equal(pantsMat.map, bundle1.fabric.map);
+  assert.equal(shoeMat.roughnessMap, bundle1.leather.roughnessMap);
+
+  releaseCharacterPbrTextures();
+  assert.equal(boneMat.map, null);
+  assert.equal(pantsMat.map, null);
+
+  const bundle2 = acquireCharacterPbrTextures();
+  const shadow2 = getContactShadowResources();
+  try {
+    assert.notEqual(bundle2, bundle1);
+    assert.notEqual(shadow2.geo, shadow1.geo, 'must allocate fresh contactShadowGeo after dispose');
+    assert.notEqual(shadow2.mat, shadow1.mat, 'must allocate fresh contactShadowMat after dispose');
+    assert.equal(shadow2.mat.alphaMap, bundle2.contactShadow);
+    assert.equal(boneMat.map, bundle2.bone.map);
+    assert.equal(cheekMat.roughnessMap, bundle2.bone.roughnessMap);
+    assert.equal(pantsMat.map, bundle2.fabric.map);
+    assert.equal(eyeMat.roughnessMap, bundle2.bone.roughnessMap);
+    assert.equal(shoeMat.roughnessMap, bundle2.leather.roughnessMap);
+
+    // Runtime benches use fresh wood textures
+    const benchScene = new THREE.Scene();
+    const benchHandle = createRuntimeBenches(benchScene, benches);
+    assert.equal(benchHandle.mesh.material.roughnessMap, bundle2.wood.roughnessMap);
+    assert.equal(benchHandle.mesh.material.bumpMap, bundle2.wood.bumpMap);
+    benchHandle.dispose();
+
+    // Transit vehicles use fresh brushedMetal and wood textures
+    const transitScene = new THREE.Scene();
+    const transitHandle = createTransitSystem(transitScene);
+    let foundFreshTransitMetal = false;
+    let foundFreshTransitWood = false;
+    transitScene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      if (obj.material.roughnessMap === bundle2.brushedMetal.roughnessMap) {
+        foundFreshTransitMetal = true;
+      }
+      if (obj.material.map === bundle2.wood.map) {
+        foundFreshTransitWood = true;
+      }
+    });
+    assert.ok(foundFreshTransitMetal, 'transit must bind fresh brushedMetal textures');
+    assert.ok(foundFreshTransitWood, 'transit must bind fresh wood textures');
+    transitHandle.dispose();
+
+    // Expansion overlays, gothic castle, and wizarding village use fresh lazy presets
+    const overlayScene = new THREE.Scene();
+    const overlayHandle = buildExpansionOverlays(overlayScene, overlays.slice(0, 2));
+    let foundFreshOverlayMap = false;
+    overlayScene.traverse((obj) => {
+      if (
+        obj.isMesh &&
+        obj.material &&
+        (obj.material.roughnessMap === bundle2.bone.roughnessMap ||
+          obj.material.roughnessMap === bundle2.brushedMetal.roughnessMap)
+      ) {
+        foundFreshOverlayMap = true;
+      }
+    });
+    assert.ok(foundFreshOverlayMap, 'expansion overlays must bind fresh PBR textures');
+    overlayHandle.dispose();
+
+    const gothicScene = new THREE.Scene();
+    const gothicHandle = buildGothicCastleModules(gothicScene, gothicModules.slice(0, 1));
+    let foundFreshGothicMap = false;
+    gothicScene.traverse((obj) => {
+      if (
+        obj.isMesh &&
+        obj.material &&
+        (obj.material.roughnessMap === bundle2.bone.roughnessMap ||
+          obj.material.roughnessMap === bundle2.brushedMetal.roughnessMap)
+      ) {
+        foundFreshGothicMap = true;
+      }
+    });
+    assert.ok(foundFreshGothicMap, 'gothic castle modules must bind fresh PBR textures');
+    gothicHandle.dispose();
+
+    const wizardingScene = new THREE.Scene();
+    const wizardingHandle = buildWizardingVillageModules(
+      wizardingScene,
+      wizardingModules.slice(0, 1),
+    );
+    let foundFreshWizardingMap = false;
+    wizardingScene.traverse((obj) => {
+      if (
+        obj.isMesh &&
+        obj.material &&
+        (obj.material.roughnessMap === bundle2.bone.roughnessMap ||
+          obj.material.roughnessMap === bundle2.brushedMetal.roughnessMap)
+      ) {
+        foundFreshWizardingMap = true;
+      }
+    });
+    assert.ok(foundFreshWizardingMap, 'wizarding village modules must bind fresh PBR textures');
+    wizardingHandle.dispose();
+
+    // Characters & NPCs use fresh fabric/straw/wood/metal maps and fresh contactShadow resources
+    withMockDom(() => {
+      const namesEl = document.createElement('div');
+      namesEl.append = () => {};
+      const charScene = new THREE.Scene();
+      const charHandle = createCharacter(charScene, namesEl, {
+        id: 'p1',
+        name: 'Test',
+        color: 0xff66aa,
+        x: 0,
+        north: 0,
+        floor: 0,
+      });
+      let foundFreshCoat = false;
+      let foundFreshShadow = false;
+      charScene.traverse((obj) => {
+        if (!obj.isMesh) return;
+        if (obj.material?.map === bundle2.fabric.map && obj.material !== pantsMat) {
+          foundFreshCoat = true;
+        }
+        if (obj.geometry === shadow2.geo && obj.material === shadow2.mat) {
+          foundFreshShadow = true;
+        }
+      });
+      assert.ok(foundFreshCoat, 'createCharacter must bind fresh fabric textures');
+      assert.ok(foundFreshShadow, 'createCharacter must bind fresh contactShadow resources');
+      charHandle.dispose();
+
+      const charSysScene = new THREE.Scene();
+      const charSys = createCharacterSystem(charSysScene, namesEl);
+      let foundFreshBatcherCoat = false;
+      let foundFreshBatcherShadow = false;
+      charSysScene.traverse((obj) => {
+        if (!obj.isInstancedMesh) return;
+        if (obj.material?.map === bundle2.fabric.map && obj.material !== pantsMat) {
+          foundFreshBatcherCoat = true;
+        }
+        if (obj.geometry === shadow2.geo && obj.material === shadow2.mat) {
+          foundFreshBatcherShadow = true;
+        }
+      });
+      assert.ok(foundFreshBatcherCoat, 'sharedCoatMat must rebind to fresh fabric textures');
+      assert.ok(
+        foundFreshBatcherShadow,
+        'character system must bind fresh contactShadow resources',
+      );
+      charSys.dispose();
+
+      const npcScene = new THREE.Scene();
+      const npcSys = createNpcSystem(npcScene, namesEl);
+      let foundFreshNpcShadow = false;
+      let foundFreshNpcFabric = false;
+      npcScene.traverse((obj) => {
+        if (!obj.isInstancedMesh) return;
+        if (obj.geometry === shadow2.geo && obj.material === shadow2.mat) {
+          foundFreshNpcShadow = true;
+        }
+        if (obj.material?.map === bundle2.fabric.map && obj.material !== pantsMat) {
+          foundFreshNpcFabric = true;
+        }
+      });
+      assert.ok(foundFreshNpcShadow, 'NPC system must bind fresh contactShadow resources');
+      assert.ok(foundFreshNpcFabric, 'NPC system must bind fresh fabric textures');
+      npcSys.dispose();
+    });
+  } finally {
+    releaseCharacterPbrTextures();
+  }
 });

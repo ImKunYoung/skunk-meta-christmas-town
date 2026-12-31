@@ -36,9 +36,9 @@ import {
   projectNameplate,
 } from './calavera.js';
 import {
-  contactShadowGeo,
-  contactShadowMat,
   getCharacterPbrTextures,
+  getContactShadowResources,
+  registerCharacterPbrRebindListener,
 } from './character-pbr-textures.js';
 import { restoreFocusBeforeHide } from './focus.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
@@ -66,21 +66,27 @@ const ringTone = applyAtmosphericFogShader(
     polygonOffsetUnits: -2,
   }),
 );
-const { fabric: fabricPbr } = getCharacterPbrTextures();
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
 const sharedCoatMat = applyFresnelRimShader(
   applyAtmosphericFogShader(
     new MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.81,
-      map: fabricPbr.map,
-      roughnessMap: fabricPbr.roughnessMap,
-      bumpMap: fabricPbr.bumpMap,
       bumpScale: 0.018,
     }),
   ),
   FRESNEL_RIM_PRESETS.character,
 );
+
+function syncCharacterPbrMaterials(textures) {
+  const fabricPbr = textures?.fabric ?? null;
+  sharedCoatMat.map = fabricPbr?.map ?? null;
+  sharedCoatMat.roughnessMap = fabricPbr?.roughnessMap ?? null;
+  sharedCoatMat.bumpMap = fabricPbr?.bumpMap ?? null;
+  sharedCoatMat.needsUpdate = true;
+}
+
+registerCharacterPbrRebindListener(syncCharacterPbrMaterials);
 
 const EMOTE_DURATION = 2.0;
 const CHAT_BUBBLE_MS = 5000;
@@ -135,6 +141,7 @@ const SLOT_BY_NAME = {
 };
 
 function getVisitorAccessoryDescriptors(coatMaterial) {
+  const { geo: contactShadowGeo, mat: contactShadowMat } = getContactShadowResources();
   return [
     {
       slot: 'body',
@@ -1327,6 +1334,7 @@ export function createCharacterSystem(scene, names, options = {}) {
 }
 
 export function createCharacter(scene, names, player) {
+  const { fabric: fabricPbr } = getCharacterPbrTextures();
   const coat = applyFresnelRimShader(
     applyAtmosphericFogShader(
       new MeshStandardMaterial({

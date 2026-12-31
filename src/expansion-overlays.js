@@ -104,40 +104,47 @@ function createResourcePool(createValue) {
   };
 }
 
-const { bone: bonePbr, brushedMetal: metalPbr, wood: woodPbr } = getCharacterPbrTextures();
-
-const SHARED_MATERIAL_PRESETS = {
-  stone: {
-    color: 0x3b2854,
-    roughness: 0.72,
-    roughnessMap: bonePbr.roughnessMap,
-    bumpMap: bonePbr.bumpMap,
-    bumpScale: 0.02,
-  },
-  iron: {
-    color: 0x262936,
-    roughness: 0.55,
-    metalness: 0.55,
-    roughnessMap: metalPbr.roughnessMap,
-    bumpMap: metalPbr.bumpMap,
-    bumpScale: 0.015,
-  },
-  trim: {
-    color: 0xffffff,
-    emissive: 0x3a2040,
-    emissiveIntensity: 0.25,
-    roughness: 0.45,
-    roughnessMap: metalPbr.roughnessMap,
-    bumpMap: metalPbr.bumpMap,
-    bumpScale: 0.012,
-  },
-  'lantern-glow': {
-    color: 0xffffff,
-    emissive: 0xffffff,
-    emissiveIntensity: 1.25,
-    roughness: 0.25,
-  },
-};
+function getSharedMaterialPreset(key) {
+  const { bone: bonePbr, brushedMetal: metalPbr } = getCharacterPbrTextures();
+  switch (key) {
+    case 'stone':
+      return {
+        color: 0x3b2854,
+        roughness: 0.72,
+        roughnessMap: bonePbr.roughnessMap,
+        bumpMap: bonePbr.bumpMap,
+        bumpScale: 0.02,
+      };
+    case 'iron':
+      return {
+        color: 0x262936,
+        roughness: 0.55,
+        metalness: 0.55,
+        roughnessMap: metalPbr.roughnessMap,
+        bumpMap: metalPbr.bumpMap,
+        bumpScale: 0.015,
+      };
+    case 'trim':
+      return {
+        color: 0xffffff,
+        emissive: 0x3a2040,
+        emissiveIntensity: 0.25,
+        roughness: 0.45,
+        roughnessMap: metalPbr.roughnessMap,
+        bumpMap: metalPbr.bumpMap,
+        bumpScale: 0.012,
+      };
+    case 'lantern-glow':
+      return {
+        color: 0xffffff,
+        emissive: 0xffffff,
+        emissiveIntensity: 1.25,
+        roughness: 0.25,
+      };
+    default:
+      return undefined;
+  }
+}
 
 const BATCHED_EMISSIVE_MATERIALS = new Set(['lantern-glow', 'trim']);
 
@@ -224,7 +231,7 @@ const SHARED_GEOMETRY_FACTORIES = {
 };
 
 function getSharedMaterial(materials, key) {
-  return materials.get(key, SHARED_MATERIAL_PRESETS[key]);
+  return materials.get(key, getSharedMaterialPreset(key));
 }
 
 function getSharedGeometry(geometries, key) {
@@ -2475,6 +2482,7 @@ function buildRuntimeBenchGeometry() {
 export function createRuntimeBenches(scene, defs = districtBenches) {
   const runtimeDefs = (defs ?? []).filter((b) => b?.runtime);
   if (runtimeDefs.length === 0) return null;
+  const { wood: woodPbr } = getCharacterPbrTextures();
   const geo = buildRuntimeBenchGeometry();
   const mat = applyAtmosphericFogShader(
     new THREE.MeshStandardMaterial({

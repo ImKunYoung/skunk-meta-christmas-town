@@ -12,6 +12,13 @@ import {
   UnsignedByteType,
 } from 'three';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
+import {
+  acquireCharacterPbrLifecycle,
+  getCharacterPbrLifecycleRefCount,
+  registerCharacterPbrLifecycle,
+  releaseCharacterPbrLifecycle,
+  resetCharacterPbrLifecycleRefCount,
+} from './character-pbr-lifecycle.js';
 
 const TEX_SIZE = 64;
 
@@ -245,23 +252,55 @@ function buildContactShadowTexture() {
   });
 }
 
-let cachedTextures = null;
+function createContactShadowGeo() {
+  return new CircleGeometry(0.36, 20);
+}
 
-export const contactShadowGeo = new CircleGeometry(0.36, 20);
-export const contactShadowMat = applyAtmosphericFogShader(
-  new MeshBasicMaterial({
-    color: 0x0c0714,
-    transparent: true,
-    opacity: 0.52,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  }),
-);
+function createContactShadowMat() {
+  return applyAtmosphericFogShader(
+    new MeshBasicMaterial({
+      color: 0x0c0714,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+}
+
+let cachedTextures = null;
+let contactShadowDisposed = false;
+const rebindListeners = new Set();
+
+export let contactShadowGeo = createContactShadowGeo();
+export let contactShadowMat = createContactShadowMat();
+
+function notifyRebindListeners(textures) {
+  for (const listener of rebindListeners) {
+    listener(textures);
+  }
+}
+
+export function registerCharacterPbrRebindListener(listener) {
+  if (typeof listener !== 'function') return () => {};
+  rebindListeners.add(listener);
+  if (cachedTextures) {
+    listener(cachedTextures);
+  }
+  return () => {
+    rebindListeners.delete(listener);
+  };
+}
 
 export function getCharacterPbrTextures() {
   if (!cachedTextures) {
+    if (contactShadowDisposed) {
+      contactShadowGeo = createContactShadowGeo();
+      contactShadowMat = createContactShadowMat();
+      contactShadowDisposed = false;
+    }
     cachedTextures = {
       fabric: buildFabricTextures(),
       bone: buildBoneTextures(),
@@ -273,29 +312,63 @@ export function getCharacterPbrTextures() {
     };
     contactShadowMat.alphaMap = cachedTextures.contactShadow;
     contactShadowMat.needsUpdate = true;
+    notifyRebindListeners(cachedTextures);
   }
   return cachedTextures;
 }
 
-export function disposeCharacterPbrTextures() {
-  if (!cachedTextures) return;
-  const groups = [
-    cachedTextures.fabric,
-    cachedTextures.bone,
-    cachedTextures.leather,
-    cachedTextures.straw,
-    cachedTextures.wood,
-    cachedTextures.brushedMetal,
-  ];
-  for (const group of groups) {
-    if (group.map) group.map.dispose();
-    if (group.roughnessMap) group.roughnessMap.dispose();
-    if (group.bumpMap) group.bumpMap.dispose();
-  }
-  cachedTextures.contactShadow.dispose();
-  contactShadowMat.alphaMap = null;
-  cachedTextures = null;
+export function getContactShadowResources() {
+  getCharacterPbrTextures();
+  return { geo: contactShadowGeo, mat: contactShadowMat };
 }
 
-// Initialize alphaMap eagerly so contactShadowMat is immediately ready when imported
-getCharacterPbrTextures();
+export function acquireCharacterPbrTextures() {
+  acquireCharacterPbrLifecycle();
+  return getCharacterPbrTextures();
+}
+
+export function releaseCharacterPbrTextures() {
+  return releaseCharacterPbrLifecycle();
+}
+
+export function getCharacterPbrTextureRefCount() {
+  return getCharacterPbrLifecycleRefCount();
+}
+
+export function disposeCharacterPbrTextures() {
+  if (!cachedTextures && contactShadowDisposed) {
+    resetCharacterPbrLifecycleRefCount();
+    return;
+  }
+  if (cachedTextures) {
+    const groups = [
+      cachedTextures.fabric,
+      cachedTextures.bone,
+      cachedTextures.leather,
+      cachedTextures.straw,
+      cachedTextures.wood,
+      cachedTextures.brushedMetal,
+    ];
+    for (const group of groups) {
+      if (group.map) group.map.dispose();
+      if (group.roughnessMap) group.roughnessMap.dispose();
+      if (group.bumpMap) group.bumpMap.dispose();
+    }
+    cachedTextures.contactShadow.dispose();
+    cachedTextures = null;
+  }
+  if (!contactShadowDisposed) {
+    contactShadowMat.alphaMap = null;
+    contactShadowMat.needsUpdate = true;
+    contactShadowGeo.dispose();
+    contactShadowMat.dispose();
+    contactShadowDisposed = true;
+  }
+  resetCharacterPbrLifecycleRefCount();
+  notifyRebindListeners(null);
+}
+
+registerCharacterPbrLifecycle({
+  ensureActive: getCharacterPbrTextures,
+  dispose: disposeCharacterPbrTextures,
+});
