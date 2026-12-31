@@ -1672,4 +1672,202 @@ export const NPC_DIALOGUE_EN = {
         'Step to the doorway and gaze upward—an Alebrije is gliding softly over Camino del Panteón!',
     },
   },
+  'npc-corridor-acantilado-n': {
+    lines: [
+      'Nothing beats an evening stroll along Mirador del Acantilado Norte with a warm cup of Café de Olla.',
+      'From this northern cliff promenade you can see both Chocolatería Acantilado and Barrio de los Artistas glowing ahead.',
+      'Pause by the stone parapet whenever you want—the night breeze carries bolero notes right up the ridge!',
+    ],
+    context: {
+      repeat:
+        'Enjoying another lap along the north cliff overlook? The skyline lights seem even brighter tonight!',
+      district:
+        'Mirador del Acantilado Norte links the cliffside chocolatería with the northern artists quarter.',
+      discovered:
+        'You have explored so much of Coco Town—this northern cliff walk is one of its finest panoramic routes.',
+      alebrije: 'Look out past the cliff edge—an Alebrije is soaring across the northern canyon!',
+    },
+  },
+  'npc-corridor-acantilado-s': {
+    lines: [
+      'I keep the lanterns trimmed along Mirador del Acantilado Sur so every curve from West Mirador stays golden.',
+      'Follow this scenic cliff path north and you will arrive straight at Chocolatería del Acantilado.',
+      'On clear nights you can hear the west café guitars drifting up from the lower terrace.',
+    ],
+    context: {
+      repeat:
+        'Crossing the south cliff overlook again? Every lantern along the balustrade is burning bright for you!',
+      district:
+        'Mirador del Acantilado Sur winds high above the western valley between the cliff cafés.',
+      discovered:
+        'A seasoned cliffside traveler! Few vistas rival this quiet stretch along the western ridge.',
+      alebrije:
+        'Watch the twilight sky to the west—an Alebrije just banked over the south cliff overlook!',
+    },
+  },
+  'npc-corridor-puente-cristal': {
+    lines: [
+      'Welcome to Puente de Cristal! Notice how the crystal-lit arches mirror the lanterns of East Rest Lounge below.',
+      'This skybridge carries you effortlessly between the eastern lounge and the Sala Mirador cable-car terrace.',
+      'Take a slow breath at the crest of the arch—you can watch both the trolley and the teleférico from here!',
+    ],
+    context: {
+      repeat:
+        'Back on Puente de Cristal? The crystal reflections along the bridge deck are shimmering tonight!',
+      district:
+        'Puente de Cristal spans the eastern canyon between East Rest Lounge and Sala Mirador.',
+      discovered:
+        'With so many landmarks visited, you already know Puente de Cristal offers one of the grandest crossings in town.',
+      alebrije:
+        'Look just above the bridge crest—an Alebrije is trailing neon sparks over Puente de Cristal!',
+    },
+  },
+  'npc-corridor-east-lounge': {
+    lines: [
+      'Welcome to East Rest Lounge! Pull up a bistro chair or stroll beneath the flower gazebo whenever you need a breather.',
+      'From this terrace you have a front-row view of Estación Central and the arches of Puente de Cristal.',
+      'Travelers heading to Sala Mirador love pausing here for a quiet cup before crossing the crystal bridge.',
+    ],
+    context: {
+      repeat:
+        'Stopping by East Rest Lounge again? The skyline breeze and warm lamps are always ready for you.',
+      district:
+        'East Rest Lounge is a peaceful mid-tier terrace perched between the Marigold Vault Tunnel and Puente de Cristal.',
+      discovered:
+        'After discovering so many corners of Coco Town, you have more than earned a quiet rest in this lounge!',
+      alebrije: 'Glance above the flower gazebo—an Alebrije just glided across East Rest Lounge!',
+    },
+  },
+  'npc-corridor-av-mercado': {
+    lines: [
+      'Fresh cempasúchil petals along Avenida del Mercado! Every basket is gathered for the evening market crowds.',
+      'This lively lower avenue connects Ciudad Baja Oeste straight to Mercado Express and Plaza Mercado Oeste.',
+      'Follow the carnival rhythm west and you will smell fresh pan de muerto from the market plaza!',
+    ],
+    context: {
+      repeat:
+        'Strolling down Avenida del Mercado again? Take a marigold petal for luck on the rest of your walk!',
+      district:
+        'Avenida del Mercado is the bustling lower-city boulevard linking the central valley to the west market.',
+      discovered:
+        'You know every shortcut in town now—Avenida del Mercado keeps the whole lower west district humming.',
+      alebrije:
+        'Look up between the colorful awnings—an Alebrije is swooping above Avenida del Mercado!',
+    },
+  },
+  'npc-corridor-rampa-baja': {
+    lines: [
+      'Step lightly along Rampa de la Ciudad Baja! This gentle climb links the lower east promenade straight to Estación Central.',
+      'Whenever the red trolley chimes up above, commuters hurry up this ramp to catch the next departure.',
+      'If you head back down the slope, Supermercado Cempasúchil and the lower hillside terraces are just ahead.',
+    ],
+    context: {
+      repeat:
+        'Climbing Rampa de la Ciudad Baja again? The station clock tower is right around the bend!',
+      district:
+        'Rampa de la Ciudad Baja bridges the lower east corridor and the main concourse of Estación Central.',
+      discovered:
+        'A true navigator of every tier! This ramp is the fastest scenic link between the lower city and the central station.',
+      alebrije:
+        'Look up toward the station roof—an Alebrije just streaked past Rampa de la Ciudad Baja!',
+    },
+  },
+  'npc-corridor-cenote-teleferico': {
+    lines: [
+      'I patrol the crystal trail from Sendero del Cenote all the way up Puente del Teleférico!',
+      'Down below, Cenote Crystal Cave shimmers with turquoise water; up ahead, Crown Hub launches the sky cable cars.',
+      'Listen closely as you cross—mystic cave chimes echo softly across both bridges.',
+    ],
+    context: {
+      repeat:
+        'Walking the cenote and skybridge loop again? The turquoise glow under the bridge never gets old!',
+      district:
+        'Sendero del Cenote and Puente del Teleférico link the crystal cave directly to Crown Hub.',
+      discovered:
+        'You have charted nearly the whole city! This glowing link between the cenote and the cable cars is pure magic.',
+      alebrije: 'Watch the cavern sky—an Alebrije is banking right over Puente del Teleférico!',
+    },
+  },
+  'npc-corridor-rampas-oeste': {
+    lines: [
+      'All clear on both west station ramps! I loop from Rampa Estación Oeste across the platform and down Rampa Mercado Oeste.',
+      'Whether you are climbing from Plaza Abuelita or heading down to Mercado Express, Estación Mercado Oeste connects them both.',
+      'Pause on the platform anytime—the trolley bell rings whenever a car rounds the western curve!',
+    ],
+    context: {
+      repeat:
+        'Taking the western station ramps again? Every lantern from Plaza Abuelita to Mercado Express is shining bright!',
+      district:
+        'Rampa Estación Oeste and Rampa Mercado Oeste tie the lower western plazas into Estación Mercado Oeste.',
+      discovered:
+        'An explorer who knows every transit shortcut! These twin ramps make crossing the west district effortless.',
+      alebrije: 'Look above the west station canopy—an Alebrije just swept past the ramps!',
+    },
+  },
+  'npc-corridor-comercio-consejo': {
+    lines: [
+      'Dispatches for Casa del Consejo and Estación Central! I walk Paseo del Comercio and climb Cuesta del Consejo every hour.',
+      'Paseo del Comercio carries the festive hum of Supermercado Cempasúchil straight to the council plaza.',
+      'Keep climbing Cuesta del Consejo and you will emerge right beside Café de la Estación!',
+    ],
+    context: {
+      repeat:
+        'Crossing Paseo del Comercio and Cuesta del Consejo again? The council fountains sound lovely tonight!',
+      district:
+        'Paseo del Comercio and Cuesta del Consejo form the scenic southeast route from the grand market to the central station.',
+      discovered:
+        'With your journal nearly full, you walk these southeast avenues like a lifelong resident!',
+      alebrije: 'Glance up over Casa del Consejo—an Alebrije is gliding along Cuesta del Consejo!',
+    },
+  },
+  'npc-corridor-subida-artistas': {
+    lines: [
+      'I sketch the stacked lantern towers all the way up Subida de los Artistas and through Callejón de los Artistas!',
+      'Every turn on this ascent reveals a new splash of marigold orange and cobalt blue across the northern hillside.',
+      'Follow the alley east from the artists plaza and you will arrive right at Gran Panteón de las Velas.',
+    ],
+    context: {
+      repeat:
+        'Climbing Subida de los Artistas again? The view from the upper bend deserves a fresh canvas every night!',
+      district:
+        'Subida de los Artistas and Callejón de los Artistas connect the lower valley to Barrio de los Artistas and the Panteón.',
+      discovered:
+        'What an eye for beauty! You have wandered from the lowest alleys to the highest artist lanes.',
+      alebrije:
+        'Look up past the studio balconies—an Alebrije is painting neon trails above Subida de los Artistas!',
+    },
+  },
+  'npc-corridor-subida-panteon': {
+    lines: [
+      'Lanterns lit from the valley floor to the candle sanctuary! I walk Subida del Panteón Este and Paseo de la Música.',
+      'This eastern ascent rises smoothly toward Estación Panteón Norte before curving west along Paseo de la Música.',
+      'Listen as you near the top—the warm serenade of Gran Panteón de las Velas welcomes every climber.',
+    ],
+    context: {
+      repeat:
+        'Ascending Subida del Panteón Este again? Let my lantern light guide you toward Paseo de la Música!',
+      district:
+        'Subida del Panteón Este and Paseo de la Música link the eastern lower valley to North Station and the Panteón.',
+      discovered:
+        'You have walked nearly every hillside route in Coco Town—few climbs feel as rewarding as this eastern ascent.',
+      alebrije: 'Gaze above the eastern ridge—an Alebrije is soaring over Subida del Panteón Este!',
+    },
+  },
+  'npc-corridor-suenos-panaderia': {
+    lines: [
+      'Warm cinnamon rolls fresh from Plaza Abuelita! I deliver along Callejón de los Sueños and Callejón de la Panadería.',
+      'Callejón de los Sueños winds quietly from the lower valley, while Callejón de la Panadería leads north to the market.',
+      'Follow the sweet scent of pan de muerto whenever you want to find your way back to Abuelita Coco!',
+    ],
+    context: {
+      repeat:
+        'Strolling through Dream Lane and Bakery Lane again? The evening batch just came out of the oven!',
+      district:
+        'Callejón de los Sueños and Callejón de la Panadería weave past Plaza Abuelita in the cozy lower west quarter.',
+      discovered:
+        'A true connoisseur of Coco Town backstreets! These two lantern-lit alleys hold the warmest aromas in the city.',
+      alebrije:
+        'Look above the bakery roofs—an Alebrije just drifted over Callejón de la Panadería!',
+    },
+  },
 };

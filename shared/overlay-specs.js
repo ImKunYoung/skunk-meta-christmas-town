@@ -24,7 +24,7 @@ export const OVERLAY_GEOMETRY_SPECS = Object.freeze({
     radiusTop: 0.55,
     radiusBottom: 0.65,
     height: 0.4,
-    radialSegments: 8,
+    radialSegments: 6,
   }),
   kioskBase: Object.freeze({
     width: 2.6,

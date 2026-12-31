@@ -322,6 +322,42 @@ export const NPC_KO = {
   'npc-casa-panteon-hearth': {
     role: '판테온 길 화로 성소 지킴이',
   },
+  'npc-corridor-acantilado-n': {
+    role: '북쪽 절벽 전망 산책객',
+  },
+  'npc-corridor-acantilado-s': {
+    role: '남쪽 절벽 전망 등불지기',
+  },
+  'npc-corridor-puente-cristal': {
+    role: '수정 다리 안내원',
+  },
+  'npc-corridor-east-lounge': {
+    role: '동쪽 휴식 라운지 호스트',
+  },
+  'npc-corridor-av-mercado': {
+    role: '시장 대로 꽃상인',
+  },
+  'npc-corridor-rampa-baja': {
+    role: '아래 도시 경사로 역무원',
+  },
+  'npc-corridor-cenote-teleferico': {
+    role: '세노테·케이블카 다리 탐험가',
+  },
+  'npc-corridor-rampas-oeste': {
+    role: '서쪽 역 경사로 순찰원',
+  },
+  'npc-corridor-comercio-consejo': {
+    role: '상점가·의회 언덕 전달원',
+  },
+  'npc-corridor-subida-artistas': {
+    role: '예술가 언덕길 산책 화가',
+  },
+  'npc-corridor-subida-panteon': {
+    role: '동쪽 성소 오르막 등불지기',
+  },
+  'npc-corridor-suenos-panaderia': {
+    role: '꿈의 골목·빵집 골목 제빵사',
+  },
 };
 
 export const EVENT_KO_TITLE = {
@@ -937,4 +973,16 @@ export const BENCH_NAME_KO = {
   'casa-e2-hearth-bench': '동쪽 2층 카사 화롯방 벤치',
   'casa-alebrijes-hearth-bench': '알레브리헤 길 카사 화롯방 벤치',
   'casa-panteon-hearth-bench': '판테온 길 카사 화로 벤치',
+  'station-nw-bench-1': '북서쪽 절벽역 남쪽 벤치',
+  'station-nw-bench-2': '북서쪽 절벽역 북쪽 벤치',
+  'station-south-bench-1': '남쪽 관문역 서쪽 벤치',
+  'station-south-bench-2': '남쪽 관문역 동쪽 벤치',
+  'station-west-mirador-bench-1': '서쪽 전망역 남쪽 벤치',
+  'station-west-mirador-bench-2': '서쪽 전망역 북쪽 벤치',
+  'station-lower-city-bench-1': '아래 도시역 남쪽 벤치',
+  'station-lower-city-bench-2': '아래 도시역 북쪽 벤치',
+  'station-velas-bench-1': '촛불 전망역 서쪽 벤치',
+  'station-velas-bench-2': '촛불 전망역 동쪽 벤치',
+  'station-west-hills-bench-1': '서쪽 테라스역 서쪽 벤치',
+  'station-west-hills-bench-2': '서쪽 테라스역 동쪽 벤치',
 };

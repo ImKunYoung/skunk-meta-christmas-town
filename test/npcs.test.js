@@ -5850,3 +5850,143 @@ test('NPC crowns hug the skull ellipsoid, multi-part props reuse existing <=28 i
     sys.dispose();
   });
 });
+
+test('every trolley-infill-station has 2 runtime benches, 1 speaker, and 1 event, and zero outer corridors >= 150 m² are unpopulated', () => {
+  const infillStations = district.overlays.filter((ov) => ov.kind === 'trolley-infill-station');
+  assert.equal(
+    infillStations.length,
+    6,
+    `expected 6 trolley-infill-station overlays, got ${infillStations.length}`,
+  );
+
+  for (const st of infillStations) {
+    const { x0, x1, n0, n1 } = st.deck;
+    const deckBenches = district.benches.filter(
+      (b) =>
+        b.runtime === true &&
+        b.x >= x0 &&
+        b.x <= x1 &&
+        b.north >= n0 &&
+        b.north <= n1 &&
+        Math.abs(b.floor - st.floor) <= 0.5,
+    );
+    assert.ok(
+      deckBenches.length >= 2,
+      `infill station "${st.id}" expected >= 2 runtime benches inside deck, got ${deckBenches.length}`,
+    );
+
+    const deckSpeakers = district.speakers.filter(
+      (s) =>
+        s.theme === 'station_promenade' &&
+        s.x >= x0 &&
+        s.x <= x1 &&
+        s.north >= n0 &&
+        s.north <= n1 &&
+        Math.abs(s.floor - st.floor) <= 1.0,
+    );
+    assert.ok(
+      deckSpeakers.length >= 1,
+      `infill station "${st.id}" expected >= 1 station_promenade speaker inside deck, got ${deckSpeakers.length}`,
+    );
+
+    const deckEvents = district.events.filter(
+      (e) =>
+        e.x >= x0 &&
+        e.x <= x1 &&
+        e.north >= n0 &&
+        e.north <= n1 &&
+        Math.abs(e.floor - st.floor) <= 1.0,
+    );
+    assert.ok(
+      deckEvents.length >= 1,
+      `infill station "${st.id}" expected >= 1 arrival path event inside deck, got ${deckEvents.length}`,
+    );
+  }
+
+  const byRegion = new Map();
+  const addRegionSurface = (name, area, type, raw) => {
+    let rec = byRegion.get(name);
+    if (!rec) {
+      rec = { name, area: 0, walks: [], quads: [] };
+      byRegion.set(name, rec);
+    }
+    rec.area += area;
+    if (type === 'walk') rec.walks.push(raw);
+    else rec.quads.push(raw);
+  };
+
+  for (const w of district.walks) {
+    const area = Math.abs(w[2] - w[1]) * Math.abs(w[4] - w[3]);
+    addRegionSurface(w[0], area, 'walk', w);
+  }
+  for (const q of district.quads) {
+    const xs = [q[1], q[3], q[5], q[7]];
+    const ns = [q[2], q[4], q[6], q[8]];
+    let area = 0;
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      area += xs[i] * ns[j] - xs[j] * ns[i];
+    }
+    addRegionSurface(q[0], Math.abs(area) * 0.5, 'quad', q);
+  }
+
+  const pointInPoly = (x, n, xs, ns) => {
+    let inside = false;
+    for (let i = 0, j = xs.length - 1; i < xs.length; j = i++) {
+      const xi = xs[i];
+      const ni = ns[i];
+      const xj = xs[j];
+      const nj = ns[j];
+      if (ni > n !== nj > n && x < ((xj - xi) * (n - ni)) / (nj - ni) + xi) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  };
+
+  const pointInRegion = (x, n, f, region, pad = 0.5, fTol = 2.0) => {
+    for (const w of region.walks) {
+      const x0 = Math.min(w[1], w[2]) - pad;
+      const x1 = Math.max(w[1], w[2]) + pad;
+      const n0 = Math.min(w[3], w[4]) - pad;
+      const n1 = Math.max(w[3], w[4]) + pad;
+      const f1 = typeof w[6] === 'number' ? w[6] : w[5];
+      const fMin = Math.min(w[5], f1) - fTol;
+      const fMax = Math.max(w[5], f1) + fTol;
+      if (x >= x0 && x <= x1 && n >= n0 && n <= n1 && f >= fMin && f <= fMax) return true;
+    }
+    for (const q of region.quads) {
+      const xs = [q[1], q[3], q[5], q[7]];
+      const ns = [q[2], q[4], q[6], q[8]];
+      const fMin = Math.min(q[9], q[10]) - fTol;
+      const fMax = Math.max(q[9], q[10]) + fTol;
+      if (f >= fMin && f <= fMax && pointInPoly(x, n, xs, ns)) return true;
+    }
+    return false;
+  };
+
+  const unpopulated = [];
+  for (const region of byRegion.values()) {
+    if (region.area < 150) continue;
+    if (
+      region.name.includes('Casa') ||
+      region.name.includes('Stair') ||
+      region.name.includes('Terrace')
+    ) {
+      continue;
+    }
+    const hasNpc = district.npcs.some((npc) =>
+      npc.path.some(([x, n, f]) => pointInRegion(x, n, f, region)),
+    );
+    const hasSpeaker = district.speakers.some((s) => pointInRegion(s.x, s.north, s.floor, region));
+    if (!hasNpc && !hasSpeaker) {
+      unpopulated.push(`${region.name} (${region.area.toFixed(1)} m²)`);
+    }
+  }
+
+  assert.deepEqual(
+    unpopulated,
+    [],
+    `found unpopulated outer corridors >= 150 m²: ${unpopulated.join(', ')}`,
+  );
+});
