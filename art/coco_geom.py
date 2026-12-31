@@ -11,6 +11,7 @@ PBR_TEXTURES_DIR = Path(__file__).resolve().parent.parent / 'public' / 'assets' 
 PBR_UV_SCALE_METERS = 2.0
 
 PBR_TEXTURE_SETS = ('plaster', 'masonry', 'paving', 'wood', 'metal', 'fabric')
+SMOOTH_CREASE_ANGLE_RAD = (45.0 * pi / 180.0) + 1e-3
 
 # Decoded mean (roughness_g, metalness_b) of public/assets/textures/<set>/orm.webp
 PBR_ORM_MEANS = {
@@ -27,7 +28,6 @@ PALETTE_PBR_SET = {
     'slate': 'masonry',
     'stone': 'masonry',
     'terracotta': 'masonry',
-    'navy': 'masonry',
     'pave1': 'paving',
     'pave2': 'paving',
     'pave3': 'paving',
@@ -65,50 +65,57 @@ PALETTE_PBR_SET = {
 }
 
 # Rich Pixar Coco inspired palette: (hex_srgb, optional emission_strength, optional roughness, optional metallic)
+# Quantized roughness bands (6 tiers across previously-defaulting entries):
+#   0.18: reflective dark glass (navy) & twilight water (abyss)
+#   0.42: satin lacquered alebrijes (al-*)
+#   0.58: waxy organic foliage & marigold petals (leaf, eye, petal0..5)
+#   0.72: burnished cobblestone paving (pave1..4, cobble-warm, cobble-gold)
+#   0.84: matte painted stucco & plaster facades/interiors
+#   0.88: rough carved stone & terracotta masonry (basalt, slate, stone, terracotta)
 PALETTE = {
-    'basalt': (0x281f42,),
-    'slate': (0x453864,),
-    'stone': (0x64517c,),
-    'pave1': (0x5d496e,),
-    'pave2': (0x4d4167,),
-    'pave3': (0x745877,),
-    'pave4': (0x513e61,),
-    'cobble-warm': (0x7e5a72,),
-    'cobble-gold': (0x926862,),
+    'basalt': (0x281f42, 0.0, 0.88),
+    'slate': (0x453864, 0.0, 0.88),
+    'stone': (0x64517c, 0.0, 0.88),
+    'pave1': (0x5d496e, 0.0, 0.72),
+    'pave2': (0x4d4167, 0.0, 0.72),
+    'pave3': (0x745877, 0.0, 0.72),
+    'pave4': (0x513e61, 0.0, 0.72),
+    'cobble-warm': (0x7e5a72, 0.0, 0.72),
+    'cobble-gold': (0x926862, 0.0, 0.72),
     'marble-w': (0xf2e4d6, 0.0, 0.36),
     'marble-b': (0x231b3b, 0.0, 0.36),
     'wood-floor': (0x6c4032, 0.0, 0.62),
     'wood-dark': (0x442524, 0.0, 0.58),
     'carpet': (0x992c5c, 0.0, 0.88),
-    'interior-wall': (0xf4c89e,),
-    'interior-warm': (0xe89c78,),
-    'interior-teal': (0x5ea6a8,),
-    'interior-rose': (0xd87598,),
-    'plaster': (0xffbe74,),
-    'sand': (0xed9468,),
-    'terracotta': (0xd65b3c,),
-    'rose': (0xd13c78,),
-    'coral': (0xeb4e58,),
-    'pink': (0xda3ca6,),
-    'magenta': (0xc72898,),
-    'wine': (0x8c2966,),
-    'indigo': (0x4b40a8,),
-    'blue': (0x2d6fd1,),
-    'cyan': (0x2c9ec4,),
-    'teal': (0x1f8a8e,),
-    'jade': (0x289c72,),
-    'mint': (0x62d4b0,),
-    'ochre': (0xe37f38,),
-    'lilac': (0xa36ed8,),
-    'navy': (0x1c1638,),
+    'interior-wall': (0xf4c89e, 0.0, 0.84),
+    'interior-warm': (0xe89c78, 0.0, 0.84),
+    'interior-teal': (0x5ea6a8, 0.0, 0.84),
+    'interior-rose': (0xd87598, 0.0, 0.84),
+    'plaster': (0xffbe74, 0.0, 0.84),
+    'sand': (0xed9468, 0.0, 0.84),
+    'terracotta': (0xd65b3c, 0.0, 0.88),
+    'rose': (0xd13c78, 0.0, 0.84),
+    'coral': (0xeb4e58, 0.0, 0.84),
+    'pink': (0xda3ca6, 0.0, 0.84),
+    'magenta': (0xc72898, 0.0, 0.84),
+    'wine': (0x8c2966, 0.0, 0.84),
+    'indigo': (0x4b40a8, 0.0, 0.84),
+    'blue': (0x2d6fd1, 0.0, 0.84),
+    'cyan': (0x2c9ec4, 0.0, 0.84),
+    'teal': (0x1f8a8e, 0.0, 0.84),
+    'jade': (0x289c72, 0.0, 0.84),
+    'mint': (0x62d4b0, 0.0, 0.84),
+    'ochre': (0xe37f38, 0.0, 0.84),
+    'lilac': (0xa36ed8, 0.0, 0.84),
+    'navy': (0x1c1638, 0.0, 0.18),
     'iron': (0x1f3346, 0.0, 0.48, 0.85),
     'verdigris': (0x2d6c78, 0.0, 0.55, 0.75),
     'gold': (0xf0a958, 0.24, 0.42, 0.95),
     'bronze': (0xa2594a, 0.0, 0.52, 0.85),
-    'ivory': (0xffe0b4,),
-    'bone': (0xfff0cc,),
-    'eye': (0x241836,),
-    'leaf': (0x1f6850,),
+    'ivory': (0xffe0b4, 0.0, 0.84),
+    'bone': (0xfff0cc, 0.0, 0.84),
+    'eye': (0x241836, 0.0, 0.58),
+    'leaf': (0x1f6850, 0.0, 0.58),
     # Signature Coco glowing lights — calibrated 3-tier emissives:
     #   Tier 1 (focal pinpoints > 1.6 bloom threshold): candle
     #   Tier 2 (architectural trim & lanterns near threshold): neon-gold, amber, fuchsia, neon-red, orchid, aqua
@@ -130,19 +137,19 @@ PALETTE = {
     'stain-3': (0xffcb47, 1.65, 0.25),
     'screen-glow': (0xd2f5ff, 1.2, 0.2),
     'whiteboard': (0xf5f0ff, 0.35, 0.3),
-    'petal0': (0xd4420a, 0.68),
-    'petal1': (0xf7660a, 0.78),
-    'petal2': (0xff8614, 0.88),
-    'petal3': (0xffa61d, 0.98),
-    'petal4': (0xffc83d, 1.12),
-    'petal5': (0xe34c0c, 0.74),
-    'abyss': (0x140e36, 0.14),
-    'al-lime': (0xc8f435, 0.45),
-    'al-jade': (0x52cc5c, 0.32),
-    'al-cyan': (0x24f0f0, 0.62),
-    'al-pink': (0xff48c4, 0.56),
-    'al-indigo': (0x5248c2, 0.26),
-    'al-gold': (0xffcf4d, 0.46),
+    'petal0': (0xd4420a, 0.68, 0.58),
+    'petal1': (0xf7660a, 0.78, 0.58),
+    'petal2': (0xff8614, 0.88, 0.58),
+    'petal3': (0xffa61d, 0.98, 0.58),
+    'petal4': (0xffc83d, 1.12, 0.58),
+    'petal5': (0xe34c0c, 0.74, 0.58),
+    'abyss': (0x140e36, 0.14, 0.18),
+    'al-lime': (0xc8f435, 0.45, 0.42),
+    'al-jade': (0x52cc5c, 0.32, 0.42),
+    'al-cyan': (0x24f0f0, 0.62, 0.42),
+    'al-pink': (0xff48c4, 0.56, 0.42),
+    'al-indigo': (0x5248c2, 0.26, 0.42),
+    'al-gold': (0xffcf4d, 0.46, 0.42),
 }
 
 PETALS = ('petal0', 'petal1', 'petal1', 'petal2', 'petal2', 'petal3', 'petal4', 'petal5')
@@ -199,6 +206,11 @@ FLIGHT_WIDTH, FLIGHT_GAP, LANDING = 2.3, 0.24, 2.2
 SWITCH_WIDTH = 2 * FLIGHT_WIDTH + FLIGHT_GAP
 HILL_STAIR = 11
 HILL_RISE, HILL_RUN = 5.4, 6.4
+
+
+def _is_fullbright_emissive(shade):
+    spec = PALETTE.get(shade)
+    return bool(spec and len(spec) > 1 and spec[1] >= 1.0)
 
 
 def rgb(hex_color):
@@ -487,26 +499,29 @@ class Mesh:
         self.verts = []
         self.faces = []
         self.shades = []
+        self.smooth = []
 
     def spawn(self, datablock, prefix, loc, rot_z=0.0, scale=(1.0, 1.0, 1.0)):
         idx = self.archetypes.next_id()
         return spawn_instance(self.inst_col, datablock, f'{prefix}{idx}', loc, rot_z, scale)
 
-    def add(self, points, faces, shade):
+    def add(self, points, faces, shade, smooth=False):
         i = len(self.verts)
         self.verts.extend(points)
         self.faces.extend(tuple(i + j for j in f) for f in faces)
         self.shades.extend([shade] * len(faces))
+        if isinstance(smooth, (list, tuple)):
+            self.smooth.extend(bool(s) for s in smooth)
+        else:
+            self.smooth.extend([bool(smooth)] * len(faces))
 
-    def prism(self, lower, upper, shade):
+    def prism(self, lower, upper, shade, smooth_sides=False):
         n = len(lower)
-        self.add(
-            lower + upper,
-            [tuple(range(n - 1, -1, -1)), tuple(range(n, n * 2))] + [
-                (i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)
-            ],
-            shade,
-        )
+        faces = [tuple(range(n - 1, -1, -1)), tuple(range(n, n * 2))] + [
+            (i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)
+        ]
+        smooth = [False, False] + [bool(smooth_sides)] * n if smooth_sides else False
+        self.add(lower + upper, faces, shade, smooth=smooth)
 
     def box(self, x, y, z, w, d, h, shade, angle=0):
         c, s = cos(angle), sin(angle)
@@ -527,6 +542,7 @@ class Mesh:
             self.ring(x, y, z - h / 2, rx, ry, sides, pi / sides),
             self.ring(x, y, z + h / 2, rx * taper, ry * taper, sides, pi / sides),
             shade,
+            smooth_sides=(sides >= 8 and not _is_fullbright_emissive(shade)),
         )
 
     def hoop(self, x, y, z, radius, width, height, shade, sides=20):
@@ -537,6 +553,8 @@ class Mesh:
         ]:
             points.extend(self.ring(x, y, z + dz, r, r, sides, pi / sides))
         faces = []
+        smooth = []
+        smooth_cyl = sides >= 8 and not _is_fullbright_emissive(shade)
         for i in range(sides):
             j = (i + 1) % sides
             faces.extend([
@@ -545,7 +563,8 @@ class Mesh:
                 (i + sides, j + sides, j + 3 * sides, i + 3 * sides),
                 (j, i, i + 2 * sides, j + 2 * sides),
             ])
-        self.add(points, faces, shade)
+            smooth.extend([False, False, smooth_cyl, smooth_cyl])
+        self.add(points, faces, shade, smooth=smooth)
 
     def gem(self, x, y, z, rx, ry, rz, shade, sides=8, rings=4):
         points = [(x, y, z - rz)]
@@ -563,17 +582,20 @@ class Mesh:
             for r in range(rings - 2):
                 a = 1 + r * sides
                 faces.append((a + i, a + j, a + j + sides, a + i + sides))
-        self.add(points, faces, shade)
+        self.add(points, faces, shade, smooth=(sides >= 8 and rings >= 4))
 
-    def quad_tube(self, verts, shade):
+    def quad_tube(self, verts, shade, smooth_sides=None):
         faces = [(0, 1, 2, 3)]
+        smooth = [False]
         for i in range(0, len(verts) - 4, 4):
             for j in range(4):
                 k = (j + 1) % 4
                 faces.append((i + j, i + 4 + j, i + 4 + k, i + k))
+                smooth.append(bool(smooth_sides and j in smooth_sides))
         last = len(verts) - 4
         faces.append((last + 3, last + 2, last + 1, last))
-        self.add(verts, faces, shade)
+        smooth.append(False)
+        self.add(verts, faces, shade, smooth=smooth if smooth_sides else False)
 
     def sloped_beam(self, a, b, half_w, z_bot, height, shade, lateral_offset=0.0):
         dx, dy = b[0] - a[0], b[1] - a[1]
@@ -590,7 +612,7 @@ class Mesh:
         hi = [(p[0], p[1], p[2] + height) for p in lo]
         self.prism(lo, hi, shade)
 
-    def strip(self, point, bottom, top, depth, shade):
+    def strip(self, point, bottom, top, depth, shade, smooth_sides=None):
         points = [
             point(px, side * depth / 2, pz)
             for (x_bot, z_bot), (x_top, z_top) in zip(bottom, top)
@@ -601,7 +623,7 @@ class Mesh:
                 (1, x_bot, z_bot),
             ]
         ]
-        self.quad_tube(points, shade)
+        self.quad_tube(points, shade, smooth_sides=smooth_sides)
 
     def _assign_box_projected_uvs(self, data, uv_scale=PBR_UV_SCALE_METERS, generate_ao_uv=True):
         if not self.faces or not self.verts:
@@ -664,6 +686,26 @@ class Mesh:
         data.from_pydata(self.verts, [], self.faces)
         if data.validate():
             raise RuntimeError(f'Invalid generated mesh: {self.name}')
+        if any(self.smooth) and hasattr(data.polygons, 'foreach_set'):
+            data.polygons.foreach_set('use_smooth', self.smooth)
+            try:
+                import bmesh
+            except ImportError:
+                bmesh = None
+            if bmesh is not None:
+                bm = bmesh.new()
+                bm.from_mesh(data)
+                for edge in bm.edges:
+                    if (
+                        len(edge.link_faces) == 2
+                        and edge.link_faces[0].smooth
+                        and edge.link_faces[1].smooth
+                    ):
+                        edge.smooth = edge.calc_face_angle(0.0) <= SMOOTH_CREASE_ANGLE_RAD
+                    else:
+                        edge.smooth = False
+                bm.to_mesh(data)
+                bm.free()
         slots = {}
         for shade in dict.fromkeys(self.shades):
             slots[shade] = len(data.materials)
@@ -700,7 +742,14 @@ def arch(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16, base=None
     angles = [pi - i * pi / segs for i in range(segs + 1)]
     inner = [(x + rx * cos(t), spring + rz * sin(t)) for t in angles]
     outer = [(x + (rx + width) * cos(t), spring + (rz + width) * sin(t)) for t in angles]
-    mesh.strip(point, inner, outer, depth, shade)
+    mesh.strip(
+        point,
+        inner,
+        outer,
+        depth,
+        shade,
+        smooth_sides=None if _is_fullbright_emissive(shade) else (1, 3),
+    )
     if base is not None and spring > base + 0.05:
         p0 = point(0.0, 0.0, 0.0)
         p1 = point(1.0, 0.0, 0.0)

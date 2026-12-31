@@ -1,10 +1,25 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import draco3d from 'draco3dgltf';
-import { buildGlb, inspectGlb, optimizeCityGlbBuffer, parseGlb } from './optimize-city-glb.js';
+import {
+  buildGlb,
+  inspectGlb,
+  isFlatShadedPrimitive,
+  optimizeCityGlbBuffer,
+  parseGlb,
+} from './optimize-city-glb.js';
 
 const GLB_PATH = fileURLToPath(new URL('../public/assets/ciudad.glb', import.meta.url));
 const DRACO_EXT = 'KHR_draco_mesh_compression';
+
+const PBR_ORM_MEANS = {
+  plaster: { roughness: 0.9836, metalness: 1.0 },
+  masonry: { roughness: 0.9001, metalness: 1.0 },
+  paving: { roughness: 0.8779, metalness: 1.0 },
+  wood: { roughness: 0.8838, metalness: 1.0 },
+  metal: { roughness: 0.9474, metalness: 0.9394 },
+  fabric: { roughness: 0.9769, metalness: 1.0 },
+};
 
 const MATERIAL_PBR_SET = {
   'Coco | bronze': 'metal',
@@ -14,6 +29,12 @@ const MATERIAL_PBR_SET = {
   'Coco | wood-dark': 'wood',
   'Coco | wood-floor': 'wood',
   'Coco | carpet': 'fabric',
+  'Coco | VCol_PBR_Front_plaster_r84_m0': 'plaster',
+  'Coco | VCol_PBR_Front_paving_r72_m0': 'paving',
+  'Coco | VCol_PBR_Front_masonry_r88_m0': 'masonry',
+  'Coco | VCol_PBR_Front_plaster_r84_m100': 'plaster',
+  'Coco | VCol_PBR_Front_paving_r72_m100': 'paving',
+  'Coco | VCol_PBR_Front_masonry_r88_m100': 'masonry',
   'Coco | VCol_PBR_Front_plaster_r80_m0': 'plaster',
   'Coco | VCol_PBR_Front_paving_r80_m0': 'paving',
   'Coco | VCol_PBR_Front_masonry_r80_m0': 'masonry',
@@ -148,9 +169,9 @@ function encodeDraco(encModule, decModule, geom) {
 
     encoder.SetEncodingMethod(encModule.MESH_EDGEBREAKER_ENCODING);
     encoder.SetSpeedOptions(0, 0);
-    encoder.SetAttributeQuantization(encModule.POSITION, 16);
+    encoder.SetAttributeQuantization(encModule.POSITION, 13);
     if (geom.normals) {
-      encoder.SetAttributeQuantization(encModule.NORMAL, 10);
+      encoder.SetAttributeQuantization(encModule.NORMAL, 7);
     }
 
     const len = encoder.EncodeMeshToDracoBuffer(mesh, encodedData);
@@ -203,16 +224,37 @@ async function main() {
     const set = MATERIAL_PBR_SET[mat.name];
     if (set) {
       mat.extras = { ...(mat.extras ?? {}), pbrSet: set };
-    } else if (mat.extras?.pbrSet && !['metal', 'wood', 'fabric'].includes(mat.extras.pbrSet)) {
+    } else if (
+      mat.extras?.pbrSet &&
+      mat.name?.includes('VCol_') &&
+      !['metal', 'wood', 'fabric'].includes(mat.extras.pbrSet)
+    ) {
       delete mat.extras.pbrSet;
       if (Object.keys(mat.extras).length === 0) delete mat.extras;
     }
+    const hadOrmTex = Boolean(mat.pbrMetallicRoughness?.metallicRoughnessTexture);
     delete mat.normalTexture;
     delete mat.occlusionTexture;
     delete mat.emissiveTexture;
     if (mat.pbrMetallicRoughness) {
       delete mat.pbrMetallicRoughness.baseColorTexture;
       delete mat.pbrMetallicRoughness.metallicRoughnessTexture;
+      const pbrSet = mat.extras?.pbrSet;
+      const means = hadOrmTex && pbrSet ? PBR_ORM_MEANS[pbrSet] : null;
+      if (means) {
+        if (typeof mat.pbrMetallicRoughness.roughnessFactor === 'number') {
+          mat.pbrMetallicRoughness.roughnessFactor =
+            Math.round(mat.pbrMetallicRoughness.roughnessFactor * means.roughness * 100) / 100;
+        }
+        if (pbrSet === 'metal') {
+          const rawMetal =
+            typeof mat.pbrMetallicRoughness.metallicFactor === 'number'
+              ? mat.pbrMetallicRoughness.metallicFactor
+              : 1.0;
+          mat.pbrMetallicRoughness.metallicFactor =
+            Math.round(rawMetal * means.metalness * 100) / 100;
+        }
+      }
     }
   }
   delete gltf.images;
@@ -254,7 +296,11 @@ async function main() {
         const bv = gltf.bufferViews[ext.bufferView];
         const dracoBytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
         const decoded = decodeDraco(decModule, dracoBytes, ext.attributes);
-        if (stripArchitecturalNormals) {
+        if (
+          stripArchitecturalNormals &&
+          decoded.normals &&
+          isFlatShadedPrimitive(decoded.positions, decoded.normals, decoded.indices)
+        ) {
           decoded.normals = null;
         }
         const enc = encodeDraco(encModule, decModule, decoded);

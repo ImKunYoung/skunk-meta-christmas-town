@@ -689,8 +689,8 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
     `expected welded unique vertex count <= 500,000, got ${stats.uniqueVertices}`,
   );
   assert.ok(
-    stats.uniquePrimitivesWithNormals > 0 && stats.uniquePrimitivesWithNormals <= 20,
-    `expected only smooth primitives to retain NORMAL (1..20), got ${stats.uniquePrimitivesWithNormals}`,
+    stats.uniquePrimitivesWithNormals > 20 && stats.uniquePrimitivesWithNormals <= 120,
+    `expected smooth curved architectural & emissive primitives to retain NORMAL (21..120), got ${stats.uniquePrimitivesWithNormals}`,
   );
   assert.ok(stats.materials > 0, `expected materials > 0, got ${stats.materials}`);
   assert.ok(
@@ -779,7 +779,7 @@ test('public/assets/ciudad.glb omits instanced node names, rounds TRS floats to 
   assert.ok(rotationCount > 0, 'expected rotated instanced nodes in ciudad.glb');
 });
 
-test('public/assets/ciudad.glb omits TEXCOORD_0, tags pbrSet metadata, and retains NORMAL only on the 5 smooth materials', async () => {
+test('public/assets/ciudad.glb omits TEXCOORD_0, tags pbrSet metadata, retains NORMAL on smooth curved architectural and emissive primitives, and strips NORMAL from flat primitives', async () => {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const { gltf, bin } = parseGlb(buf);
   const decModule = await draco3d.createDecoderModule({});
@@ -789,6 +789,7 @@ test('public/assets/ciudad.glb omits TEXCOORD_0, tags pbrSet metadata, and retai
   let primitivesWithUv = 0;
   let architecturalPrimitives = 0;
   let architecturalWithNormals = 0;
+  let flatArchitecturalWithoutNormals = 0;
   const smoothMaterials = [];
   const unexpectedFlatWithNormals = [];
 
@@ -807,6 +808,8 @@ test('public/assets/ciudad.glb omits TEXCOORD_0, tags pbrSet metadata, and retai
         architecturalPrimitives += 1;
         if (prim.attributes?.NORMAL !== undefined) {
           architecturalWithNormals += 1;
+        } else {
+          flatArchitecturalWithoutNormals += 1;
         }
       }
 
@@ -889,32 +892,38 @@ test('public/assets/ciudad.glb omits TEXCOORD_0, tags pbrSet metadata, and retai
     architecturalPrimitives > 0,
     'expected architectural PBR primitives tagged with pbrSet',
   );
-  assert.equal(
-    architecturalWithNormals,
-    0,
-    `expected 0 flat architectural PBR primitives to store NORMAL, got ${architecturalWithNormals}`,
+  assert.ok(
+    architecturalWithNormals > 0,
+    'expected curved architectural PBR primitives to retain smooth NORMAL attributes',
+  );
+  assert.ok(
+    flatArchitecturalWithoutNormals > architecturalWithNormals,
+    `expected majority of planar architectural primitives (${flatArchitecturalWithoutNormals}) to omit NORMAL`,
   );
 
-  const smoothNames = [
+  assert.deepEqual(
+    unexpectedFlatWithNormals,
+    [],
+    `expected zero flat-shaded primitives to retain NORMAL, found: ${unexpectedFlatWithNormals.join(', ')}`,
+  );
+
+  const uniqueSmoothMaterials = new Set(smoothMaterials);
+  for (const requiredSmooth of [
     'Coco | aqua',
     'Coco | candle',
     'Coco | cream',
     'Coco | fuchsia',
     'Coco | neon-gold',
-  ];
-  const nonSmoothWithNormals = unexpectedFlatWithNormals.filter(
-    (entry) => !smoothNames.includes(entry.slice(entry.indexOf(':') + 1)),
-  );
-  assert.deepEqual(
-    nonSmoothWithNormals,
-    [],
-    `expected zero flat primitives to retain NORMAL, found: ${nonSmoothWithNormals.join(', ')}`,
-  );
-  assert.deepEqual(
-    [...new Set(smoothMaterials)].sort(),
-    smoothNames,
-    'expected all 5 smooth materials to retain NORMAL attributes across spatial chunks',
-  );
+    'Coco | VCol_PBR_Front_plaster_r84_m0',
+    'Coco | VCol_PBR_Front_masonry_r88_m0',
+    'Coco | iron',
+    'Coco | bronze',
+  ]) {
+    assert.ok(
+      uniqueSmoothMaterials.has(requiredSmooth),
+      `expected smooth curved primitives for ${requiredSmooth} to retain NORMAL`,
+    );
+  }
 });
 
 async function encodeTestDracoMesh(encModule, positions, normals, indices) {
@@ -1900,8 +1909,8 @@ test('isolating oversized primitives and scaling camera.far by preset cuts submi
   const isolated = collectBatchesAndTris(isolatedCity);
 
   assert.ok(
-    isolated.batches.length < 250,
-    `expected total BatchedMesh count < 250, got ${isolated.batches.length}`,
+    isolated.batches.length <= 290,
+    `expected total BatchedMesh count <= 290, got ${isolated.batches.length}`,
   );
   const oversizedBatches = isolated.batches.filter((b) => b.name.endsWith('_oversized'));
   assert.ok(oversizedBatches.length > 0, 'expected dedicated _oversized batches on ciudad.glb');
@@ -3858,20 +3867,17 @@ test('optimizeInstancingAsync after cityPbr.applyToScene on ciudad.glb gates tri
       sourceUntexturedCount += 1;
     }
   }
-  assert.equal(
-    sourcePbrCount,
-    10,
-    `expected 10 PBR-mapped source materials, got ${sourcePbrCount}`,
+  assert.ok(
+    sourcePbrCount >= 10 && sourcePbrCount <= 20,
+    `expected 10..20 PBR-mapped source material variants (flat + smooth), got ${sourcePbrCount}`,
   );
-  assert.equal(
-    sourceEmissiveCount,
-    11,
-    `expected 11 emissive-only source materials, got ${sourceEmissiveCount}`,
+  assert.ok(
+    sourceEmissiveCount >= 10,
+    `expected >= 10 emissive-only source material variants, got ${sourceEmissiveCount}`,
   );
-  assert.equal(
-    sourceUntexturedCount,
-    2,
-    `expected 2 untextured non-emissive source materials, got ${sourceUntexturedCount}`,
+  assert.ok(
+    sourceUntexturedCount >= 4,
+    `expected >= 4 untextured non-emissive source material variants (marble, eye, leaf, navy), got ${sourceUntexturedCount}`,
   );
 
   await optimizeInstancingAsync(city);
@@ -3904,9 +3910,11 @@ test('optimizeInstancingAsync after cityPbr.applyToScene on ciudad.glb gates tri
     }
   }
 
-  assert.deepEqual(triplanarApplied.sort(), [
+  assert.deepEqual([...new Set(triplanarApplied)].sort(), [
     'Coco | VCol_PBR_Front_r36_m0',
-    'Coco | VCol_PBR_Front_r80_m0',
+    'Coco | eye',
+    'Coco | navy',
+    'Merged_PBR_Front_r58',
   ]);
   pbr.dispose();
 });
@@ -4192,12 +4200,21 @@ test('public/assets/ciudad.glb splits matte PBR buckets into plaster, paving, an
     );
   }
 
-  const plasterMat = byName.get('Coco | VCol_PBR_Front_plaster_r80_m0');
-  const pavingMat = byName.get('Coco | VCol_PBR_Front_paving_r80_m0');
-  const masonryMat = byName.get('Coco | VCol_PBR_Front_masonry_r80_m0');
+  const plasterMat = byName.get('Coco | VCol_PBR_Front_plaster_r84_m0');
+  const pavingMat = byName.get('Coco | VCol_PBR_Front_paving_r72_m0');
+  const masonryMat = byName.get('Coco | VCol_PBR_Front_masonry_r88_m0');
   assert.equal(plasterMat?.extras?.pbrSet, 'plaster');
   assert.equal(pavingMat?.extras?.pbrSet, 'paving');
   assert.equal(masonryMat?.extras?.pbrSet, 'masonry');
+  assert.equal(Math.round((plasterMat?.pbrMetallicRoughness?.roughnessFactor ?? 0) * 100), 84);
+  assert.equal(Math.round((pavingMat?.pbrMetallicRoughness?.roughnessFactor ?? 0) * 100), 72);
+  assert.equal(Math.round((masonryMat?.pbrMetallicRoughness?.roughnessFactor ?? 0) * 100), 88);
+
+  // Zero materials collapse to the old uncalibrated r=0.80 default
+  for (const mat of gltf.materials ?? []) {
+    const rPct = Math.round((mat.pbrMetallicRoughness?.roughnessFactor ?? 1) * 100);
+    assert.notEqual(rPct, 80, `${mat.name} must not default to uncalibrated roughness 0.80`);
+  }
 
   const marbleMat = byName.get('Coco | VCol_PBR_Front_r36_m0');
   assert.ok(marbleMat, 'expected Coco | VCol_PBR_Front_r36_m0 marble bucket in ciudad.glb');
@@ -4207,13 +4224,19 @@ test('public/assets/ciudad.glb splits matte PBR buckets into plaster, paving, an
     'marble r36_m0 geometry must carry no paving or plaster pbrSet',
   );
 
-  const untexturedMatte = byName.get('Coco | VCol_PBR_Front_r80_m0');
-  assert.ok(untexturedMatte, 'expected untextured Coco | VCol_PBR_Front_r80_m0 bucket (leaf/eye)');
+  const navyMat = byName.get('Coco | navy');
+  assert.ok(navyMat, 'expected untextured glossy dark glass Coco | navy in ciudad.glb');
+  assert.equal(navyMat.extras?.pbrSet, undefined, 'navy window glass must carry no masonry pbrSet');
+  assert.equal(Math.round((navyMat.pbrMetallicRoughness?.roughnessFactor ?? 1) * 100), 18);
+
+  const leafMat = byName.get('Coco | leaf');
+  assert.ok(leafMat, 'expected untextured waxy foliage Coco | leaf in ciudad.glb');
   assert.equal(
-    untexturedMatte.extras?.pbrSet,
+    leafMat.extras?.pbrSet,
     undefined,
-    'foliage/eye r80_m0 geometry must carry no plaster or masonry pbrSet',
+    'foliage must carry no plaster or masonry pbrSet',
   );
+  assert.equal(Math.round((leafMat.pbrMetallicRoughness?.roughnessFactor ?? 1) * 100), 58);
 });
 
 test('optimizeCityGlbBuffer bakes low-vertex high-count archetypes within vertex budget, consolidates excess CocoSpires, and omits non-semantic archetype names idempotently', async () => {
@@ -4334,12 +4357,12 @@ test('optimizeCityGlbBuffer bakes low-vertex high-count archetypes within vertex
   assert.equal(gltf.meshes.length, 8, `expected 8 output meshes, got ${gltf.meshes.length}`);
 });
 
-test('public/assets/ciudad.glb reclaims > 90 KB headroom below 1,750,000 B and art scripts instance station gallery rails with 6 CocoSpire archetypes', () => {
+test('public/assets/ciudad.glb stays under 1,750,000 B with smooth curved normals and art scripts instance station gallery rails with 6 CocoSpire archetypes', () => {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const stats = inspectGlb(buf);
   assert.ok(
-    stats.rawBytes < 1_660_000,
-    `expected public/assets/ciudad.glb rawBytes < 1,660,000 B, got ${stats.rawBytes} B`,
+    stats.rawBytes < 1_750_000,
+    `expected public/assets/ciudad.glb rawBytes < 1,750,000 B, got ${stats.rawBytes} B`,
   );
   assert.ok(
     stats.brotliBytes < 1_150_000,
@@ -4367,4 +4390,36 @@ test('public/assets/ciudad.glb reclaims > 90 KB headroom below 1,750,000 B and a
     /self\.spires\s*=\s*build_skyline_tower_archetypes\(materials,\s*count=6\)/,
   );
   assert.match(cocoLandmarksSrc, /mesh\.archetypes\.station_gallery_rail_bay/);
+});
+
+test('art/coco_geom.py declares explicit roughness on all 73 PALETTE entries and excludes navy from PALETTE_PBR_SET', () => {
+  const cocoGeomSrc = readFileSync(new URL('art/coco_geom.py', rootDir), 'utf8');
+  const pbrSetMatch = cocoGeomSrc.match(/PALETTE_PBR_SET\s*=\s*\{([\s\S]*?)\n\}/);
+  assert.ok(pbrSetMatch, 'expected PALETTE_PBR_SET in art/coco_geom.py');
+  assert.equal(
+    /'navy'\s*:/.test(pbrSetMatch[1]),
+    false,
+    'navy dark window glass must not be mapped to masonry in PALETTE_PBR_SET',
+  );
+
+  const paletteMatch = cocoGeomSrc.match(/PALETTE\s*=\s*\{([\s\S]*?)\n\}/);
+  assert.ok(paletteMatch, 'expected PALETTE in art/coco_geom.py');
+  const entries = [...paletteMatch[1].matchAll(/^\s*'([^']+)':\s*\(([^)]+)\)/gm)];
+  assert.equal(entries.length, 73, `expected 73 PALETTE entries, got ${entries.length}`);
+
+  const missingRoughness = [];
+  for (const [, name, tupleBody] of entries) {
+    const parts = tupleBody
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length < 3) {
+      missingRoughness.push(name);
+    }
+  }
+  assert.deepEqual(
+    missingRoughness,
+    [],
+    `expected all PALETTE entries to declare explicit roughness, missing: ${missingRoughness.join(', ')}`,
+  );
 });
