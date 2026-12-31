@@ -843,6 +843,15 @@ def place_corbel(mesh, x, y, z, angle=0.0, width=1.0, depth=1.0, height=1.0):
     _add_corbel_parts(mesh, x, y, z, angle, width, depth, height)
 
 
+def place_pier_plinth(mesh, x, y, z, w, d=None, height=0.65, angle=0.0, shade='basalt'):
+    """Spawns an instanced PierPlinth_<shade> base (or falls back to column_plinth when uninstanced)."""
+    d = w if d is None else d
+    if mesh.inst_col is not None and mesh.archetypes is not None and shade in mesh.archetypes.pier_plinths:
+        mesh.spawn(mesh.archetypes.pier_plinths[shade], 'plinth', (x, y, z), rot_z=angle, scale=(w, d, height))
+        return
+    column_plinth(mesh, x, y, z, w, d, angle=angle, shade=shade, height=height)
+
+
 def aqueduct(mesh, x, y, end_x, end_y, deck, base, width, spans, theme, glow_trim=None):
     length = sqrt((end_x - x) ** 2 + (end_y - y) ** 2)
     if length < 0.2:
