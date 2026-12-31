@@ -34,6 +34,7 @@ import {
   computeCableCarEta,
   createTransitSystem,
   getGondolaTemplateParts,
+  getTerminalRampLayout,
   getTrolleyTemplateParts,
 } from '../src/transit.js';
 import { worldCounts } from './helpers/world-manifest.js';
@@ -66,8 +67,17 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
   }
 
   // Temporary primitive geometries must be disposed after merging template buckets,
-  // dual-track cable tubes (2 per line), and terminal boarding platform boxes (4 per terminal)
-  const expectedCableTemp = cableLineCount > 0 ? totalCableCars + cableLineCount * 2 * 4 : 0;
+  // dual-track cable tubes (2 per line), and articulated boarding platform primitives across 3 buckets
+  const boardingMesh = scene.children.find((obj) => obj.name === 'cable-boarding-platforms');
+  const expectedPlatformTemp =
+    cableLineCount > 0 ? (boardingMesh?.userData?.tempGeometryCount ?? 0) : 0;
+  if (cableLineCount > 0) {
+    assert.ok(
+      expectedPlatformTemp > cableLineCount * 2 * 4,
+      'articulated boarding platforms must compose more primitives than the prior 4 bare boxes per terminal',
+    );
+  }
+  const expectedCableTemp = cableLineCount > 0 ? totalCableCars + expectedPlatformTemp : 0;
   const expectedDisposed =
     (trolleyCount > 0 ? 84 : 0) + (cableLineCount > 0 ? 17 : 0) + expectedCableTemp;
   assert.equal(
@@ -113,15 +123,15 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
   const expectedGondolaAccent = cableLineCount;
   const expectedInstanced =
     expectedTrolleyInstanced + expectedGondolaShared + expectedGondolaAccent;
-  // Static runtime meshes: 1 merged dual-track cable mesh per cable line + 1 merged boarding platform mesh
-  const expectedRuntimeStatic = cableLineCount > 0 ? cableLineCount + 1 : 0;
+  // Static runtime meshes: 1 merged dual-track cable mesh per cable line + 3 merged boarding platform meshes (deck, iron, brass)
+  const expectedRuntimeStatic = cableLineCount > 0 ? cableLineCount + 3 : 0;
   const expectedGeometries =
     (trolleyCount > 0 ? 9 : 0) + (cableLineCount > 0 ? 5 : 0) + expectedRuntimeStatic;
   const expectedMaterials =
     expectedTrolleyInstanced +
     expectedGondolaShared +
     expectedGondolaAccent +
-    (cableLineCount > 0 ? 2 : 0);
+    (cableLineCount > 0 ? 4 : 0);
 
   assert.equal(
     instancedMeshes.length,
@@ -131,7 +141,7 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
   assert.equal(
     regularMeshes.length,
     expectedRuntimeStatic,
-    `expected ${expectedRuntimeStatic} merged runtime static meshes (${cableLineCount} dual-track cable lines + 1 boarding platform mesh)`,
+    `expected ${expectedRuntimeStatic} merged runtime static meshes (${cableLineCount} dual-track cable lines + 3 boarding platform meshes)`,
   );
   assert.equal(
     allMeshes.length,
@@ -2506,7 +2516,21 @@ test('runtime boarding platforms align within 0.15 m of docked cabin-floor heigh
   const sys = createTransitSystem(scene);
 
   const boardingMesh = scene.children.find((obj) => obj.name === 'cable-boarding-platforms');
-  assert.ok(boardingMesh?.isMesh, 'expected merged runtime boarding platforms mesh');
+  const ironMesh = scene.children.find((obj) => obj.name === 'cable-boarding-platforms-iron');
+  const brassMesh = scene.children.find((obj) => obj.name === 'cable-boarding-platforms-brass');
+  assert.ok(boardingMesh?.isMesh, 'expected merged runtime boarding platforms deck mesh');
+  assert.ok(ironMesh?.isMesh, 'expected merged runtime boarding platforms wrought-iron mesh');
+  assert.ok(brassMesh?.isMesh, 'expected merged runtime boarding platforms warm-brass mesh');
+  const platformMaterials = new Set([boardingMesh.material, ironMesh.material, brassMesh.material]);
+  assert.equal(
+    platformMaterials.size,
+    3,
+    'expected 3 distinct MeshStandardMaterial instances across boarding platform buckets',
+  );
+  for (const mesh of [boardingMesh, ironMesh, brassMesh]) {
+    assert.ok(mesh.material instanceof THREE.MeshStandardMaterial);
+    assert.ok(mesh.geometry.attributes.position.count > 0);
+  }
   const terminals = boardingMesh.userData?.terminals ?? [];
   assert.equal(terminals.length, 4, 'expected boarding platforms for all 4 cable car terminals');
 
@@ -2532,4 +2556,103 @@ test('runtime boarding platforms align within 0.15 m of docked cabin-floor heigh
     0,
     'dispose() must remove runtime cable and boarding platform meshes cleanly',
   );
+});
+
+test('Crown Hub platforms separate North piers from East slab/ramp, stay clear of Hillside Stair and gondolas, and ease East ramp pitch onto Crown Overlook', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  try {
+    const boardingMesh = scene.children.find((obj) => obj.name === 'cable-boarding-platforms');
+    const terminals = boardingMesh?.userData?.terminals ?? [];
+    const northStart = terminals.find((term) => term.id === 'teleferico-norte:start');
+    const eastStart = terminals.find((term) => term.id === 'teleferico-este:start');
+    assert.ok(northStart, 'expected teleferico-norte:start terminal metadata');
+    assert.ok(eastStart, 'expected teleferico-este:start terminal metadata');
+
+    const aabbIntersects = (a, b) =>
+      a.xMin < b.xMax &&
+      a.xMax > b.xMin &&
+      a.nMin < b.nMax &&
+      a.nMax > b.nMin &&
+      a.yMin < b.yMax &&
+      a.yMax > b.yMin;
+
+    const eastLayout = getTerminalRampLayout(
+      'teleferico-este',
+      'start',
+      -24,
+      158,
+      8.1,
+      eastStart.dockedFloorY,
+    );
+    const eastRampBox = {
+      xMin: Math.min(eastLayout.rampStart[0], eastLayout.rampEnd[0]),
+      xMax: Math.max(eastLayout.rampStart[0], eastLayout.rampEnd[0]),
+      nMin: Math.min(eastLayout.rampStart[1], eastLayout.rampEnd[1]) - eastLayout.rampWidth * 0.5,
+      nMax: Math.max(eastLayout.rampStart[1], eastLayout.rampEnd[1]) + eastLayout.rampWidth * 0.5,
+      yMin: Math.min(eastLayout.rampStart[2], eastLayout.rampEnd[2]) - 0.24,
+      yMax: Math.max(eastLayout.rampStart[2], eastLayout.rampEnd[2]),
+    };
+
+    // Zero intersections between North piers (including flared plinths/capitals) and East landing slab or ramp
+    assert.equal(northStart.pierBoxes.length, 2, 'expected 2 grounded piers under North landing');
+    for (const pier of northStart.pierBoxes) {
+      assert.equal(
+        aabbIntersects(pier, eastStart.landingBounds),
+        false,
+        `North pier ${JSON.stringify(pier)} must not intersect East landing ${JSON.stringify(eastStart.landingBounds)}`,
+      );
+      assert.equal(
+        aabbIntersects(pier, eastRampBox),
+        false,
+        `North pier ${JSON.stringify(pier)} must not intersect East ramp ${JSON.stringify(eastRampBox)}`,
+      );
+    }
+    assert.equal(
+      aabbIntersects(northStart.landingBounds, eastStart.landingBounds),
+      false,
+      'North landing slab must not intersect East landing slab',
+    );
+
+    // Both Crown Hub landing slabs and piers stay clear of Hillside Stair walk bounds (x=[-28,-23.16], north=[157.9,168.7])
+    const hillsideStairBounds = {
+      xMin: -28,
+      xMax: -23.16,
+      nMin: 157.9,
+      nMax: 168.7,
+      yMin: -4,
+      yMax: 25,
+    };
+    for (const term of [northStart, eastStart]) {
+      assert.equal(
+        aabbIntersects(term.landingBounds, hillsideStairBounds),
+        false,
+        `${term.id} landing must stay clear of Hillside Stair walk bounds`,
+      );
+      for (const pier of term.pierBoxes) {
+        assert.equal(
+          aabbIntersects(pier, hillsideStairBounds),
+          false,
+          `${term.id} pier must stay clear of Hillside Stair walk bounds`,
+        );
+      }
+    }
+
+    // East ramp slope is gentler than the prior 35.2 deg pitch and lands cleanly on Crown Overlook (x in [-19, 19], y = 8.1)
+    assert.ok(
+      eastStart.rampPitchDeg < 30,
+      `expected teleferico-este:start ramp pitch < 30 deg (was 35.2 deg), got ${eastStart.rampPitchDeg.toFixed(1)} deg`,
+    );
+    assert.ok(
+      eastLayout.rampEnd[0] >= -19 && eastLayout.rampEnd[0] <= 19,
+      `expected East ramp end X (${eastLayout.rampEnd[0]}) to land on Crown Overlook [-19, 19]`,
+    );
+    assert.equal(
+      eastLayout.rampEnd[2],
+      8.1,
+      'expected East ramp end to land at Crown Overlook y = 8.1 m',
+    );
+  } finally {
+    sys.dispose();
+  }
 });

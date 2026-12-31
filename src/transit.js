@@ -708,31 +708,43 @@ function buildSlopedRampBox(x0, north0, y0, x1, north1, y1, width, thickness) {
   return geom;
 }
 
-function getTerminalRampLayout(lineId, endKey, px, pNorth, deckY, dockedFloorY) {
+export function getTerminalRampLayout(lineId, endKey, px, pNorth, deckY, dockedFloorY) {
   if (lineId === 'teleferico-este' && endKey === 'start') {
-    // Crown Hub East-line boarding landing south of cabin, ramp descending east to Crown Overlook
+    // Crown Hub East-line boarding landing south of cabin, ramp descending east onto Crown Overlook (21.9 deg)
     return {
       landingX: px,
       landingNorth: pNorth - 2.35,
       landingW: 3.2,
       landingD: 1.8,
-      rampStart: [px + 1.5, pNorth - 2.35, dockedFloorY],
-      rampEnd: [px + 4.8, pNorth - 2.35, deckY],
+      rampStart: [px + 1.6, pNorth - 2.35, dockedFloorY],
+      rampEnd: [px + 7.4, pNorth - 2.35, deckY],
       rampWidth: 1.6,
       baseY: deckY,
+      boardingSide: 'north',
+      rampSide: 'east',
+      pierOffsets: [
+        [-1.18, 0],
+        [1.18, 0],
+      ],
     };
   }
   if (lineId === 'teleferico-norte' && endKey === 'start') {
-    // Crown Hub North-line upper boarding landing aligned with docked cabin, bridging to 12.60 m Hillside Stair landing
+    // Crown Hub North-line upper boarding landing west of East landing (0.43 m plinth clearance), bridging to 12.60 m Hillside Stair landing
     return {
-      landingX: px - 2.15,
-      landingNorth: pNorth - 1.6,
+      landingX: px - 2.85,
+      landingNorth: pNorth - 1.75,
       landingW: 1.8,
-      landingD: 2.4,
-      rampStart: [px - 2.15, pNorth - 0.4, dockedFloorY],
-      rampEnd: [px - 2.15, pNorth + 1.4, Math.max(deckY, dockedFloorY - 0.58)],
-      rampWidth: 1.6,
+      landingD: 2.2,
+      rampStart: [px - 2.85, pNorth - 0.65, dockedFloorY],
+      rampEnd: [px - 2.85, pNorth + 1.4, Math.max(deckY, dockedFloorY - 0.58)],
+      rampWidth: 1.5,
       baseY: deckY,
+      boardingSide: 'east',
+      rampSide: 'north',
+      pierOffsets: [
+        [-0.58, 0],
+        [0.58, 0],
+      ],
     };
   }
   if (lineId === 'teleferico-norte' && endKey === 'end') {
@@ -742,10 +754,16 @@ function getTerminalRampLayout(lineId, endKey, px, pNorth, deckY, dockedFloorY) 
       landingNorth: pNorth + 2.35,
       landingW: 3.6,
       landingD: 1.8,
-      rampStart: [px, pNorth + 3.2, dockedFloorY],
+      rampStart: [px, pNorth + 3.25, dockedFloorY],
       rampEnd: [px, pNorth + 8.0, deckY],
       rampWidth: 2.0,
       baseY: deckY,
+      boardingSide: 'south',
+      rampSide: 'north',
+      pierOffsets: [
+        [-1.32, 0],
+        [1.32, 0],
+      ],
     };
   }
   // Sala Mirador (and fallback for any future terminal): landing south of cabin, ramp descending south
@@ -754,15 +772,298 @@ function getTerminalRampLayout(lineId, endKey, px, pNorth, deckY, dockedFloorY) 
     landingNorth: pNorth - 2.35,
     landingW: 3.6,
     landingD: 1.8,
-    rampStart: [px, pNorth - 3.2, dockedFloorY],
+    rampStart: [px, pNorth - 3.25, dockedFloorY],
     rampEnd: [px, pNorth - 8.2, deckY],
     rampWidth: 2.0,
     baseY: deckY,
+    boardingSide: 'north',
+    rampSide: 'south',
+    pierOffsets: [
+      [-1.32, 0],
+      [1.32, 0],
+    ],
   };
 }
 
+function pushTranslatedBox(bucket, w, h, d, x, y, north) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  geo.translate(x, y, -north);
+  bucket.push(geo);
+}
+
+function pushGuardrailSegment(ironGeos, brassGeos, x0, n0, x1, n1, topY) {
+  const dx = x1 - x0;
+  const dn = n1 - n0;
+  const len = Math.hypot(dx, dn);
+  if (len < 0.22) return;
+  const alongX = Math.abs(dx) >= Math.abs(dn);
+  const cx = (x0 + x1) * 0.5;
+  const cn = (n0 + n1) * 0.5;
+  const railW = alongX ? len : 0.05;
+  const railD = alongX ? 0.05 : len;
+
+  // Top rail, mid rail, and toe rail
+  pushTranslatedBox(ironGeos, railW, 0.05, railD, cx, topY + 0.96, cn);
+  pushTranslatedBox(ironGeos, alongX ? len : 0.04, 0.04, alongX ? 0.04 : len, cx, topY + 0.5, cn);
+  pushTranslatedBox(ironGeos, alongX ? len : 0.04, 0.04, alongX ? 0.04 : len, cx, topY + 0.1, cn);
+
+  // Vertical stanchions + brass finials on end posts
+  const postCount = Math.max(2, Math.ceil(len / 0.95) + 1);
+  for (let i = 0; i < postCount; i++) {
+    const frac = i / (postCount - 1);
+    const px = x0 + dx * frac;
+    const pn = n0 + dn * frac;
+    pushTranslatedBox(ironGeos, 0.055, 0.98, 0.055, px, topY + 0.49, pn);
+    if (i === 0 || i === postCount - 1) {
+      pushTranslatedBox(brassGeos, 0.085, 0.06, 0.085, px, topY + 1.0, pn);
+    }
+  }
+}
+
+function addLandingGuardrailsAndTrim(ironGeos, brassGeos, layout, topY, slabThickness) {
+  const hw = layout.landingW * 0.5;
+  const hd = layout.landingD * 0.5;
+  const xMin = layout.landingX - hw;
+  const xMax = layout.landingX + hw;
+  const nMin = layout.landingNorth - hd;
+  const nMax = layout.landingNorth + hd;
+  const inset = 0.04;
+  const fasciaY = topY - slabThickness * 0.38;
+
+  // Perimeter brass fascia trim around all 4 landing edges
+  pushTranslatedBox(
+    brassGeos,
+    layout.landingW + 0.06,
+    0.07,
+    0.04,
+    layout.landingX,
+    fasciaY,
+    nMax + 0.01,
+  );
+  pushTranslatedBox(
+    brassGeos,
+    layout.landingW + 0.06,
+    0.07,
+    0.04,
+    layout.landingX,
+    fasciaY,
+    nMin - 0.01,
+  );
+  pushTranslatedBox(
+    brassGeos,
+    0.04,
+    0.07,
+    layout.landingD + 0.06,
+    xMax + 0.01,
+    fasciaY,
+    layout.landingNorth,
+  );
+  pushTranslatedBox(
+    brassGeos,
+    0.04,
+    0.07,
+    layout.landingD + 0.06,
+    xMin - 0.01,
+    fasciaY,
+    layout.landingNorth,
+  );
+
+  // Boarding-edge warm brass safety nosing
+  if (layout.boardingSide === 'north') {
+    pushTranslatedBox(
+      brassGeos,
+      layout.landingW,
+      0.045,
+      0.12,
+      layout.landingX,
+      topY + 0.005,
+      nMax - 0.06,
+    );
+  } else if (layout.boardingSide === 'south') {
+    pushTranslatedBox(
+      brassGeos,
+      layout.landingW,
+      0.045,
+      0.12,
+      layout.landingX,
+      topY + 0.005,
+      nMin + 0.06,
+    );
+  } else if (layout.boardingSide === 'east') {
+    pushTranslatedBox(
+      brassGeos,
+      0.12,
+      0.045,
+      layout.landingD,
+      xMax - 0.06,
+      topY + 0.005,
+      layout.landingNorth,
+    );
+  } else if (layout.boardingSide === 'west') {
+    pushTranslatedBox(
+      brassGeos,
+      0.12,
+      0.045,
+      layout.landingD,
+      xMin + 0.06,
+      topY + 0.005,
+      layout.landingNorth,
+    );
+  }
+
+  // Non-boarding landing edges receive wrought-iron guardrails, leaving the ramp opening clear
+  const rampHalf = layout.rampWidth * 0.5 + 0.04;
+  const edges = [
+    {
+      side: 'north',
+      x0: xMin + inset,
+      n0: nMax - inset,
+      x1: xMax - inset,
+      n1: nMax - inset,
+      axis: 'x',
+      rampC: layout.rampStart[0],
+    },
+    {
+      side: 'south',
+      x0: xMin + inset,
+      n0: nMin + inset,
+      x1: xMax - inset,
+      n1: nMin + inset,
+      axis: 'x',
+      rampC: layout.rampStart[0],
+    },
+    {
+      side: 'east',
+      x0: xMax - inset,
+      n0: nMin + inset,
+      x1: xMax - inset,
+      n1: nMax - inset,
+      axis: 'n',
+      rampC: layout.rampStart[1],
+    },
+    {
+      side: 'west',
+      x0: xMin + inset,
+      n0: nMin + inset,
+      x1: xMin + inset,
+      n1: nMax - inset,
+      axis: 'n',
+      rampC: layout.rampStart[1],
+    },
+  ];
+  for (const edge of edges) {
+    if (edge.side === layout.boardingSide) continue;
+    if (edge.side === layout.rampSide) {
+      if (edge.axis === 'x') {
+        pushGuardrailSegment(
+          ironGeos,
+          brassGeos,
+          edge.x0,
+          edge.n0,
+          edge.rampC - rampHalf,
+          edge.n1,
+          topY,
+        );
+        pushGuardrailSegment(
+          ironGeos,
+          brassGeos,
+          edge.rampC + rampHalf,
+          edge.n0,
+          edge.x1,
+          edge.n1,
+          topY,
+        );
+      } else {
+        pushGuardrailSegment(
+          ironGeos,
+          brassGeos,
+          edge.x0,
+          edge.n0,
+          edge.x1,
+          edge.rampC - rampHalf,
+          topY,
+        );
+        pushGuardrailSegment(
+          ironGeos,
+          brassGeos,
+          edge.x0,
+          edge.rampC + rampHalf,
+          edge.x1,
+          edge.n1,
+          topY,
+        );
+      }
+    } else {
+      pushGuardrailSegment(ironGeos, brassGeos, edge.x0, edge.n0, edge.x1, edge.n1, topY);
+    }
+  }
+}
+
+function addRampDetails(deckGeos, ironGeos, brassGeos, layout) {
+  const [x0, n0, y0] = layout.rampStart;
+  const [x1, n1, y1] = layout.rampEnd;
+  const dx = x1 - x0;
+  const dn = n1 - n0;
+  const dy = y1 - y0;
+  const horiz = Math.hypot(dx, dn) || 1;
+  const yaw = Math.atan2(dx, -dn);
+  const ux = dx / horiz;
+  const un = dn / horiz;
+  // Lateral unit vector perpendicular to ramp run in (x, north)
+  const perpX = un;
+  const perpN = -ux;
+
+  // Level stepped treads seated along the sloped ramp deck
+  const treadCount = Math.max(4, Math.round(horiz / 0.52));
+  const treadDepth = Math.min(0.42, (horiz / treadCount) * 0.88);
+  const treadWidth = Math.max(0.4, layout.rampWidth - 0.16);
+  const treadQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0, 'YXZ'));
+  const unitScale = new THREE.Vector3(1, 1, 1);
+  for (let i = 0; i < treadCount; i++) {
+    const frac = (i + 0.5) / treadCount;
+    const tx = x0 + dx * frac;
+    const tn = n0 + dn * frac;
+    const ty = y0 + dy * frac + 0.005;
+    const treadGeo = new THREE.BoxGeometry(treadWidth, 0.06, treadDepth);
+    const mat = new THREE.Matrix4().compose(new THREE.Vector3(tx, ty, -tn), treadQuat, unitScale);
+    treadGeo.applyMatrix4(mat);
+    deckGeos.push(treadGeo);
+  }
+
+  // Dual wrought-iron side stringers, sloped handrails, mid rails, stanchions, and end brass finials
+  const sideOffset = layout.rampWidth * 0.5 + 0.02;
+  const postCount = Math.max(2, Math.round(horiz / 1.15) + 1);
+  for (const side of [-1, 1]) {
+    const ox = perpX * side * sideOffset;
+    const on = perpN * side * sideOffset;
+    const sx0 = x0 + ox;
+    const sn0 = n0 + on;
+    const sx1 = x1 + ox;
+    const sn1 = n1 + on;
+
+    // Side stringer framing slab and treads
+    ironGeos.push(buildSlopedRampBox(sx0, sn0, y0 + 0.08, sx1, sn1, y1 + 0.08, 0.08, 0.34));
+    // Sloped top handrail & mid rail
+    ironGeos.push(buildSlopedRampBox(sx0, sn0, y0 + 0.96, sx1, sn1, y1 + 0.96, 0.05, 0.05));
+    ironGeos.push(buildSlopedRampBox(sx0, sn0, y0 + 0.5, sx1, sn1, y1 + 0.5, 0.04, 0.04));
+
+    for (let k = 0; k < postCount; k++) {
+      const frac = k / (postCount - 1);
+      const px = sx0 + dx * frac;
+      const pn = sn0 + dn * frac;
+      const py = y0 + dy * frac;
+      pushTranslatedBox(ironGeos, 0.055, 0.98, 0.055, px, py + 0.49, pn);
+      if (k === 0 || k === postCount - 1) {
+        pushTranslatedBox(brassGeos, 0.085, 0.06, 0.085, px, py + 1.0, pn);
+      }
+    }
+  }
+}
+
 function buildCableBoardingPlatformsGeometry(lineEntries) {
-  const geos = [];
+  const deckGeos = [];
+  const ironGeos = [];
+  const brassGeos = [];
   const terminals = [];
   const pt = [0, 0, 0];
   const slabThickness = 0.24;
@@ -780,16 +1081,18 @@ function buildCableBoardingPlatformsGeometry(lineEntries) {
       const layout = getTerminalRampLayout(line.id, endKey, px, pNorth, deckY, dockedFloorY);
 
       // 1. Boarding landing slab flush with docked cabin-floor height
-      const landingGeo = new THREE.BoxGeometry(layout.landingW, slabThickness, layout.landingD);
-      landingGeo.translate(
+      pushTranslatedBox(
+        deckGeos,
+        layout.landingW,
+        slabThickness,
+        layout.landingD,
         layout.landingX,
         dockedFloorY - slabThickness * 0.5,
-        -layout.landingNorth,
+        layout.landingNorth,
       );
-      geos.push(landingGeo);
 
-      // 2. Sloped access ramp connecting landing to deck/stair approach
-      geos.push(
+      // 2. Sloped access ramp slab + stepped treads + dual stringers and handrails
+      deckGeos.push(
         buildSlopedRampBox(
           layout.rampStart[0],
           layout.rampStart[1],
@@ -801,16 +1104,64 @@ function buildCableBoardingPlatformsGeometry(lineEntries) {
           slabThickness,
         ),
       );
+      addRampDetails(deckGeos, ironGeos, brassGeos, layout);
 
-      // 3-4. Two grounded support piers under opposite corners of the landing slab
+      // 3. Landing perimeter guardrails, stanchions, brass fascia trim, and boarding nosing
+      addLandingGuardrailsAndTrim(ironGeos, brassGeos, layout, dockedFloorY, slabThickness);
+
+      // 4. Two grounded masonry support piers with flared plinths, capitals, and brass neck collars
       const pierHeight = Math.max(0.2, dockedFloorY - slabThickness - layout.baseY);
       const pierCenterY = layout.baseY + pierHeight * 0.5;
-      const dxOff = layout.landingW * 0.38;
-      for (const sx of [-dxOff, dxOff]) {
-        const pierGeo = new THREE.BoxGeometry(0.26, pierHeight, 0.26);
-        pierGeo.translate(layout.landingX + sx, pierCenterY, -layout.landingNorth);
-        geos.push(pierGeo);
+      const plinthH = Math.min(0.28, pierHeight * 0.35);
+      const capH = Math.min(0.22, pierHeight * 0.3);
+      const pierBoxes = [];
+      for (const [dxOff, dnOff] of layout.pierOffsets) {
+        const pierX = layout.landingX + dxOff;
+        const pierN = layout.landingNorth + dnOff;
+        pushTranslatedBox(deckGeos, 0.28, pierHeight, 0.28, pierX, pierCenterY, pierN);
+        pushTranslatedBox(
+          deckGeos,
+          0.48,
+          plinthH,
+          0.48,
+          pierX,
+          layout.baseY + plinthH * 0.5,
+          pierN,
+        );
+        pushTranslatedBox(
+          deckGeos,
+          0.44,
+          capH,
+          0.44,
+          pierX,
+          dockedFloorY - slabThickness - capH * 0.5,
+          pierN,
+        );
+        pushTranslatedBox(
+          brassGeos,
+          0.36,
+          0.06,
+          0.36,
+          pierX,
+          dockedFloorY - slabThickness - capH - 0.03,
+          pierN,
+        );
+        pierBoxes.push({
+          xMin: pierX - 0.24,
+          xMax: pierX + 0.24,
+          nMin: pierN - 0.24,
+          nMax: pierN + 0.24,
+          yMin: layout.baseY,
+          yMax: dockedFloorY - slabThickness,
+        });
       }
+
+      const rampHoriz = Math.hypot(
+        layout.rampEnd[0] - layout.rampStart[0],
+        layout.rampEnd[1] - layout.rampStart[1],
+      );
+      const rampDrop = Math.abs(layout.rampStart[2] - layout.rampEnd[2]);
+      const rampPitchDeg = (Math.atan2(rampDrop, rampHoriz || 1) * 180) / Math.PI;
 
       terminals.push({
         id: `${line.id}:${endKey}`,
@@ -822,18 +1173,32 @@ function buildCableBoardingPlatformsGeometry(lineEntries) {
         stepGap: 0,
         x: layout.landingX,
         north: layout.landingNorth,
+        landingBounds: {
+          xMin: layout.landingX - layout.landingW * 0.5,
+          xMax: layout.landingX + layout.landingW * 0.5,
+          nMin: layout.landingNorth - layout.landingD * 0.5,
+          nMax: layout.landingNorth + layout.landingD * 0.5,
+          yMin: dockedFloorY - slabThickness,
+          yMax: dockedFloorY,
+        },
+        rampPitchDeg,
+        pierBoxes,
       });
     }
   }
 
+  const tempGeometryCount = deckGeos.length + ironGeos.length + brassGeos.length;
   return {
-    geometry: geos.length > 0 ? mergeBucket(geos) : null,
+    deck: deckGeos.length > 0 ? mergeBucket(deckGeos) : null,
+    iron: ironGeos.length > 0 ? mergeBucket(ironGeos) : null,
+    brass: brassGeos.length > 0 ? mergeBucket(brassGeos) : null,
     terminals,
+    tempGeometryCount,
   };
 }
 
 export function createTransitSystem(scene) {
-  const { brushedMetal: metalPbr, wood: woodPbr } = getCharacterPbrTextures();
+  const { brushedMetal: metalPbr, wood: woodPbr, bone: stonePbr } = getCharacterPbrTextures();
   const trolleys = [];
   const cablecars = [];
   const trolleyInstancedMeshes = [];
@@ -1054,23 +1419,59 @@ export function createTransitSystem(scene) {
       }
 
       const boardingPlatforms = buildCableBoardingPlatformsGeometry(lineEntries);
-      if (boardingPlatforms.geometry) {
-        const runtimePlatformMat = makeMat(0x523b57, 0, 0, 0.58, {
-          metalness: 0.22,
-          roughnessMap: metalPbr.roughnessMap,
-          bumpMap: metalPbr.bumpMap,
-          bumpScale: 0.012,
+      if (boardingPlatforms.deck) {
+        const platformDeckMat = makeMat(0x7a687e, 0, 0, 0.76, {
+          metalness: 0.08,
+          map: stonePbr.map,
+          roughnessMap: stonePbr.roughnessMap,
+          bumpMap: stonePbr.bumpMap,
+          bumpScale: 0.02,
         });
-        ownedGeometries.push(boardingPlatforms.geometry);
-        ownedMaterials.push(runtimePlatformMat);
-        const boardingMesh = new THREE.Mesh(boardingPlatforms.geometry, runtimePlatformMat);
+        ownedGeometries.push(boardingPlatforms.deck);
+        ownedMaterials.push(platformDeckMat);
+        const boardingMesh = new THREE.Mesh(boardingPlatforms.deck, platformDeckMat);
         boardingMesh.name = 'cable-boarding-platforms';
         boardingMesh.userData = {
           kind: 'cable-boarding-platforms',
           terminals: boardingPlatforms.terminals,
+          tempGeometryCount: boardingPlatforms.tempGeometryCount,
         };
         runtimeStaticMeshes.push(boardingMesh);
         scene.add(boardingMesh);
+      }
+      if (boardingPlatforms.iron) {
+        const platformIronMat = makeMat(0x1f3042, 0, 0, 0.45, {
+          metalness: 0.82,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.018,
+        });
+        ownedGeometries.push(boardingPlatforms.iron);
+        ownedMaterials.push(platformIronMat);
+        const ironMesh = new THREE.Mesh(boardingPlatforms.iron, platformIronMat);
+        ironMesh.name = 'cable-boarding-platforms-iron';
+        ironMesh.userData = {
+          kind: 'cable-boarding-platforms-iron',
+        };
+        runtimeStaticMeshes.push(ironMesh);
+        scene.add(ironMesh);
+      }
+      if (boardingPlatforms.brass) {
+        const platformBrassMat = makeMat(0xf0ad58, 0xf0ad58, 0.18, 0.38, {
+          metalness: 0.74,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.015,
+        });
+        ownedGeometries.push(boardingPlatforms.brass);
+        ownedMaterials.push(platformBrassMat);
+        const brassMesh = new THREE.Mesh(boardingPlatforms.brass, platformBrassMat);
+        brassMesh.name = 'cable-boarding-platforms-brass';
+        brassMesh.userData = {
+          kind: 'cable-boarding-platforms-brass',
+        };
+        runtimeStaticMeshes.push(brassMesh);
+        scene.add(brassMesh);
       }
     }
   }
