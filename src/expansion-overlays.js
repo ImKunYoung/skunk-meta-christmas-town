@@ -333,6 +333,7 @@ function buildPlazaKiosk(def, { geometries, materials }) {
   const baseGeo = getSharedGeometry(geometries, 'kiosk-base');
   const roofGeo = getSharedGeometry(geometries, 'kiosk-roof');
   const pillarGeo = getSharedGeometry(geometries, 'pillar');
+  const postGeo = getSharedGeometry(geometries, 'post-prism');
   const stoneMat = getSharedMaterial(materials, 'stone');
   const trimMat = getSharedMaterial(materials, 'trim');
 
@@ -354,6 +355,8 @@ function buildPlazaKiosk(def, { geometries, materials }) {
   });
 
   const colSpan = spanBetween(baseTop, roofBottom, 0.05, 0.08);
+  const farColWidth =
+    OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom * 2 * PLAZA_KIOSK_SPEC.columnRadiusScale;
   for (const [lx, lz] of PLAZA_KIOSK_SPEC.cornerColumnOffsets) {
     const [cx, cz] = localToWorldXZ(x, north, yaw, lx, lz);
     collector.push(pillarGeo, stoneMat, [cx, colSpan.centerY, cz], {
@@ -363,6 +366,10 @@ function buildPlazaKiosk(def, { geometries, materials }) {
         colSpan.height / OVERLAY_GEOMETRY_SPECS.pillar.height,
         PLAZA_KIOSK_SPEC.columnRadiusScale,
       ],
+    });
+    farCollector.push(postGeo, stoneMat, [cx, colSpan.centerY, cz], {
+      rotation: [0, yaw, 0],
+      scale: [farColWidth, colSpan.height, farColWidth],
     });
   }
 
@@ -570,6 +577,9 @@ function buildStationStair(def, { geometries, materials }) {
       for (const px of [minLx + insetX, maxLx - insetX]) {
         for (const pn of [minLn + insetN, maxLn - insetN]) {
           collector.push(postGeo, ironMat, [px, pierSpan.centerY, -pn], {
+            scale: [0.18, pierSpan.height, 0.18],
+          });
+          farCollector.push(postGeo, ironMat, [px, pierSpan.centerY, -pn], {
             scale: [0.18, pierSpan.height, 0.18],
           });
         }
@@ -1404,6 +1414,11 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     const pillarTopY = floor + TROLLEY_INFILL_STATION_SPEC.towerPillarTopOffset;
     const capW = TROLLEY_INFILL_STATION_SPEC.towerPillarCapWidth;
     const capH = TROLLEY_INFILL_STATION_SPEC.towerPillarCapHeight;
+    const farTowerSpan = spanBetween(pierFloor, pillarTopY);
+    const farTowerWidth =
+      OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom *
+      2 *
+      TROLLEY_INFILL_STATION_SPEC.towerPillarRadiusScale;
     for (const tx of [tx0 + inset, tx1 - inset]) {
       for (const tz of [-(tn0 + inset), -(tn1 - inset)]) {
         pushPillar(
@@ -1413,6 +1428,9 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
           tz,
           TROLLEY_INFILL_STATION_SPEC.towerPillarRadiusScale,
         );
+        farCollector.push(postGeo, stoneMat, [tx, farTowerSpan.centerY, tz], {
+          scale: [farTowerWidth, farTowerSpan.height, farTowerWidth],
+        });
         collector.pushBox(
           [tx, anchorOnTop(pillarTopY, capH, 0.01), tz],
           [capW, capH, capW],

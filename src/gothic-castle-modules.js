@@ -659,6 +659,19 @@ function buildRibbedCorridor(def, { geometries, materials }) {
         },
       );
     }
+    if (def.openArcade) {
+      const colH = springY - floor;
+      const colW = 0.44;
+      for (let i = 0; i <= bayCount; i++) {
+        const ln = -halfL + (i / bayCount) * length;
+        for (const side of [-1, 1]) {
+          const [px, pz] = toWorldXZ(side * (halfW + wallThickness * 0.25), ln);
+          far.pushBox([px, floor + colH * 0.5, pz], [colW, colH, colW], stoneMat, {
+            rotation: [0, yaw, 0],
+          });
+        }
+      }
+    }
     if (pierBase !== null) {
       for (let i = 0; i <= bayCount; i++) {
         const ln = -halfL + pierThick * 0.5 + (i / bayCount) * (length - pierThick);
@@ -1190,6 +1203,17 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
   if (def.farLod !== false) {
     const far = createInstanceCollector(boxGeo);
     far.pushBox([x, foundationBase + totalShaftH * 0.5, z], [width, totalShaftH, width], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    for (const sx of [-1, 1]) {
+      for (const sn of [-1, 1]) {
+        const [px, pz] = toWorldXZ(sx * colOffset, sn * colOffset);
+        far.pushBox([px, deckFloor + 1.7, pz], [0.24, 3.4, 0.24], ironMat, {
+          rotation: [0, yaw, 0],
+        });
+      }
+    }
+    far.pushBox([x, beamY, z], [ringSpan, beamH, ringSpan], ironMat, {
       rotation: [0, yaw, 0],
     });
     far.push(spireGeo, slateMat, [x, spireBaseY + spireHeight * 0.5, z], {
@@ -2181,12 +2205,26 @@ function buildCandlelitHall(def, { geometries, materials }) {
   };
   if (def.farLod !== false) {
     const far = createInstanceCollector(boxGeo);
-    far.pushBox([x, floor + height * 0.5, z], [width + wallT * 2, height, length], stoneMat, {
-      rotation: [0, yaw, 0],
-    });
+    const farHallH = floor + height - pierTopY;
+    far.pushBox(
+      [x, pierTopY + farHallH * 0.5, z],
+      [width + wallT * 2, farHallH, length],
+      stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
     far.pushBox([x, floor + height + 1.2, z], [width + 1.0, 2.2, length + 0.6], slateMat, {
       rotation: [0, yaw, 0],
     });
+    for (const sx of [-1, 1]) {
+      for (const sn of [-0.65, 0.65]) {
+        const [px, pz] = toWorldXZ(sx * (halfW - 0.8), sn * halfL);
+        far.pushBox([px, pierBase + pierH * 0.5, pz], [2.4, pierH, 2.4], stoneMat, {
+          rotation: [0, yaw, 0],
+        });
+      }
+    }
     out.farInstances = far.instances;
   }
   return out;
