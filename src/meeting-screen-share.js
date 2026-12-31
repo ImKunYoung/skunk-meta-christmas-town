@@ -11,6 +11,8 @@ import {
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+const DEFAULT_START_ACK_TIMEOUT_MS = 8_000;
+const DEFAULT_DISCONNECT_GRACE_MS = 5_000;
 const STATS_POLL_INTERVAL_MS = 2_000;
 
 function streamHasActiveAudio(stream) {
@@ -81,6 +83,8 @@ export function createMeetingScreenShareController({
   setIntervalFn = (fn, ms) => setInterval(fn, ms),
   clearIntervalFn = (id) => clearInterval(id),
   connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_MS,
+  startAckTimeoutMs = DEFAULT_START_ACK_TIMEOUT_MS,
+  disconnectGraceMs = DEFAULT_DISCONNECT_GRACE_MS,
 } = {}) {
   // Active spot & multi-sharer roster
   let spotId = null;
@@ -101,6 +105,7 @@ export function createMeetingScreenShareController({
     fps: null,
     // Map<viewerId, { pc, sender, audioSender, pendingIce: Array }>
     peers: new Map(),
+    startAckTimer: null,
     generation: 0,
   };
 
@@ -117,6 +122,7 @@ export function createMeetingScreenShareController({
     // { pc, pendingIce: Array } | null
     peer: null,
     connectTimer: null,
+    disconnectTimer: null,
     generation: 0,
   };
 
@@ -137,10 +143,24 @@ export function createMeetingScreenShareController({
     return parseIceServersConfig(raw);
   }
 
+  function clearPresenterStartAckTimer() {
+    if (presenter.startAckTimer !== null) {
+      clearTimeoutFn(presenter.startAckTimer);
+      presenter.startAckTimer = null;
+    }
+  }
+
   function clearViewerConnectTimer() {
     if (viewer.connectTimer !== null) {
       clearTimeoutFn(viewer.connectTimer);
       viewer.connectTimer = null;
+    }
+  }
+
+  function clearViewerDisconnectTimer() {
+    if (viewer.disconnectTimer !== null) {
+      clearTimeoutFn(viewer.disconnectTimer);
+      viewer.disconnectTimer = null;
     }
   }
 
@@ -304,6 +324,7 @@ export function createMeetingScreenShareController({
   }
 
   function closeViewerPeer() {
+    clearViewerDisconnectTimer();
     if (!viewer.peer) return;
     const { pc } = viewer.peer;
     viewer.peer = null;
@@ -384,6 +405,7 @@ export function createMeetingScreenShareController({
 
   function teardownPresenter({ emitStop = false } = {}) {
     presenter.generation += 1;
+    clearPresenterStartAckTimer();
     const prevSpotId = presenter.spotId;
     const prevSessionId = presenter.sessionId;
     const wasActive = presenter.active;
@@ -415,6 +437,7 @@ export function createMeetingScreenShareController({
     const prevSessionId = viewer.sessionId;
     const wasActive = viewer.status !== 'idle';
     clearViewerConnectTimer();
+    clearViewerDisconnectTimer();
     closeViewerPeer();
     viewer.status = 'idle';
     viewer.spotId = null;
@@ -449,6 +472,7 @@ export function createMeetingScreenShareController({
   function markViewerFailed(reason) {
     if (viewer.status === 'idle') return;
     clearViewerConnectTimer();
+    clearViewerDisconnectTimer();
     closeViewerPeer();
     viewer.stream = null;
     viewer.status = 'failed';
@@ -482,7 +506,9 @@ export function createMeetingScreenShareController({
   async function createPresenterOfferForViewer(viewerId) {
     if (!presenter.active || !presenter.stream || !presenter.spotId || !presenter.sessionId) return;
     if (!viewerId || viewerId === getSelfId?.()) return;
-    if (presenter.peers.has(viewerId)) return;
+    if (presenter.peers.has(viewerId)) {
+      closePresenterPeer(viewerId);
+    }
     if (presenter.peers.size >= MEETING_SCREEN_MAX_VIEWERS) return;
     const PC = resolvePeerConnectionCtor();
     if (!PC) return;
@@ -523,6 +549,7 @@ export function createMeetingScreenShareController({
 
     const handleDisconnect = () => {
       if (currentGen !== presenter.generation) return;
+      if (presenter.peers.get(viewerId)?.pc !== pc) return;
       const state = pc.connectionState ?? pc.iceConnectionState;
       if (state === 'failed' || state === 'closed') {
         if (closePresenterPeer(viewerId)) {
@@ -536,9 +563,21 @@ export function createMeetingScreenShareController({
 
     try {
       const offer = await pc.createOffer();
-      if (currentGen !== presenter.generation || !presenter.active) return;
+      if (
+        currentGen !== presenter.generation ||
+        !presenter.active ||
+        presenter.peers.get(viewerId)?.pc !== pc
+      ) {
+        return;
+      }
       await pc.setLocalDescription(offer);
-      if (currentGen !== presenter.generation || !presenter.active) return;
+      if (
+        currentGen !== presenter.generation ||
+        !presenter.active ||
+        presenter.peers.get(viewerId)?.pc !== pc
+      ) {
+        return;
+      }
       sendScreenSignal(currentSpotId, {
         targetId: viewerId,
         sessionId: currentSessionId,
@@ -546,7 +585,7 @@ export function createMeetingScreenShareController({
         sdp: { type: 'offer', sdp: offer.sdp },
       });
     } catch {
-      if (closePresenterPeer(viewerId)) {
+      if (presenter.peers.get(viewerId)?.pc === pc && closePresenterPeer(viewerId)) {
         rebalancePresenterBitrates();
         emitState();
       }
@@ -598,6 +637,25 @@ export function createMeetingScreenShareController({
       ) {
         viewer.stream.addTrack(incomingTrack);
       }
+      const videoTrack =
+        incomingTrack?.kind === 'video'
+          ? incomingTrack
+          : !incomingTrack
+            ? (eventStream?.getVideoTracks?.()[0] ?? null)
+            : null;
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          if (
+            currentGen !== viewer.generation ||
+            viewer.status === 'idle' ||
+            viewer.status === 'failed' ||
+            viewer.peer?.pc !== pc
+          ) {
+            return;
+          }
+          markViewerFailed('ice_failed');
+        };
+      }
       if (incomingTrack?.kind === 'audio') {
         incomingTrack.onended = () => {
           if (currentGen !== viewer.generation || viewer.status === 'idle') return;
@@ -605,6 +663,7 @@ export function createMeetingScreenShareController({
         };
       }
       clearViewerConnectTimer();
+      clearViewerDisconnectTimer();
       viewer.status = 'live';
       viewer.errorReason = null;
       viewer.fps = MEETING_SCREEN_DEFAULT_FPS;
@@ -629,10 +688,37 @@ export function createMeetingScreenShareController({
 
     const checkFailure = () => {
       if (currentGen !== viewer.generation || viewer.status === 'idle') return;
+      if (viewer.peer?.pc !== pc) return;
       const iceState = pc.iceConnectionState;
       const connState = pc.connectionState;
       if (iceState === 'failed' || connState === 'failed') {
         markViewerFailed('ice_failed');
+        return;
+      }
+      if (iceState === 'disconnected' || connState === 'disconnected') {
+        if (viewer.disconnectTimer === null) {
+          viewer.disconnectTimer = setTimeoutFn(() => {
+            viewer.disconnectTimer = null;
+            if (currentGen !== viewer.generation || viewer.status === 'idle') return;
+            if (viewer.peer?.pc !== pc) return;
+            const latestIce = pc.iceConnectionState;
+            const latestConn = pc.connectionState;
+            if (
+              latestIce === 'disconnected' ||
+              latestConn === 'disconnected' ||
+              latestIce === 'failed' ||
+              latestConn === 'failed'
+            ) {
+              markViewerFailed('ice_failed');
+            }
+          }, disconnectGraceMs);
+        }
+      } else if (
+        iceState === 'connected' ||
+        iceState === 'completed' ||
+        connState === 'connected'
+      ) {
+        clearViewerDisconnectTimer();
       }
     };
     pc.oniceconnectionstatechange = checkFailure;
@@ -838,6 +924,23 @@ export function createMeetingScreenShareController({
       emitState();
       return { ok: false, reason: 'offline' };
     }
+    clearPresenterStartAckTimer();
+    presenter.startAckTimer = setTimeoutFn(() => {
+      presenter.startAckTimer = null;
+      if (
+        currentGen !== presenter.generation ||
+        !presenter.active ||
+        presenter.status !== 'starting'
+      ) {
+        return;
+      }
+      teardownPresenter({ emitStop: false });
+      shareError = 'start_timeout';
+      if (shares.length > 0 && !selectedSessionId) {
+        selectedSessionId = shares[0].sessionId;
+      }
+      emitState();
+    }, startAckTimeoutMs);
     ensureStatsPolling();
     emitState();
     return { ok: true };
@@ -879,6 +982,28 @@ export function createMeetingScreenShareController({
     return true;
   }
 
+  function retryWatch(targetSessionId = selectedSessionId ?? viewer.sessionId) {
+    const resolvedSessionId = targetSessionId ?? selectedSessionId ?? viewer.sessionId;
+    const targetSpotId = spotId ?? viewer.spotId;
+    if (!targetSpotId || !resolvedSessionId) return false;
+    if (presenter.active && presenter.sessionId && resolvedSessionId === presenter.sessionId) {
+      return false;
+    }
+    const targetShare =
+      shares.find((s) => s.sessionId === resolvedSessionId) ??
+      (viewer.sessionId === resolvedSessionId && viewer.presenterId
+        ? {
+            sessionId: viewer.sessionId,
+            presenterId: viewer.presenterId,
+            presenterName: viewer.presenterName,
+            startedAt: 0,
+          }
+        : null);
+    if (!targetShare) return false;
+    beginViewerSession(targetSpotId, targetShare, { sendWatch: true });
+    return true;
+  }
+
   function forceStopRemote(targetSpotId = spotId, targetSessionId = selectedSessionId) {
     if (!targetSpotId) return false;
     return sendScreenAction(targetSpotId, {
@@ -889,7 +1014,12 @@ export function createMeetingScreenShareController({
 
   function handleScreenPacket(packet) {
     if (!packet || typeof packet !== 'object') return false;
-    const packetSpotId = typeof packet.spotId === 'string' ? packet.spotId : '';
+    const packetSpotId =
+      typeof packet.spotId === 'string' && packet.spotId
+        ? packet.spotId
+        : packet.action === 'error' && presenter.active
+          ? (presenter.spotId ?? '')
+          : '';
     if (!packetSpotId) return false;
     const selfId = getSelfId?.() ?? null;
 
@@ -908,6 +1038,7 @@ export function createMeetingScreenShareController({
         if (!presenter.active || presenter.spotId !== packetSpotId || !presenter.stream) {
           return false;
         }
+        clearPresenterStartAckTimer();
         presenter.sessionId = normalized.sessionId;
         presenter.presenterId = normalized.presenterId;
         presenter.presenterName = normalized.presenterName;
@@ -1013,11 +1144,16 @@ export function createMeetingScreenShareController({
       if (viewer.sessionId && limitSessionId && viewer.sessionId !== limitSessionId) {
         return false;
       }
+      const matchingShare = limitSessionId
+        ? (shares.find((s) => s.sessionId === limitSessionId) ?? null)
+        : null;
       teardownViewer({ emitUnwatch: false });
       spotId = packetSpotId;
       viewer.status = 'viewer_limit';
       viewer.spotId = packetSpotId;
       viewer.sessionId = limitSessionId;
+      viewer.presenterId = matchingShare?.presenterId ?? null;
+      viewer.presenterName = matchingShare?.presenterName ?? '';
       viewer.errorReason = 'viewer_limit';
       if (limitSessionId) selectedSessionId = limitSessionId;
       emitState();
@@ -1161,6 +1297,7 @@ export function createMeetingScreenShareController({
     startShare,
     stopShare,
     selectShare,
+    retryWatch,
     forceStopRemote,
     handleScreenPacket,
     handleSignalPacket,

@@ -2298,6 +2298,7 @@
   border-color: #44e2cd88;
   color: #57f1db;
 }
+.meeting-screen-live-pill[data-state="starting"],
 .meeting-screen-live-pill[data-state="connecting"] {
   background: #271a40;
   border-color: #f5a62377;
@@ -2319,6 +2320,7 @@
   background: #57f1db;
   box-shadow: 0 0 8px #2dd4bfcc;
 }
+.meeting-screen-live-pill[data-state="starting"] .meeting-screen-live-dot,
 .meeting-screen-live-pill[data-state="connecting"] .meeting-screen-live-dot {
   background: #fdba45;
 }
@@ -2561,6 +2563,9 @@
   color: #bacac5;
   font-size: 11px;
   line-height: 1.4;
+}
+.meeting-screen-overlay .meeting-screen-reconnect-btn {
+  margin-top: 6px;
 }
 .meeting-screen-autoplay-prompt {
   position: absolute;
