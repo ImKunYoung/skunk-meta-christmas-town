@@ -440,9 +440,35 @@ export function renderScreenPointersLayer(layerEl, pointers, contentRect, { doc 
       layerEl.appendChild(cursorEl);
     }
     if (!cursorEl) continue;
+    const labelEl = cursorEl.querySelector?.('.meeting-screen-pointer-label');
+    const nextText = pointer.authorName || '';
+    if (labelEl) {
+      if (labelEl.textContent !== nextText) labelEl.textContent = nextText;
+      const nextHidden = !nextText;
+      if (Boolean(labelEl.hidden) !== nextHidden) labelEl.hidden = nextHidden;
+    }
     const xPx = Number((pointer.x * cssW).toFixed(2));
     const yPx = Number((pointer.y * cssH).toFixed(2));
-    const nextTransform = `translate3d(${xPx}px, ${yPx}px, 0) translate(-6px, -6px)`;
+    const measuredLabelW = Number(labelEl?.offsetWidth);
+    const estimatedLabelW =
+      Number.isFinite(measuredLabelW) && measuredLabelW > 0
+        ? measuredLabelW
+        : nextText
+          ? Math.ceil(nextText.length * 6.8 + 16)
+          : 0;
+    const flipLeft =
+      estimatedLabelW > 0 && xPx + 12 + estimatedLabelW + 4 > cssW && xPx >= cssW / 2;
+    if (cursorEl.dataset) {
+      const nextSide = flipLeft ? 'left' : 'right';
+      if (cursorEl.dataset.labelSide !== nextSide) {
+        cursorEl.dataset.labelSide = nextSide;
+      }
+    }
+    const clampedX = Number(Math.max(6, Math.min(Math.max(6, cssW - 6), xPx)).toFixed(2));
+    const clampedY = Number(Math.max(10, Math.min(Math.max(10, cssH - 10), yPx)).toFixed(2));
+    const nextTransform = flipLeft
+      ? `translate3d(${clampedX}px, ${clampedY}px, 0) translate(calc(-100% + 6px), -50%)`
+      : `translate3d(${clampedX}px, ${clampedY}px, 0) translate(-6px, -50%)`;
     if (cursorEl.style && cursorEl.style.transform !== nextTransform) {
       cursorEl.style.transform = nextTransform;
     }
@@ -451,13 +477,6 @@ export function renderScreenPointersLayer(layerEl, pointers, contentRect, { doc 
       cursorEl.style.setProperty('--pointer-pill-bg', theme.bg);
       cursorEl.style.setProperty('--pointer-pill-text', theme.text);
       cursorEl.style.setProperty('--pointer-glow', theme.glow);
-    }
-    const labelEl = cursorEl.querySelector?.('.meeting-screen-pointer-label');
-    if (labelEl) {
-      const nextText = pointer.authorName || '';
-      if (labelEl.textContent !== nextText) labelEl.textContent = nextText;
-      const nextHidden = !nextText;
-      if (Boolean(labelEl.hidden) !== nextHidden) labelEl.hidden = nextHidden;
     }
   }
 

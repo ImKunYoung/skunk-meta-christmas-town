@@ -351,6 +351,8 @@ export const MESSAGES_KO_MEETING = {
   'meeting.screenAnnotatePointer': '포인터',
   'meeting.screenAnnotateDraw': '그리기',
   'meeting.screenAnnotateFadeHint': '4초 후 사라짐',
+  'meeting.screenAnnotateLockedHint': '발표자 잠금: {name}',
+  'meeting.screenFsToolbarAria': '전체 화면 주석 제어',
   'meeting.screenIdleTitle': '화면, 창 또는 브라우저 탭 공유',
   'meeting.screenIdleDetail': '실시간 P2P 영상이 이 회의 구역의 참여자 간에 직접 연결됩니다.',
   'meeting.screenConnectingTitle': '{name}님의 화면에 연결 중…',

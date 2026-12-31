@@ -348,6 +348,8 @@ export const MESSAGES_EN_MEETING = {
   'meeting.screenAnnotatePointer': 'Pointer',
   'meeting.screenAnnotateDraw': 'Draw',
   'meeting.screenAnnotateFadeHint': 'Fades in 4s',
+  'meeting.screenAnnotateLockedHint': 'Presenter Lock: {name}',
+  'meeting.screenFsToolbarAria': 'Fullscreen screen annotation controls',
   'meeting.screenIdleTitle': 'Share your screen, window, or browser tab',
   'meeting.screenIdleDetail':
     'Live peer-to-peer video stays direct between participants in this meeting spot.',
