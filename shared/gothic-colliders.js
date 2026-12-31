@@ -426,6 +426,44 @@ function deriveCrenellatedParapet(def, out) {
       ln1,
       floor,
     );
+
+    if (def.southParapet === true) {
+      const halfL = length * 0.5;
+      const southH = positiveOr(def.southParapetHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
+      const southT = positiveOr(def.southParapetThickness, GOTHIC_CLEARANCE.PARAPET_THICKNESS);
+      const southOpening = Math.max(0, finiteOr(def.southOpening, 0));
+      const southOpeningOffset = finiteOr(def.southOpeningOffset, 0);
+      const openMin =
+        southOpening > 0 ? Math.max(-halfL, southOpeningOffset - southOpening * 0.5) : 0;
+      const openMax =
+        southOpening > 0 ? Math.min(halfL, southOpeningOffset + southOpening * 0.5) : 0;
+      const segments =
+        southOpening > 0 && openMax > openMin
+          ? [
+              [-halfL, openMin],
+              [openMax, halfL],
+            ]
+          : [[-halfL, halfL]];
+      const railLn = ln0 + southT * 0.5;
+      for (const [a, b] of segments) {
+        const segHalf = (b - a) * 0.5;
+        if (segHalf <= 0.05) continue;
+        pushLocalBox(
+          out.boxes,
+          out.obbs,
+          x,
+          north,
+          cosY,
+          sinY,
+          (a + b) * 0.5,
+          railLn,
+          segHalf,
+          southT * 0.5,
+          floor,
+          floor + southH,
+        );
+      }
+    }
   }
 }
 
@@ -479,8 +517,10 @@ function deriveClockAstronomyTower(def, out) {
   pushLocalBox(out.boxes, out.obbs, x, north, cosY, sinY, 0, 0, halfW, halfW, floor, deckFloor);
 
   // Elevated walkable astronomy observatory deck + perimeter parapet railings
-  // (extending flush to the outer face on entrySide while leaving entrySide open).
+  // (extending flush to the outer face on entrySide while leaving entrySide open
+  // or split around an explicit entryWidth opening).
   const entrySide = def.entrySide ?? 'south';
+  const entryWidth = positiveOr(def.entryWidth, 0);
   const railOffset = innerHalf + wallT * 0.5;
   pushTowerDeckAndParapets(
     out,
@@ -498,6 +538,40 @@ function deriveClockAstronomyTower(def, out) {
     deckFloor,
     parapetH,
   );
+  if (entryWidth > 0) {
+    const parapetTop = deckFloor + parapetH;
+    if (entrySide === 'north' || entrySide === 'south') {
+      pushSplitPerimeterWall(
+        out,
+        x,
+        north,
+        cosY,
+        sinY,
+        'x',
+        entrySide === 'north' ? railOffset : -railOffset,
+        halfW,
+        entryWidth,
+        wallT,
+        deckFloor,
+        parapetTop,
+      );
+    } else if (entrySide === 'east' || entrySide === 'west') {
+      pushSplitPerimeterWall(
+        out,
+        x,
+        north,
+        cosY,
+        sinY,
+        'n',
+        entrySide === 'east' ? railOffset : -railOffset,
+        halfW,
+        entryWidth,
+        wallT,
+        deckFloor,
+        parapetTop,
+      );
+    }
+  }
 }
 
 function deriveGothicStaircase(def, out) {
@@ -866,6 +940,26 @@ function deriveCastleCourtyard(def, out) {
     floor,
     wallTop,
   );
+
+  // Six 0.7 m x 0.7 m stone lantern plinth colliders matching buildCastleCourtyard.
+  for (const side of [-1, 1]) {
+    for (const ln of [-halfD * 0.55, 0, halfD * 0.55]) {
+      pushLocalBox(
+        out.boxes,
+        out.obbs,
+        x,
+        north,
+        cosY,
+        sinY,
+        side * 5.2,
+        ln,
+        0.35,
+        0.35,
+        floor,
+        floor + 0.7,
+      );
+    }
+  }
 }
 
 function deriveCandlelitHall(def, out) {
@@ -932,6 +1026,25 @@ function deriveCandlelitHall(def, out) {
       halfL + wallT * 0.5,
       halfW + wallT,
       wallT * 0.5,
+      floor,
+      floor + height,
+    );
+  }
+
+  // Optional split south facade spandrel walls flanking a central south opening.
+  const southOpening = positiveOr(def.southOpening, 0);
+  if (southOpening > 0) {
+    pushSplitPerimeterWall(
+      out,
+      x,
+      north,
+      cosY,
+      sinY,
+      'x',
+      -halfL - wallT * 0.5,
+      halfW + wallT,
+      southOpening,
+      wallT,
       floor,
       floor + height,
     );

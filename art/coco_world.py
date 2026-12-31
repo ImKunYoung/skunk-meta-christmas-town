@@ -1491,7 +1491,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         {
             'id': 'gothic-candlelit-hall', 'kind': 'candlelit-hall',
             'x': 0, 'north': 592.5, 'floor': 18.9, 'width': 10, 'length': 26,
-            'height': 8.4, 'pierBase': -20.25, 'glassColor': '#d9487b',
+            'height': 8.4, 'pierBase': -20.25, 'southOpening': 6, 'glassColor': '#d9487b',
             'secondaryColor': '#5c8cff', 'candleColor': '#ffd27d', 'farLod': True,
             'region': 'Salón de las Velas',
         },
@@ -1523,12 +1523,14 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
             'id': 'gothic-rampart-north-west', 'kind': 'crenellated-parapet',
             'x': -8.69, 'north': 610.2, 'floor': 23.7, 'length': 13.82,
             'height': 1.45, 'thickness': 0.56, 'walkwayWidth': 3.6,
+            'southParapet': True, 'southOpening': 4.56, 'southOpeningOffset': -4.81,
             'pierBase': -20.25, 'region': 'Almena Norte',
         },
         {
             'id': 'gothic-rampart-north-east', 'kind': 'crenellated-parapet',
             'x': 8.69, 'north': 610.2, 'floor': 23.7, 'length': 13.82,
             'height': 1.45, 'thickness': 0.56, 'walkwayWidth': 3.6,
+            'southParapet': True, 'southOpening': 4.56, 'southOpeningOffset': 4.81,
             'pierBase': -20.25, 'region': 'Almena Norte',
         },
         {
@@ -1552,7 +1554,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
             'id': 'gothic-clock-tower', 'kind': 'clock-astronomy-tower',
             'x': 0, 'north': 625, 'floor': 18.9, 'foundationBase': -20.25,
             'width': 10.4, 'shaftHeight': 10.8, 'spireHeight': 16.0,
-            'entrySide': 'south', 'clockColor': '#ffd27d', 'glassColor': '#5c8cff',
+            'entrySide': 'south', 'entryWidth': 3.8, 'clockColor': '#ffd27d', 'glassColor': '#5c8cff',
             'farLod': True, 'region': 'Torre del Reloj y Astronomía',
         },
         {

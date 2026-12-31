@@ -2246,3 +2246,169 @@ test('live shared/district.json Gothic Castle near-tier BatchedMesh triangles ha
     built.dispose();
   }
 });
+
+test('live shared/district.json seals clock tower south flanks, Almena Norte south railings, hall portal flanks, and courtyard lantern plinths with client/server parity', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const clientNav = createNavigation(district);
+
+  // 1. Clock tower south parapet flanks block cliff edges while central stair entry stays open.
+  for (const x of [-3.2, 3.2]) {
+    assert.equal(
+      clientNav.canStand(x, 620.3, 29.7),
+      false,
+      `client canStand must be false on clock tower south flank (${x}, 620.3, 29.7)`,
+    );
+    assert.equal(
+      serverNav.canStand(x, 620.3, 29.7),
+      false,
+      `server canStand must be false on clock tower south flank (${x}, 620.3, 29.7)`,
+    );
+  }
+  assert.equal(
+    clientNav.canStand(0, 620.3, 29.7),
+    true,
+    'client canStand must remain true on clock tower central stair entry (0, 620.3, 29.7)',
+  );
+  assert.equal(
+    serverNav.canStand(0, 620.3, 29.7),
+    true,
+    'server canStand must remain true on clock tower central stair entry (0, 620.3, 29.7)',
+  );
+
+  // 2. Almena Norte south railings block exposed south cliff edge while gallery entrances stay open.
+  for (const x of [-8.4, 8.4]) {
+    assert.equal(
+      clientNav.canStand(x, 606.8, 23.7),
+      false,
+      `client canStand must be false on Almena Norte south railing (${x}, 606.8, 23.7)`,
+    );
+    assert.equal(
+      serverNav.canStand(x, 606.8, 23.7),
+      false,
+      `server canStand must be false on Almena Norte south railing (${x}, 606.8, 23.7)`,
+    );
+  }
+  for (const x of [-13.5, 13.5]) {
+    assert.equal(
+      clientNav.canStand(x, 606.8, 23.7),
+      true,
+      `client canStand must stay true at gallery transition (${x}, 606.8, 23.7)`,
+    );
+    assert.equal(
+      serverNav.canStand(x, 606.8, 23.7),
+      true,
+      `server canStand must stay true at gallery transition (${x}, 606.8, 23.7)`,
+    );
+    assert.equal(
+      serverNav.moveFloor(x, 605.5, x, 608.1, 23.7),
+      23.7,
+      `gallery transition into Almena Norte must remain unobstructed at x=${x}`,
+    );
+  }
+
+  // 3. Candlelit hall south spandrels block flanking portal bypasses while central archway stays open.
+  for (const x of [-4.45, 4.45]) {
+    assert.equal(
+      clientNav.moveFloor(x, 578.5, x, 581.5, 18.9),
+      undefined,
+      `client moveFloor must block hall portal flank bypass at x=${x}`,
+    );
+    assert.equal(
+      serverNav.moveFloor(x, 578.5, x, 581.5, 18.9),
+      undefined,
+      `server moveFloor must block hall portal flank bypass at x=${x}`,
+    );
+  }
+  assert.equal(
+    clientNav.moveFloor(0, 578.5, 0, 581.5, 18.9),
+    18.9,
+    'client moveFloor must keep central hall portal passage open at x=0',
+  );
+  assert.equal(
+    serverNav.moveFloor(0, 578.5, 0, 581.5, 18.9),
+    18.9,
+    'server moveFloor must keep central hall portal passage open at x=0',
+  );
+
+  // 4. All six Grand Courtyard stone lantern plinths block player walk-through in client and server nav.
+  for (const x of [-5.2, 5.2]) {
+    for (const north of [553.65, 563.0, 572.35]) {
+      assert.equal(
+        clientNav.canStand(x, north, 18.9),
+        false,
+        `client canStand must be false on courtyard lantern plinth (${x}, ${north}, 18.9)`,
+      );
+      assert.equal(
+        serverNav.canStand(x, north, 18.9),
+        false,
+        `server canStand must be false on courtyard lantern plinth (${x}, ${north}, 18.9)`,
+      );
+    }
+  }
+});
+
+test('opt-in clock tower entryWidth, crenellated-parapet southParapet, and candlelit-hall southOpening preserve default behavior when omitted', () => {
+  // Default clock-astronomy-tower without entryWidth leaves entrySide open.
+  const towerDefault = {
+    id: 'test-tower-default',
+    kind: 'clock-astronomy-tower',
+    x: 0,
+    north: 100,
+    floor: 0,
+    width: 10.4,
+    shaftHeight: 10,
+    entrySide: 'south',
+  };
+  const towerSplit = { ...towerDefault, id: 'test-tower-split', entryWidth: 3.8 };
+  const towerDefaultColliders = deriveGothicColliders([towerDefault]);
+  const towerSplitColliders = deriveGothicColliders([towerSplit]);
+  assert.equal(towerSplitColliders.boxes.length, towerDefaultColliders.boxes.length + 2);
+  const towerDefaultBuilt = buildSingleModuleWithFar(towerDefault);
+  const towerSplitBuilt = buildSingleModuleWithFar(towerSplit);
+  assert.equal(towerSplitBuilt.parts.length, towerDefaultBuilt.parts.length + 4);
+
+  // Default crenellated-parapet without southParapet emits only the north wall.
+  const parapetDefault = {
+    id: 'test-parapet-default',
+    kind: 'crenellated-parapet',
+    x: 0,
+    north: 100,
+    floor: 0,
+    length: 12,
+    walkwayWidth: 3.6,
+  };
+  const parapetRailed = {
+    ...parapetDefault,
+    id: 'test-parapet-railed',
+    southParapet: true,
+    southOpening: 3.6,
+    southOpeningOffset: -2,
+  };
+  const parapetDefaultColliders = deriveGothicColliders([parapetDefault]);
+  const parapetRailedColliders = deriveGothicColliders([parapetRailed]);
+  assert.equal(parapetRailedColliders.boxes.length, parapetDefaultColliders.boxes.length + 2);
+  const parapetDefaultBuilt = buildSingleModuleWithFar(parapetDefault);
+  const parapetRailedBuilt = buildSingleModuleWithFar(parapetRailed);
+  assert.equal(parapetRailedBuilt.parts.length, parapetDefaultBuilt.parts.length + 4);
+
+  // Default candlelit-hall without southOpening omits south spandrels.
+  const hallDefault = {
+    id: 'test-hall-default',
+    kind: 'candlelit-hall',
+    x: 0,
+    north: 100,
+    floor: 0,
+    width: 10,
+    length: 20,
+    height: 8,
+  };
+  const hallSpandrels = { ...hallDefault, id: 'test-hall-spandrels', southOpening: 6 };
+  const hallDefaultColliders = deriveGothicColliders([hallDefault]);
+  const hallSpandrelsColliders = deriveGothicColliders([hallSpandrels]);
+  assert.equal(hallSpandrelsColliders.boxes.length, hallDefaultColliders.boxes.length + 2);
+  const hallDefaultBuilt = buildSingleModuleWithFar(hallDefault);
+  const hallSpandrelsBuilt = buildSingleModuleWithFar(hallSpandrels);
+  assert.equal(hallSpandrelsBuilt.parts.length, hallDefaultBuilt.parts.length + 2);
+});
