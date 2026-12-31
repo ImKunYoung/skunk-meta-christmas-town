@@ -27,20 +27,38 @@ export function createScalarSpeedEnvelope({
 
     if (active) {
       if (Number.isFinite(heading)) {
+        if (lastHeading !== null) {
+          const deltaAngle = heading - lastHeading;
+          if (deltaAngle !== 0) {
+            const projection = Math.cos(deltaAngle);
+            moveSpeed *= projection > 1e-12 ? projection : 0;
+          }
+        }
         lastHeading = heading;
       }
       const clampedTarget = Math.min(
         safeMaxSpeed,
         Math.max(0, Number.isFinite(targetSpeed) ? targetSpeed : 0),
       );
+      const v0 = Math.min(safeMaxSpeed, Math.max(0, moveSpeed));
+      let distance = 0;
       if (delta > 0) {
-        const rate = clampedTarget >= moveSpeed ? accelRate : decelRate;
-        const alpha = 1 - Math.exp(-delta * rate);
-        moveSpeed += (clampedTarget - moveSpeed) * alpha;
+        const rate = clampedTarget >= v0 ? accelRate : decelRate;
+        if (rate > 0) {
+          const alpha = 1 - Math.exp(-delta * rate);
+          distance = clampedTarget * delta + ((v0 - clampedTarget) * alpha) / rate;
+          moveSpeed = v0 + (clampedTarget - v0) * alpha;
+        } else {
+          distance = v0 * delta;
+          moveSpeed = v0;
+        }
+      } else {
+        moveSpeed = v0;
       }
       moveSpeed = Math.min(safeMaxSpeed, Math.max(0, moveSpeed));
       return {
         speed: moveSpeed,
+        distance,
         angle: lastHeading,
         coasting: false,
       };
@@ -50,21 +68,39 @@ export function createScalarSpeedEnvelope({
       moveSpeed = 0;
       return {
         speed: 0,
+        distance: 0,
         angle: lastHeading,
         coasting: false,
       };
     }
 
-    if (delta > 0) {
-      moveSpeed *= Math.exp(-delta * decelRate);
-    }
-    if (moveSpeed < restSpeedEps) {
+    const v0 = Math.min(safeMaxSpeed, moveSpeed);
+    let distance = 0;
+    if (restSpeedEps > 0 && v0 <= restSpeedEps) {
       moveSpeed = 0;
-    } else if (moveSpeed > safeMaxSpeed) {
-      moveSpeed = safeMaxSpeed;
+    } else if (delta > 0) {
+      if (decelRate > 0) {
+        const decay = Math.exp(-delta * decelRate);
+        const nextSpeed = v0 * decay;
+        if (restSpeedEps > 0 && nextSpeed < restSpeedEps) {
+          distance = (v0 - restSpeedEps) / decelRate;
+          moveSpeed = 0;
+        } else {
+          distance = (v0 * (1 - decay)) / decelRate;
+          moveSpeed = Math.min(safeMaxSpeed, nextSpeed);
+        }
+      } else {
+        distance = v0 * delta;
+        moveSpeed = v0;
+      }
+    } else if (v0 < restSpeedEps) {
+      moveSpeed = 0;
+    } else {
+      moveSpeed = v0;
     }
     return {
       speed: moveSpeed,
+      distance,
       angle: lastHeading,
       coasting: moveSpeed > 0,
     };

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import * as THREE from 'three';
 import { RUN_SPEED, WALK_SPEED } from '../shared/navigation-shared.js';
+import { createCharacter, createCharacterSystem } from '../src/character.js';
 import {
   computeJoystickSpeed,
   createHudTouchControlsController,
@@ -14,6 +16,7 @@ import {
   MOVE_DECEL_RATE,
   MOVE_REST_SPEED_EPS,
 } from '../src/movement-envelope.js';
+import { createLazyCharacterController } from '../src/world.js';
 
 function createMockTouchDom() {
   const elements = new Map();
@@ -329,4 +332,288 @@ test('hud-session wires scalar speed envelope into walk, clearInput, sitting, bo
   assert.match(walkMatch[0], /reducedMotion:\s*motion\.paused/);
   assert.match(walkMatch[0], /navInput\.pendingWalk = null;\s*moveEnvelope\.reset\(\)/);
   assert.match(walkMatch[0], /time - lastMove >= 55/);
+  assert.match(walkMatch[0], /envelope\.distance/);
+  assert.doesNotMatch(walkMatch[0], /\bdt \* speed\b/);
+  assert.doesNotMatch(walkMatch[0], /\bdt \* envelope\.speed\b/);
+});
+
+test('analytic distance integral matches exact coast (0.2510 m) and 0.5s acceleration (2.1860 m) across 30Hz, 60Hz, 120Hz, and 240Hz', () => {
+  const rates = [30, 60, 120, 240];
+  const exactCoast = (RUN_SPEED - MOVE_REST_SPEED_EPS) / MOVE_DECEL_RATE;
+  assert.ok(Math.abs(exactCoast - 0.251) < 1e-6);
+
+  for (const hz of rates) {
+    const dt = 1 / hz;
+    const env = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+    // Reach RUN_SPEED cleanly.
+    env.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+    assert.ok(Math.abs(env.getSpeed() - RUN_SPEED) < 1e-9);
+
+    let totalCoast = 0;
+    for (let i = 0; i < hz * 2; i++) {
+      const res = env.step({ dt, active: false });
+      totalCoast += res.distance;
+      if (res.speed === 0) break;
+    }
+    assert.equal(env.getSpeed(), 0);
+    const relErr = Math.abs(totalCoast - exactCoast) / exactCoast;
+    assert.ok(
+      relErr < 0.005,
+      `Coast distance at ${hz}Hz (${totalCoast} m) deviated by ${(relErr * 100).toFixed(4)}% from ${exactCoast} m`,
+    );
+    assert.ok(Math.abs(totalCoast - exactCoast) < 1e-9);
+  }
+
+  // Large single-frame dt during coast clamps at MOVE_REST_SPEED_EPS stopping point.
+  const spikeEnv = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  spikeEnv.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+  const spikeStop = spikeEnv.step({ dt: 0.5, active: false });
+  assert.equal(spikeStop.speed, 0);
+  assert.equal(spikeStop.coasting, false);
+  assert.ok(
+    Math.abs(spikeStop.distance - exactCoast) < 1e-9,
+    `Expected clamped spike coast ${exactCoast}, got ${spikeStop.distance}`,
+  );
+
+  // 0.5s acceleration from rest to RUN_SPEED.
+  const duration = 0.5;
+  const exactAccel =
+    RUN_SPEED * duration -
+    (RUN_SPEED * (1 - Math.exp(-MOVE_ACCEL_RATE * duration))) / MOVE_ACCEL_RATE;
+  assert.ok(Math.abs(exactAccel - 2.186) < 0.0001);
+
+  for (const hz of rates) {
+    const dt = 1 / hz;
+    const steps = Math.round(duration * hz);
+    const env = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+    let totalAccel = 0;
+    for (let i = 0; i < steps; i++) {
+      const res = env.step({ dt, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+      totalAccel += res.distance;
+    }
+    const relErr = Math.abs(totalAccel - exactAccel) / exactAccel;
+    assert.ok(
+      relErr < 0.005,
+      `Accel distance at ${hz}Hz (${totalAccel} m) deviated by ${(relErr * 100).toFixed(4)}% from ${exactAccel} m`,
+    );
+    assert.ok(Math.abs(totalAccel - exactAccel) < 1e-9);
+  }
+
+  // Active deceleration ramp from RUN_SPEED to WALK_SPEED over 0.5s.
+  const decelDuration = 0.5;
+  const exactDecelRamp =
+    WALK_SPEED * decelDuration +
+    ((RUN_SPEED - WALK_SPEED) * (1 - Math.exp(-MOVE_DECEL_RATE * decelDuration))) / MOVE_DECEL_RATE;
+  for (const hz of rates) {
+    const dt = 1 / hz;
+    const steps = Math.round(decelDuration * hz);
+    const env = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+    env.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+    let totalDecel = 0;
+    for (let i = 0; i < steps; i++) {
+      const res = env.step({ dt, active: true, targetSpeed: WALK_SPEED, heading: 0 });
+      totalDecel += res.distance;
+    }
+    assert.ok(Math.abs(totalDecel - exactDecelRamp) < 1e-9);
+  }
+});
+
+test('cosine heading projection zeroes speed on 180-degree reversal and 90-degree turn and retains cos(30 deg) on shallow turn', () => {
+  const dt = 1 / 60;
+  const singleFrameRampFromZero = RUN_SPEED * (1 - Math.exp(-MOVE_ACCEL_RATE * dt));
+
+  // 180-degree reversal at RUN_SPEED: prior speed projects to 0 before ramping up.
+  const revEnv = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  revEnv.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+  const revStep = revEnv.step({ dt, active: true, targetSpeed: RUN_SPEED, heading: Math.PI });
+  assert.equal(revStep.angle, Math.PI);
+  assert.ok(
+    Math.abs(revStep.speed - singleFrameRampFromZero) < 1e-9,
+    `Expected 180-deg reversal speed ${singleFrameRampFromZero}, got ${revStep.speed}`,
+  );
+  assert.ok(revStep.speed < 1.5, 'Single-frame reversal speed must stay bounded by accel ramp');
+
+  // 90-degree turn at RUN_SPEED: prior speed projects to exact 0 before ramping up.
+  const turn90ZeroDt = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  turn90ZeroDt.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+  const zeroDtRes = turn90ZeroDt.step({
+    dt: 0,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: Math.PI / 2,
+  });
+  assert.equal(zeroDtRes.speed, 0);
+  assert.equal(zeroDtRes.distance, 0);
+
+  const turn90Env = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  turn90Env.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+  const turn90Step = turn90Env.step({
+    dt,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: Math.PI / 2,
+  });
+  assert.equal(turn90Step.angle, Math.PI / 2);
+  assert.ok(
+    Math.abs(turn90Step.speed - singleFrameRampFromZero) < 1e-9,
+    `Expected 90-deg turn speed ${singleFrameRampFromZero}, got ${turn90Step.speed}`,
+  );
+
+  // Shallow 30-degree turn retains cos(30 deg) of prior speed.
+  const turn30Env = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  turn30Env.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+  const turn30Projected = turn30Env.step({
+    dt: 0,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: Math.PI / 6,
+  });
+  const expectedProjected = RUN_SPEED * Math.cos(Math.PI / 6);
+  assert.ok(
+    Math.abs(turn30Projected.speed - expectedProjected) < 1e-9,
+    `Expected 30-deg projected speed ${expectedProjected}, got ${turn30Projected.speed}`,
+  );
+  const turn30Next = turn30Env.step({
+    dt,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: Math.PI / 6,
+  });
+  assert.ok(turn30Next.speed > expectedProjected && turn30Next.speed <= RUN_SPEED);
+  assert.ok(turn30Next.distance > 0);
+});
+
+test('hud-session resets moveEnvelope and snaps local visuals on position and teleport events', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  const positionMatch = hudSrc.match(/case 'position':[\s\S]*?(?=case 'teleport':)/);
+  assert.ok(positionMatch, "Expected case 'position' in src/hud-session.js");
+  assert.match(positionMatch[0], /moveEnvelope\.reset\(\)/);
+  assert.match(positionMatch[0], /world\.snapLocalVisuals\(self\)/);
+
+  const teleportMatch = hudSrc.match(/case 'teleport':\s*\{[\s\S]*?updatePlace\(\);/);
+  assert.ok(teleportMatch, "Expected case 'teleport' in src/hud-session.js");
+  assert.match(teleportMatch[0], /moveEnvelope\.reset\(\)/);
+  assert.match(teleportMatch[0], /world\.snapLocalVisuals\(self\)/);
+
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const snapVisualsMatch = worldSrc.match(/snapLocalVisuals\(player\)\s*\{[\s\S]*?\n {4}\},/);
+  assert.ok(snapVisualsMatch, 'Expected snapLocalVisuals(player) in src/world.js');
+  assert.match(snapVisualsMatch[0], /displayFloor = Number\.isFinite\(player\.floor\)/);
+  assert.match(snapVisualsMatch[0], /characters\.snapLocal\(player,\s*sitting\)/);
+});
+
+test('character snap and lazy character controller snapLocal eliminate post-teleport avatar streaking', async () => {
+  const makeNode = () => ({
+    className: '',
+    textContent: '',
+    hidden: false,
+    style: { setProperty() {} },
+    dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {},
+    getAttribute: () => null,
+    removeAttribute() {},
+    appendChild(child) {
+      return child;
+    },
+    append() {},
+    remove() {},
+  });
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    createElement: () => makeNode(),
+    createElementNS: () => makeNode(),
+  };
+
+  try {
+    const names = makeNode();
+    const scene = new THREE.Scene();
+
+    // Standalone createCharacter.snap immediately snaps root position and rotation.
+    const avatar = createCharacter(scene, names, {
+      id: 'self',
+      name: 'Coco',
+      color: '#ff9900',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+      sitting: false,
+    });
+    avatar.snap({ x: 42, north: 18, floor: 0.4, angle: 1.25, sitting: false });
+    const root = scene.children[0];
+    assert.ok(root, 'Expected avatar root in scene');
+    assert.equal(root.position.x, 42);
+    assert.equal(root.position.y, 0.4);
+    assert.equal(root.position.z, -18);
+    assert.equal(root.rotation.y, -1.25);
+
+    // Calling animate immediately after snap keeps avatar at exact snapped position (zero streaking).
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+    camera.position.set(42, 3, -10);
+    camera.lookAt(42, 1, -18);
+    camera.updateMatrixWorld();
+    avatar.animate(camera, 800, 600, 1 / 60, false);
+    assert.equal(root.position.x, 42);
+    assert.equal(root.position.y, 0.4);
+    assert.equal(root.position.z, -18);
+    assert.equal(root.rotation.y, -1.25);
+    avatar.dispose();
+
+    // Batched createCharacterSystem.createLocalAvatar exposes snap().
+    const sysScene = new THREE.Scene();
+    const sys = createCharacterSystem(sysScene, names);
+    const localBatched = sys.createLocalAvatar({
+      id: 'self',
+      name: 'Coco',
+      color: '#ff9900',
+      x: 1,
+      north: 2,
+      floor: 0,
+      angle: 0,
+      sitting: false,
+    });
+    assert.equal(typeof localBatched.snap, 'function');
+    localBatched.snap({ x: -15, north: 25, floor: 0.3, angle: -0.5, sitting: false });
+    localBatched.dispose();
+    sys.clear();
+
+    // createLazyCharacterController.snapLocal delegates to localAvatar.snap().
+    const snapCalls = [];
+    const controller = createLazyCharacterController(new THREE.Scene(), names, {
+      getCameraMode: () => 'third-person',
+      loadModule: async () => ({
+        createCharacterSystem: () => ({
+          createLocalAvatar: () => ({
+            update() {},
+            snap(payload) {
+              snapCalls.push(payload);
+            },
+            setVisible() {},
+            refreshLocale() {},
+            animate() {},
+            dispose() {},
+          }),
+          animate() {},
+          clear() {},
+          getActors: () => new Map(),
+        }),
+      }),
+    });
+    controller.setLocalPlayer({ id: 'self', x: 0, north: 0, floor: 0, angle: 0 });
+    await controller.whenPendingLoad();
+    controller.snapLocal({ x: 10, north: 20, floor: 0.35, angle: 0.8 }, false);
+    assert.equal(snapCalls.length, 1);
+    assert.deepEqual(snapCalls[0], {
+      x: 10,
+      north: 20,
+      floor: 0.35,
+      angle: 0.8,
+      sitting: false,
+    });
+    controller.clear();
+  } finally {
+    globalThis.document = prevDocument;
+  }
 });

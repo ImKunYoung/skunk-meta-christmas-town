@@ -10603,9 +10603,11 @@ export function createHudSession(bridge) {
         }
         case 'position':
           if (!self) break;
+          moveEnvelope.reset();
           self.x = packet.x;
           self.north = packet.north;
           self.floor = packet.floor;
+          world.snapLocalVisuals(self);
           updatePlace();
           break;
         case 'teleport': {
@@ -10639,6 +10641,7 @@ export function createHudSession(bridge) {
               self.north + Math.cos(packet.angle),
             );
           }
+          world.snapLocalVisuals(self);
           updatePlace();
           districtMap?.close();
           world.celebrate('petal_whirl', self.x, self.north, self.floor);
@@ -12072,8 +12075,8 @@ export function createHudSession(bridge) {
       const speed = envelope.speed;
       const angle = envelope.angle ?? inputAngle;
       const distance = hasManualMove
-        ? dt * speed
-        : Math.min(dt * speed, navInput.pendingWalk.remaining);
+        ? envelope.distance
+        : Math.min(envelope.distance, navInput.pendingWalk.remaining);
       const { x, north, floor } = self;
       const step = resolveSlidingStep(x, north, floor, angle, distance, moveFloor);
       if (step && step.moved > 1e-6) {
@@ -12136,14 +12139,14 @@ export function createHudSession(bridge) {
         active: false,
         reducedMotion: motion.paused,
       });
-      if (envelope.speed > 0 && envelope.angle !== null) {
+      if (envelope.distance > 0 && envelope.angle !== null) {
         const { x, north, floor } = self;
         const step = resolveSlidingStep(
           x,
           north,
           floor,
           envelope.angle,
-          dt * envelope.speed,
+          envelope.distance,
           moveFloor,
         );
         if (step && step.moved > 1e-6) {

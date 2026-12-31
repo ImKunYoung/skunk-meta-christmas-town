@@ -550,6 +550,25 @@ export function createLazyCharacterController(scene, names, options = {}) {
       actors?.refreshLocale?.();
       localAvatar?.refreshLocale?.();
     },
+    snapLocal(player, sitting) {
+      if (!player) return;
+      if (!localAvatar) {
+        updateLocalPendingPosition(player, sitting);
+        return;
+      }
+      const snapshot = {
+        x: player.x,
+        north: player.north,
+        floor: player.floor,
+        angle: player.angle,
+        sitting: Boolean(sitting),
+      };
+      if (localAvatar.snap) {
+        localAvatar.snap(snapshot);
+      } else {
+        localAvatar.update(snapshot);
+      }
+    },
     animateLocal(
       camera,
       frameWidth,
@@ -2344,6 +2363,11 @@ export function createWorld(canvas, names, initialGraphics) {
     setSitting(active, lookYaw = null) {
       sitting = Boolean(active);
       if (sitting && typeof lookYaw === 'number') yaw = lookYaw;
+    },
+    snapLocalVisuals(player) {
+      if (!player) return;
+      displayFloor = Number.isFinite(player.floor) ? player.floor : null;
+      characters.snapLocal(player, sitting);
     },
     celebrate(kind, x, north, floor) {
       if (kind === 'lanterns' || kind === 'shrine_lanterns' || kind === 'station_bell') {

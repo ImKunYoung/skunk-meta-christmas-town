@@ -893,6 +893,15 @@ export function createCharacterSystem(scene, names, options = {}) {
         actor.targetAngle = heading;
         actor.sitting = Boolean(sitting);
       },
+      snap({ x, north, floor, angle: heading, sitting }) {
+        if (Number.isFinite(x)) actor.targetX = x;
+        if (Number.isFinite(floor)) actor.targetY = floor;
+        if (Number.isFinite(north)) actor.targetZ = -north;
+        if (Number.isFinite(heading)) actor.targetAngle = heading;
+        if (sitting !== undefined) actor.sitting = Boolean(sitting);
+        snapAvatarMotion(actor);
+        actor.packedIndex = -1;
+      },
       setVisible(visible, { showNameplate = true } = {}) {
         const wasVisible = actor.meshVisible;
         actor.meshVisible = Boolean(visible);
@@ -1492,6 +1501,16 @@ export function createCharacter(scene, names, player) {
       motion.targetZ = -north;
       motion.targetAngle = heading;
       motion.sitting = Boolean(sitting);
+    },
+    snap({ x, north, floor, angle: heading, sitting }) {
+      if (Number.isFinite(x)) motion.targetX = x;
+      if (Number.isFinite(floor)) motion.targetY = floor;
+      if (Number.isFinite(north)) motion.targetZ = -north;
+      if (Number.isFinite(heading)) motion.targetAngle = heading;
+      if (sitting !== undefined) motion.sitting = Boolean(sitting);
+      snapAvatarMotion(motion);
+      root.position.set(motion.x, motion.y, motion.z);
+      root.rotation.y = motion.rotY;
     },
     setVisible,
     setVoice,
