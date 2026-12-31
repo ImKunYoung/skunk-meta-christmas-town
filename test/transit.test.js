@@ -31,12 +31,14 @@ import '../src/i18n.js';
 import { nearestTransitPlatform } from '../src/journal.js';
 import { createLocalPathfinder } from '../src/pathfinding.js';
 import {
+  CABLE_TRACK_Y_OFFSET,
   computeCableCarEta,
   createTransitSystem,
   getGondolaTemplateParts,
   getTerminalRampLayout,
   getTrolleyTemplateParts,
 } from '../src/transit.js';
+import { decodeCiudadGlb } from './helpers/geometry-audit.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
 function countGeometryTriangles(geom) {
@@ -119,17 +121,19 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
   });
 
   const expectedTrolleyInstanced = trolleyCount > 0 ? 9 : 0;
-  const expectedGondolaShared = cableLineCount > 0 ? 4 : 0;
+  // 4 plumb cabin shared buckets (iron, gold, cabin, glow) + 2 cable-pitched carriage buckets (carriageIron, carriageGold)
+  const expectedGondolaShared = cableLineCount > 0 ? 6 : 0;
   const expectedGondolaAccent = cableLineCount;
   const expectedInstanced =
     expectedTrolleyInstanced + expectedGondolaShared + expectedGondolaAccent;
   // Static runtime meshes: 1 merged dual-track cable mesh per cable line + 3 merged boarding platform meshes (deck, iron, brass)
   const expectedRuntimeStatic = cableLineCount > 0 ? cableLineCount + 3 : 0;
   const expectedGeometries =
-    (trolleyCount > 0 ? 9 : 0) + (cableLineCount > 0 ? 5 : 0) + expectedRuntimeStatic;
+    (trolleyCount > 0 ? 9 : 0) + (cableLineCount > 0 ? 7 : 0) + expectedRuntimeStatic;
+  // Carriage instanced meshes reuse the shared iron and gold materials (zero new materials)
   const expectedMaterials =
     expectedTrolleyInstanced +
-    expectedGondolaShared +
+    (cableLineCount > 0 ? 4 : 0) +
     expectedGondolaAccent +
     (cableLineCount > 0 ? 4 : 0);
 
@@ -238,12 +242,12 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
     );
   }
 
-  // Verify exact per-gondola triangle count (4 shared instanced buckets + 1 accent bucket = 344)
+  // Verify exact per-gondola triangle count (6 shared instanced buckets + 1 accent bucket = 344)
   const gondolaGeometries = new Set([
     gondolaAccentInstanced[0].geometry,
     ...gondolaSharedInstanced.map((im) => im.geometry),
   ]);
-  assert.equal(gondolaGeometries.size, 5, 'expected 5 unique template geometries per gondola');
+  assert.equal(gondolaGeometries.size, 7, 'expected 7 unique template geometries per gondola');
   let gondolaTris = 0;
   for (const g of gondolaGeometries) {
     gondolaTris += countGeometryTriangles(g);
@@ -1114,16 +1118,16 @@ test('createTransitSystem dirty-gates instanceMatrix uploads during reduced moti
   scene.traverse((obj) => {
     if (obj.isInstancedMesh) instancedMeshes.push(obj);
   });
-  assert.equal(instancedMeshes.length, 15);
+  assert.equal(instancedMeshes.length, 17);
   const trolleyMeshes = instancedMeshes.filter((im) => im.count === 3);
   const gondolaMeshes = instancedMeshes.filter((im) => im.count !== 3);
 
-  // Initial warmup frame uploads all 15 instanced meshes once
+  // Initial warmup frame uploads all 17 instanced meshes once
   sys.update(0, 0, null, 0, true);
   const afterWarmupVersions = instancedMeshes.map((im) => im.instanceMatrix.version);
   assert.ok(
     afterWarmupVersions.every((v) => v > 0),
-    'initial frame must upload all 14 transit InstancedMeshes',
+    'initial frame must upload all 17 transit InstancedMeshes',
   );
 
   // 1. Steady reduced-motion ticks (dt = 0, constant time & swayTime): 0 uploads
@@ -2651,6 +2655,334 @@ test('Crown Hub platforms separate North piers from East slab/ramp, stay clear o
       eastLayout.rampEnd[2],
       8.1,
       'expected East ramp end to land at Crown Overlook y = 8.1 m',
+    );
+  } finally {
+    sys.dispose();
+  }
+});
+
+test('all four cable cars have zero GLB triangle and district.json collider intersections across 201 route samples and seat on all five pylons', async () => {
+  const glbBuf = fs.readFileSync(new URL('../public/assets/ciudad.glb', import.meta.url));
+  const { root, dispose } = await decodeCiudadGlb(glbBuf);
+  const district = JSON.parse(
+    fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+
+  try {
+    // Build 2D spatial grid of world-space GLB triangles for fast 201-sample box-triangle sweep
+    const CELL = 10;
+    const grid = new Map();
+    const v0 = new THREE.Vector3();
+    const v1 = new THREE.Vector3();
+    const v2 = new THREE.Vector3();
+    root.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const pos = obj.geometry.attributes.position;
+      const idx = obj.geometry.index;
+      const mat = obj.matrixWorld;
+      const triCount = idx ? idx.count / 3 : pos.count / 3;
+      for (let i = 0; i < triCount; i += 1) {
+        const i0 = idx ? idx.getX(i * 3) : i * 3;
+        const i1 = idx ? idx.getX(i * 3 + 1) : i * 3 + 1;
+        const i2 = idx ? idx.getX(i * 3 + 2) : i * 3 + 2;
+        v0.fromBufferAttribute(pos, i0).applyMatrix4(mat);
+        v1.fromBufferAttribute(pos, i1).applyMatrix4(mat);
+        v2.fromBufferAttribute(pos, i2).applyMatrix4(mat);
+        const ax = v0.x;
+        const an = -v0.z;
+        const ay = v0.y;
+        const bx = v1.x;
+        const bn = -v1.z;
+        const by = v1.y;
+        const cx = v2.x;
+        const cn = -v2.z;
+        const cy = v2.y;
+        const tri = {
+          minX: Math.min(ax, bx, cx),
+          maxX: Math.max(ax, bx, cx),
+          minN: Math.min(an, bn, cn),
+          maxN: Math.max(an, bn, cn),
+          minY: Math.min(ay, by, cy),
+          maxY: Math.max(ay, by, cy),
+          ax,
+          an,
+          ay,
+          bx,
+          bn,
+          by,
+          cx,
+          cn,
+          cy,
+        };
+        for (let gx = Math.floor(tri.minX / CELL); gx <= Math.floor(tri.maxX / CELL); gx += 1) {
+          for (let gn = Math.floor(tri.minN / CELL); gn <= Math.floor(tri.maxN / CELL); gn += 1) {
+            const key = `${gx},${gn}`;
+            let list = grid.get(key);
+            if (!list) {
+              list = [];
+              grid.set(key, list);
+            }
+            list.push(tri);
+          }
+        }
+      }
+    });
+
+    const box3 = new THREE.Box3();
+    const triObj = new THREE.Triangle();
+    const hitsGlb = (x0, x1, n0, n1, y0, y1) => {
+      box3.min.set(x0, y0, n0);
+      box3.max.set(x1, y1, n1);
+      const seen = new Set();
+      for (let gx = Math.floor(x0 / CELL); gx <= Math.floor(x1 / CELL); gx += 1) {
+        for (let gn = Math.floor(n0 / CELL); gn <= Math.floor(n1 / CELL); gn += 1) {
+          const list = grid.get(`${gx},${gn}`);
+          if (!list) continue;
+          for (const t of list) {
+            if (seen.has(t)) continue;
+            seen.add(t);
+            if (
+              t.maxX <= x0 ||
+              t.minX >= x1 ||
+              t.maxN <= n0 ||
+              t.minN >= n1 ||
+              t.maxY <= y0 ||
+              t.minY >= y1
+            ) {
+              continue;
+            }
+            triObj.a.set(t.ax, t.ay, t.an);
+            triObj.b.set(t.bx, t.by, t.bn);
+            triObj.c.set(t.cx, t.cy, t.cn);
+            if (box3.intersectsTriangle(triObj)) return t;
+          }
+        }
+      }
+      return null;
+    };
+
+    const carIds = [
+      'teleferico-norte-0',
+      'teleferico-norte-1',
+      'teleferico-este-0',
+      'teleferico-este-1',
+    ];
+    for (const id of carIds) {
+      const vehicle = getTransitVehicle(id);
+      assert.ok(vehicle, `expected vehicle ${id}`);
+      let glbHits = 0;
+      let boxHits = 0;
+      for (let i = 0; i <= 200; i += 1) {
+        const u = i / 200;
+        const pt = vehicle.sampler.getPointAt(u);
+        const tan = vehicle.sampler.getTangentAt(u);
+        const yaw = Math.atan2(tan[0], -tan[1]);
+        const c = Math.abs(Math.cos(yaw));
+        const s = Math.abs(Math.sin(yaw));
+        const hx = 1.325 * c + 1.425 * s;
+        const hn = 1.325 * s + 1.425 * c;
+        const x0 = pt[0] - hx;
+        const x1 = pt[0] + hx;
+        const n0 = pt[1] - hn;
+        const n1 = pt[1] + hn;
+        const y0 = pt[2] - 4.25;
+        const y1 = pt[2] - 1.6;
+        if (hitsGlb(x0, x1, n0, n1, y0, y1)) glbHits += 1;
+        if (
+          (district.boxes ?? []).some(
+            (b) => x0 < b[1] && x1 > b[0] && n0 < b[3] && n1 > b[2] && y0 < b[5] && y1 > b[4],
+          )
+        ) {
+          boxHits += 1;
+        }
+      }
+      assert.equal(glbHits, 0, `${id} must have 0 ciudad.glb intersections across 201 samples`);
+      assert.equal(
+        boxHits,
+        0,
+        `${id} must have 0 district.json box collider hits across 201 samples`,
+      );
+    }
+
+    // Verify every pylon/gantry crossbeam seats both runtime cables directly against its underside
+    const expectedPylons = [
+      {
+        id: 'crown-hub-norte',
+        carIds: ['teleferico-norte-0', 'teleferico-norte-1'],
+        u: 0,
+        beamBottomY: 14.525,
+      },
+      {
+        id: 'crown-hub-este',
+        carIds: ['teleferico-este-0', 'teleferico-este-1'],
+        u: 0,
+        beamBottomY: 14.525,
+      },
+      {
+        id: 'mirador-estrellas',
+        carIds: ['teleferico-norte-0', 'teleferico-norte-1'],
+        u: 1,
+        beamBottomY: 25.025,
+      },
+      {
+        id: 'sala-mirador',
+        carIds: ['teleferico-este-0', 'teleferico-este-1'],
+        u: 1,
+        beamBottomY: 14.525,
+      },
+    ];
+    for (const pylon of expectedPylons) {
+      for (const carId of pylon.carIds) {
+        const pt = getTransitVehicle(carId).sampler.getPointAt(pylon.u);
+        const cableCenterY = pt[2] + CABLE_TRACK_Y_OFFSET;
+        const vGap = Math.abs(cableCenterY - pylon.beamBottomY);
+        assert.ok(
+          vGap <= 0.1,
+          `${pylon.id} (${carId}) cable must seat directly against crossbeam underside (gap ${vGap.toFixed(3)} m)`,
+        );
+        // Confirm actual GLB crossbeam geometry exists directly above the cable anchor
+        assert.ok(
+          hitsGlb(
+            pt[0] - 0.35,
+            pt[0] + 0.35,
+            pt[1] - 0.35,
+            pt[1] + 0.35,
+            cableCenterY - 0.05,
+            cableCenterY + 0.65,
+          ),
+          `${pylon.id} (${carId}) expected baked GLB crossbeam geometry seated above cable at (${pt[0].toFixed(2)}, ${pt[1].toFixed(2)}, ${cableCenterY.toFixed(2)})`,
+        );
+      }
+    }
+
+    // Verify Mid Canyon Tower (north=310) and East Canyon Tower (x=98) crossbeams seat both passing cables
+    for (const check of [
+      {
+        id: 'mid-canyon-tower',
+        carIds: ['teleferico-norte-0', 'teleferico-norte-1'],
+        axis: 1,
+        target: 310.0,
+      },
+      {
+        id: 'east-canyon-tower',
+        carIds: ['teleferico-este-0', 'teleferico-este-1'],
+        axis: 0,
+        target: 98.0,
+      },
+    ]) {
+      for (const carId of check.carIds) {
+        const sampler = getTransitVehicle(carId).sampler;
+        let bestPt = null;
+        let bestErr = Infinity;
+        for (let i = 0; i <= 400; i += 1) {
+          const pt = sampler.getPointAt(i / 400);
+          const err = Math.abs(pt[check.axis] - check.target);
+          if (err < bestErr) {
+            bestErr = err;
+            bestPt = pt;
+          }
+        }
+        const cableCenterY = bestPt[2] + CABLE_TRACK_Y_OFFSET;
+        assert.ok(
+          hitsGlb(
+            bestPt[0] - 0.4,
+            bestPt[0] + 0.4,
+            bestPt[1] - 0.4,
+            bestPt[1] + 0.4,
+            cableCenterY - 0.05,
+            cableCenterY + 0.65,
+          ),
+          `${check.id} (${carId}) expected baked GLB crossbeam directly above passing cable at (${bestPt[0].toFixed(2)}, ${bestPt[1].toFixed(2)}, ${cableCenterY.toFixed(2)})`,
+        );
+      }
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test('pitched gondola carriage keeps front and rear sheaves within 0.02 m of cable slope while hanging cabin stays plumb', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  try {
+    const instancedMeshes = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) instancedMeshes.push(obj);
+    });
+    // Shared gondola instanced meshes: indices 9..12 are plumb cabin, 13..14 are pitched carriage
+    const cabinIronMesh = instancedMeshes[9];
+    const carriageIronMesh = instancedMeshes[13];
+    assert.equal(cabinIronMesh.count, 4);
+    assert.equal(carriageIronMesh.count, 4);
+
+    const carIds = [
+      'teleferico-norte-0',
+      'teleferico-norte-1',
+      'teleferico-este-0',
+      'teleferico-este-1',
+    ];
+    const mat = new THREE.Matrix4();
+    const cabinMat = new THREE.Matrix4();
+    const cabinUp = new THREE.Vector3();
+    const sheaveWorld = new THREE.Vector3();
+    let maxSheaveVerticalGap = 0;
+
+    // Sample full active travel cycle (26 steps covering steep 18.9 deg segments)
+    for (let step = 0; step <= 40; step += 1) {
+      const tSec = (step / 40) * CABLE_CYCLE;
+      sys.update(tSec, 0, null, 0, true);
+      for (let idx = 0; idx < carIds.length; idx += 1) {
+        const vehicle = getTransitVehicle(carIds[idx]);
+        carriageIronMesh.getMatrixAt(idx, mat);
+        cabinIronMesh.getMatrixAt(idx, cabinMat);
+
+        // Cabin must remain plumb (world up Y > 0.999 with swayTime = 0)
+        cabinUp.set(0, 1, 0).transformDirection(cabinMat);
+        assert.ok(
+          cabinUp.y > 0.998,
+          `${carIds[idx]} hanging cabin must remain plumb (up.y = ${cabinUp.y.toFixed(4)})`,
+        );
+
+        // Check both front (z = +0.38) and rear (z = -0.38) cylindrical sheaves against local cable slope
+        const centerX = mat.elements[12];
+        const centerY = mat.elements[13];
+        const centerZ = mat.elements[14];
+        // Find matching u on vehicle sampler
+        let bestU = 0;
+        let bestDistSq = Infinity;
+        for (let s = 0; s <= 200; s += 1) {
+          const u = s / 200;
+          const pt = vehicle.sampler.getPointAt(u);
+          const dx = pt[0] - centerX;
+          const dy = pt[2] - centerY;
+          const dz = -pt[1] - centerZ;
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestU = u;
+          }
+        }
+        const tan = vehicle.sampler.getTangentAt(bestU);
+        const horizTan = Math.hypot(tan[0], tan[1]) || 1;
+        const slope = tan[2] / horizTan;
+
+        for (const sz of [-0.38, 0.38]) {
+          sheaveWorld.set(0, 0.05, sz).applyMatrix4(mat);
+          const horizDisp = Math.hypot(sheaveWorld.x - centerX, sheaveWorld.z - centerZ);
+          const signedDisp = sz < 0 ? -horizDisp : horizDisp;
+          const expectedCableY = centerY + signedDisp * slope;
+          const expectedSheaveY = expectedCableY + 0.05 * Math.cos(Math.atan(slope));
+          const verticalDetachment = Math.abs(sheaveWorld.y - expectedSheaveY);
+          if (verticalDetachment > maxSheaveVerticalGap) {
+            maxSheaveVerticalGap = verticalDetachment;
+          }
+        }
+      }
+    }
+
+    assert.ok(
+      maxSheaveVerticalGap < 0.02,
+      `expected max vertical sheave detachment < 0.02 m across all cable grades, got ${maxSheaveVerticalGap.toFixed(4)} m`,
     );
   } finally {
     sys.dispose();

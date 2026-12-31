@@ -179,7 +179,7 @@ test('Marigold Bridge piers, Teleferico gantries, station sign portals, alley fo
   // 4. Teleferico passenger boarding portal gantries
   assert.match(
     cocoWorldSrc,
-    /Open twin-leg boarding portal gantry[\s\S]*?place_pier_plinth\(mesh,\s*px \+ side,\s*py,\s*z_base[\s\S]*?place_corbel\(/,
+    /pylon\['kind'\] == 'portal'[\s\S]*?place_pier_plinth\(mesh,\s*lx,\s*ly,\s*z_base[\s\S]*?place_corbel\(/,
     'Teleferico boarding gantries must use instanced PierPlinth_basalt bases and crossbeam Corbel braces',
   );
   assert.doesNotMatch(

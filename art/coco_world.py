@@ -1645,11 +1645,11 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         openings={'east': [(155.0, 160.2)], 'south': [(-26.2, -21.8)]},
         lamp_color='aqua',
     )
-    # Framed backing board fixed directly between the Teleférico Corona gantry legs at (-24.0, 158.0)
-    mesh.box(-24.0, 158.14, 8.1 + 4.60, 5.4, 0.24, 0.86, 'indigo')
-    mesh.box(-24.0, 158.14, 8.1 + 5.06, 5.5, 0.30, 0.10, 'bronze')
-    mesh.box(-24.0, 158.14, 8.1 + 4.14, 5.5, 0.30, 0.10, 'bronze')
-    sign(collection, materials, 'TELEFERICO', -24.0, 158.0, 8.1 + 4.4, 0.45, 'aqua')
+    # Framed backing board mounted cleanly atop the Crown Hub diagonal gantry crossbeam at (-20.5, 157.5)
+    mesh.box(-20.5 + 0.10, 157.5 + 0.10, 15.52, 5.4, 0.24, 0.86, 'indigo', -pi / 4)
+    mesh.box(-20.5 + 0.10, 157.5 + 0.10, 15.98, 5.5, 0.30, 0.10, 'bronze', -pi / 4)
+    mesh.box(-20.5 + 0.10, 157.5 + 0.10, 15.06, 5.5, 0.30, 0.10, 'bronze', -pi / 4)
+    sign(collection, materials, 'TELEFERICO', -20.5, 157.5, 15.32, 0.45, 'aqua', rot_z=-pi / 4)
     place_bench(inst_col, mesh.layout, archetypes, 'cable-hub-b', 'Teleférico Waiting Bench', -28.2, 158.0, 8.1, -pi / 2, 'Sit & Watch Cable Cars')
     # Connect Teleférico Corona South (-24, 154, 8.1) -> Cenote Crystal Cave East (-72, 165, 5.4), clear of West Hills 162m AND Sendero del Cenote!
     winding_alley(
@@ -1867,6 +1867,8 @@ def build_transit_network(mesh):
     }
 
     # 2. TWIN RIDEABLE SKY CABLE CAR (TELEFÉRICO) LINES!
+    norte_heading = atan2(76.0, 6.0)
+    este_heading = atan2(8.0, 68.0)
     cable_lines = [
         {
             'id': 'teleferico-norte',
@@ -1874,10 +1876,17 @@ def build_transit_network(mesh):
             'start': {'name': 'Crown Hub (크라운 승강장)', 'pos': [-24.0, 158.0, 8.1], 'platform': [-24.0, 158.0, 8.1]},
             'end': {'name': 'Mirador de las Estrellas (별빛 정상)', 'pos': [0.0, 464.0, 18.9], 'platform': [0.0, 464.0, 18.9]},
             'cable_pts': [
-                (-24.0, 158.0, 14.5), (-18.0, 235.0, 26.5), (-12.0, 310.0, 36.0),
+                (-20.5, 157.5, 14.5), (-16.5, 235.0, 26.5), (-12.0, 310.0, 36.0),
                 (-6.0, 388.0, 32.0), (0.0, 464.0, 25.0),
             ],
-            'pylons': [(-24.0, 158.0, 8.1, 15.2), (-12.0, 310.0, -20.0, 36.8), (0.0, 464.0, 18.9, 25.8)],
+            'pylons': [
+                # Shared diagonal Crown Hub portal gantry (clear of both North and East departures & Hillside Stair)
+                {'kind': 'portal', 'x': -20.5, 'y': 157.5, 'z_base': 8.1, 'z_top': 14.80, 'angle': -pi / 4, 'half_span': 2.9},
+                # Mid Canyon Tower perpendicular to teleferico-norte with widened crossbeam depth
+                {'kind': 'tower', 'x': -12.0, 'y': 310.0, 'z_base': -20.0, 'z_top': 36.30, 'angle': norte_heading - pi / 2, 'beam_w': 6.0, 'beam_d': 1.20, 'beam_offset': 0.0},
+                # Summit portal gantry perpendicular to teleferico-norte arrival
+                {'kind': 'portal', 'x': 0.0, 'y': 464.0, 'z_base': 18.9, 'z_top': 25.30, 'angle': norte_heading - pi / 2, 'half_span': 2.7},
+            ],
             'color': 'fuchsia',
         },
         {
@@ -1886,43 +1895,75 @@ def build_transit_network(mesh):
             'start': {'name': 'Crown Hub (크라운 승강장)', 'pos': [-24.0, 158.0, 8.1], 'platform': [-24.0, 158.0, 8.1]},
             'end': {'name': 'Sala Mirador (스카이 회의실 승강장)', 'pos': [166.0, 182.0, 8.1], 'platform': [166.0, 182.0, 8.1]},
             'cable_pts': [
-                (-24.0, 158.0, 14.5), (36.0, 166.0, 28.0), (98.0, 174.0, 34.0), (166.0, 182.0, 14.5),
+                (-20.5, 157.5, 14.5), (36.0, 166.5, 28.5), (98.0, 174.0, 34.0), (166.0, 182.0, 14.5),
             ],
-            'pylons': [(98.0, 174.0, -20.0, 34.8), (166.0, 182.0, 8.1, 15.2)],
+            'pylons': [
+                # East Canyon Tower: shaft shifted south of car0 with widened crossbeam perpendicular to teleferico-este
+                {'kind': 'tower', 'x': 98.0, 'y': 172.4, 'z_base': -20.0, 'z_top': 34.22, 'angle': este_heading + pi / 2, 'beam_w': 8.4, 'beam_d': 0.95, 'beam_offset': 3.6, 'cantilever_corbel': True},
+                # Sala Mirador portal gantry perpendicular to teleferico-este arrival
+                {'kind': 'portal', 'x': 166.0, 'y': 182.0, 'z_base': 8.1, 'z_top': 14.80, 'angle': este_heading + pi / 2, 'half_span': 2.7},
+            ],
             'color': 'aqua',
         },
     ]
 
     for line in cable_lines:
         # Build open portal gantry arches at passenger platforms (zero poles in walkway!) and towers in canyons
-        for px, py, z_base, z_top in line['pylons']:
+        for pylon in line['pylons']:
+            px, py, z_base, z_top = pylon['x'], pylon['y'], pylon['z_base'], pylon['z_top']
+            beam_angle = pylon['angle']
+            ca, sa = cos(beam_angle), sin(beam_angle)
             h = z_top - z_base
-            if z_base > -10.0:
-                # Open twin-leg boarding portal gantry (wide 5.4m clearance!)
-                for side in (-2.7, 2.7):
+            if pylon['kind'] == 'portal':
+                half_span = pylon['half_span']
+                beam_len = half_span * 2.0 + 0.8
+                for side in (-half_span, half_span):
                     sgn = -1 if side > 0 else 1
-                    mesh.box(px + side, py, z_base + h * 0.5, 0.48, 0.48, h, 'iron')
-                    place_pier_plinth(mesh, px + side, py, z_base, 0.56, 0.56, height=0.70, shade='basalt')
-                    place_corbel(mesh, px + side + sgn * 0.24, py, z_top - 0.275, angle=sgn * pi / 2, width=1.2, depth=0.95, height=1.15)
-                    mesh.layout.block(px + side, py, z_base, 0.48, 0.48, h)
-                    mesh.layout.block(px + side, py, z_base, 0.72, 0.72, 0.70)
-                mesh.box(px, py, z_top, 6.2, 0.65, 0.55, 'bronze')
-                mesh.box(px, py, z_top - 0.35, 5.8, 0.20, 0.16, line['color'])
-                for side in (-2.7, 2.7):
-                    mesh.gem(px + side, py, z_top + 0.55, 0.28, 0.28, 0.28, line['color'], 6, 3)
+                    lx = px + side * ca
+                    ly = py + side * sa
+                    mesh.box(lx, ly, z_base + h * 0.5, 0.48, 0.48, h, 'iron', beam_angle)
+                    place_pier_plinth(mesh, lx, ly, z_base, 0.56, 0.56, height=0.70, angle=beam_angle, shade='basalt')
+                    place_corbel(
+                        mesh,
+                        lx + sgn * 0.24 * ca,
+                        ly + sgn * 0.24 * sa,
+                        z_top - 0.275,
+                        angle=beam_angle + sgn * pi / 2,
+                        width=1.2,
+                        depth=0.95,
+                        height=1.15,
+                    )
+                    mesh.layout.block(lx, ly, z_base, 0.52, 0.52, h)
+                    mesh.layout.block(lx, ly, z_base, 0.72, 0.72, 0.70)
+                mesh.box(px, py, z_top, beam_len, 0.65, 0.55, 'bronze', beam_angle)
+                mesh.box(px, py, z_top + 0.34, beam_len - 0.4, 0.20, 0.16, line['color'], beam_angle)
+                for side in (-half_span, half_span):
+                    mesh.gem(px + side * ca, py + side * sa, z_top + 0.55, 0.28, 0.28, 0.28, line['color'], 6, 3)
             else:
-                mesh.box(px, py, z_base + h * 0.5, 1.1, 1.1, h, 'iron')
-                column_plinth(mesh, px, py, z_base, 1.1, 1.1, shade='basalt', trim='bronze', height=0.80)
-                mesh.box(px, py, z_top, 4.4, 0.75, 0.55, 'bronze')
-                for side in (-1.9, 1.9):
-                    mesh.gem(px + side, py, z_top + 0.5, 0.25, 0.25, 0.25, line['color'], 6, 3)
-        # Build smooth sloped 3D overhead cable prisms (ZERO stair-stepping!)
+                beam_w = pylon['beam_w']
+                beam_d = pylon['beam_d']
+                beam_off = pylon['beam_offset']
+                bx = px + beam_off * ca
+                by = py + beam_off * sa
+                mesh.box(px, py, z_base + h * 0.5, 1.1, 1.1, h, 'iron', beam_angle)
+                column_plinth(mesh, px, py, z_base, 1.1, 1.1, angle=beam_angle, shade='basalt', trim='bronze', height=0.80)
+                mesh.box(bx, by, z_top, beam_w, beam_d, 0.55, 'bronze', beam_angle)
+                if pylon.get('cantilever_corbel'):
+                    place_corbel(
+                        mesh,
+                        px + 0.55 * ca,
+                        py + 0.55 * sa,
+                        z_top - 0.275,
+                        angle=beam_angle + pi / 2,
+                        width=1.0,
+                        depth=0.95,
+                        height=1.10,
+                    )
+                gem_span = beam_w * 0.5 - 0.35
+                for side in (-gem_span, gem_span):
+                    mesh.gem(bx + side * ca, by + side * sa, z_top + 0.5, 0.25, 0.25, 0.25, line['color'], 6, 3)
+        # Export resampled cable spline for runtime dual-track TubeGeometry (no baked static cable prisms or neon cubes)
         c_smooth = resample_polyline(catmull_rom(line['cable_pts'], samples_per_seg=8, closed=False), spacing=12.0)
-        for a, b in zip(c_smooth, c_smooth[1:]):
-            r = 0.085
-            mesh.sloped_beam(a, b, r, -r, r * 2, 'gold')
-            mx, my, mz = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5
-            mesh.box(mx, my, mz + 0.22, 0.20, 0.20, 0.20, line['color'])
         mesh.layout.transit['cablecars'].append({
             'id': line['id'],
             'name': line['name'],

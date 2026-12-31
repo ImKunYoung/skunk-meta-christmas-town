@@ -235,6 +235,56 @@ export const VISUAL_AUDIT_MANIFEST = Object.freeze(
         },
       ],
     },
+    {
+      id: 'crown-hub-cable-terminals',
+      category: 'landmarks',
+      label: 'Crown Hub Cable Car Terminals & Shared Diagonal Gantry',
+      angles: [
+        {
+          id: 'west-deck-approach',
+          label:
+            'South Teleferico Corona entrance looking NE at the diagonal gantry, TELEFERICO sign, and boarding ramps',
+          x: -24,
+          north: 154.5,
+          floor: 8.1,
+          yaw: 0.85,
+        },
+        {
+          id: 'crown-overlook-oblique',
+          label:
+            'Crown Overlook approach looking WNW across departing cables, gantry legs, and Hillside Stair clearance',
+          x: -13,
+          north: 155,
+          floor: 8.1,
+          yaw: -1.249,
+        },
+      ],
+    },
+    {
+      id: 'east-canyon-tower',
+      category: 'landmarks',
+      label: 'East Canyon Tower & Teleferico Este Crossbeam',
+      angles: [
+        {
+          id: 'rest-lounge-oblique',
+          label:
+            'East Rest Lounge looking NE up at the perpendicular East Canyon Tower crossbeam and dual cables',
+          x: 86,
+          north: 162,
+          floor: 5.4,
+          yaw: 0.709,
+        },
+        {
+          id: 'lower-city-north',
+          label:
+            'Lower City north walkway looking SSE at East Canyon Tower shaft clearance and crossbeam',
+          x: 90.5,
+          north: 190,
+          floor: -3.6,
+          yaw: 2.65,
+        },
+      ],
+    },
   ].map(freezeViewpoint),
 );
 
