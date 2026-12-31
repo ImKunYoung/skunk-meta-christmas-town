@@ -14,6 +14,8 @@ export const WEBCAM_LOW_BW_MAX_BITRATE_BPS = 150_000;
 
 export const WEBCAM_MAX_REMOTE_DESKTOP = 4;
 export const WEBCAM_MAX_REMOTE_NARROW = 2;
+export const WEBCAM_MAX_REMOTE_EXPANDED_DESKTOP = 6;
+export const WEBCAM_MAX_REMOTE_EXPANDED_NARROW = 4;
 
 export {
   isWebcamBackgroundPreset,

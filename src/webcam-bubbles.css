@@ -17,12 +17,15 @@
 }
 
 .webcam-bubble-strip[data-expanded="true"] {
-  flex-wrap: wrap;
-  gap: 14px;
-  max-width: min(860px, 100%);
-  padding: 10px 14px;
-  border-radius: 18px;
-  background: rgba(20, 12, 34, 0.92);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 12px;
+  width: min(920px, calc(100vw - 32px));
+  max-width: min(920px, 100%);
+  padding: 16px;
+  border-radius: 16px;
+  background: rgba(26, 17, 38, 0.94);
   border: 1px solid var(--input-border);
   box-shadow: 0 12px 32px rgba(8, 4, 18, 0.62);
   pointer-events: auto;
@@ -48,14 +51,21 @@
 }
 
 .webcam-bubble-strip[data-expanded="true"] .webcam-bubble {
-  width: 152px;
-  height: 114px;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
 }
 
 .webcam-bubble-strip[data-expanded="true"] .webcam-bubble[data-pinned="true"] {
-  width: 224px;
-  height: 156px;
+  grid-column: span 2;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 16 / 9;
+  border-width: 2px;
   border-color: #ffc640;
+  box-shadow:
+    0 0 18px rgba(245, 158, 11, 0.36),
+    0 6px 22px rgba(8, 4, 18, 0.58);
 }
 
 .webcam-bubble[data-speaking="true"] {
@@ -118,12 +128,46 @@
   justify-content: center;
   font-size: 28px;
   font-weight: 700;
-  color: #ffddb8;
-  background: radial-gradient(circle at 50% 35%, rgba(245, 158, 11, 0.28), rgba(20, 10, 32, 0.94));
+  color: #f3e4fd;
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(245, 158, 11, 0.32) 0%,
+    rgba(79, 49, 156, 0.28) 52%,
+    rgba(25, 14, 38, 0.94) 100%
+  );
+}
+
+.webcam-bubble[data-audio-only="true"] .webcam-bubble-video {
+  display: none;
+}
+
+.webcam-bubble[data-audio-only="true"] .webcam-bubble-fallback {
+  opacity: 1;
 }
 
 .webcam-bubble[data-has-stream="true"] .webcam-bubble-fallback {
   opacity: 0;
+}
+
+.webcam-bubble-audio-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(20, 10, 32, 0.88);
+  border: 1px solid var(--input-border);
+  color: #cebdff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.webcam-bubble-audio-badge[hidden] {
+  display: none;
 }
 
 .webcam-bubble-actions {
@@ -292,6 +336,104 @@
 .webcam-bubble-overflow:active,
 .webcam-bubble-expand:active {
   transform: scale(0.95);
+}
+
+/* Expanded gallery pagination & collapse control bar */
+.webcam-gallery-controls {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 6px;
+  pointer-events: auto;
+}
+
+.webcam-gallery-spacer {
+  width: 96px;
+  flex: none;
+}
+
+.webcam-gallery-pagination {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.webcam-gallery-page-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 10, 32, 0.9);
+  border: 1px solid var(--input-border);
+  color: #f3e4fd;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.12s ease;
+}
+
+.webcam-gallery-page-btn:hover:not(:disabled) {
+  background: #f59e0b;
+  border-color: #ffc640;
+  color: #291604;
+}
+
+.webcam-gallery-page-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.webcam-gallery-page-btn:focus-visible,
+.webcam-gallery-collapse:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: 2px;
+}
+
+.webcam-gallery-page-status {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #f3e4fd;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.webcam-gallery-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  flex: none;
+  background: rgba(20, 10, 32, 0.9);
+  border: 1px solid var(--input-border);
+  color: #f3e4fd;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.webcam-gallery-collapse:hover {
+  background: rgba(49, 37, 62, 0.96);
+  border-color: #ffc640;
+  color: #ffc640;
 }
 
 /* Camera toggle button active/pending/off states in .audio-quick-group */
@@ -507,9 +649,36 @@
     border-radius: 12px;
   }
 
+  .webcam-bubble-strip[data-expanded="true"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    width: min(100%, calc(100vw - 16px));
+    padding: 12px;
+  }
+
   .webcam-bubble-strip[data-expanded="true"] .webcam-bubble {
-    width: 124px;
-    height: 94px;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+  }
+
+  .webcam-bubble-strip[data-expanded="true"] .webcam-bubble[data-pinned="true"] {
+    grid-column: span 2;
+    aspect-ratio: 16 / 9;
+  }
+
+  .webcam-gallery-controls {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .webcam-gallery-spacer {
+    display: none;
+  }
+
+  .webcam-gallery-page-status {
+    font-size: 12px;
   }
 
   .webcam-bubble-overflow,
@@ -558,6 +727,12 @@
   .webcam-bubble-action {
     width: var(--touch-min);
     height: var(--touch-min);
+  }
+
+  .webcam-gallery-page-btn,
+  .webcam-gallery-collapse {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
   }
 
   .webcam-bubble-action-icon {
