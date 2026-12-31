@@ -2199,8 +2199,24 @@ async function touchWalk({ page, context }) {
   const point = (dx, dy) => ({ id: 1, x: x + width / 2 + dx, y: y + height / 2 + dy });
   const position = () => page.locator('#map-aim').getAttribute('transform');
   const resting = async () => {
-    // Let the final pre-release position publish before checking for drift.
-    await page.waitForTimeout(120);
+    // Let the scalar movement envelope finish coasting (~208 ms max simulated time,
+    // or a couple of frames under slow SwiftShader rendering) before checking for drift.
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const started = performance.now();
+          let frames = 0;
+          function settle() {
+            frames += 1;
+            if (frames >= 3 && performance.now() - started >= 300) {
+              resolve();
+              return;
+            }
+            requestAnimationFrame(settle);
+          }
+          requestAnimationFrame(settle);
+        }),
+    );
     const stopped = await position();
     await page.waitForTimeout(260);
     assert.equal(await position(), stopped);
