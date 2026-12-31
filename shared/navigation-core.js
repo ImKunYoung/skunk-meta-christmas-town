@@ -531,6 +531,12 @@ export function createNavigation(initialDistrict = null, options = null) {
   let foundActiveCell = -1;
   let blockNormalX = 0;
   let blockNormalN = 0;
+  let surfaceVisitStamp = EMPTY_UINT32;
+  let surfaceVisitToken = 0;
+  let boundaryBestScore = Infinity;
+  let boundaryBestNx = 0;
+  let boundaryBestNn = 0;
+  let boundaryFoundEdge = false;
   let clampBestT = 0;
   let clampBestFloor = 0;
   let clampFailT = 1;
@@ -558,6 +564,8 @@ export function createNavigation(initialDistrict = null, options = null) {
     minH = 0;
     maxH = -1;
     levelCount = 0;
+    surfaceVisitStamp = EMPTY_UINT32;
+    surfaceVisitToken = 0;
   }
 
   function cellAt(x, north) {
@@ -676,6 +684,8 @@ export function createNavigation(initialDistrict = null, options = null) {
     minH = grid.minH;
     maxH = grid.maxH;
     levelCount = grid.levelCount;
+    surfaceVisitStamp = new Uint32Array(surfaces.length);
+    surfaceVisitToken = 0;
 
     indexed = true;
   }
@@ -1059,124 +1069,210 @@ export function createNavigation(initialDistrict = null, options = null) {
     return false;
   }
 
-  function extractSurfaceBoundaryNormal(desc, x, north, floor, moveDx, moveDn) {
-    let bestScore = Infinity;
-    let bestNx = 0;
-    let bestNn = 0;
-    let foundEdge = false;
+  function considerBoundaryEdge(
+    ax,
+    ay,
+    bx,
+    by,
+    enx,
+    enn,
+    x,
+    north,
+    floor,
+    moveDx,
+    moveDn,
+    failMask,
+  ) {
+    const ex = bx - ax;
+    const ey = by - ay;
+    const len = Math.hypot(ex, ey);
+    if (len <= 1e-9) return;
+    const tx = ex / len;
+    const tn = ey / len;
+    const u = (x - ax) * tx + (north - ay) * tn;
+    const uc = Math.max(0, Math.min(len, u));
+    const closestX = ax + tx * uc;
+    const closestN = ay + tn * uc;
+    const segDist = Math.hypot(x - closestX, north - closestN);
+    if (segDist >= PLAYER_RADIUS + 1e-4) return;
 
-    if (desc) {
-      if (!desc.isQuad) {
-        // Check 4 edges of axis-aligned walk: West (+1,0), East (-1,0), South (0,+1), North (0,-1)
-        const dW = x - desc.x0;
-        if (
-          dW < PLAYER_RADIUS + 1e-4 &&
-          !hasSupport(x - PLAYER_RADIUS, north, floor, SUPPORT_RANGE)
-        ) {
-          const score = dW + (moveDx < 0 ? -1 : 0);
-          if (score < bestScore) {
-            bestScore = score;
-            bestNx = 1;
-            bestNn = 0;
-            foundEdge = true;
+    const dist = (x - ax) * enx + (north - ay) * enn;
+    const outAtClosestVoid = !hasSupport(
+      closestX - enx * 0.02,
+      closestN - enn * 0.02,
+      floor,
+      SUPPORT_RANGE,
+    );
+    if (!outAtClosestVoid && dist < 0) return;
+
+    if (failMask !== 0) {
+      let blocksFailing = false;
+      const seamMargin = len > 0.1 ? 0.05 : 0;
+      for (let i = 0; i < 8; i++) {
+        if ((failMask & (1 << i)) === 0) continue;
+        const px = x + OFFSET_X[i];
+        const pn = north + OFFSET_N[i];
+        const pDist = (px - ax) * enx + (pn - ay) * enn;
+        if (pDist >= 1e-4) continue;
+        const pu = (px - ax) * tx + (pn - ay) * tn;
+        if (outAtClosestVoid) {
+          if (pu >= -PLAYER_RADIUS && pu <= len + PLAYER_RADIUS) {
+            blocksFailing = true;
+            break;
           }
-        }
-        const dE = desc.x1 - x;
-        if (
-          dE < PLAYER_RADIUS + 1e-4 &&
-          !hasSupport(x + PLAYER_RADIUS, north, floor, SUPPORT_RANGE)
-        ) {
-          const score = dE + (moveDx > 0 ? -1 : 0);
-          if (score < bestScore) {
-            bestScore = score;
-            bestNx = -1;
-            bestNn = 0;
-            foundEdge = true;
-          }
-        }
-        const dS = north - desc.n0;
-        if (
-          dS < PLAYER_RADIUS + 1e-4 &&
-          !hasSupport(x, north - PLAYER_RADIUS, floor, SUPPORT_RANGE)
-        ) {
-          const score = dS + (moveDn < 0 ? -1 : 0);
-          if (score < bestScore) {
-            bestScore = score;
-            bestNx = 0;
-            bestNn = 1;
-            foundEdge = true;
-          }
-        }
-        const dN = desc.n1 - north;
-        if (
-          dN < PLAYER_RADIUS + 1e-4 &&
-          !hasSupport(x, north + PLAYER_RADIUS, floor, SUPPORT_RANGE)
-        ) {
-          const score = dN + (moveDn > 0 ? -1 : 0);
-          if (score < bestScore) {
-            bestScore = score;
-            bestNx = 0;
-            bestNn = -1;
-            foundEdge = true;
-          }
-        }
-      } else if (desc.winding !== 0) {
-        const w = desc.winding;
-        for (let e = 0; e < 4; e++) {
-          let ex;
-          let ey;
-          let vx;
-          let vy;
-          if (e === 0) {
-            ex = desc.e1x;
-            ey = desc.e1y;
-            vx = desc.ax;
-            vy = desc.ay;
-          } else if (e === 1) {
-            ex = desc.e2x;
-            ey = desc.e2y;
-            vx = desc.bx;
-            vy = desc.by;
-          } else if (e === 2) {
-            ex = desc.e3x;
-            ey = desc.e3y;
-            vx = desc.cx;
-            vy = desc.cy;
-          } else {
-            ex = desc.e4x;
-            ey = desc.e4y;
-            vx = desc.dx;
-            vy = desc.dy;
-          }
-          const len = Math.hypot(ex, ey);
-          if (len <= 1e-9) continue;
-          const enx = (-ey * w) / len;
-          const enn = (ex * w) / len;
-          const dist = ((ex * (north - vy) - ey * (x - vx)) * w) / len;
-          if (dist < PLAYER_RADIUS + 1e-4) {
-            const outDist = Math.max(PLAYER_RADIUS, dist + 0.02);
-            if (!hasSupport(x - enx * outDist, north - enn * outDist, floor, SUPPORT_RANGE)) {
-              const dot = moveDx * enx + moveDn * enn;
-              const score = dist + (dot < 0 ? -1 : 0);
-              if (score < bestScore) {
-                bestScore = score;
-                bestNx = enx;
-                bestNn = enn;
-                foundEdge = true;
-              }
-            }
+        } else if (pu >= seamMargin && pu <= len - seamMargin) {
+          const qx = ax + tx * pu;
+          const qn = ay + tn * pu;
+          if (!hasSupport(qx - enx * 0.02, qn - enn * 0.02, floor, SUPPORT_RANGE)) {
+            blocksFailing = true;
+            break;
           }
         }
       }
+      if (!blocksFailing) return;
+    } else if (!outAtClosestVoid) {
+      return;
     }
 
-    if (foundEdge) {
-      blockNormalX = bestNx;
-      blockNormalN = bestNn;
-      return true;
+    const dot = moveDx * enx + moveDn * enn;
+    const score = dist + (dot < -1e-9 ? -1 : 0);
+    if (score < boundaryBestScore) {
+      boundaryBestScore = score;
+      boundaryBestNx = enx;
+      boundaryBestNn = enn;
+      boundaryFoundEdge = true;
+    }
+  }
+
+  function considerSurfaceBoundaryEdges(candDesc, x, north, floor, moveDx, moveDn, failMask) {
+    if (!candDesc.isQuad) {
+      const clX = Math.max(candDesc.x0, Math.min(candDesc.x1, x));
+      const clN = Math.max(candDesc.n0, Math.min(candDesc.n1, north));
+      if (Math.abs(heightAt(candDesc, clX, clN) - floor) > SUPPORT_RANGE) return;
+      considerBoundaryEdge(
+        candDesc.x0,
+        candDesc.n0,
+        candDesc.x0,
+        candDesc.n1,
+        1,
+        0,
+        x,
+        north,
+        floor,
+        moveDx,
+        moveDn,
+        failMask,
+      );
+      considerBoundaryEdge(
+        candDesc.x1,
+        candDesc.n0,
+        candDesc.x1,
+        candDesc.n1,
+        -1,
+        0,
+        x,
+        north,
+        floor,
+        moveDx,
+        moveDn,
+        failMask,
+      );
+      considerBoundaryEdge(
+        candDesc.x0,
+        candDesc.n0,
+        candDesc.x1,
+        candDesc.n0,
+        0,
+        1,
+        x,
+        north,
+        floor,
+        moveDx,
+        moveDn,
+        failMask,
+      );
+      considerBoundaryEdge(
+        candDesc.x0,
+        candDesc.n1,
+        candDesc.x1,
+        candDesc.n1,
+        0,
+        -1,
+        x,
+        north,
+        floor,
+        moveDx,
+        moveDn,
+        failMask,
+      );
+      return;
     }
 
-    // Fallback: average inward direction from failing 8-offset footing probes
+    const w = candDesc.winding;
+    if (w === 0) return;
+    if (Math.abs(heightAt(candDesc, x, north) - floor) > SUPPORT_RANGE) return;
+    for (let e = 0; e < 4; e++) {
+      let ax;
+      let ay;
+      let bx;
+      let by;
+      let ex;
+      let ey;
+      if (e === 0) {
+        ax = candDesc.ax;
+        ay = candDesc.ay;
+        bx = candDesc.bx;
+        by = candDesc.by;
+        ex = candDesc.e1x;
+        ey = candDesc.e1y;
+      } else if (e === 1) {
+        ax = candDesc.bx;
+        ay = candDesc.by;
+        bx = candDesc.cx;
+        by = candDesc.cy;
+        ex = candDesc.e2x;
+        ey = candDesc.e2y;
+      } else if (e === 2) {
+        ax = candDesc.cx;
+        ay = candDesc.cy;
+        bx = candDesc.dx;
+        by = candDesc.dy;
+        ex = candDesc.e3x;
+        ey = candDesc.e3y;
+      } else {
+        ax = candDesc.dx;
+        ay = candDesc.dy;
+        bx = candDesc.ax;
+        by = candDesc.ay;
+        ex = candDesc.e4x;
+        ey = candDesc.e4y;
+      }
+      const len = Math.hypot(ex, ey);
+      if (len <= 1e-9) continue;
+      considerBoundaryEdge(
+        ax,
+        ay,
+        bx,
+        by,
+        (-ey * w) / len,
+        (ex * w) / len,
+        x,
+        north,
+        floor,
+        moveDx,
+        moveDn,
+        failMask,
+      );
+    }
+  }
+
+  function extractSurfaceBoundaryNormal(desc, x, north, floor, moveDx, moveDn) {
+    boundaryBestScore = Infinity;
+    boundaryBestNx = 0;
+    boundaryBestNn = 0;
+    boundaryFoundEdge = false;
+
+    let failMask = 0;
     let sumX = 0;
     let sumN = 0;
     for (let i = 0; i < 8; i++) {
@@ -1190,10 +1286,67 @@ export function createNavigation(initialDistrict = null, options = null) {
         continue;
       }
       if (!hasSupport(px, pn, floor, SUPPORT_RANGE)) {
+        failMask |= 1 << i;
         sumX -= OFFSET_X[i];
         sumN -= OFFSET_N[i];
       }
     }
+
+    if (gridWidth > 0 && gridHeight > 0 && surfaceVisitStamp.length === surfaces.length) {
+      surfaceVisitToken = (surfaceVisitToken + 1) >>> 0;
+      if (surfaceVisitToken === 0) {
+        surfaceVisitStamp.fill(0);
+        surfaceVisitToken = 1;
+      }
+      const visitToken = surfaceVisitToken;
+      const queryRadius = PLAYER_RADIUS + 1e-4;
+      const cx0 = Math.max(0, Math.floor((x - queryRadius) / CELL_SIZE) - minCx);
+      const cx1 = Math.min(gridWidth - 1, Math.floor((x + queryRadius) / CELL_SIZE) - minCx);
+      const cn0 = Math.max(0, Math.floor((north - queryRadius) / CELL_SIZE) - minCn);
+      const cn1 = Math.min(gridHeight - 1, Math.floor((north + queryRadius) / CELL_SIZE) - minCn);
+      const low = Math.max(minH, levelAt(floor - SUPPORT_RANGE));
+      const high = Math.min(maxH, levelAt(floor + SUPPORT_RANGE));
+
+      for (let cn = cn0; cn <= cn1; cn++) {
+        const rowOffset = cn * gridWidth;
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const activeCell = cellToActive[cx + rowOffset];
+          if (activeCell < 0) continue;
+          if (cellSurfaceOffsets[activeCell] === cellSurfaceOffsets[activeCell + 1]) continue;
+          const levelBase = activeCell * levelCount;
+          for (let h = low; h <= high; h++) {
+            const bucket = levelToBucket[levelBase + h - minH];
+            if (bucket < 0) continue;
+            const start = levelSurfaceOffsets[bucket];
+            const end = levelSurfaceOffsets[bucket + 1];
+            for (let i = start; i < end; i++) {
+              const id = levelSurfaceItems[i];
+              if (surfaceVisitStamp[id] === visitToken) continue;
+              surfaceVisitStamp[id] = visitToken;
+              considerSurfaceBoundaryEdges(
+                surfaceDescs[id],
+                x,
+                north,
+                floor,
+                moveDx,
+                moveDn,
+                failMask,
+              );
+            }
+          }
+        }
+      }
+    } else if (desc) {
+      considerSurfaceBoundaryEdges(desc, x, north, floor, moveDx, moveDn, failMask);
+    }
+
+    if (boundaryFoundEdge) {
+      blockNormalX = boundaryBestNx;
+      blockNormalN = boundaryBestNn;
+      return true;
+    }
+
+    // Fallback: average inward direction from failing 8-offset footing probes
     const sumLen = Math.hypot(sumX, sumN);
     if (sumLen > 1e-9) {
       blockNormalX = sumX / sumLen;
