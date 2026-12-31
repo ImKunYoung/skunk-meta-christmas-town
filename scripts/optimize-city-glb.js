@@ -59,6 +59,66 @@ const UNSUPPORTED_MERGE_MATERIAL_EXTENSIONS = [
 const NODE_TRS_PRECISION = 10_000;
 const QUATERNION_UNIT_TOLERANCE = 1e-4;
 
+const DEFAULT_BAKE_MAX_VERTEX_BUDGET = 490_000;
+const DEFAULT_BAKE_BYTES_PER_VERTEX = 2.6;
+const DEFAULT_BAKE_MIN_INSTANCES = 6;
+const DEFAULT_BAKE_MAX_MESH_VERTICES = 128;
+const DEFAULT_MAX_SKYLINE_SPIRE_ARCHETYPES = 6;
+const MIN_PRESERVED_RAIL_POST_ARCHETYPES = 2;
+
+export const PROTECTED_ARCHETYPE_NAMES = Object.freeze([
+  'City_Static_Consolidated',
+  'Archetype | SkullBaluster',
+  'Archetype | CheckeredFloorStrip',
+  'Archetype | BridgePetals_0',
+  'Archetype | BridgePetals_1',
+  'Archetype | Corbel',
+  'Archetype | BridgeTruss',
+  'Archetype | BridgeBracket',
+  'Archetype | ArchCol_iron',
+  'Archetype | ArchCol_basalt',
+  'Archetype | ArchCol_indigo',
+  'Archetype | ArchCol_bronze',
+  'Archetype | PierPlinth_wine',
+  'Archetype | PierPlinth_basalt',
+  'Archetype | SkybridgeHangerPair',
+  'Archetype | SkybridgeRailSpan',
+]);
+
+export const PROTECTED_ARCHETYPE_PREFIXES = Object.freeze(['Archetype | RailRun']);
+const RAIL_POST_ARCHETYPE_PREFIX = 'Archetype | RailPost_';
+const SKYLINE_SPIRE_ARCHETYPE_RE = /^Archetype \| CocoSpire_(\d+)$/;
+
+function estimateCompactedNodeJsonBytes(oldNode) {
+  const compact = { mesh: 0 };
+  if (oldNode.matrix) compact.matrix = oldNode.matrix;
+  const translation = compactTranslation(oldNode.translation);
+  if (translation) compact.translation = translation;
+  const rotation = compactRotation(oldNode.rotation);
+  if (rotation) compact.rotation = rotation;
+  const scale = compactScale(oldNode.scale);
+  if (scale) compact.scale = scale;
+  return JSON.stringify(compact).length + 1;
+}
+
+function multiplyYawIntoRotation(rotation, yawRadians) {
+  const q = new THREE.Quaternion();
+  if (Array.isArray(rotation) && rotation.length === 4) {
+    q.set(rotation[0], rotation[1], rotation[2], rotation[3]).normalize();
+  }
+  const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawRadians);
+  q.multiply(yawQ).normalize();
+  return compactRotation([q.x, q.y, q.z, q.w]);
+}
+
+function shouldPreserveMeshName(name, protectedNameSet, protectedPrefixes) {
+  if (!name) return false;
+  if (!name.startsWith('Archetype | ')) return true;
+  if (protectedNameSet.has(name)) return true;
+  if (name.startsWith(RAIL_POST_ARCHETYPE_PREFIX)) return true;
+  return protectedPrefixes.some((prefix) => name.startsWith(prefix));
+}
+
 function quantizePbrScalar(value) {
   return Math.round((Number.isFinite(value) ? value : 0) * 10_000);
 }
@@ -67,6 +127,24 @@ function roundNodeFloat(value) {
   const rounded =
     Math.round((Number.isFinite(value) ? value : 0) * NODE_TRS_PRECISION) / NODE_TRS_PRECISION;
   return rounded === 0 ? 0 : rounded;
+}
+
+function compactBoundsMin(values) {
+  if (!Array.isArray(values)) return values;
+  return values.map((v) => {
+    const rounded =
+      Math.floor((Number.isFinite(v) ? v : 0) * NODE_TRS_PRECISION + 1e-9) / NODE_TRS_PRECISION;
+    return rounded === 0 ? 0 : rounded;
+  });
+}
+
+function compactBoundsMax(values) {
+  if (!Array.isArray(values)) return values;
+  return values.map((v) => {
+    const rounded =
+      Math.ceil((Number.isFinite(v) ? v : 0) * NODE_TRS_PRECISION - 1e-9) / NODE_TRS_PRECISION;
+    return rounded === 0 ? 0 : rounded;
+  });
 }
 
 function compactTranslation(translation) {
@@ -2192,6 +2270,15 @@ export async function optimizeCityGlbBuffer(
     minCellTriangles = OFFLINE_MIN_CELL_TRIANGLES,
     minCoarseTriangles = minCellTriangles,
     minSuperTriangles = minCoarseTriangles,
+    bakeSmallArchetypes = true,
+    bakeMaxVertexBudget = DEFAULT_BAKE_MAX_VERTEX_BUDGET,
+    bakeBytesPerVertexEstimate = DEFAULT_BAKE_BYTES_PER_VERTEX,
+    bakeMinInstances = DEFAULT_BAKE_MIN_INSTANCES,
+    bakeMaxMeshVertices = DEFAULT_BAKE_MAX_MESH_VERTICES,
+    protectedArchetypeNames = PROTECTED_ARCHETYPE_NAMES,
+    protectedArchetypePrefixes = PROTECTED_ARCHETYPE_PREFIXES,
+    maxSkylineSpireArchetypes = DEFAULT_MAX_SKYLINE_SPIRE_ARCHETYPES,
+    stripNonSemanticArchetypeNames = true,
   } = {},
 ) {
   const { gltf, bin } = parseGlb(inputBuffer);
@@ -2233,6 +2320,70 @@ export async function optimizeCityGlbBuffer(
     list.push(i);
   }
 
+  // Optionally consolidate excess skyline spire archetypes (> maxSkylineSpireArchetypes)
+  // onto radius-matched kept spires with deterministic yaw rotation offsets.
+  const remappedNodeMesh = new Map();
+  const remappedNodeRotation = new Map();
+  if (maxSkylineSpireArchetypes > 0) {
+    const spireEntries = [];
+    for (const mi of meshNodes.keys()) {
+      const name = meshes[mi]?.name ?? '';
+      const match = SKYLINE_SPIRE_ARCHETYPE_RE.exec(name);
+      if (!match) continue;
+      let maxRadius = 0;
+      let maxHeight = 0;
+      for (const prim of meshes[mi].primitives ?? []) {
+        const posAcc = gltf.accessors?.[prim.attributes?.POSITION];
+        if (posAcc?.min && posAcc?.max) {
+          maxRadius = Math.max(
+            maxRadius,
+            Math.abs(posAcc.min[0]),
+            Math.abs(posAcc.max[0]),
+            Math.abs(posAcc.min[2]),
+            Math.abs(posAcc.max[2]),
+          );
+          maxHeight = Math.max(maxHeight, posAcc.max[1]);
+        }
+      }
+      spireEntries.push({
+        mi,
+        spireIdx: Number.parseInt(match[1], 10),
+        maxRadius,
+        maxHeight,
+      });
+    }
+    spireEntries.sort((a, b) => a.spireIdx - b.spireIdx);
+    if (spireEntries.length > maxSkylineSpireArchetypes) {
+      const keptSpires = spireEntries.slice(0, maxSkylineSpireArchetypes);
+      const excessSpires = spireEntries.slice(maxSkylineSpireArchetypes);
+      for (const excess of excessSpires) {
+        const sameFamily = keptSpires.filter((k) => k.spireIdx % 3 === excess.spireIdx % 3);
+        const pool = sameFamily.length > 0 ? sameFamily : keptSpires;
+        const safePool = pool.filter((k) => k.maxRadius <= excess.maxRadius + 0.5);
+        const candidates = safePool.length > 0 ? safePool : pool;
+        candidates.sort(
+          (a, b) =>
+            Math.abs(a.maxHeight - excess.maxHeight) - Math.abs(b.maxHeight - excess.maxHeight) ||
+            a.spireIdx - b.spireIdx,
+        );
+        const target = candidates[0];
+        const yawOffset = ((excess.spireIdx - maxSkylineSpireArchetypes + 1) * Math.PI) / 2;
+        const movingNodes = meshNodes.get(excess.mi) ?? [];
+        const targetNodes = meshNodes.get(target.mi) ?? [];
+        for (const nodeIdx of movingNodes) {
+          remappedNodeMesh.set(nodeIdx, target.mi);
+          remappedNodeRotation.set(
+            nodeIdx,
+            multiplyYawIntoRotation(nodes[nodeIdx].rotation, yawOffset),
+          );
+          targetNodes.push(nodeIdx);
+        }
+        meshNodes.set(target.mi, targetNodes);
+        meshNodes.delete(excess.mi);
+      }
+    }
+  }
+
   // Classify single-use meshes (exactly 1 node, no children) vs instanced meshes (>1 node).
   const singleUseNodeSet = new Set();
   const singleUseSources = [];
@@ -2258,6 +2409,113 @@ export async function optimizeCityGlbBuffer(
       }
     } else {
       instancedMeshSet.add(mi);
+    }
+  }
+
+  // Configurable static-baking pass: fold low-vertex high-count instanced archetypes into
+  // City_Static_Consolidated when their JSON node bytes exceed estimated Draco binary cost
+  // and total welded vertices stay within budget.
+  const protectedNameSet = new Set(protectedArchetypeNames);
+  if (bakeSmallArchetypes && instancedMeshSet.size > 0) {
+    const seenDracoHashes = new Set();
+    let currentUniqueVertices = 0;
+    for (const mi of meshNodes.keys()) {
+      for (const prim of meshes[mi].primitives ?? []) {
+        const dracoExt = prim.extensions?.[DRACO_EXT];
+        if (!dracoExt) continue;
+        const bv = gltf.bufferViews[dracoExt.bufferView];
+        const hash = sha256(bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength));
+        if (seenDracoHashes.has(hash)) continue;
+        seenDracoHashes.add(hash);
+        currentUniqueVertices += gltf.accessors?.[prim.attributes?.POSITION]?.count ?? 0;
+      }
+    }
+
+    let remainingRailPostCount = 0;
+    for (const mi of instancedMeshSet) {
+      if ((meshes[mi]?.name ?? '').startsWith(RAIL_POST_ARCHETYPE_PREFIX)) {
+        remainingRailPostCount++;
+      }
+    }
+
+    const bakeCandidates = [];
+    for (const mi of instancedMeshSet) {
+      const mesh = meshes[mi];
+      const name = mesh.name ?? '';
+      if (protectedNameSet.has(name)) continue;
+      if (protectedArchetypePrefixes.some((prefix) => name.startsWith(prefix))) continue;
+
+      const nodeList = meshNodes.get(mi) ?? [];
+      if (nodeList.length < bakeMinInstances) continue;
+      if (
+        !(mesh.primitives ?? []).every((p) => p.extensions?.[DRACO_EXT] && (p.mode ?? 4) === 4) ||
+        nodeList.some(
+          (ni) => (nodes[ni].children?.length ?? 0) > 0 || worldMatrices[ni].determinant() <= 0,
+        )
+      ) {
+        continue;
+      }
+
+      let meshVerts = 0;
+      let meshBinBytes = 0;
+      const seenMeshBvs = new Set();
+      for (const prim of mesh.primitives) {
+        meshVerts += gltf.accessors?.[prim.attributes?.POSITION]?.count ?? 0;
+        const bvIdx = prim.extensions[DRACO_EXT].bufferView;
+        if (!seenMeshBvs.has(bvIdx)) {
+          seenMeshBvs.add(bvIdx);
+          meshBinBytes += gltf.bufferViews[bvIdx]?.byteLength ?? 0;
+        }
+      }
+      if (meshVerts <= 0 || meshVerts > bakeMaxMeshVertices) continue;
+
+      let nodeJsonBytes = 0;
+      for (const ni of nodeList) {
+        nodeJsonBytes += estimateCompactedNodeJsonBytes(nodes[ni]);
+      }
+      const meshJsonBytes = JSON.stringify(mesh).length + 1;
+      const totalBakedVerts = meshVerts * nodeList.length;
+      const estimatedDracoCost = totalBakedVerts * bakeBytesPerVertexEstimate;
+      const estimatedNetSavings = nodeJsonBytes + meshJsonBytes + meshBinBytes - estimatedDracoCost;
+      if (estimatedNetSavings <= 0) continue;
+
+      bakeCandidates.push({
+        mi,
+        name,
+        nodeList,
+        meshVerts,
+        totalBakedVerts,
+        estimatedNetSavings,
+        savingsPerVertex: estimatedNetSavings / totalBakedVerts,
+        isRailPost: name.startsWith(RAIL_POST_ARCHETYPE_PREFIX),
+      });
+    }
+
+    bakeCandidates.sort((a, b) => b.savingsPerVertex - a.savingsPerVertex || a.mi - b.mi);
+
+    let projectedUniqueVertices = currentUniqueVertices;
+    for (const candidate of bakeCandidates) {
+      if (candidate.isRailPost && remainingRailPostCount <= MIN_PRESERVED_RAIL_POST_ARCHETYPES) {
+        continue;
+      }
+      const vertexDelta = candidate.totalBakedVerts - candidate.meshVerts;
+      if (projectedUniqueVertices + vertexDelta > bakeMaxVertexBudget) continue;
+
+      instancedMeshSet.delete(candidate.mi);
+      if (candidate.isRailPost) remainingRailPostCount--;
+      projectedUniqueVertices += vertexDelta;
+
+      const mesh = meshes[candidate.mi];
+      for (const nodeIdx of candidate.nodeList) {
+        singleUseNodeSet.add(nodeIdx);
+        const worldMatrix = worldMatrices[nodeIdx];
+        for (const prim of mesh.primitives) {
+          const dracoExt = prim.extensions[DRACO_EXT];
+          const bv = gltf.bufferViews[dracoExt.bufferView];
+          const dracoBytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+          singleUseSources.push({ prim, dracoExt, dracoBytes, worldMatrix });
+        }
+      }
     }
   }
 
@@ -2443,7 +2701,11 @@ export async function optimizeCityGlbBuffer(
       'max',
       'min',
     ]) {
-      if (accDef[key] !== undefined) clean[key] = accDef[key];
+      if (accDef[key] !== undefined) {
+        if (key === 'min') clean[key] = compactBoundsMin(accDef[key]);
+        else if (key === 'max') clean[key] = compactBoundsMax(accDef[key]);
+        else clean[key] = accDef[key];
+      }
     }
     const key = JSON.stringify(clean);
     const existing = accessorByKey.get(key);
@@ -2742,7 +3004,13 @@ export async function optimizeCityGlbBuffer(
     }
 
     const newMeshDef = { primitives: newPrimitives };
-    if (oldMesh.name) newMeshDef.name = oldMesh.name;
+    if (
+      oldMesh.name &&
+      (!stripNonSemanticArchetypeNames ||
+        shouldPreserveMeshName(oldMesh.name, protectedNameSet, protectedArchetypePrefixes))
+    ) {
+      newMeshDef.name = oldMesh.name;
+    }
     oldMeshToNewMesh.set(oldMi, outMeshes.length);
     outMeshes.push(newMeshDef);
   }
@@ -3128,12 +3396,7 @@ export async function optimizeCityGlbBuffer(
     const encodedEntries = [];
     for (const entry of pendingEntries) {
       if (entry.kind === 'passthrough') {
-        encodedEntries.push({
-          entry,
-          prim: entry.standalone
-            ? optimizeStandaloneDracoPrimitive(entry.prim, entry.dracoExt, entry.dracoBytes)
-            : buildPassthroughDracoPrimitive(entry.prim, entry.dracoExt, entry.dracoBytes),
-        });
+        encodedEntries.push({ entry, passthrough: true });
         continue;
       }
       const encoded = encodeDracoPrimitive(
@@ -3205,8 +3468,20 @@ export async function optimizeCityGlbBuffer(
     }
 
     for (const item of encodedEntries) {
-      if (item.prim) {
-        consolidatedPrimitives.push(item.prim);
+      if (item.passthrough) {
+        consolidatedPrimitives.push(
+          item.entry.standalone
+            ? optimizeStandaloneDracoPrimitive(
+                item.entry.prim,
+                item.entry.dracoExt,
+                item.entry.dracoBytes,
+              )
+            : buildPassthroughDracoPrimitive(
+                item.entry.prim,
+                item.entry.dracoExt,
+                item.entry.dracoBytes,
+              ),
+        );
         continue;
       }
       if (!item.encoded) continue;
@@ -3271,12 +3546,15 @@ export async function optimizeCityGlbBuffer(
       next.name = oldNode.name;
     }
     if (oldNode.mesh !== undefined) {
-      next.mesh = oldMeshToNewMesh.get(oldNode.mesh);
+      const effectiveOldMesh = remappedNodeMesh.get(oldIdx) ?? oldNode.mesh;
+      next.mesh = oldMeshToNewMesh.get(effectiveOldMesh);
     }
     if (oldNode.matrix) next.matrix = oldNode.matrix;
     const translation = compactTranslation(oldNode.translation);
     if (translation) next.translation = translation;
-    const rotation = compactRotation(oldNode.rotation);
+    const rotation = remappedNodeRotation.has(oldIdx)
+      ? remappedNodeRotation.get(oldIdx)
+      : compactRotation(oldNode.rotation);
     if (rotation) next.rotation = rotation;
     const scale = compactScale(oldNode.scale);
     if (scale) next.scale = scale;

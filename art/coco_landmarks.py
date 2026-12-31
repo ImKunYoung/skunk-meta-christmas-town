@@ -902,14 +902,22 @@ def grand_central_station(
                 rail_x = cx + side * (hw - 3.0)
                 for gz in (z + 4.4, z + 8.4):
                     mesh.box(cx + side * (hw - 1.8), ry + 2.75, gz - 0.12, 2.4, 5.4, 0.24, 'iron')
-                    # Open bronze top/bottom/mid rails with vertical balusters
-                    mesh.box(rail_x, ry + 2.75, gz + 0.04, 0.12, 5.4, 0.10, 'bronze')
-                    mesh.box(rail_x, ry + 2.75, gz + 0.42, 0.08, 5.4, 0.08, 'iron')
-                    mesh.box(rail_x, ry + 2.75, gz + 0.80, 0.12, 5.4, 0.10, 'bronze')
-                    for bi in range(5):
-                        by = ry + 0.55 + bi * 1.075
-                        mesh.box(rail_x, by, gz + 0.42, 0.09, 0.09, 0.78, 'bronze')
-                    mesh.box(cx + side * (hw - 2.9), ry + 2.75, gz + 1.02, 0.14, 5.4, 0.10, 'amber')
+                    # Open bronze top/bottom/mid rails with vertical balusters and amber light trim
+                    if mesh.inst_col is not None and mesh.archetypes is not None:
+                        mesh.spawn(
+                            mesh.archetypes.station_gallery_rail_bay,
+                            'gc_rail',
+                            (rail_x, ry + 2.75, gz),
+                            rot_z=0.0 if side > 0 else pi,
+                        )
+                    else:
+                        mesh.box(rail_x, ry + 2.75, gz + 0.04, 0.12, 5.4, 0.10, 'bronze')
+                        mesh.box(rail_x, ry + 2.75, gz + 0.42, 0.08, 5.4, 0.08, 'iron')
+                        mesh.box(rail_x, ry + 2.75, gz + 0.80, 0.12, 5.4, 0.10, 'bronze')
+                        for bi in range(5):
+                            by = ry + 0.60 + bi * 1.075
+                            mesh.box(rail_x, by, gz + 0.42, 0.09, 0.09, 0.78, 'bronze')
+                        mesh.box(cx + side * (hw - 2.9), ry + 2.75, gz + 1.02, 0.14, 5.4, 0.10, 'amber')
         # Vaulted iron arch ribs overhead
         arch(mesh, frame(cx, ry, 0), 0, z + vault_h, hw - 0.6, 10.5, 0.45, 0.52, 'iron', segs=14)
         # Luminous purple-violet glass skylight vault panels between ribs!
