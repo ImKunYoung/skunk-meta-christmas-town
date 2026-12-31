@@ -13,6 +13,7 @@ export const MESSAGES_EN_WEBCAM = {
   'webcam.blurFallback':
     'Background blur could not start on this device. Video sharing is paused until you choose how to continue.',
   'webcam.selfPreviewAria': 'Your webcam preview',
+  'webcam.selfControlsToggleAria': 'Your camera controls',
   'webcam.youLabel': 'You',
   'webcam.flipSelfView': 'Flip self-view',
   'webcam.blurToggleOn': 'Turn on background blur',

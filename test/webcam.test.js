@@ -1909,6 +1909,229 @@ test('webcam overflow labels satisfy Label in Name in EN/KO and webcam-bubbles.c
     /\.webcam-bubble-action:focus-visible\s*\{[^}]*outline-offset:\s*1px;/,
     '.webcam-bubble-action:focus-visible must stay inside the overflow:hidden bubble bounds',
   );
+  assert.match(
+    cssSource,
+    /\.webcam-bubble-self-toggle\s*\{\s*display:\s*none;\s*\}/,
+    '.webcam-bubble-self-toggle must be hidden by default on fine-pointer viewports',
+  );
+  assert.match(
+    cssSource,
+    /@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*\.webcam-bubble-self-toggle\s*\{\s*display:\s*block;\s*\}/,
+    '.webcam-bubble-self-toggle must be displayed under @media (pointer: coarse)',
+  );
+});
+
+test('self-bubble uses native .webcam-bubble-hit disclosure button with ARIA state, Escape dismissal, focus restoration, and locale refresh', () => {
+  const doc = createFocusableDoc();
+  const docListeners = new Map();
+  doc.addEventListener = (type, fn) => {
+    if (!docListeners.has(type)) docListeners.set(type, new Set());
+    docListeners.get(type).add(fn);
+  };
+  doc.dispatch = (type, event = {}) => {
+    for (const fn of docListeners.get(type) ?? []) {
+      fn(event);
+    }
+  };
+
+  let coarsePointer = true;
+  doc.defaultView = {
+    getComputedStyle(node) {
+      if (node.classList?.contains?.('webcam-bubble-self-toggle')) {
+        return { display: coarsePointer ? 'block' : 'none', visibility: 'visible' };
+      }
+      if (node.classList?.contains?.('webcam-bubble-actions')) {
+        const open = node.parentElement?.dataset?.controlsOpen === 'true';
+        return { display: !coarsePointer || open ? 'inline-flex' : 'none', visibility: 'visible' };
+      }
+      return { display: 'block', visibility: 'visible' };
+    },
+  };
+
+  const strip = doc.createElement('section');
+  const outsideBtn = doc.createElement('button');
+  doc.body.append(strip, outsideBtn);
+
+  let locale = 'en';
+  const t = (key) => (locale === 'ko' ? MESSAGES_KO_WEBCAM : MESSAGES_EN_WEBCAM)[key] ?? key;
+
+  const localStream = createFakeStream();
+  const peers = new Map([
+    [
+      'peer-1',
+      {
+        id: 'peer-1',
+        name: 'Beto',
+        x: 1.5,
+        north: 0,
+        floor: 0,
+        camera: true,
+        mic: true,
+        speaking: false,
+      },
+    ],
+  ]);
+  const remoteStreams = new Map([['peer-1', createFakeStream()]]);
+
+  const hud = createWebcamBubblesHudController({
+    strip,
+    doc,
+    getSelf: () => ({
+      id: 'self',
+      name: 'Alma',
+      x: 0,
+      north: 0,
+      floor: 0,
+      camera: true,
+      mic: true,
+    }),
+    others: peers,
+    getWebcam: () => ({
+      enabled: true,
+      localStream,
+      mirrored: true,
+      blurMode: 'off',
+      getRemoteStreams: () => remoteStreams,
+    }),
+    fallbackTargets: [outsideBtn],
+    t,
+  });
+
+  hud.sync();
+  const selfTile = strip.children.find((c) => c.dataset.peerId === 'self');
+  const toggleIdx = selfTile.children.findIndex((c) =>
+    c.classList.contains('webcam-bubble-self-toggle'),
+  );
+  const actionsIdx = selfTile.children.findIndex((c) =>
+    c.classList.contains('webcam-bubble-actions'),
+  );
+  assert.ok(toggleIdx >= 0, 'self tile must render a .webcam-bubble-self-toggle button');
+  assert.equal(
+    actionsIdx,
+    toggleIdx + 1,
+    '.webcam-bubble-actions must be the immediate DOM sibling after the toggle button',
+  );
+
+  const toggleBtn = selfTile.children[toggleIdx];
+  const actionsEl = selfTile.children[actionsIdx];
+  const flipBtn = actionsEl.children.find((c) => c.classList.contains('webcam-bubble-flip'));
+  const blurBtn = actionsEl.children.find((c) => c.classList.contains('webcam-bubble-blur'));
+
+  assert.equal(toggleBtn.tagName, 'BUTTON');
+  assert.equal(toggleBtn.type, 'button');
+  assert.equal(toggleBtn.classList.contains('webcam-bubble-hit'), true);
+  assert.equal(toggleBtn.getAttribute('aria-controls'), 'webcam-self-actions');
+  assert.equal(actionsEl.id, 'webcam-self-actions');
+  assert.equal(actionsEl.getAttribute('id'), 'webcam-self-actions');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(selfTile.dataset.controlsOpen, 'false');
+  assert.equal(
+    toggleBtn.getAttribute('aria-label'),
+    MESSAGES_EN_WEBCAM['webcam.selfControlsToggleAria'],
+  );
+  assert.equal(toggleBtn.title, MESSAGES_EN_WEBCAM['webcam.selfControlsToggleAria']);
+
+  // Plain wrapper div must not have a click toggle handler
+  selfTile.dispatch('click');
+  assert.equal(selfTile.dataset.controlsOpen, 'false');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+
+  // Activating toggleBtn opens tray and syncs aria-expanded
+  toggleBtn.focus();
+  toggleBtn.dispatch('click');
+  assert.equal(selfTile.dataset.controlsOpen, 'true');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
+
+  // Pressing Escape while focus is inside .webcam-bubble-actions closes tray and restores focus to toggleBtn
+  flipBtn.focus();
+  assert.equal(doc.activeElement, flipBtn);
+  let escapedPrevented = false;
+  let escapedStopped = false;
+  selfTile.dispatch('keydown', {
+    key: 'Escape',
+    preventDefault() {
+      escapedPrevented = true;
+    },
+    stopPropagation() {
+      escapedStopped = true;
+    },
+  });
+  assert.equal(escapedPrevented, true);
+  assert.equal(escapedStopped, true);
+  assert.equal(selfTile.dataset.controlsOpen, 'false');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(
+    doc.activeElement,
+    toggleBtn,
+    'Escape dismissal while focus is inside actions must restore focus to toggleBtn',
+  );
+
+  // Clicking outside while focus is inside .webcam-bubble-actions closes tray and restores focus to toggleBtn
+  toggleBtn.dispatch('click');
+  assert.equal(selfTile.dataset.controlsOpen, 'true');
+  blurBtn.focus();
+  assert.equal(doc.activeElement, blurBtn);
+  doc.dispatch('click', { target: doc.body });
+  assert.equal(selfTile.dataset.controlsOpen, 'false');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(
+    doc.activeElement,
+    toggleBtn,
+    'outside click while focus is inside actions must restore focus to toggleBtn',
+  );
+
+  // Clicking outside while focus is already elsewhere does not steal focus back to toggleBtn
+  toggleBtn.dispatch('click');
+  outsideBtn.focus();
+  doc.dispatch('click', { target: outsideBtn });
+  assert.equal(selfTile.dataset.controlsOpen, 'false');
+  assert.equal(doc.activeElement, outsideBtn);
+
+  // Focus recovery on coarse viewport targets visible toggleBtn when remote peer exits
+  const peer1Tile = strip.children.find((c) => c.dataset.peerId === 'peer-1');
+  const peer1Locate = peer1Tile.children.find((c) => c.classList.contains('webcam-bubble-hit'));
+  peer1Locate.focus();
+  peers.delete('peer-1');
+  hud.sync();
+  assert.equal(
+    doc.activeElement,
+    toggleBtn,
+    'coarse focus recovery must target visible toggleBtn when self actions are collapsed',
+  );
+
+  // Focus recovery on fine-pointer viewport skips hidden toggleBtn and targets flipBtn
+  coarsePointer = false;
+  peers.set('peer-2', {
+    id: 'peer-2',
+    name: 'Clara',
+    x: 1.5,
+    north: 0,
+    floor: 0,
+    camera: true,
+    mic: true,
+    speaking: false,
+  });
+  remoteStreams.set('peer-2', createFakeStream());
+  hud.sync();
+  const peer2Tile = strip.children.find((c) => c.dataset.peerId === 'peer-2');
+  const peer2Locate = peer2Tile.children.find((c) => c.classList.contains('webcam-bubble-hit'));
+  peer2Locate.focus();
+  peers.delete('peer-2');
+  hud.sync();
+  assert.equal(
+    doc.activeElement,
+    flipBtn,
+    'fine-pointer focus recovery must target flipBtn when toggleBtn is hidden',
+  );
+
+  // Locale refresh updates toggleBtn aria-label and title
+  locale = 'ko';
+  hud.refreshLocale();
+  assert.equal(
+    toggleBtn.getAttribute('aria-label'),
+    MESSAGES_KO_WEBCAM['webcam.selfControlsToggleAria'],
+  );
+  assert.equal(toggleBtn.title, MESSAGES_KO_WEBCAM['webcam.selfControlsToggleAria']);
 });
 
 test('blur gate restores focus on dismiss/auto-hide/mode transitions, labels progressbar, and announces preflight once in EN and KO', async () => {
