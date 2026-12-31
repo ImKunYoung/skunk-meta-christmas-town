@@ -1690,26 +1690,31 @@ function buildArchedViaduct(def, { geometries, materials }) {
   });
   collector.pushBox(
     [x, pierTopY + corniceH * 0.5, z],
-    [totalDeckW + 0.36, corniceH, length],
+    [totalDeckW + 0.36, corniceH, Math.max(0.1, length - 0.04)],
     slateMat,
     {
       rotation: [0, yaw, 0],
     },
   );
 
-  // Flanking crenellated parapets + wrought-iron top rails + glowing guide lanterns.
+  // Flanking crenellated parapets + flush slate coping + glowing guide lanterns.
   const railOffset = halfW + railThickness * 0.5;
+  const copingH = 0.14;
+  const parapetBaseY = floor + deckOffset;
+  const copingBottomY = Math.max(parapetBaseY + 0.1, floor + parapetH - copingH * 0.5);
+  const parapetWallH = copingBottomY - parapetBaseY;
+  const copingY = copingBottomY + copingH * 0.5;
   for (const side of [-1, 1]) {
     const [rx, rz] = toWorldXZ(side * railOffset, 0);
     collector.pushBox(
-      [rx, floor + parapetH * 0.45, rz],
-      [railThickness, parapetH * 0.9, length],
+      [rx, parapetBaseY + parapetWallH * 0.5, rz],
+      [railThickness, parapetWallH, length],
       stoneMat,
       {
         rotation: [0, yaw, 0],
       },
     );
-    collector.pushBox([rx, floor + parapetH, rz], [railThickness + 0.12, 0.14, length], slateMat, {
+    collector.pushBox([rx, copingY, rz], [railThickness + 0.12, copingH, length], slateMat, {
       rotation: [0, yaw, 0],
     });
   }
@@ -1718,23 +1723,41 @@ function buildArchedViaduct(def, { geometries, materials }) {
   const pierCount = archBays + 1;
   const bayLen = length / archBays;
   const pierH = Math.max(2.0, pierTopY - pierBase);
-  const pierColH = Math.max(0.5, pierTopY - 0.7 - pierBase);
+  const capH = Math.min(0.7, pierH * 0.25);
+  const footH = Math.min(2.0, Math.max(0.25, pierH - capH - 0.5));
+  const pierColBottom = pierBase + footH;
+  const pierColH = Math.max(0.25, pierTopY - capH - pierColBottom);
   const pierThick = 1.9;
   const pierW = totalDeckW + 0.6;
 
   for (let i = 0; i < pierCount; i++) {
     const ln = -halfL + 1.0 + (i / (pierCount - 1)) * (length - 2.0);
     const [px, pz] = toWorldXZ(0, ln);
-    // Main grounded stone pier column (stopped beneath capital) + stepped abyss footing + upper capital.
-    collector.pushBox([px, pierBase + pierColH * 0.5, pz], [pierW, pierColH, pierThick], stoneMat, {
-      rotation: [0, yaw, 0],
-    });
-    collector.pushBox([px, pierBase + 1.0, pz], [pierW + 1.1, 2.0, pierThick + 1.1], slateMat, {
-      rotation: [0, yaw, 0],
-    });
-    collector.pushBox([px, pierTopY - 0.35, pz], [pierW + 0.45, 0.7, pierThick + 0.45], slateMat, {
-      rotation: [0, yaw, 0],
-    });
+    // Main grounded stone pier column (stacked between abyss footing and upper capital).
+    collector.pushBox(
+      [px, pierColBottom + pierColH * 0.5, pz],
+      [pierW, pierColH, pierThick],
+      stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+    collector.pushBox(
+      [px, pierBase + footH * 0.5, pz],
+      [pierW + 1.1, footH, pierThick + 1.1],
+      slateMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+    collector.pushBox(
+      [px, pierTopY - capH * 0.5, pz],
+      [pierW + 0.45, capH, pierThick + 0.45],
+      slateMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
 
     // Twin lantern standards above every pier along both parapets.
     for (const side of [-1, 1]) {
@@ -1783,16 +1806,12 @@ function buildArchedViaduct(def, { geometries, materials }) {
           },
         );
       }
-      // Spandrel infill wall above arch crown.
+      // Spandrel infill wall above arch crown (kept clear of adjacent pier capitals).
+      const spandrelLen = Math.min(bayLen * 0.55, Math.max(0.2, span - (pierThick + 0.45) - 0.04));
       const [mx, mz] = toWorldXZ(0, midLn);
-      collector.pushBox(
-        [mx, pierTopY - 0.55, mz],
-        [totalDeckW - 0.6, 1.1, bayLen * 0.55],
-        stoneMat,
-        {
-          rotation: [0, yaw, 0],
-        },
-      );
+      collector.pushBox([mx, pierTopY - 0.55, mz], [totalDeckW - 0.6, 1.1, spandrelLen], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
     }
   }
 
@@ -1841,6 +1860,9 @@ function pushVisualSplitParapet(
         ]
       : [[-spanHalf, spanHalf]];
 
+  const copingH = 0.14;
+  const wallH = Math.max(0.1, parapetH - copingH * 0.5);
+  const copingY = floor + wallH + copingH * 0.5;
   for (const [a, b] of segments) {
     const segLen = b - a;
     if (segLen <= 0.1) continue;
@@ -1848,10 +1870,10 @@ function pushVisualSplitParapet(
     const [wx, wz] = axis === 'x' ? toWorldXZ(mid, fixedCoord) : toWorldXZ(fixedCoord, mid);
     const sx = axis === 'x' ? segLen : wallT;
     const sz = axis === 'x' ? wallT : segLen;
-    collector.pushBox([wx, floor + parapetH * 0.45, wz], [sx, parapetH * 0.9, sz], stoneMat, {
+    collector.pushBox([wx, floor + wallH * 0.5, wz], [sx, wallH, sz], stoneMat, {
       rotation: [0, yaw, 0],
     });
-    collector.pushBox([wx, floor + parapetH, wz], [sx + 0.08, 0.14, sz + 0.08], slateMat, {
+    collector.pushBox([wx, copingY, wz], [sx + 0.08, copingH, sz + 0.08], slateMat, {
       rotation: [0, yaw, 0],
     });
   }
@@ -1903,13 +1925,16 @@ function buildCastleCourtyard(def, { geometries, materials }) {
   // Grounded abyss foundation piers beneath the courtyard deck.
   const pierTopY = floor - 1.1;
   const pierH = Math.max(2.0, pierTopY - pierBase);
+  const footH = Math.min(2.2, Math.max(0.25, pierH - 0.5));
+  const pierColBottom = pierBase + footH;
+  const pierColH = Math.max(0.25, pierTopY - pierColBottom);
   for (const sx of [-1, 0, 1]) {
     for (const sn of [-1, 1]) {
       const [px, pz] = toWorldXZ(sx * (halfW - 3.2), sn * (halfD - 3.2));
-      collector.pushBox([px, pierBase + pierH * 0.5, pz], [3.6, pierH, 3.6], stoneMat, {
+      collector.pushBox([px, pierColBottom + pierColH * 0.5, pz], [3.6, pierColH, 3.6], stoneMat, {
         rotation: [0, yaw, 0],
       });
-      collector.pushBox([px, pierBase + 1.1, pz], [4.6, 2.2, 4.6], slateMat, {
+      collector.pushBox([px, pierBase + footH * 0.5, pz], [4.6, footH, 4.6], slateMat, {
         rotation: [0, yaw, 0],
       });
     }

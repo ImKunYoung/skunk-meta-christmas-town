@@ -2581,3 +2581,245 @@ test('far-LOD Gothic builders ground Clock Tower spire, openArcade gallery roofs
     );
   }
 });
+
+function countConnectedComponents(parts, eps = 1e-3) {
+  const parent = parts.map((_, i) => i);
+  const find = (i) => {
+    let cur = i;
+    while (parent[cur] !== cur) {
+      parent[cur] = parent[parent[cur]];
+      cur = parent[cur];
+    }
+    return cur;
+  };
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = i + 1; j < parts.length; j++) {
+      const a = parts[i].box;
+      const b = parts[j].box;
+      if (
+        a.min.x <= b.max.x + eps &&
+        a.max.x >= b.min.x - eps &&
+        a.min.y <= b.max.y + eps &&
+        a.max.y >= b.min.y - eps &&
+        a.min.z <= b.max.z + eps &&
+        a.max.z >= b.min.z - eps
+      ) {
+        parent[find(i)] = find(j);
+      }
+    }
+  }
+  return new Set(parts.map((_, i) => find(i))).size;
+}
+
+function findCrossMaterialCoplanarBoxPairs(parts, eps = 1e-3) {
+  const axes = ['x', 'y', 'z'];
+  const pairs = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].geoKey !== 'unit-box') continue;
+    for (let j = i + 1; j < parts.length; j++) {
+      if (parts[j].geoKey !== 'unit-box') continue;
+      if (parts[i].matKey === parts[j].matKey) continue;
+      const a = parts[i].box;
+      const b = parts[j].box;
+      for (let ax = 0; ax < 3; ax++) {
+        const k = axes[ax];
+        const o1 = axes[(ax + 1) % 3];
+        const o2 = axes[(ax + 2) % 3];
+        for (const side of ['min', 'max']) {
+          if (Math.abs(a[side][k] - b[side][k]) < eps) {
+            const ov1 = Math.min(a.max[o1], b.max[o1]) - Math.max(a.min[o1], b.min[o1]);
+            const ov2 = Math.min(a.max[o2], b.max[o2]) - Math.max(a.min[o2], b.min[o2]);
+            if (ov1 > eps && ov2 > eps) {
+              pairs.push({
+                i,
+                j,
+                matA: parts[i].matKey,
+                matB: parts[j].matKey,
+                plane: `${side}.${k}=${a[side][k].toFixed(3)}`,
+                area: ov1 * ov2,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+  return pairs;
+}
+
+test('buildArchedViaduct seats parapet coping flush, stacks piers between footings and capitals, and offsets cornice ends', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const liveViaduct = district.gothicModules.find((m) => m.id === 'gothic-viaduct-north');
+  assert.ok(liveViaduct, 'expected gothic-viaduct-north in shared/district.json');
+
+  for (const def of [
+    liveViaduct,
+    { id: 'viaduct-default', kind: 'arched-viaduct' },
+    {
+      id: 'viaduct-compact',
+      kind: 'arched-viaduct',
+      floor: 4.0,
+      pierBase: 0.5,
+      length: 24.0,
+      parapetHeight: 1.35,
+    },
+  ]) {
+    const parts = buildSingleModuleParts(def);
+    assert.equal(
+      countConnectedComponents(parts),
+      1,
+      `${def.id}: viaduct deck, parapets, coping, and lantern assemblies must form 1 connected component`,
+    );
+
+    const floor = def.floor ?? 0;
+    const width = def.width ?? 6.8;
+    const length = def.length ?? 56.0;
+    const railThickness = def.railThickness ?? 0.48;
+    const railOffset = width * 0.5 + railThickness * 0.5;
+
+    for (const side of [-1, 1]) {
+      const parapetWall = parts.find(
+        (p) =>
+          p.geoKey === 'unit-box' &&
+          p.matKey === 'weathered-stone' &&
+          Math.abs(p.center.x - side * railOffset) < 0.05 &&
+          Math.abs(p.box.max.z - p.box.min.z - length) < 0.05,
+      );
+      const parapetCoping = parts.find(
+        (p) =>
+          p.geoKey === 'unit-box' &&
+          p.matKey === 'dark-slate' &&
+          Math.abs(p.center.x - side * railOffset) < 0.05 &&
+          Math.abs(p.box.max.z - p.box.min.z - length) < 0.05,
+      );
+      assert.ok(
+        parapetWall && parapetCoping,
+        `${def.id}: expected parapet wall and coping on side ${side}`,
+      );
+      assert.ok(
+        Math.abs(parapetCoping.box.min.y - parapetWall.box.max.y) < 1e-3,
+        `${def.id}: coping bottom (${parapetCoping.box.min.y.toFixed(4)}) must sit flush on wall top (${parapetWall.box.max.y.toFixed(4)})`,
+      );
+    }
+
+    const deckSlab = parts.find(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'weathered-stone' &&
+        Math.abs(p.box.max.z - p.box.min.z - length) < 0.05 &&
+        p.box.max.y <= floor + 1e-3 &&
+        p.box.min.y >= floor - 1.0,
+    );
+    const deckCornice = parts.find(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'dark-slate' &&
+        p.box.max.z - p.box.min.z >= length - 0.1 &&
+        p.box.max.y <= floor - 0.4,
+    );
+    assert.ok(deckSlab && deckCornice, `${def.id}: expected viaduct deck slab and slate cornice`);
+    assert.ok(
+      deckCornice.box.min.z > deckSlab.box.min.z + 1e-3 &&
+        deckCornice.box.max.z < deckSlab.box.max.z - 1e-3,
+      `${def.id}: viaduct cornice end faces must be inset from deck end faces`,
+    );
+
+    const coplanarPairs = findCrossMaterialCoplanarBoxPairs(parts);
+    assert.equal(
+      coplanarPairs.length,
+      0,
+      `${def.id}: expected zero cross-material coplanar box faces, found ${JSON.stringify(coplanarPairs)}`,
+    );
+  }
+});
+
+test('buildCastleCourtyard seats perimeter coping flush and stacks foundation piers above slate footings', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const liveCourtyard = district.gothicModules.find((m) => m.id === 'gothic-grand-courtyard');
+  assert.ok(liveCourtyard, 'expected gothic-grand-courtyard in shared/district.json');
+
+  for (const def of [
+    liveCourtyard,
+    { id: 'courtyard-default', kind: 'castle-courtyard' },
+    {
+      id: 'courtyard-compact',
+      kind: 'castle-courtyard',
+      floor: 5.0,
+      pierBase: 1.0,
+      parapetHeight: 1.5,
+    },
+  ]) {
+    const parts = buildSingleModuleParts(def);
+    assert.equal(
+      countConnectedComponents(parts),
+      1,
+      `${def.id}: courtyard deck, parapets, coping, and lanterns must form 1 connected component`,
+    );
+
+    const floor = def.floor ?? 0;
+    const parapetH = def.parapetHeight ?? 1.35;
+    const copingStrips = parts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'dark-slate' &&
+        Math.abs(p.box.max.y - p.box.min.y - 0.14) < 1e-3 &&
+        p.box.min.y > floor + 0.5,
+    );
+    const parapetWalls = parts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'weathered-stone' &&
+        Math.abs(p.box.min.y - floor) < 1e-3 &&
+        p.box.max.y <= floor + parapetH + 0.1,
+    );
+    assert.ok(copingStrips.length >= 4, `${def.id}: expected perimeter coping strips`);
+    assert.equal(
+      copingStrips.length,
+      parapetWalls.length,
+      `${def.id}: expected 1 coping strip per parapet wall`,
+    );
+
+    for (const coping of copingStrips) {
+      const matchingWall = parapetWalls.find(
+        (w) =>
+          Math.abs(w.center.x - coping.center.x) < 1e-3 &&
+          Math.abs(w.center.z - coping.center.z) < 1e-3,
+      );
+      assert.ok(matchingWall, `${def.id}: expected stone parapet wall directly beneath coping`);
+      assert.ok(
+        Math.abs(coping.box.min.y - matchingWall.box.max.y) < 1e-3,
+        `${def.id}: courtyard coping bottom (${coping.box.min.y.toFixed(4)}) must sit flush on wall top (${matchingWall.box.max.y.toFixed(4)})`,
+      );
+    }
+
+    const coplanarPairs = findCrossMaterialCoplanarBoxPairs(parts);
+    assert.equal(
+      coplanarPairs.length,
+      0,
+      `${def.id}: expected zero cross-material coplanar box faces, found ${JSON.stringify(coplanarPairs)}`,
+    );
+  }
+});
+
+test('gothic-candlelit-hall keeps all 10 stained-glass lancets unoccluded with zero cross-material Z-fighting', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const liveHall = district.gothicModules.find((m) => m.id === 'gothic-candlelit-hall');
+  assert.ok(liveHall, 'expected gothic-candlelit-hall in shared/district.json');
+
+  const parts = buildSingleModuleParts(liveHall);
+  const lancets = parts.filter((p) => p.geoKey === 'unit-box' && p.matKey === 'stained-glass');
+  assert.equal(lancets.length, 10, 'gothic-candlelit-hall must emit 10 stained-glass lancets');
+
+  const coplanarPairs = findCrossMaterialCoplanarBoxPairs(parts);
+  assert.equal(
+    coplanarPairs.length,
+    0,
+    `gothic-candlelit-hall: expected zero cross-material coplanar box faces, found ${JSON.stringify(coplanarPairs)}`,
+  );
+});
