@@ -109,8 +109,6 @@ export const MESSAGES_KO_MAP = {
   'map.setWaypoint': '목적지 설정',
   'map.clearWaypoint': '목적지 해제',
   'map.legendAria': '지도 범례',
-  'map.legendWalkways': '보행로',
-  'map.legendSkyways': '고가로',
   'map.legendTierStreet': '거리층 (≤2.7m)',
   'map.legendTierMid': '중간 테라스 (2.7–10m)',
   'map.legendTierUpper': '상부 테라스 (10–20m)',
