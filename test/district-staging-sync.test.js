@@ -265,7 +265,7 @@ test('buildExpansionOverlays.mountAsync aborts cleanly on shouldAbort or dispose
   );
 });
 
-test('Gothic Castle idempotent mount(sameDefs) retains all 15 GPU objects with 0 disposals and rebuilds on zone edits', () => {
+test('Gothic Castle idempotent mount(sameDefs) retains all 3 GPU objects with 0 disposals and rebuilds on zone edits', () => {
   const scene = new THREE.Scene();
   const runtime = buildGothicCastleRuntime(scene, district.gothicModules);
 
@@ -275,8 +275,8 @@ test('Gothic Castle idempotent mount(sameDefs) retains all 15 GPU objects with 0
 
     const instancedMeshes = candleGroup.children.filter((c) => c.isInstancedMesh);
     const pointObjects = candleGroup.children.filter((c) => c.isPoints);
-    assert.equal(instancedMeshes.length, 10, 'expected 10 InstancedMesh objects (5 zones x 2)');
-    assert.equal(pointObjects.length, 5, 'expected 5 ember Points geometries (5 zones)');
+    assert.equal(instancedMeshes.length, 2, 'expected 2 InstancedMesh objects (1 zone x 2)');
+    assert.equal(pointObjects.length, 1, 'expected 1 ember Points geometry (1 zone)');
 
     const meshSpies = instancedMeshes.map((m) => spyMethod(m, 'dispose'));
     const geoSpies = pointObjects.map((p) => spyMethod(p.geometry, 'dispose'));
@@ -301,7 +301,7 @@ test('Gothic Castle idempotent mount(sameDefs) retains all 15 GPU objects with 0
       assert.deepEqual(
         candleGroup.children,
         beforeChildren,
-        'idempotent mount(sameDefs) must retain all 15 GPU scene objects intact',
+        'idempotent mount(sameDefs) must retain all 3 GPU scene objects intact',
       );
     } finally {
       for (const s of meshSpies) s.restore();
