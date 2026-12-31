@@ -300,9 +300,9 @@ function linearToSrgb(c) {
   return v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
 }
 
-function hash2(ix, iy, period, seed) {
-  const x = ((ix % period) + period) % period;
-  const y = ((iy % period) + period) % period;
+function hash2(ix, iy, periodX, periodY, seed) {
+  const x = ((ix % periodX) + periodX) % periodX;
+  const y = ((iy % periodY) + periodY) % periodY;
   const n = Math.sin((x + seed * 17.3) * 127.1 + (y + seed * 31.7) * 311.7) * 43758.5453123;
   return n - Math.floor(n);
 }
@@ -312,7 +312,7 @@ function createNoiseGrid(period, seed) {
   for (let y = 0; y < period; y++) {
     const row = y * period;
     for (let x = 0; x < period; x++) {
-      grid[row + x] = hash2(x, y, period, seed);
+      grid[row + x] = hash2(x, y, period, period, seed);
     }
   }
   return { period, grid };
@@ -445,7 +445,7 @@ function createRecipeSampler(setId) {
           const edgeY = clamp01((jy - 0.0425) / 0.0595);
           const edgeX = clamp01((jx - 0.0225) / 0.0315);
           const brickMask = edgeX * edgeY;
-          const blockTint = hash2(col, row, cols * rows, 409);
+          const blockTint = hash2(col, row, cols, rows, 409);
           const stoneTex = stoneFbm(u, v);
           const micro = microFbm(u, v);
           const h =
@@ -483,7 +483,7 @@ function createRecipeSampler(setId) {
           const dy = Math.abs(fy - 0.5) * 2;
           const dist = (dx ** 4 + dy ** 4) ** 0.25;
           const stoneMask = clamp01((0.92 - dist) / 0.14);
-          const cellVar = hash2(col, row, 12, 709);
+          const cellVar = hash2(col, row, cols, rows, 709);
           const surface = surfaceFbm(u, v);
           const grit = gritFbm(u, v);
           const dScaled = Math.min(1, dist * 0.95);
@@ -516,7 +516,7 @@ function createRecipeSampler(setId) {
           const plankId = Math.floor(py);
           const fy = py - plankId;
           const seam = clamp01((Math.min(fy, 1 - fy) - 0.018) / 0.035);
-          const plankVar = hash2(plankId, 0, planks, 1013);
+          const plankVar = hash2(plankId, 0, planks, 1, 1013);
           const warp = warpFbm(u, v * 2) * 0.35;
           const rings = 0.5 + 0.5 * Math.sin((v * 18 + warp * 5 + plankVar * 3.1) * TAU);
           const fibers = fibersFbm(u, v * 4);
@@ -536,13 +536,13 @@ function createRecipeSampler(setId) {
     }
     case 'metal': {
       const hammerFbm = createFbmSampler(8, 4, 1409);
-      const brushFbm = createFbmSampler(16, 3, 1511);
+      const brushFbm = createFbmSampler(8, 3, 1511);
       const patinaFbm = createFbmSampler(4, 3, 1601);
       return {
         normalStrength: 1.8,
         sample(u, v, out) {
           const hammer = hammerFbm(u, v);
-          const brush = brushFbm(u * 2, v * 0.5);
+          const brush = brushFbm(u * 4, v);
           const patina = patinaFbm(u, v);
           const h = 0.5 * hammer + 0.35 * brush + 0.15 * patina;
           const lum = 0.945 + 0.04 * hammer + 0.015 * brush - 0.018 * (1 - patina);
@@ -561,10 +561,13 @@ function createRecipeSampler(setId) {
       return {
         normalStrength: 2.0,
         sample(u, v, out) {
-          const warp = 0.5 + 0.5 * Math.sin(u * 64 * TAU);
-          const weft = 0.5 + 0.5 * Math.sin(v * 64 * TAU);
-          const checker = (Math.floor(u * 64) + Math.floor(v * 64)) & 1;
-          const weave = checker === 0 ? warp * 0.7 + weft * 0.3 : weft * 0.7 + warp * 0.3;
+          const cycles = 16;
+          const warp = 0.5 + 0.5 * Math.sin(u * cycles * TAU);
+          const weft = 0.5 + 0.5 * Math.sin(v * cycles * TAU);
+          const blend = 0.5 + 0.5 * Math.sin(u * cycles * Math.PI) * Math.sin(v * cycles * Math.PI);
+          const warpDom = warp * 0.7 + weft * 0.3;
+          const weftDom = weft * 0.7 + warp * 0.3;
+          const weave = warpDom + (weftDom - warpDom) * blend;
           const soft = softFbm(u, v);
           const h = 0.65 * weave + 0.35 * soft;
           const lum = 0.94 + 0.04 * weave + 0.02 * soft;

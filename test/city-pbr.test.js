@@ -438,6 +438,93 @@ test('synthesized runtime PBR DataTextures have upright OpenGL normals, neutral 
       } else {
         assert.equal(spec.metalnessMapMean, 1, `expected ${setName} metalnessMapMean to be 1`);
       }
+
+      // 3b. Periodic wrap continuity: u=0 vs u=255 and v=0 vs v=255 deltas must not exceed adjacent interior steps
+      const rgbDelta = (buf, a, b) =>
+        Math.hypot(buf[a] - buf[b], buf[a + 1] - buf[b + 1], buf[a + 2] - buf[b + 2]);
+      const size = CITY_PBR_TEXTURE_SIZE;
+      for (const [label, buf] of [
+        ['albedo', albedoRgba],
+        ['normal', normalRgba],
+        ['orm', ormRgba],
+      ]) {
+        let uWrapSum = 0;
+        let uEdgeSum = 0;
+        let uIntSum = 0;
+        for (let y = 0; y < size; y++) {
+          const row = y * size;
+          uWrapSum += rgbDelta(buf, row * 4, (row + size - 1) * 4);
+          uEdgeSum += Math.max(
+            rgbDelta(buf, (row + 1) * 4, row * 4),
+            rgbDelta(buf, (row + size - 1) * 4, (row + size - 2) * 4),
+          );
+          for (let x = 0; x < size - 1; x++) {
+            uIntSum += rgbDelta(buf, (row + x) * 4, (row + x + 1) * 4);
+          }
+        }
+        let vWrapSum = 0;
+        let vEdgeSum = 0;
+        let vIntSum = 0;
+        for (let x = 0; x < size; x++) {
+          vWrapSum += rgbDelta(buf, x * 4, ((size - 1) * size + x) * 4);
+          vEdgeSum += Math.max(
+            rgbDelta(buf, (size + x) * 4, x * 4),
+            rgbDelta(buf, ((size - 1) * size + x) * 4, ((size - 2) * size + x) * 4),
+          );
+          for (let y = 0; y < size - 1; y++) {
+            vIntSum += rgbDelta(buf, (y * size + x) * 4, ((y + 1) * size + x) * 4);
+          }
+        }
+        const uWrapMean = uWrapSum / size;
+        const uEdgeMean = uEdgeSum / size;
+        const vWrapMean = vWrapSum / size;
+        const vEdgeMean = vEdgeSum / size;
+        assert.ok(
+          uWrapMean <= Math.max(uEdgeMean * 1.25, 0.5),
+          `expected ${setName}/${label} u-wrap delta (${uWrapMean.toFixed(2)}) <= 1.25x adjacent interior (${uEdgeMean.toFixed(2)})`,
+        );
+        assert.ok(
+          vWrapMean <= Math.max(vEdgeMean * 1.25, 0.5),
+          `expected ${setName}/${label} v-wrap delta (${vWrapMean.toFixed(2)}) <= 1.25x adjacent interior (${vEdgeMean.toFixed(2)})`,
+        );
+        if (setName === 'fabric' && label === 'normal') {
+          const uIntMean = uIntSum / (size * (size - 1));
+          const vIntMean = vIntSum / (size * (size - 1));
+          assert.ok(
+            uIntMean < 35 && vIntMean < 35,
+            `expected fabric adjacent normal deltas < 35 (sub-Nyquist smooth weave), got u=${uIntMean.toFixed(2)}, v=${vIntMean.toFixed(2)}`,
+          );
+        }
+      }
+
+      // 3c. Staggered odd rows in masonry/paving must wrap cleanly mid-unit across u=0/255
+      const staggeredRows = setName === 'masonry' ? 8 : setName === 'paving' ? 6 : 0;
+      if (staggeredRows > 0) {
+        for (const [label, buf] of [
+          ['albedo', albedoRgba],
+          ['normal', normalRgba],
+        ]) {
+          let oddWrapSum = 0;
+          let oddEdgeSum = 0;
+          let oddCount = 0;
+          for (let y = 0; y < size; y++) {
+            if ((Math.floor((y / size) * staggeredRows) & 1) !== 1) continue;
+            const row = y * size;
+            oddWrapSum += rgbDelta(buf, row * 4, (row + size - 1) * 4);
+            oddEdgeSum += Math.max(
+              rgbDelta(buf, (row + 1) * 4, row * 4),
+              rgbDelta(buf, (row + size - 1) * 4, (row + size - 2) * 4),
+            );
+            oddCount += 1;
+          }
+          const oddWrapMean = oddWrapSum / oddCount;
+          const oddEdgeMean = oddEdgeSum / oddCount;
+          assert.ok(
+            oddWrapMean <= Math.max(oddEdgeMean * 1.25, 0.5),
+            `expected ${setName}/${label} staggered odd-row u-wrap delta (${oddWrapMean.toFixed(2)}) <= 1.25x adjacent interior (${oddEdgeMean.toFixed(2)})`,
+          );
+        }
+      }
     }
 
     // 4. Upright OpenGL normal polarity: top bevels encode ny > 0, bottom bevels encode ny < 0
