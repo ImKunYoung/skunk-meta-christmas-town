@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { meetingScreens as meetingScreenDefs } from '../shared/navigation.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { createGroundRing } from '../src/ground-ring.js';
 import { createPresentationScreens } from '../src/presentation-screens.js';
@@ -791,4 +792,229 @@ test('createWorld wires uiScene overlay pass in renderScene, captureFrame, and w
   const restoreMatch = createWorldBody.match(/function onContextRestored\(\)\s*\{[\s\S]*?\n {2}\}/);
   assert.ok(restoreMatch);
   assert.match(restoreMatch[0], /renderer\.compile\(\s*uiScene,\s*camera\s*\)/);
+});
+
+test('createPresentationScreens culls mesh.visible by viewer range and active spot so renderUiOverlayPass skips out-of-range frames', () => {
+  const prevDoc = globalThis.document;
+  const drawCounts = [];
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      const idx = drawCounts.length;
+      drawCounts.push(0);
+      const noop = () => {};
+      return {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          createLinearGradient: () => ({ addColorStop: noop }),
+          fillRect() {
+            drawCounts[idx] += 1;
+          },
+          strokeRect: noop,
+          fillText: noop,
+          measureText: (text) => ({ width: String(text ?? '').length * 10 }),
+          drawImage: noop,
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          font: '',
+        }),
+      };
+    },
+  };
+
+  try {
+    // 1. Default (deferOffscreen omitted) preserves always-visible behavior
+    const defaultScene = new THREE.Scene();
+    const defaultScreens = createPresentationScreens(defaultScene, meetingScreenDefs);
+    assert.equal(defaultScene.children.length, 2);
+    assert.equal(
+      defaultScene.children.every((mesh) => mesh.visible === true),
+      true,
+      'default presentation screens without deferOffscreen must initialize visible',
+    );
+    assert.equal(hasVisibleMesh(defaultScene), true);
+    defaultScreens.dispose();
+
+    // 2. deferOffscreen: true initializes both screen meshes hidden before adding to uiScene
+    const uiScene = new THREE.Scene();
+    const addVisibilitySnapshots = [];
+    const origAdd = uiScene.add.bind(uiScene);
+    uiScene.add = (...objects) => {
+      for (const obj of objects) addVisibilitySnapshots.push(obj.visible);
+      return origAdd(...objects);
+    };
+
+    const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.085, 1400);
+    const srcFb = { id: 'rt-fb' };
+    const readTarget = new THREE.WebGLRenderTarget(2688, 1512);
+    const writeTarget = new THREE.WebGLRenderTarget(2688, 1512);
+    let blitCalls = 0;
+    let renderCalls = 0;
+    const gl = {
+      READ_FRAMEBUFFER: 0x8ca8,
+      DRAW_FRAMEBUFFER: 0x8ca9,
+      FRAMEBUFFER: 0x8d40,
+      DEPTH_BUFFER_BIT: 0x0100,
+      NEAREST: 0x2600,
+      drawingBufferWidth: 2688,
+      drawingBufferHeight: 1512,
+      bindFramebuffer() {},
+      blitFramebuffer() {
+        blitCalls += 1;
+      },
+    };
+    const renderer = {
+      autoClear: true,
+      capabilities: { isWebGL2: true },
+      getContext: () => gl,
+      properties: {
+        get: (target) => (target === writeTarget ? { __webglFramebuffer: srcFb } : {}),
+      },
+      state: { setScissorTest() {}, bindFramebuffer() {} },
+      setRenderTarget() {},
+      render() {
+        renderCalls += 1;
+      },
+    };
+    const postProcessing = {
+      post: { readBuffer: readTarget, writeBuffer: writeTarget },
+      outputPass: { needsSwap: true },
+    };
+
+    const drawOffset = drawCounts.length;
+    const screens = createPresentationScreens(uiScene, meetingScreenDefs, {
+      deferOffscreen: true,
+    });
+    assert.equal(uiScene.children.length, 2);
+    assert.deepEqual(
+      addVisibilitySnapshots,
+      [false, false],
+      'deferOffscreen screens must set mesh.visible = false before scene.add(mesh)',
+    );
+    const [consejoMesh, miradorMesh] = uiScene.children;
+    const consejoMount = meetingScreenDefs[0];
+    const consejoFloor = consejoMount.y - 2.55;
+    assert.equal(consejoMesh.visible, false);
+    assert.equal(miradorMesh.visible, false);
+    assert.equal(drawCounts[drawOffset], 0, 'deferred consejo canvas must not draw while hidden');
+    assert.equal(
+      drawCounts[drawOffset + 1],
+      0,
+      'deferred mirador canvas must not draw while hidden',
+    );
+    assert.equal(hasVisibleMesh(uiScene), false);
+    assert.equal(
+      renderUiOverlayPass({ renderer, uiScene, camera, bloom: true, postProcessing }),
+      false,
+    );
+    assert.equal(
+      renderUiOverlayPass({ renderer, uiScene, camera, bloom: false, postProcessing: null }),
+      false,
+    );
+    assert.equal(blitCalls, 0);
+    assert.equal(renderCalls, 0);
+
+    const hiddenSlideMeta = screens.getSlide(consejoMount.spotId);
+
+    // 3. Out-of-range viewer positions (spawn, >40m horizontal same floor, >2.4m vertical same x/north)
+    const outOfRangePositions = [
+      { x: 0, north: 3, floor: 0 },
+      { x: consejoMount.x, north: consejoMount.north - 50.14, floor: consejoFloor },
+      { x: consejoMount.x, north: consejoMount.north, floor: consejoFloor + 8.6 },
+    ];
+    for (const pos of outOfRangePositions) {
+      screens.setViewer(pos);
+      assert.equal(consejoMesh.visible, false);
+      assert.equal(miradorMesh.visible, false);
+      assert.equal(hasVisibleMesh(uiScene), false);
+      assert.equal(
+        renderUiOverlayPass({ renderer, uiScene, camera, bloom: true, postProcessing }),
+        false,
+      );
+      assert.equal(
+        renderUiOverlayPass({ renderer, uiScene, camera, bloom: false, postProcessing: null }),
+        false,
+      );
+    }
+    assert.equal(blitCalls, 0, 'out-of-range viewer must trigger 0 depth blits');
+    assert.equal(renderCalls, 0, 'out-of-range viewer must trigger 0 uiScene renders');
+    assert.equal(drawCounts[drawOffset], 0);
+    assert.equal(drawCounts[drawOffset + 1], 0);
+
+    // 4. Entering Casa del Consejo range unhides only consejoMesh, flushes dirty canvas, and renders overlay pass
+    screens.setViewer({ x: consejoMount.x, north: consejoMount.north - 5, floor: consejoFloor });
+    assert.equal(consejoMesh.visible, true);
+    assert.equal(miradorMesh.visible, false);
+    assert.equal(
+      drawCounts[drawOffset],
+      1,
+      'entering range must flush pending dirty canvas redraw',
+    );
+    assert.equal(drawCounts[drawOffset + 1], 0, 'out-of-range mirador canvas must stay deferred');
+    assert.deepEqual(
+      screens.getSlide(consejoMount.spotId),
+      hiddenSlideMeta,
+      'getSlide metadata must be identical whether hidden or visible',
+    );
+    assert.equal(hasVisibleMesh(uiScene), true);
+    assert.equal(
+      renderUiOverlayPass({ renderer, uiScene, camera, bloom: true, postProcessing }),
+      true,
+    );
+    assert.equal(blitCalls, 1);
+    assert.equal(renderCalls, 1);
+    assert.equal(
+      renderUiOverlayPass({ renderer, uiScene, camera, bloom: false, postProcessing: null }),
+      true,
+    );
+    assert.equal(blitCalls, 1, 'Low preset (bloom: false) skips depth blit');
+    assert.equal(renderCalls, 2);
+
+    // 5. Activating mirador spot while viewer is out of range unhides mirador and flushes its canvas
+    screens.setViewer({ x: 0, north: 3, floor: 0 });
+    assert.equal(consejoMesh.visible, false);
+    assert.equal(miradorMesh.visible, false);
+    assert.equal(hasVisibleMesh(uiScene), false);
+
+    screens.setActiveSpot(meetingScreenDefs[1].spotId);
+    assert.equal(consejoMesh.visible, false);
+    assert.equal(miradorMesh.visible, true);
+    assert.equal(drawCounts[drawOffset + 1], 1, 'setActiveSpot must flush pending dirty canvas');
+    assert.equal(hasVisibleMesh(uiScene), true);
+    assert.equal(
+      renderUiOverlayPass({ renderer, uiScene, camera, bloom: true, postProcessing }),
+      true,
+    );
+    assert.equal(blitCalls, 2);
+    assert.equal(renderCalls, 3);
+
+    // 6. setViewer(null) hides non-active screens while keeping the active spot visible
+    screens.setViewer({ x: consejoMount.x, north: consejoMount.north - 5, floor: consejoFloor });
+    assert.equal(consejoMesh.visible, true);
+    assert.equal(miradorMesh.visible, true);
+
+    screens.setViewer(null);
+    assert.equal(consejoMesh.visible, false, 'setViewer(null) must hide non-active screens');
+    assert.equal(miradorMesh.visible, true, 'setViewer(null) must keep the active spot visible');
+
+    screens.setActiveSpot(null);
+    assert.equal(consejoMesh.visible, false);
+    assert.equal(miradorMesh.visible, false);
+    assert.equal(hasVisibleMesh(uiScene), false);
+    assert.equal(
+      renderUiOverlayPass({ renderer, uiScene, camera, bloom: true, postProcessing }),
+      false,
+    );
+    assert.equal(blitCalls, 2);
+    assert.equal(renderCalls, 3);
+
+    screens.dispose();
+    readTarget.dispose();
+    writeTarget.dispose();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
 });
