@@ -322,6 +322,42 @@ export const NPC_EN = {
   'npc-casa-panteon-hearth': {
     role: 'Panteón Road Hearth Keeper',
   },
+  'npc-corridor-acantilado-n': {
+    role: 'North Cliff Overlook Stroller',
+  },
+  'npc-corridor-acantilado-s': {
+    role: 'South Cliff Lantern Keeper',
+  },
+  'npc-corridor-puente-cristal': {
+    role: 'Crystal Bridge Guide',
+  },
+  'npc-corridor-east-lounge': {
+    role: 'East Rest Lounge Host',
+  },
+  'npc-corridor-av-mercado': {
+    role: 'Market Avenue Florist',
+  },
+  'npc-corridor-rampa-baja': {
+    role: 'Lower City Ramp Attendant',
+  },
+  'npc-corridor-cenote-teleferico': {
+    role: 'Cenote & Skybridge Explorer',
+  },
+  'npc-corridor-rampas-oeste': {
+    role: 'West Station Ramp Inspector',
+  },
+  'npc-corridor-comercio-consejo': {
+    role: 'Commerce & Council Courier',
+  },
+  'npc-corridor-subida-artistas': {
+    role: 'Artists Ascent Painter',
+  },
+  'npc-corridor-subida-panteon': {
+    role: 'East Panteón Ascent Watchman',
+  },
+  'npc-corridor-suenos-panaderia': {
+    role: 'Dream & Bakery Lane Baker',
+  },
 };
 
 export const EVENT_EN = {
@@ -798,6 +834,36 @@ export const EVENT_EN = {
     title: 'Panteón Road Hearth Shrine',
     detail:
       'Along the lane to the Panteón, marigold petals and gentle hearth candlelight glow in quiet remembrance!',
+  },
+  'evt-station-acantilado-nw': {
+    title: 'Estación Acantilado Noroeste',
+    detail:
+      'A crisp trolley bell echoes across the Northwest Cliff platform above the starlit skyline!',
+  },
+  'evt-station-puerta-sur': {
+    title: 'Estación Puerta Sur',
+    detail:
+      'Golden trolley chimes and festive lantern light greet travelers above Puente de Flores!',
+  },
+  'evt-station-mirador-oeste': {
+    title: 'Estación Mirador Oeste',
+    detail:
+      'Evening cliff breezes mingle with a bright departure bell on the West Mirador platform!',
+  },
+  'evt-station-ciudad-baja': {
+    title: 'Estación Ciudad Baja',
+    detail:
+      'Warm golden lanterns shimmer along the elevated Lower City platform as the trolley nears!',
+  },
+  'evt-station-mirador-velas': {
+    title: 'Estación Mirador Velas',
+    detail:
+      'A resonant station bell rings out over the glowing candlelight of Gran Panteón de las Velas!',
+  },
+  'evt-station-terrazas-oeste': {
+    title: 'Estación Terrazas Oeste',
+    detail:
+      'Trolley chimes drift across the hillside steps from the West Terraces elevated platform!',
   },
 };
 

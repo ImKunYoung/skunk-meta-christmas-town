@@ -14,6 +14,7 @@ import {
   RUNTIME_BENCH_PARTS,
 } from '../shared/overlay-specs.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 function obbCorners2D(cx, cn, hw, hd, c, s) {
   const ux = c * hw;
@@ -186,8 +187,8 @@ test('all 38 runtime bench colliders enclose rendered bench geometry (seat, armr
   const runtimeBenches = district.benches.filter((b) => b.runtime);
   assert.equal(
     runtimeBenches.length,
-    38,
-    `expected 38 runtime benches, got ${runtimeBenches.length}`,
+    worldCounts.runtimeBenches,
+    `expected ${worldCounts.runtimeBenches} runtime benches, got ${runtimeBenches.length}`,
   );
 
   const scene = new THREE.Scene();

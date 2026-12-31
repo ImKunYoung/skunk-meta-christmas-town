@@ -161,6 +161,8 @@ const SHARED_GEOMETRY_FACTORIES = {
       OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom,
       OVERLAY_GEOMETRY_SPECS.pillar.height,
       OVERLAY_GEOMETRY_SPECS.pillar.radialSegments,
+      1,
+      true,
     ),
   beam: () =>
     new THREE.BoxGeometry(
