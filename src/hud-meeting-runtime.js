@@ -72,6 +72,7 @@ import { spots } from '../shared/navigation.js';
 import { setFieldErrorState } from './field-error.js';
 import {
   createDynamicTablistController,
+  createFullscreenFocusController,
   findAdjacentEntry,
   focusElement,
   preserveFocusAcrossUpdate,
@@ -1521,6 +1522,26 @@ export function createPrivateZoneHudController({
     },
     getFallbackTargets: () => [screenShareBtnEl, screenStopBtnEl, screenToggleEl],
     onFallback: focusWorld,
+  });
+
+  let wasScreenFullscreen = false;
+  const screenFullscreenFocus = createFullscreenFocusController({
+    getStage: () => screenStageEl,
+    getToolbar: () => screenFsToolbarEl,
+    getInitialFocusCandidates: () => [
+      screenFsAnnotateOffEl,
+      screenFsAnnotatePointerEl,
+      screenFsAnnotateDrawEl,
+      screenFsExitBtnEl,
+    ],
+    getDocument: () =>
+      resolveDoc(
+        screenStageEl,
+        screenFsToolbarEl,
+        screenFsExitBtnEl,
+        screenFullscreenBtnEl,
+        screenToggleEl,
+      ),
   });
 
   function bindBoardPageActionListeners() {
@@ -5354,6 +5375,8 @@ export function createPrivateZoneHudController({
       screenUnmuteBtnEl,
     );
     if (!zone) {
+      screenFullscreenFocus.exit();
+      wasScreenFullscreen = false;
       setScreenExpanded(false);
       screenAutoplayBlocked = false;
       if (lastScreenSessionKey !== null) {
@@ -5981,6 +6004,11 @@ export function createPrivateZoneHudController({
     const isFs = Boolean(
       screenDoc?.fullscreenElement && screenDoc.fullscreenElement === screenStageEl,
     );
+    const wasFs = wasScreenFullscreen;
+    wasScreenFullscreen = isFs;
+    if (wasFs && !isFs) {
+      screenFullscreenFocus.exit();
+    }
     if (screenFsToolbarEl) {
       setElementHidden(screenFsToolbarEl, !isFs, {
         doc: screenDoc,
@@ -6071,6 +6099,14 @@ export function createPrivateZoneHudController({
         candidates: [screenStopBtnEl, screenShareBtnEl, screenToggleEl],
         fallback: focusWorld,
       });
+    }
+    if (!wasFs && isFs) {
+      screenFullscreenFocus.enter();
+    } else if (wasFs && !isFs) {
+      const activeEl = screenDoc?.activeElement ?? null;
+      if (!activeEl || activeEl === screenDoc?.body) {
+        focusElement(screenFullscreenBtnEl, { doc: screenDoc });
+      }
     }
     if (screenPipBtnEl) {
       const pipSupported =
@@ -6594,7 +6630,13 @@ export function createPrivateZoneHudController({
     if (elements.screenSwitcherHintEl !== undefined) {
       screenSwitcherHintEl = elements.screenSwitcherHintEl;
     }
-    if (elements.screenStageEl !== undefined) screenStageEl = elements.screenStageEl;
+    if (elements.screenStageEl !== undefined) {
+      if (elements.screenStageEl !== screenStageEl) {
+        screenFullscreenFocus.exit();
+        wasScreenFullscreen = false;
+      }
+      screenStageEl = elements.screenStageEl;
+    }
     if (elements.screenVideoEl !== undefined) screenVideoEl = elements.screenVideoEl;
     if (elements.screenAnnotationCanvasEl !== undefined) {
       screenAnnotationCanvasEl = elements.screenAnnotationCanvasEl;

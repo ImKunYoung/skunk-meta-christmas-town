@@ -201,17 +201,18 @@ export function setElementDisabled(control, disabled, options) {
 }
 
 export function getFocusableWithin(container) {
-  if (!container) return [];
+  if (!container || typeof container.querySelectorAll !== 'function') return [];
   return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => {
-    if (el.hasAttribute('disabled')) return false;
+    if (el.disabled || el.hasAttribute?.('disabled')) return false;
     const tabIndexAttr = el.getAttribute?.('tabindex');
     if (tabIndexAttr !== null && tabIndexAttr !== undefined) {
       const parsed = Number.parseInt(tabIndexAttr, 10);
       if (!Number.isNaN(parsed) && parsed < 0) return false;
     }
     if (typeof el.tabIndex === 'number' && el.tabIndex < 0) return false;
-    if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
-    const style = window.getComputedStyle?.(el);
+    if (el.closest?.('[hidden], [inert], [aria-hidden="true"]')) return false;
+    const view = el.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    const style = view?.getComputedStyle?.(el);
     if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
     const rect = el.getBoundingClientRect?.();
     if (rect && rect.width === 0 && rect.height === 0) return false;
@@ -328,6 +329,7 @@ export function createBackgroundInertController(
       for (let depth = 0; depth < levels; depth++) {
         const parent = getParentNode(current);
         if (!parent?.children) break;
+        if (String(parent.tagName ?? '').toUpperCase() === 'HTML') break;
         for (const sibling of parent.children) {
           if (sibling !== current && !shouldExclude(sibling)) {
             targets.push(sibling);
@@ -350,6 +352,99 @@ export function createBackgroundInertController(
   return {
     setActive,
     isActive: () => inertElements.length > 0,
+  };
+}
+
+export function createFullscreenFocusController({
+  getStage = null,
+  getToolbar = null,
+  getInitialFocusCandidates = null,
+  getDocument = null,
+  inertLevels = 8,
+  excludeInert = null,
+} = {}) {
+  let active = false;
+  let activeStage = null;
+  let backgroundInert = null;
+  let cleanupFocusTrap = null;
+
+  function resolveStage() {
+    return typeof getStage === 'function' ? getStage() : getStage;
+  }
+
+  function resolveToolbar() {
+    return typeof getToolbar === 'function' ? getToolbar() : getToolbar;
+  }
+
+  function resolveDoc(stage) {
+    const provided = typeof getDocument === 'function' ? getDocument() : getDocument;
+    return provided ?? stage?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  }
+
+  function focusInitialControl(stage, doc) {
+    const toolbar = resolveToolbar();
+    if (toolbar) {
+      for (const el of getFocusableWithin(toolbar)) {
+        if (focusElement(el, { doc })) return true;
+      }
+    }
+    const rawCandidates =
+      typeof getInitialFocusCandidates === 'function'
+        ? getInitialFocusCandidates()
+        : getInitialFocusCandidates;
+    if (Array.isArray(rawCandidates)) {
+      for (const candidate of rawCandidates) {
+        if (focusElement(candidate, { doc })) return true;
+      }
+    }
+    if (stage) {
+      for (const el of getFocusableWithin(stage)) {
+        if (focusElement(el, { doc })) return true;
+      }
+    }
+    return false;
+  }
+
+  function exit() {
+    if (!active && !backgroundInert && !cleanupFocusTrap) return false;
+    active = false;
+    activeStage = null;
+    const cleanup = cleanupFocusTrap;
+    cleanupFocusTrap = null;
+    cleanup?.();
+    const inertCtrl = backgroundInert;
+    backgroundInert = null;
+    inertCtrl?.setActive(false);
+    return true;
+  }
+
+  function enter() {
+    const stage = resolveStage();
+    if (!stage) return false;
+    if (active && activeStage !== stage) {
+      exit();
+    }
+    const doc = resolveDoc(stage);
+    if (!active) {
+      backgroundInert = createBackgroundInertController(stage, {
+        levels: inertLevels,
+        exclude: excludeInert,
+      });
+      backgroundInert.setActive(true);
+      active = true;
+      activeStage = stage;
+      cleanupFocusTrap = wireFocusTrap(stage, {
+        isOpen: () => active && activeStage === stage,
+        target: doc ?? stage,
+      });
+    }
+    return focusInitialControl(stage, doc);
+  }
+
+  return {
+    enter,
+    exit,
+    isActive: () => active,
   };
 }
 
