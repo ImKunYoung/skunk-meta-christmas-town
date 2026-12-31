@@ -234,8 +234,8 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
 </button>
 </div>
-<div id="ghost-mode-pill" class="ghost-mode-pill plaque" hidden>
-<span class="ghost-mode-dot" aria-hidden="true"></span>
+<div id="ghost-mode-pill" class="private-zone-badge plaque" hidden>
+<span class="private-zone-dot" aria-hidden="true"></span>
 <span id="ghost-mode-label" class="ghost-mode-label" data-i18n="hud.ghostPill">Ghost pass-through · Release G</span>
 </div>
 <div id="webcam-blur-gate" class="webcam-blur-gate plaque" role="region" aria-label="Background blur privacy check" data-i18n-aria-label="webcam.blurGateRegionAria" data-mode="preparing" hidden>

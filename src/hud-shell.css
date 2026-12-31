@@ -204,8 +204,7 @@
   outline-offset: 2px;
   border-color: #ffc174;
 }
-.private-zone-badge,
-.ghost-mode-pill {
+.private-zone-badge {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -222,12 +221,10 @@
   font-weight: 700;
   letter-spacing: 0.03em;
 }
-.private-zone-badge[hidden],
-.ghost-mode-pill[hidden] {
+.private-zone-badge[hidden] {
   display: none;
 }
-.private-zone-dot,
-.ghost-mode-dot {
+.private-zone-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -2119,12 +2116,10 @@
   gap: 5px;
   align-items: center;
 }
-#ghost-hint[data-active="true"] {
-  color: #79f7ea;
-}
+#ghost-hint[data-active="true"],
 #ghost-hint[data-active="true"] kbd {
+  color: #79f7ea;
   border-color: #4ddcc6;
-  color: #dcfff9;
 }
 .controls-highlight {
   color: #ffda98;
@@ -2797,6 +2792,7 @@ html[lang="ko"] .route-waypoint {
   #mic-label,
   #camera-label,
   #captions-label,
+  #ghost-label,
   .audio-settings-label {
     position: absolute;
     width: 1px;
@@ -3404,7 +3400,8 @@ html[lang="ko"] .route-waypoint {
   }
 }
 @media (pointer: coarse) and (max-width: 420px) {
-  #captions-toggle {
+  #captions-toggle,
+  #ghost-toggle {
     display: none;
   }
   .brand {
