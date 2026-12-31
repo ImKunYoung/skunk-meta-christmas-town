@@ -47,6 +47,9 @@ export const MESSAGES_KO_HUD = {
   'hud.mic': '마이크',
   'hud.megaphone': '확성기',
   'hud.megaphoneAria': '확성기 — 방 전체 음성 방송',
+  'hud.megaphonePaused': '확성기 · 일시 중지',
+  'hud.megaphonePausedAria':
+    '확성기 · 일시 중지 — 이 비공개 구역을 나갈 때까지 음성이 비공개로 유지됩니다',
   'hud.captionsShort': '자막',
   'hud.liveCaptions': '실시간 자막',
   'hud.captionsToggleAria': '실시간 자막',
@@ -584,6 +587,8 @@ export const MESSAGES_KO_HUD = {
   'voice.spotlightZoneBadge': '스포트라이트 · {name}',
   'voice.megaphoneActiveBadge': '확성기 켜짐 · 방 전체 음성',
   'voice.spotlightActiveBadge': '스포트라이트 켜짐 · 방 전체 음성',
+  'voice.leaveSpotlight': '스포트라이트 나가기',
+  'voice.leaveSpotlightAria': '스포트라이트 나가기 — 일반 근접 음성으로 돌아가기',
   'voice.spotlightZoneEntered':
     '{name} 무대 스포트라이트에 올라섰습니다. 목소리가 방 전체에 전달됩니다.',
   'voice.spotlightZoneLeft':
@@ -926,6 +931,9 @@ export const MESSAGES_KO_HUD = {
   'moderation.hostMicsLockedBanner': '방문자 마이크 잠금 중 (호스트는 말할 수 있음)',
   'moderation.hostChatPausedBanner': '방문자 방 채팅 일시 중지 중 (호스트는 공지 가능)',
   'moderation.hostMicsAndChatBanner': '방문자 마이크 잠금 · 방 채팅 일시 중지 중 (호스트 허용)',
+  'moderation.spotlightMicsLockedBanner': '방문자 마이크 잠금 중 (스포트라이트로 말할 수 있음)',
+  'moderation.spotlightMicsAndChatBanner':
+    '방문자 마이크 잠금 (말할 수 있음) · 방 채팅 일시 중지 중',
   'moderation.bannerRegionAria': '방 관리 상태',
   'moderation.micsLockedToastTitle': '방문자 마이크 잠금됨',
   'moderation.micsLockedToastDetail': '마이크 잠금이 해제될 때까지 호스트만 말할 수 있습니다.',
@@ -1069,7 +1077,10 @@ export const MESSAGES_KO_HUD = {
   'moderation.spotlightLimitReached': '동시에 최대 {max}명까지 스포트라이트할 수 있습니다.',
   'moderation.spotlightLimitToast': '동시에 최대 {max}명까지 스포트라이트할 수 있습니다.',
   'moderation.megaphoneEnabledToast': '확성기 켜짐 — 목소리가 방 전체에 전달됩니다.',
+  'moderation.megaphonePausedPrivateZoneToast':
+    '비공개 구역에서 확성기 일시 중지됨 — 이 구역을 나갈 때까지 음성이 비공개로 유지됩니다.',
   'moderation.megaphoneDisabledToast': '확성기 꺼짐 — 일반 근접 음성으로 돌아갑니다.',
+  'moderation.spotlightLeftToast': '발언자 스포트라이트를 종료하고 일반 근접 음성으로 돌아갑니다.',
   'moderation.hostSpotlightedPeer': '{name}님을 방 전체 스포트라이트로 지정했습니다.',
   'moderation.hostEndedSpotlightPeer': '{name}님의 발언자 스포트라이트를 종료했습니다.',
   'moderation.spotlightGrantedTitle': '발언자 스포트라이트가 켜졌습니다',

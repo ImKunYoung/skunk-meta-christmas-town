@@ -857,6 +857,7 @@ export function createHudSession(bridge) {
     labelEl: privateZoneLabel,
     spotlightBadgeEl: spotlightZoneBadge,
     spotlightLabelEl: spotlightZoneLabel,
+    spotlightLeaveButtonEl: get('spotlight-leave-btn'),
     voiceRangeHintEl: null,
     announcer,
     t,
@@ -864,6 +865,7 @@ export function createHudSession(bridge) {
     getZones: () => DEFAULT_PRIVATE_VOICE_ZONES,
     getSpotlightZones: () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
     getSelfBroadcastMode: () => getSelfBroadcastMode(),
+    onLeaveSpotlight: runRoomMod('requestLeaveSelfSpotlight'),
     onRender: (zone) => {
       world.setActiveMeetingSpot?.(zone?.id ?? null);
       meetingRuntime?.setActiveZone(zone);
@@ -882,6 +884,10 @@ export function createHudSession(bridge) {
       } else if (onboardingDeferredInMeetingZone && self) {
         onboardingDeferredInMeetingZone = false;
         showArrivalOnboardingChecklist();
+      }
+      syncMegaphoneToggle();
+      if (nextZone && self && isModeratorInCustomRoom() && isPlayerSpotlighted(self.id)) {
+        roomModerationController?.notifyMegaphonePausedInPrivateZone?.();
       }
       refreshVoiceZoneHud({ syncDucking: true });
     },
@@ -2672,8 +2678,10 @@ export function createHudSession(bridge) {
     };
   }
 
+  const isCustomRoom = () => !isAutoOverflowRoom(getActiveRoomId());
+
   function getActiveRoomHostId() {
-    return !isAutoOverflowRoom(getActiveRoomId()) ? roomSettings.hostId : null;
+    return isCustomRoom() ? roomSettings.hostId : null;
   }
 
   function isPlayerRoomHost(playerId) {
@@ -2682,35 +2690,29 @@ export function createHudSession(bridge) {
   }
 
   function isPlayerRoomCoHost(playerId) {
-    if (isAutoOverflowRoom(getActiveRoomId()) || !playerId) return false;
-    return Array.isArray(roomSettings.coHostIds) && roomSettings.coHostIds.includes(playerId);
+    return isCustomRoom() && Boolean(playerId && roomSettings.coHostIds?.includes(playerId));
   }
 
   function isHostInCustomRoom() {
-    return !isAutoOverflowRoom(getActiveRoomId()) && Boolean(roomSettings.isHost);
+    return isCustomRoom() && Boolean(roomSettings.isHost);
   }
 
   function isModeratorInCustomRoom() {
-    return (
-      !isAutoOverflowRoom(getActiveRoomId()) &&
-      (Boolean(roomSettings.isHost) || Boolean(roomSettings.isCoHost))
-    );
+    return isCustomRoom() && (Boolean(roomSettings.isHost) || Boolean(roomSettings.isCoHost));
   }
 
   function getCoHostCount() {
-    return Array.isArray(roomSettings.coHostIds) ? roomSettings.coHostIds.length : 0;
+    return roomSettings.coHostIds?.length || 0;
   }
 
   function getSpotlightSpeakerIds() {
-    if (isAutoOverflowRoom(getActiveRoomId()) || !Array.isArray(roomSettings.spotlightSpeakerIds)) {
-      return [];
-    }
-    return roomSettings.spotlightSpeakerIds;
+    return isCustomRoom() && Array.isArray(roomSettings.spotlightSpeakerIds)
+      ? roomSettings.spotlightSpeakerIds
+      : [];
   }
 
   function isPlayerSpotlighted(playerId) {
-    if (!playerId) return false;
-    return getSpotlightSpeakerIds().includes(playerId);
+    return Boolean(playerId && getSpotlightSpeakerIds().includes(playerId));
   }
 
   function getSpotlightCount() {
@@ -2730,43 +2732,37 @@ export function createHudSession(bridge) {
       candidates: [micButton, voiceButton, hudTitle],
       fallback: focusWorld,
     });
-    const active = canMegaphone && isPlayerSpotlighted(self.id);
+    const armed = canMegaphone && isPlayerSpotlighted(self.id);
+    const paused = armed && Boolean(privateZoneHud.getActiveZone());
+    const label = t(paused ? 'hud.megaphonePaused' : 'hud.megaphone');
+    const ariaLabel = t(paused ? 'hud.megaphonePausedAria' : 'hud.megaphoneAria');
     syncToggleButton(megaphoneButton, {
-      pressed: active,
-      state: active ? 'on' : 'off',
-      label: t('hud.megaphone'),
+      pressed: armed,
+      state: paused ? 'paused' : armed ? 'on' : 'off',
+      label,
       labelEl: megaphoneLabel,
-      ariaLabel: t('hud.megaphoneAria'),
+      ariaLabel,
     });
+    megaphoneButton.title = paused ? ariaLabel : label;
   }
 
   function getConnectedCoHosts() {
-    if (isAutoOverflowRoom(getActiveRoomId()) || !Array.isArray(roomSettings.coHostIds)) {
-      return [];
-    }
-    return roomSettings.coHostIds.map((id) => {
-      if (self && self.id === id) {
-        return { id, name: self.name || id };
-      }
-      const peer = others.get(id);
-      return { id, name: peer?.name || id };
-    });
+    if (!isCustomRoom() || !Array.isArray(roomSettings.coHostIds)) return [];
+    return roomSettings.coHostIds.map((id) => ({
+      id,
+      name: (self?.id === id ? self.name : others.get(id)?.name) || id,
+    }));
   }
 
+  const isCustomRoomLockForSelf = (flag) =>
+    isCustomRoom() && Boolean(roomSettings[flag]) && !isModeratorInCustomRoom();
+
   function isRoomMicsLockedForSelf() {
-    return (
-      !isAutoOverflowRoom(getActiveRoomId()) &&
-      Boolean(roomSettings.micsLocked) &&
-      !isModeratorInCustomRoom()
-    );
+    return isCustomRoomLockForSelf('micsLocked') && !isPlayerSpotlighted(self?.id);
   }
 
   function isRoomCamerasLockedForSelf() {
-    return (
-      !isAutoOverflowRoom(getActiveRoomId()) &&
-      Boolean(roomSettings.camerasLocked) &&
-      !isModeratorInCustomRoom()
-    );
+    return isCustomRoomLockForSelf('camerasLocked');
   }
 
   function stopLocalCameraForHostLock() {
@@ -2777,26 +2773,28 @@ export function createHudSession(bridge) {
     updateCameraButton();
   }
 
-  function notifyCameraLockedByHost() {
-    const title = t('moderation.cameraLockedTitle');
-    const detail = t('moderation.cameraLockedDetail');
-    showToast(title, detail, {
-      iconId: 'icon-webcam',
-      key: 'camera-locked',
-      scope: 'room',
-    });
-    announcer.announcePolite(`${title}. ${detail}`, {
-      dedupeKey: 'camera-locked',
+  function notifyRoomLock(titleKey, detailKey, iconId, key, announceWithTitle = false) {
+    const title = t(titleKey);
+    const detail = t(detailKey);
+    showToast(title, detail, { iconId, key, scope: 'room' });
+    announcer.announcePolite(announceWithTitle ? `${title}. ${detail}` : detail, {
+      dedupeKey: key,
       forceRepeat: true,
     });
   }
 
-  function isRoomChatPausedForSelf() {
-    return (
-      !isAutoOverflowRoom(getActiveRoomId()) &&
-      Boolean(roomSettings.chatPaused) &&
-      !isModeratorInCustomRoom()
+  function notifyCameraLockedByHost() {
+    notifyRoomLock(
+      'moderation.cameraLockedTitle',
+      'moderation.cameraLockedDetail',
+      'icon-webcam',
+      'camera-locked',
+      true,
     );
+  }
+
+  function isRoomChatPausedForSelf() {
+    return isCustomRoomLockForSelf('chatPaused');
   }
 
   function stopLocalMicForHostLock() {
@@ -2810,14 +2808,12 @@ export function createHudSession(bridge) {
   }
 
   function notifyMicLockedByHost() {
-    const title = t('moderation.micLockedTitle');
-    const detail = t('moderation.micLockedDetail');
-    showToast(title, detail, {
-      iconId: 'icon-mic-muted',
-      key: 'host-mic-locked',
-      scope: 'room',
-    });
-    announcer.announcePolite(detail, { dedupeKey: 'host-mic-locked', forceRepeat: true });
+    notifyRoomLock(
+      'moderation.micLockedTitle',
+      'moderation.micLockedDetail',
+      'icon-mic-muted',
+      'host-mic-locked',
+    );
   }
 
   function runRoomModeration(fn) {
@@ -2833,8 +2829,7 @@ export function createHudSession(bridge) {
   function syncRoomModerationUI() {
     if (
       roomModerationController ||
-      (!isAutoOverflowRoom(getActiveRoomId()) &&
-        (roomSettings.micsLocked || roomSettings.chatPaused))
+      (isCustomRoom() && (roomSettings.micsLocked || roomSettings.chatPaused))
     ) {
       runRoomModeration((mod) => mod.syncRoomModerationUI());
     }
@@ -2844,53 +2839,21 @@ export function createHudSession(bridge) {
     roomModerationController?.resetRoomModerationUI();
   }
 
-  function requestHostMutePeer(targetId) {
-    if (targetId) runRoomModeration((mod) => mod.requestHostMutePeer(targetId));
+  function runRoomMod(method) {
+    return (...args) => runRoomModeration((mod) => mod[method](...args));
   }
-
-  function requestHostMuteAll() {
-    runRoomModeration((mod) => mod.requestHostMuteAll());
-  }
-
-  function requestHostGatherAll() {
-    runRoomModeration((mod) => mod.requestHostGatherAll());
-  }
-
-  function requestHostLowerHand(targetId) {
-    if (targetId) runRoomModeration((mod) => mod.requestHostLowerHand(targetId));
-  }
-
-  function requestHostLowerAllHands() {
-    runRoomModeration((mod) => mod.requestHostLowerAllHands());
-  }
-
-  function requestHostTransfer(targetId) {
-    if (targetId) runRoomModeration((mod) => mod.requestHostTransfer(targetId));
-  }
-
-  function requestHostSetCoHost(targetId, enabled) {
-    if (targetId) runRoomModeration((mod) => mod.requestHostSetCoHost(targetId, enabled));
-  }
-
-  function requestHostKickPeer(targetId) {
-    if (targetId) runRoomModeration((mod) => mod.requestHostKickPeer(targetId));
-  }
-
-  function requestHostBanPeer(targetId) {
-    if (targetId) runRoomModeration((mod) => mod.requestHostBanPeer(targetId));
-  }
-
-  function requestHostUnbanPeer(banId) {
-    if (banId) runRoomModeration((mod) => mod.requestHostUnbanPeer(banId));
-  }
-
-  function requestHostSetMegaphone(enabled) {
-    runRoomModeration((mod) => mod.requestHostSetMegaphone(enabled));
-  }
-
-  function requestHostSetSpotlight(targetId, enabled) {
-    if (targetId) runRoomModeration((mod) => mod.requestHostSetSpotlight(targetId, enabled));
-  }
+  const requestHostMutePeer = runRoomMod('requestHostMutePeer');
+  const requestHostMuteAll = runRoomMod('requestHostMuteAll');
+  const requestHostGatherAll = runRoomMod('requestHostGatherAll');
+  const requestHostLowerHand = runRoomMod('requestHostLowerHand');
+  const requestHostLowerAllHands = runRoomMod('requestHostLowerAllHands');
+  const requestHostTransfer = runRoomMod('requestHostTransfer');
+  const requestHostSetCoHost = runRoomMod('requestHostSetCoHost');
+  const requestHostKickPeer = runRoomMod('requestHostKickPeer');
+  const requestHostBanPeer = runRoomMod('requestHostBanPeer');
+  const requestHostUnbanPeer = runRoomMod('requestHostUnbanPeer');
+  const requestHostSetMegaphone = runRoomMod('requestHostSetMegaphone');
+  const requestHostSetSpotlight = runRoomMod('requestHostSetSpotlight');
 
   function syncHostNameplates() {
     if (self) {
@@ -2964,10 +2927,8 @@ export function createHudSession(bridge) {
               renderPinnedMessagesBar,
               refreshHostModerationUI,
               onSpotlightSpeakersChanged: () => {
-                syncMegaphoneToggle();
-                privateZoneHud.render();
-                refreshVoiceZoneHud();
                 refreshHostModerationUI();
+                refreshVoiceZoneHud();
               },
             });
 
@@ -11113,20 +11074,13 @@ export function createHudSession(bridge) {
     if (!text && !hasPendingImage) return;
     if (isChatComposerBlocked()) {
       stopLocalTyping({ send: true });
-      const prompt = t('chat.dmPrompt');
-      showChatStatus(prompt);
-      announcer.announcePolite(prompt, { dedupeKey: 'chat-dm-prompt', forceRepeat: true });
+      announceChatStatus(t('chat.dmPrompt'), 'chat-dm-prompt');
       return;
     }
     const replyToId = chatReplyTarget?.messageId ?? null;
     if (!chatTarget && isRoomChatPausedForSelf()) {
       stopLocalTyping({ send: true });
-      const pausedNotice = t('chat.pausedByHost');
-      showChatStatus(pausedNotice);
-      announcer.announcePolite(pausedNotice, {
-        dedupeKey: 'chat-paused-error',
-        forceRepeat: true,
-      });
+      announceChatStatus(t('chat.pausedByHost'), 'chat-paused-error');
       return;
     }
     if (socket?.readyState !== WebSocket.OPEN) {
@@ -11150,12 +11104,10 @@ export function createHudSession(bridge) {
         payload,
       });
       if (!queued.queued) {
-        const fullNotice = t('chat.offlineQueueFull', { max: MAX_OFFLINE_CHAT_OUTBOX });
-        showChatStatus(fullNotice);
-        announcer.announcePolite(fullNotice, {
-          dedupeKey: 'chat-offline-queue-full',
-          forceRepeat: true,
-        });
+        announceChatStatus(
+          t('chat.offlineQueueFull', { max: MAX_OFFLINE_CHAT_OUTBOX }),
+          'chat-offline-queue-full',
+        );
         return;
       }
       closeMentionPopover();
@@ -11163,15 +11115,10 @@ export function createHudSession(bridge) {
       stopLocalTyping({ send: false });
       clearChatReplyTarget({ announce: false });
       chatInput.value = '';
-      const queuedNotice = t('chat.offlineQueued', {
-        count: queued.count,
-        max: MAX_OFFLINE_CHAT_OUTBOX,
-      });
-      showChatStatus(queuedNotice);
-      announcer.announcePolite(queuedNotice, {
-        dedupeKey: 'chat-offline-queued',
-        forceRepeat: true,
-      });
+      announceChatStatus(
+        t('chat.offlineQueued', { count: queued.count, max: MAX_OFFLINE_CHAT_OUTBOX }),
+        'chat-offline-queued',
+      );
       return;
     }
     const now = performance.now();

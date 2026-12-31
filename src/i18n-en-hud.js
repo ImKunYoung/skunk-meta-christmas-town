@@ -47,6 +47,8 @@ export const MESSAGES_EN_HUD = {
   'hud.mic': 'Mic',
   'hud.megaphone': 'Megaphone',
   'hud.megaphoneAria': 'Megaphone — broadcast voice room-wide',
+  'hud.megaphonePaused': 'Megaphone · Paused',
+  'hud.megaphonePausedAria': 'Megaphone · Paused — voice stays private until you leave this zone',
   'hud.captionsShort': 'CC',
   'hud.liveCaptions': 'Live captions',
   'hud.captionsToggleAria': 'Live captions CC',
@@ -582,6 +584,8 @@ export const MESSAGES_EN_HUD = {
   'voice.spotlightZoneBadge': 'Spotlight · {name}',
   'voice.megaphoneActiveBadge': 'Megaphone active · Room-wide voice',
   'voice.spotlightActiveBadge': 'Spotlight active · Room-wide voice',
+  'voice.leaveSpotlight': 'Leave spotlight',
+  'voice.leaveSpotlightAria': 'Leave spotlight — return to proximity voice',
   'voice.spotlightZoneEntered':
     'Stepped onto stage spotlight: {name}. Your voice carries across the entire room.',
   'voice.spotlightZoneLeft':
@@ -922,6 +926,10 @@ export const MESSAGES_EN_HUD = {
   'moderation.hostChatPausedBanner': 'Room chat is paused for visitors (you can still post)',
   'moderation.hostMicsAndChatBanner':
     'Audience mics locked · Room chat paused (you can still speak and post)',
+  'moderation.spotlightMicsLockedBanner':
+    'Audience microphones are locked (you are spotlighted and can speak)',
+  'moderation.spotlightMicsAndChatBanner':
+    'Audience mics locked (you can speak) · Room chat paused',
   'moderation.bannerRegionAria': 'Room moderation status',
   'moderation.micsLockedToastTitle': 'Audience microphones locked',
   'moderation.micsLockedToastDetail':
@@ -1061,7 +1069,10 @@ export const MESSAGES_EN_HUD = {
   'moderation.spotlightLimitReached': 'Up to {max} speakers can be spotlighted at once.',
   'moderation.spotlightLimitToast': 'Up to {max} speakers can be spotlighted at once.',
   'moderation.megaphoneEnabledToast': 'Megaphone on — your voice carries room-wide.',
+  'moderation.megaphonePausedPrivateZoneToast':
+    'Megaphone paused in private zone — voice stays private until you leave this zone.',
   'moderation.megaphoneDisabledToast': 'Megaphone off — returned to proximity voice.',
+  'moderation.spotlightLeftToast': 'Left speaker spotlight — returned to proximity voice.',
   'moderation.hostSpotlightedPeer': 'Spotlighted {name} for the room.',
   'moderation.hostEndedSpotlightPeer': 'Ended speaker spotlight for {name}.',
   'moderation.spotlightGrantedTitle': 'You are in the speaker spotlight',
