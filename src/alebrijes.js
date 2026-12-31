@@ -111,12 +111,206 @@ const MAX_CLEARANCE_STEPS = 20;
 const EMOTE_COOLDOWN = 7;
 const EMOTE_REACTIONS = new Set(['wave', 'clap', 'cheer', 'heart']);
 
-function createAlebrijeMaterial(emissiveIntensity) {
+const ALEBRIJE_TEX_SIZE = 128;
+
+function clampByte(value) {
+  return value <= 0 ? 0 : value >= 255 ? 255 : Math.round(value);
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function wrapUnit(value) {
+  return ((value % 1) + 1) % 1;
+}
+
+function wrapDelta(a, b) {
+  const d = Math.abs(wrapUnit(a) - wrapUnit(b));
+  return d > 0.5 ? 1 - d : d;
+}
+
+function hash2d(x, y, seed) {
+  let n = Math.imul(x + 374761393, 668265263) ^ Math.imul(y + 1274126177, 2246822519) ^ seed;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function writeGrayPixel(buf, offset, value) {
+  const v = clampByte(value);
+  buf[offset] = v;
+  buf[offset + 1] = v;
+  buf[offset + 2] = v;
+  buf[offset + 3] = 255;
+}
+
+function createAlebrijeDataTexture(data, size, colorSpace = THREE.NoColorSpace) {
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.colorSpace = colorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildAlebrijeBodyTextures(size = ALEBRIJE_TEX_SIZE) {
+  const byteLen = size * size * 4;
+  const albedo = new Uint8Array(byteLen);
+  const rough = new Uint8Array(byteLen);
+  const bump = new Uint8Array(byteLen);
+  const emissive = new Uint8Array(byteLen);
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const idx = (y * size + x) * 4;
+
+      const grain = (hash2d(x, y, 701) - 0.5) * 0.14;
+      const carve = Math.sin((u * 6 + Math.sin(v * Math.PI * 4) * 0.32) * Math.PI * 2) * 0.5 + 0.5;
+
+      // Wavy Oaxacan folk-art chevron stripes along body length
+      const waveV = wrapUnit(v * 4 + Math.sin(u * Math.PI * 4) * 0.16);
+      const stripeDist = Math.abs(waveV - 0.5);
+      const stripeBand = 1 - smoothstep(0.09, 0.155, stripeDist);
+      const stripeGlow = 1 - smoothstep(0.022, 0.056, stripeDist);
+      const stripeGroove = 1 - smoothstep(0.008, 0.036, Math.abs(stripeDist - 0.155));
+
+      // Beaded puntillismo dot rows nestled between stripes
+      const dotU = wrapUnit(u * 8) - 0.5;
+      const dotV = wrapUnit(waveV + 0.5) - 0.5;
+      const dDot = Math.hypot(dotU * 0.5, dotV);
+      const dotPaint = 1 - smoothstep(0.085, 0.135, dDot);
+      const dotGlow = 1 - smoothstep(0.045, 0.088, dDot);
+
+      // Folk-art eye-spot rosettes on the flanks
+      const eye1 = Math.hypot(wrapDelta(u, 0.25), wrapDelta(v, 0.5));
+      const eye2 = Math.hypot(wrapDelta(u, 0.75), wrapDelta(v, 0.5));
+      const eyeDist = Math.min(eye1, eye2);
+      const eyeRing = 1 - smoothstep(0.014, 0.028, Math.abs(eyeDist - 0.082));
+      const eyePupil = 1 - smoothstep(0.022, 0.042, eyeDist);
+      const eyeHalo = 1 - smoothstep(0.075, 0.125, eyeDist);
+
+      const markingPaint = Math.max(stripeBand, dotPaint, eyeRing, eyePupil);
+      const emissiveMask = Math.max(stripeGlow * 0.88, dotGlow * 0.94, eyeRing * 0.86, eyePupil);
+
+      const baseHide = 138 + carve * 28 - stripeGroove * 28 - eyeHalo * 24 + grain * 24;
+      const albedoV = baseHide * (1 - markingPaint * 0.72) + 240 * (markingPaint * 0.72);
+      const baseRough = 178 + (1 - carve) * 34 + stripeGroove * 22 + grain * 20;
+      const roughV = baseRough * (1 - markingPaint * 0.78) + 46 * (markingPaint * 0.78);
+      const bumpV =
+        106 +
+        carve * 32 -
+        stripeGroove * 54 +
+        grain * 24 +
+        stripeBand * 44 +
+        dotPaint * 84 +
+        eyeRing * 64 +
+        eyePupil * 76;
+      const emissiveV = emissiveMask > 0.08 ? smoothstep(0.08, 0.72, emissiveMask) * 255 : 0;
+
+      writeGrayPixel(albedo, idx, albedoV);
+      writeGrayPixel(rough, idx, roughV);
+      writeGrayPixel(bump, idx, bumpV);
+      writeGrayPixel(emissive, idx, emissiveV);
+    }
+  }
+
+  return {
+    map: createAlebrijeDataTexture(albedo, size, THREE.SRGBColorSpace),
+    roughnessMap: createAlebrijeDataTexture(rough, size, THREE.NoColorSpace),
+    bumpMap: createAlebrijeDataTexture(bump, size, THREE.NoColorSpace),
+    emissiveMap: createAlebrijeDataTexture(emissive, size, THREE.NoColorSpace),
+  };
+}
+
+function buildAlebrijeWingTextures(size = ALEBRIJE_TEX_SIZE) {
+  const byteLen = size * size * 4;
+  const albedo = new Uint8Array(byteLen);
+  const rough = new Uint8Array(byteLen);
+  const bump = new Uint8Array(byteLen);
+  const emissive = new Uint8Array(byteLen);
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const idx = (y * size + x) * 4;
+
+      const grain = (hash2d(x, y, 809) - 0.5) * 0.14;
+      const feather =
+        Math.sin((v * 10 + Math.sin(u * Math.PI * 2) * 0.45) * Math.PI * 2) * 0.5 + 0.5;
+
+      // Sweeping luminous wing/tail veins along span
+      const veinPhase = wrapUnit(v * 5 + Math.sin(u * Math.PI * 2) * 0.22);
+      const veinDist = Math.abs(veinPhase - 0.5);
+      const veinRidge = 1 - smoothstep(0.038, 0.105, veinDist);
+      const veinGlow = 1 - smoothstep(0.014, 0.046, veinDist);
+      const veinGroove = 1 - smoothstep(0.008, 0.032, Math.abs(veinDist - 0.105));
+
+      // Oaxacan dot accents between veins
+      const dotU = wrapUnit(u * 6) - 0.5;
+      const dotV = wrapUnit(veinPhase + 0.5) - 0.5;
+      const dDot = Math.hypot(dotU * 0.55, dotV * 0.65);
+      const dotPaint = 1 - smoothstep(0.085, 0.135, dDot);
+      const dotGlow = 1 - smoothstep(0.042, 0.086, dDot);
+
+      // Bold wing/tail eye-spots (ocelli)
+      const eye1 = Math.hypot(wrapDelta(u, 0.68), wrapDelta(v, 0.34));
+      const eye2 = Math.hypot(wrapDelta(u, 0.68), wrapDelta(v, 0.72));
+      const eyeDist = Math.min(eye1, eye2);
+      const eyeRing = 1 - smoothstep(0.015, 0.03, Math.abs(eyeDist - 0.102));
+      const eyePupil = 1 - smoothstep(0.026, 0.048, eyeDist);
+      const eyeHalo = 1 - smoothstep(0.095, 0.145, eyeDist);
+
+      const markingPaint = Math.max(veinRidge, dotPaint, eyeRing, eyePupil);
+      const emissiveMask = Math.max(veinGlow * 0.85, dotGlow * 0.92, eyeRing * 0.9, eyePupil);
+
+      const baseMembrane = 132 + feather * 30 - veinGroove * 26 - eyeHalo * 26 + grain * 24;
+      const albedoV = baseMembrane * (1 - markingPaint * 0.74) + 244 * (markingPaint * 0.74);
+      const baseRough = 172 + (1 - feather) * 38 + veinGroove * 24 + grain * 20;
+      const roughV = baseRough * (1 - markingPaint * 0.8) + 42 * (markingPaint * 0.8);
+      const bumpV =
+        102 +
+        feather * 34 -
+        veinGroove * 52 +
+        grain * 24 +
+        veinRidge * 52 +
+        dotPaint * 78 +
+        eyeRing * 68 +
+        eyePupil * 80;
+      const emissiveV = emissiveMask > 0.08 ? smoothstep(0.08, 0.68, emissiveMask) * 255 : 0;
+
+      writeGrayPixel(albedo, idx, albedoV);
+      writeGrayPixel(rough, idx, roughV);
+      writeGrayPixel(bump, idx, bumpV);
+      writeGrayPixel(emissive, idx, emissiveV);
+    }
+  }
+
+  return {
+    map: createAlebrijeDataTexture(albedo, size, THREE.SRGBColorSpace),
+    roughnessMap: createAlebrijeDataTexture(rough, size, THREE.NoColorSpace),
+    bumpMap: createAlebrijeDataTexture(bump, size, THREE.NoColorSpace),
+    emissiveMap: createAlebrijeDataTexture(emissive, size, THREE.NoColorSpace),
+  };
+}
+
+function createAlebrijeMaterial(emissiveIntensity, textures) {
   const material = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0xffffff,
     emissiveIntensity,
-    roughness: 0.3,
+    roughness: 1.0,
+    map: textures.map,
+    roughnessMap: textures.roughnessMap,
+    bumpMap: textures.bumpMap,
+    bumpScale: 0.04,
+    emissiveMap: textures.emissiveMap,
   });
   material.customProgramCacheKey = () => 'alebrije-emissive-vcolor';
   material.onBeforeCompile = (shader) => {
@@ -204,8 +398,21 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
   tailGeo.rotateX(-Math.PI / 2);
   tailGeo.translate(0, 0, -1.1);
 
-  const matA = createAlebrijeMaterial(1.25);
-  const matB = createAlebrijeMaterial(1.4);
+  const bodyTextures = buildAlebrijeBodyTextures();
+  const wingTextures = buildAlebrijeWingTextures();
+  const ownedTextures = [
+    bodyTextures.map,
+    bodyTextures.roughnessMap,
+    bodyTextures.bumpMap,
+    bodyTextures.emissiveMap,
+    wingTextures.map,
+    wingTextures.roughnessMap,
+    wingTextures.bumpMap,
+    wingTextures.emissiveMap,
+  ];
+
+  const matA = createAlebrijeMaterial(1.25, bodyTextures);
+  const matB = createAlebrijeMaterial(1.4, wingTextures);
 
   const bodies = new THREE.InstancedMesh(bodyGeo, matA, count);
   const wings = new THREE.InstancedMesh(wingGeo, matB, count * 2);
@@ -863,6 +1070,9 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     tailGeo.dispose();
     matA.dispose();
     matB.dispose();
+    for (const tex of ownedTextures) {
+      tex.dispose();
+    }
     stardust.dispose();
   }
 
