@@ -14,7 +14,7 @@ const DRACO_EXT = 'KHR_draco_mesh_compression';
 const DEFAULT_GLB_PATH = fileURLToPath(new URL('../public/assets/ciudad.glb', import.meta.url));
 
 const DRACO_POSITION_QUANTIZATION = 13;
-const DRACO_NORMAL_QUANTIZATION = 8;
+const DRACO_NORMAL_QUANTIZATION = 7;
 const DRACO_TEXCOORD_QUANTIZATION = 9;
 const DRACO_ENCODE_SPEED = 0;
 const DRACO_DECODE_SPEED = 0;
@@ -975,10 +975,11 @@ export function weldPositions(
       key = `${x},${y},${z}`;
     }
     if (normals) {
+      const nScale = 1 << Math.max(1, DRACO_NORMAL_QUANTIZATION - 1);
       const nBase = oldIdx * 3;
-      const qnx = Math.round((normals[nBase] || 0) * 256);
-      const qny = Math.round((normals[nBase + 1] || 0) * 256);
-      const qnz = Math.round((normals[nBase + 2] || 0) * 256);
+      const qnx = Math.round((normals[nBase] || 0) * nScale);
+      const qny = Math.round((normals[nBase + 1] || 0) * nScale);
+      const qnz = Math.round((normals[nBase + 2] || 0) * nScale);
       key += `|n:${qnx},${qny},${qnz}`;
     }
     if (colors) {
@@ -2606,7 +2607,11 @@ export async function optimizeCityGlbBuffer(
     if (!canUseOfflineMaterialMerge(src.prim)) continue;
     if (src.prim.attributes?.NORMAL === undefined) {
       recordFlatMaterialUsage(src.prim.material);
-    } else if (src.prim.extras?.spatialGridTier !== SPATIAL_GRID_TIER_VERSION) {
+    } else if (src.prim.extras?.spatialGridTier === SPATIAL_GRID_TIER_VERSION) {
+      if (src.prim.attributes?.COLOR_0 !== undefined) {
+        recordFlatMaterialUsage(src.prim.material);
+      }
+    } else {
       const split = getSplitPrimitive(src.dracoExt, src.dracoBytes);
       if (split.flat) {
         recordFlatMaterialUsage(src.prim.material);
@@ -2836,18 +2841,26 @@ export async function optimizeCityGlbBuffer(
             ? encodeDracoPrimitive(encModule, decModule, welded.positions, null, welded.indices)
             : null;
       } else {
-        const pruned = pruneDegenerateTriangles(decoded.positions, decoded.indices, {
+        const weldedSmooth = weldPositions(decoded.positions, decoded.indices, {
           normals: decoded.normals,
           colors: decoded.colors,
+          colorComponents: 4,
           uvs: decoded.uvs,
           uv1s: decoded.uv1s,
+        });
+        const pruned = pruneDegenerateTriangles(weldedSmooth.positions, weldedSmooth.indices, {
+          normals: weldedSmooth.normals,
+          colors: weldedSmooth.colors,
+          uvs: weldedSmooth.uvs,
+          uv1s: weldedSmooth.uv1s,
           quantizationBits: 0,
         });
         const normCheck = sanitizeVertexNormals(pruned.positions, pruned.normals, pruned.indices);
         const fixNormals =
           normCheck.flippedCount > 0 &&
           !isFlatShadedPrimitive(pruned.positions, normCheck.normals, pruned.indices);
-        if ((pruned.droppedCount > 0 || fixNormals) && pruned.indices.length > 0) {
+        const weldedVerts = weldedSmooth.positions.length < decoded.positions.length;
+        if ((weldedVerts || pruned.droppedCount > 0 || fixNormals) && pruned.indices.length > 0) {
           cached = encodeDracoPrimitive(
             encModule,
             decModule,
@@ -2880,6 +2893,7 @@ export async function optimizeCityGlbBuffer(
     const oldMesh = meshes[oldMi];
     const passthroughOrStandalone = [];
     const groupedFlatPrims = new Map(); // groupKey -> [{ prim, dracoExt, dracoBytes }]
+    const groupedSmoothPrims = new Map(); // groupKey -> [{ prim, dracoExt, dracoBytes }]
 
     for (const prim of oldMesh.primitives) {
       const dracoExt = prim.extensions?.[DRACO_EXT];
@@ -2902,105 +2916,154 @@ export async function optimizeCityGlbBuffer(
           groupedFlatPrims.set(mergedGroup.key, list);
         }
         list.push({ prim, dracoExt, dracoBytes });
+      } else if (
+        mergedGroup &&
+        mergedGroup.emissiveMode !== 'vcolor' &&
+        prim.attributes.NORMAL !== undefined
+      ) {
+        let list = groupedSmoothPrims.get(mergedGroup.key);
+        if (!list) {
+          list = [];
+          groupedSmoothPrims.set(mergedGroup.key, list);
+        }
+        list.push({ prim, dracoExt, dracoBytes });
       } else {
         passthroughOrStandalone.push(optimizeStandaloneDracoPrimitive(prim, dracoExt, dracoBytes));
       }
     }
 
     const newPrimitives = [...passthroughOrStandalone];
-    for (const groupKey of [...groupedFlatPrims.keys()].sort()) {
-      const entries = groupedFlatPrims.get(groupKey);
-      const mergedGroup = activeMergedGroups.get(groupKey);
+    for (const [isSmoothGroup, groupedMap] of [
+      [false, groupedFlatPrims],
+      [true, groupedSmoothPrims],
+    ]) {
+      for (const groupKey of [...groupedMap.keys()].sort()) {
+        const entries = groupedMap.get(groupKey);
+        const mergedGroup = activeMergedGroups.get(groupKey);
 
-      // Sub-partition by UV/normal attribute layout so attributes stay uniform per primitive.
-      const layoutGroups = new Map();
-      for (const entry of entries) {
-        const hasUvs = entry.prim.attributes.TEXCOORD_0 !== undefined;
-        const hasUv1s = entry.prim.attributes.TEXCOORD_1 !== undefined;
-        const keepNormals = hasUvs && entry.prim.attributes.NORMAL !== undefined;
-        const layoutKey = `u:${hasUvs ? 1 : 0}|u1:${hasUv1s ? 1 : 0}|n:${keepNormals ? 1 : 0}`;
-        let sub = layoutGroups.get(layoutKey);
-        if (!sub) {
-          sub = { hasUvs, hasUv1s, keepNormals, entries: [] };
-          layoutGroups.set(layoutKey, sub);
+        // Sub-partition by UV/normal attribute layout so attributes stay uniform per primitive.
+        const layoutGroups = new Map();
+        for (const entry of entries) {
+          const hasUvs = entry.prim.attributes.TEXCOORD_0 !== undefined;
+          const hasUv1s = entry.prim.attributes.TEXCOORD_1 !== undefined;
+          const keepNormals =
+            (isSmoothGroup || hasUvs) && entry.prim.attributes.NORMAL !== undefined;
+          const layoutKey = `u:${hasUvs ? 1 : 0}|u1:${hasUv1s ? 1 : 0}|n:${keepNormals ? 1 : 0}`;
+          let sub = layoutGroups.get(layoutKey);
+          if (!sub) {
+            sub = { hasUvs, hasUv1s, keepNormals, entries: [] };
+            layoutGroups.set(layoutKey, sub);
+          }
+          sub.entries.push(entry);
         }
-        sub.entries.push(entry);
-      }
 
-      for (const layoutKey of [...layoutGroups.keys()].sort()) {
-        const { hasUvs, hasUv1s, keepNormals, entries: subEntries } = layoutGroups.get(layoutKey);
+        for (const layoutKey of [...layoutGroups.keys()].sort()) {
+          const { hasUvs, hasUv1s, keepNormals, entries: subEntries } = layoutGroups.get(layoutKey);
 
-        // Fast-path: single primitive already using the canonical vertex-color material and matching layout.
-        if (
-          subEntries.length === 1 &&
-          subEntries[0].prim.material === mergedGroup.materialIndex &&
-          subEntries[0].prim.attributes.COLOR_0 !== undefined &&
-          Boolean(subEntries[0].prim.attributes.NORMAL !== undefined) === keepNormals
-        ) {
-          newPrimitives.push(
-            buildPassthroughDracoPrimitive(
-              subEntries[0].prim,
-              subEntries[0].dracoExt,
-              subEntries[0].dracoBytes,
-            ),
+          // Fast-path: single primitive already using the canonical vertex-color material and matching layout.
+          if (
+            subEntries.length === 1 &&
+            subEntries[0].prim.material === mergedGroup.materialIndex &&
+            subEntries[0].prim.attributes.COLOR_0 !== undefined &&
+            Boolean(subEntries[0].prim.attributes.NORMAL !== undefined) === keepNormals
+          ) {
+            newPrimitives.push(
+              buildPassthroughDracoPrimitive(
+                subEntries[0].prim,
+                subEntries[0].dracoExt,
+                subEntries[0].dracoBytes,
+              ),
+            );
+            continue;
+          }
+
+          const merged = {
+            positionChunks: [],
+            normalChunks: keepNormals ? [] : null,
+            colorChunks: [],
+            uvChunks: hasUvs ? [] : null,
+            uv1Chunks: hasUv1s ? [] : null,
+            indexChunks: [],
+            totalVertices: 0,
+            totalIndices: 0,
+          };
+          for (const { prim, dracoExt, dracoBytes } of subEntries) {
+            const decoded = getDecodedPrimitive(dracoExt, dracoBytes);
+            const flatDecoded =
+              !keepNormals && decoded.normals ? { ...decoded, normals: null } : decoded;
+            const { fillRgba16, alphaScale } = getSourceColorParams(prim.material, mergedGroup);
+            transformAndAppend(merged, flatDecoded, null, fillRgba16, alphaScale);
+          }
+
+          const positions = concatTypedArrays(
+            Float32Array,
+            merged.positionChunks,
+            merged.totalVertices * 3,
           );
-          continue;
+          const normals = keepNormals
+            ? concatTypedArrays(Float32Array, merged.normalChunks, merged.totalVertices * 3)
+            : null;
+          const colors = concatTypedArrays(
+            Uint16Array,
+            merged.colorChunks,
+            merged.totalVertices * 4,
+          );
+          const uvs = hasUvs
+            ? concatTypedArrays(Float32Array, merged.uvChunks, merged.totalVertices * 2)
+            : null;
+          const uv1s = hasUv1s
+            ? concatTypedArrays(Float32Array, merged.uv1Chunks, merged.totalVertices * 2)
+            : null;
+          const indices = concatTypedArrays(Uint32Array, merged.indexChunks, merged.totalIndices);
+
+          const welded = weldPositions(positions, indices, {
+            normals,
+            colors,
+            colorComponents: 4,
+            uvs,
+            uv1s,
+          });
+          if (welded.indices.length === 0) continue;
+          let finalPositions = welded.positions;
+          let finalNormals = welded.normals ?? null;
+          let finalIndices = welded.indices;
+          let finalColors = welded.colors;
+          let finalUvs = welded.uvs ?? null;
+          let finalUv1s = welded.uv1s ?? null;
+          if (isSmoothGroup && finalNormals) {
+            const pruned = pruneDegenerateTriangles(finalPositions, finalIndices, {
+              normals: finalNormals,
+              colors: finalColors,
+              colorComponents: 4,
+              uvs: finalUvs,
+              uv1s: finalUv1s,
+              quantizationBits: 0,
+            });
+            finalPositions = pruned.positions;
+            finalIndices = pruned.indices;
+            finalColors = pruned.colors ?? finalColors;
+            finalUvs = pruned.uvs ?? finalUvs;
+            finalUv1s = pruned.uv1s ?? finalUv1s;
+            if (finalIndices.length === 0) continue;
+            const normCheck = sanitizeVertexNormals(finalPositions, pruned.normals, finalIndices);
+            finalNormals =
+              normCheck.flippedCount > 0 &&
+              !isFlatShadedPrimitive(finalPositions, normCheck.normals, finalIndices)
+                ? normCheck.normals
+                : pruned.normals;
+          }
+          const encoded = encodeDracoPrimitive(
+            encModule,
+            decModule,
+            finalPositions,
+            finalNormals,
+            finalIndices,
+            finalColors,
+            finalUvs,
+            finalUv1s,
+          );
+          newPrimitives.push(buildEncodedDracoPrimitive(encoded, mergedGroup.materialIndex, 4));
         }
-
-        const merged = {
-          positionChunks: [],
-          normalChunks: keepNormals ? [] : null,
-          colorChunks: [],
-          uvChunks: hasUvs ? [] : null,
-          uv1Chunks: hasUv1s ? [] : null,
-          indexChunks: [],
-          totalVertices: 0,
-          totalIndices: 0,
-        };
-        for (const { prim, dracoExt, dracoBytes } of subEntries) {
-          const decoded = getDecodedPrimitive(dracoExt, dracoBytes);
-          const flatDecoded =
-            !keepNormals && decoded.normals ? { ...decoded, normals: null } : decoded;
-          const { fillRgba16, alphaScale } = getSourceColorParams(prim.material, mergedGroup);
-          transformAndAppend(merged, flatDecoded, null, fillRgba16, alphaScale);
-        }
-
-        const positions = concatTypedArrays(
-          Float32Array,
-          merged.positionChunks,
-          merged.totalVertices * 3,
-        );
-        const normals = keepNormals
-          ? concatTypedArrays(Float32Array, merged.normalChunks, merged.totalVertices * 3)
-          : null;
-        const colors = concatTypedArrays(Uint16Array, merged.colorChunks, merged.totalVertices * 4);
-        const uvs = hasUvs
-          ? concatTypedArrays(Float32Array, merged.uvChunks, merged.totalVertices * 2)
-          : null;
-        const uv1s = hasUv1s
-          ? concatTypedArrays(Float32Array, merged.uv1Chunks, merged.totalVertices * 2)
-          : null;
-        const indices = concatTypedArrays(Uint32Array, merged.indexChunks, merged.totalIndices);
-
-        const welded = weldPositions(positions, indices, {
-          normals,
-          colors,
-          colorComponents: 4,
-          uvs,
-          uv1s,
-        });
-        if (welded.indices.length === 0) continue;
-        const encoded = encodeDracoPrimitive(
-          encModule,
-          decModule,
-          welded.positions,
-          welded.normals ?? null,
-          welded.indices,
-          welded.colors,
-          welded.uvs ?? null,
-          welded.uv1s ?? null,
-        );
-        newPrimitives.push(buildEncodedDracoPrimitive(encoded, mergedGroup.materialIndex, 4));
       }
     }
 
@@ -3085,10 +3148,10 @@ export async function optimizeCityGlbBuffer(
         bucket.sources.push({ ...src, decoded: null });
       }
     } else if (prim.extras?.spatialGridTier === SPATIAL_GRID_TIER_VERSION) {
-      const isMergedNorm = Boolean(mergedGroup && hasUvs && prim.attributes.COLOR_0 !== undefined);
+      const isMergedNorm = Boolean(mergedGroup && prim.attributes.COLOR_0 !== undefined);
       const bucket = getOrCreateSingleUseBucket(
         isMergedNorm
-          ? `flat-merged-n|${mergedGroup.key}|${uvTag}`
+          ? `${hasUvs ? 'flat-merged-n' : 'smooth-merged'}|${mergedGroup.key}|${uvTag}`
           : `smooth|${prim.material ?? -1}|${uvTag}`,
         {
           material: isMergedNorm ? mergedGroup.materialIndex : prim.material,
@@ -3147,19 +3210,44 @@ export async function optimizeCityGlbBuffer(
         }
       }
       if (split.smooth) {
-        const bucket = getOrCreateSingleUseBucket(`smooth|${prim.material ?? -1}|${uvTag}`, {
-          material: prim.material,
-          mode,
-          hasColors: false,
-          hasNormals: true,
-          hasUvs,
-          hasUv1s,
-        });
-        bucket.sources.push({
-          ...src,
-          decoded: split.smooth,
-          wasSplit: Boolean(split.flat),
-        });
+        const srcMatName = workingMaterials[prim.material]?.name ?? '';
+        const keepStandaloneEmissive =
+          mergedGroup?.emissiveMode === 'vcolor' &&
+          (srcMatName === 'Coco | aqua' ||
+            srcMatName === 'Coco | candle' ||
+            srcMatName === 'Coco | cream' ||
+            srcMatName === 'Coco | fuchsia' ||
+            srcMatName === 'Coco | neon-gold');
+        if (mergedGroup && !keepStandaloneEmissive) {
+          const bucket = getOrCreateSingleUseBucket(`smooth-merged|${mergedGroup.key}|${uvTag}`, {
+            material: mergedGroup.materialIndex,
+            mode,
+            hasColors: true,
+            hasNormals: true,
+            hasUvs,
+            hasUv1s,
+            mergedGroup,
+          });
+          bucket.sources.push({
+            ...src,
+            decoded: split.smooth,
+            wasSplit: Boolean(split.flat),
+          });
+        } else {
+          const bucket = getOrCreateSingleUseBucket(`smooth|${prim.material ?? -1}|${uvTag}`, {
+            material: prim.material,
+            mode,
+            hasColors: false,
+            hasNormals: true,
+            hasUvs,
+            hasUv1s,
+          });
+          bucket.sources.push({
+            ...src,
+            decoded: split.smooth,
+            wasSplit: Boolean(split.flat),
+          });
+        }
       }
     }
   }
@@ -3336,14 +3424,16 @@ export async function optimizeCityGlbBuffer(
         let chunkColors = chunk.colors;
         let chunkUvs = chunk.uvs;
         let chunkUv1s = chunk.uv1s;
-        if (bucket.mode === 4 && !chunkNorm) {
+        if (bucket.mode === 4) {
           const chunkWelded = weldPositions(chunkPos, chunkIndices, {
+            normals: chunkNorm,
             colors: chunkColors,
             colorComponents: 4,
             uvs: chunkUvs,
             uv1s: chunkUv1s,
           });
           chunkPos = chunkWelded.positions;
+          if (chunkNorm) chunkNorm = chunkWelded.normals;
           chunkIndices = chunkWelded.indices;
           if (chunkColors) chunkColors = chunkWelded.colors;
           if (chunkUvs) chunkUvs = chunkWelded.uvs;

@@ -753,6 +753,9 @@ test('applyToScene compensates ORM means idempotently, preserves distinct metal 
 
 test('resolveMaterialPbrSet maps split matte buckets accurately and applyToScene binds all 6 PBR sets on public/assets/ciudad.glb', async () => {
   for (const [name, expected] of [
+    ['Coco | VCol_PBR_Front_plaster_r84_m0', 'plaster'],
+    ['Coco | VCol_PBR_Front_paving_r72_m0', 'paving'],
+    ['Coco | VCol_PBR_Front_masonry_r88_m0', 'masonry'],
     ['Coco | VCol_PBR_Front_plaster_r80_m0', 'plaster'],
     ['Coco | VCol_PBR_Front_paving_r80_m0', 'paving'],
     ['Coco | VCol_PBR_Front_masonry_r80_m0', 'masonry'],
@@ -790,7 +793,8 @@ test('resolveMaterialPbrSet maps split matte buckets accurately and applyToScene
   );
 
   let foundMarble = false;
-  let foundUntexturedMatte = false;
+  let foundUntexturedFoliage = false;
+  let foundUntexturedNavy = false;
   city.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -798,13 +802,23 @@ test('resolveMaterialPbrSet maps split matte buckets accurately and applyToScene
       if (mat.name === 'Coco | VCol_PBR_Front_r36_m0') {
         foundMarble = true;
         assert.equal(mat.userData?.pbrSet, undefined, 'marble r36_m0 must remain untextured');
-      } else if (mat.name === 'Coco | VCol_PBR_Front_r80_m0') {
-        foundUntexturedMatte = true;
-        assert.equal(mat.userData?.pbrSet, undefined, 'foliage/eye r80_m0 must remain untextured');
+      } else if (mat.name === 'Coco | leaf') {
+        foundUntexturedFoliage = true;
+        assert.equal(mat.userData?.pbrSet, undefined, 'foliage leaf must remain untextured');
+      } else if (mat.name === 'Coco | navy') {
+        foundUntexturedNavy = true;
+        assert.equal(mat.userData?.pbrSet, undefined, 'navy window glass must remain untextured');
       }
     }
   });
   assert.ok(foundMarble, 'expected marble r36_m0 material in ciudad.glb scene');
-  assert.ok(foundUntexturedMatte, 'expected untextured matte r80_m0 material in ciudad.glb scene');
+  assert.ok(
+    foundUntexturedFoliage,
+    'expected untextured foliage leaf material in ciudad.glb scene',
+  );
+  assert.ok(
+    foundUntexturedNavy,
+    'expected untextured dark glass navy material in ciudad.glb scene',
+  );
   manager.dispose();
 });
