@@ -72,6 +72,7 @@ import { spots } from '../shared/navigation.js';
 import { setFieldErrorState } from './field-error.js';
 import {
   findAdjacentEntry,
+  focusElement,
   preserveFocusAcrossUpdate,
   reconcileChildren,
   resolveTablistNavigationIndex,
@@ -1328,6 +1329,7 @@ export function createPrivateZoneHudController({
   screenFsAnnotateOffEl = null,
   screenFsAnnotatePointerEl = null,
   screenFsAnnotateDrawEl = null,
+  screenFsAnnotateHintEl = null,
   screenFsLockDividerEl = null,
   screenFsLockBadgeEl = null,
   screenFsLockTextEl = null,
@@ -5410,6 +5412,27 @@ export function createPrivateZoneHudController({
         screenAnnotateHintEl.textContent = translate('meeting.screenAnnotateFadeHint');
         if (screenAnnotateHintEl.dataset) screenAnnotateHintEl.dataset.state = 'default';
       }
+      if (screenFsAnnotateHintEl) {
+        screenFsAnnotateHintEl.textContent = translate('meeting.screenAnnotateFadeHint');
+        if (screenFsAnnotateHintEl.dataset) screenFsAnnotateHintEl.dataset.state = 'default';
+      }
+      if (screenAnnotationCanvasEl) {
+        preserveFocusAcrossUpdate(
+          screenAnnotationCanvasEl,
+          () => {
+            screenAnnotationCanvasEl.setAttribute?.('aria-hidden', 'true');
+            screenAnnotationCanvasEl.removeAttribute?.('tabindex');
+            screenAnnotationCanvasEl.removeAttribute?.('role');
+            screenAnnotationCanvasEl.removeAttribute?.('aria-label');
+            screenAnnotationCanvasEl.removeAttribute?.('aria-describedby');
+          },
+          {
+            doc: screenDoc,
+            candidates: [screenShareBtnEl, screenToggleEl],
+            fallback: focusWorld,
+          },
+        );
+      }
       if (screenFsToolbarEl) screenFsToolbarEl.hidden = true;
       if (screenFsLockDividerEl) screenFsLockDividerEl.hidden = true;
       if (screenFsLockBadgeEl) screenFsLockBadgeEl.hidden = true;
@@ -5927,10 +5950,21 @@ export function createPrivateZoneHudController({
       if (isAnnotationLocked) {
         screenAnnotateHintEl.textContent = presenterLockLabel;
         if (screenAnnotateHintEl.dataset) screenAnnotateHintEl.dataset.state = 'locked';
+      } else if (activeAnnotationMode === 'pointer') {
+        screenAnnotateHintEl.textContent = translate('meeting.screenAnnotatePointerHint');
+        if (screenAnnotateHintEl.dataset) screenAnnotateHintEl.dataset.state = 'default';
       } else {
         screenAnnotateHintEl.textContent = translate('meeting.screenAnnotateFadeHint');
         if (screenAnnotateHintEl.dataset) screenAnnotateHintEl.dataset.state = 'default';
       }
+    }
+    if (screenFsAnnotateHintEl) {
+      if (!isAnnotationLocked && activeAnnotationMode === 'pointer') {
+        screenFsAnnotateHintEl.textContent = translate('meeting.screenAnnotatePointerHint');
+      } else {
+        screenFsAnnotateHintEl.textContent = translate('meeting.screenAnnotateFadeHint');
+      }
+      if (screenFsAnnotateHintEl.dataset) screenFsAnnotateHintEl.dataset.state = 'default';
     }
     const isFs = Boolean(
       screenDoc?.fullscreenElement && screenDoc.fullscreenElement === screenStageEl,
@@ -5938,9 +5972,66 @@ export function createPrivateZoneHudController({
     if (screenFsToolbarEl) {
       setElementHidden(screenFsToolbarEl, !isFs, {
         doc: screenDoc,
-        candidates: [screenFullscreenBtnEl, screenStopBtnEl, screenShareBtnEl, screenToggleEl],
+        candidates: [
+          screenDoc?.activeElement === screenFsAnnotatePointerEl ? screenAnnotatePointerEl : null,
+          screenFullscreenBtnEl,
+          screenStopBtnEl,
+          screenShareBtnEl,
+          screenToggleEl,
+        ],
         fallback: focusWorld,
       });
+    }
+    if (screenAnnotationCanvasEl) {
+      const isPointerKeyboardInteractive = Boolean(
+        canAnnotate && activeAnnotationMode === 'pointer',
+      );
+      if (isPointerKeyboardInteractive) {
+        const activeHintId =
+          isFs && screenFsAnnotateHintEl
+            ? screenFsAnnotateHintEl.id || 'meeting-screen-fs-annotate-hint'
+            : screenAnnotateHintEl?.id || 'meeting-screen-annotate-hint';
+        screenAnnotationCanvasEl.setAttribute?.('tabindex', '0');
+        screenAnnotationCanvasEl.setAttribute?.('aria-hidden', 'false');
+        screenAnnotationCanvasEl.setAttribute?.('role', 'img');
+        screenAnnotationCanvasEl.setAttribute?.(
+          'aria-label',
+          translate('meeting.screenAnnotationCanvasAria'),
+        );
+        screenAnnotationCanvasEl.setAttribute?.('aria-describedby', activeHintId);
+      } else {
+        preserveFocusAcrossUpdate(
+          screenAnnotationCanvasEl,
+          () => {
+            screenAnnotationCanvasEl.setAttribute?.('aria-hidden', 'true');
+            screenAnnotationCanvasEl.removeAttribute?.('tabindex');
+            screenAnnotationCanvasEl.removeAttribute?.('role');
+            screenAnnotationCanvasEl.removeAttribute?.('aria-label');
+            screenAnnotationCanvasEl.removeAttribute?.('aria-describedby');
+          },
+          {
+            doc: screenDoc,
+            candidates: isFs
+              ? [
+                  screenFsAnnotatePointerEl,
+                  screenFsExitBtnEl,
+                  screenAnnotatePointerEl,
+                  screenFullscreenBtnEl,
+                  screenStopBtnEl,
+                  screenShareBtnEl,
+                  screenToggleEl,
+                ]
+              : [
+                  screenAnnotatePointerEl,
+                  screenFullscreenBtnEl,
+                  screenStopBtnEl,
+                  screenShareBtnEl,
+                  screenToggleEl,
+                ],
+            fallback: focusWorld,
+          },
+        );
+      }
     }
     if (screenFsLockDividerEl) {
       screenFsLockDividerEl.hidden = !lock;
@@ -6512,6 +6603,9 @@ export function createPrivateZoneHudController({
     }
     if (elements.screenFsAnnotateDrawEl !== undefined) {
       screenFsAnnotateDrawEl = elements.screenFsAnnotateDrawEl;
+    }
+    if (elements.screenFsAnnotateHintEl !== undefined) {
+      screenFsAnnotateHintEl = elements.screenFsAnnotateHintEl;
     }
     if (elements.screenFsLockDividerEl !== undefined) {
       screenFsLockDividerEl = elements.screenFsLockDividerEl;
@@ -8837,6 +8931,7 @@ export function createPrivateMeetingRuntime({
   const screenFsAnnotateOffEl = getElementById('meeting-screen-fs-annotate-off');
   const screenFsAnnotatePointerEl = getElementById('meeting-screen-fs-annotate-pointer');
   const screenFsAnnotateDrawEl = getElementById('meeting-screen-fs-annotate-draw');
+  const screenFsAnnotateHintEl = getElementById('meeting-screen-fs-annotate-hint');
   const screenFsLockDividerEl = getElementById('meeting-screen-fs-lock-divider');
   const screenFsLockBadgeEl = getElementById('meeting-screen-fs-lock-badge');
   const screenFsLockTextEl = getElementById('meeting-screen-fs-lock-text');
@@ -8893,6 +8988,7 @@ export function createPrivateMeetingRuntime({
     pointerIdleMs: MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS,
   });
   let screenAnnotationMode = 'off';
+  let screenPointerSurface = null;
   let screenAnnotationRafId = null;
   let screenAnnotationTimerId = null;
   let lastScreenPointerSentAt = -Infinity;
@@ -9080,6 +9176,7 @@ export function createPrivateMeetingRuntime({
     }
     localScreenPointerVisible = false;
     lastScreenPointerSentAt = -Infinity;
+    screenPointerSurface?.reset?.();
     if (resetMode) {
       screenAnnotationMode = 'off';
     }
@@ -9087,20 +9184,74 @@ export function createPrivateMeetingRuntime({
     renderScreenAnnotationsFrame(nowFn());
   }
 
-  function setScreenAnnotationMode(nextMode, { emitHide = true, sync = true } = {}) {
+  function setScreenAnnotationMode(
+    nextMode,
+    { emitHide = true, sync = true, announce = false, restoreFocus = false } = {},
+  ) {
+    const prevMode = screenAnnotationMode;
     const normalized = nextMode === 'pointer' || nextMode === 'draw' ? nextMode : 'off';
     const active = getActiveScreenSession();
     const lockedByOther = Boolean(active && isSlideLockedByOther(active.spotId));
     const targetMode = active && !lockedByOther ? normalized : 'off';
-    if (screenAnnotationMode === 'pointer' && targetMode !== 'pointer') {
+    if (prevMode === 'pointer' && targetMode !== 'pointer') {
       hideLocalScreenPointer({ emitHide: emitHide && !lockedByOther });
+      screenPointerSurface?.reset?.();
     }
-    if (screenAnnotationMode === 'draw' && targetMode !== 'draw' && activeScreenStroke) {
+    if (prevMode === 'draw' && targetMode !== 'draw' && activeScreenStroke) {
       flushActiveScreenStroke({ final: true, emit: Boolean(active && !lockedByOther) });
     }
     screenAnnotationMode = targetMode;
     if (sync) {
       controller?.syncScreen();
+    }
+    if (restoreFocus && prevMode === 'pointer' && targetMode !== 'pointer') {
+      const screenDoc = resolveDoc(
+        screenStageEl,
+        screenAnnotationCanvasEl,
+        screenFsAnnotatePointerEl,
+        screenAnnotatePointerEl,
+      );
+      const isFs = Boolean(
+        screenDoc?.fullscreenElement && screenDoc.fullscreenElement === screenStageEl,
+      );
+      const preferredTarget = isFs ? screenFsAnnotatePointerEl : screenAnnotatePointerEl;
+      if (preferredTarget && screenDoc?.activeElement !== preferredTarget) {
+        const candidates = isFs
+          ? [
+              screenFsAnnotatePointerEl,
+              screenAnnotatePointerEl,
+              screenFsExitBtnEl,
+              screenFullscreenBtnEl,
+              screenStopBtnEl,
+              screenShareBtnEl,
+              screenToggleEl,
+            ]
+          : [
+              screenAnnotatePointerEl,
+              screenFullscreenBtnEl,
+              screenStopBtnEl,
+              screenShareBtnEl,
+              screenToggleEl,
+            ];
+        for (const candidate of candidates) {
+          if (focusElement(candidate, { doc: screenDoc })) {
+            break;
+          }
+        }
+      }
+    }
+    if (announce) {
+      if (targetMode === 'pointer' && prevMode !== 'pointer') {
+        announcer?.announcePolite?.(translate('meeting.screenPointerEnabledAnnounce'), {
+          dedupeKey: MEETING_SCREEN_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+      } else if (prevMode === 'pointer' && targetMode !== 'pointer') {
+        announcer?.announcePolite?.(translate('meeting.screenPointerDisabledAnnounce'), {
+          dedupeKey: MEETING_SCREEN_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+      }
     }
     renderScreenAnnotationsFrame(nowFn());
   }
@@ -9275,6 +9426,7 @@ export function createPrivateMeetingRuntime({
     screenFsAnnotateOffEl,
     screenFsAnnotatePointerEl,
     screenFsAnnotateDrawEl,
+    screenFsAnnotateHintEl,
     screenFsLockDividerEl,
     screenFsLockBadgeEl,
     screenFsLockTextEl,
@@ -9290,7 +9442,12 @@ export function createPrivateMeetingRuntime({
     onSelectScreenShare: (sessionId) => screenShare.selectShare(sessionId),
     getScreenAnnotationMode: () => screenAnnotationMode,
     onResetScreenAnnotationMode: ({ emitHide = true, sync = true } = {}) => {
-      setScreenAnnotationMode('off', { emitHide, sync });
+      setScreenAnnotationMode('off', {
+        emitHide,
+        sync,
+        announce: emitHide && screenAnnotationMode === 'pointer',
+        restoreFocus: emitHide,
+      });
     },
     onScreenSessionChange: () => {
       clearScreenAnnotations({ resetMode: true, emitHide: false });
@@ -10573,8 +10730,45 @@ export function createPrivateMeetingRuntime({
       ['draw', screenFsAnnotateDrawEl],
     ]) {
       btn?.addEventListener?.('click', () => {
-        setScreenAnnotationMode(mode);
+        setScreenAnnotationMode(mode, { announce: true });
       });
+    }
+    function updateLocalScreenPointerCoords(rawX, rawY, { immediate = false } = {}) {
+      const active = getActiveScreenSession();
+      const self = getSelf?.() ?? null;
+      if (!active || !self?.id) return false;
+      if (isSlideLockedByOther(active.spotId)) {
+        setScreenAnnotationMode('off', { emitHide: false });
+        return false;
+      }
+      const clampedX = Math.min(1, Math.max(0, Number.isFinite(rawX) ? rawX : 0.5));
+      const clampedY = Math.min(1, Math.max(0, Number.isFinite(rawY) ? rawY : 0.5));
+      const now = nowFn();
+      const color = MEETING_SCREEN_ANNOTATION_DEFAULT_POINTER_COLOR;
+      localScreenPointerVisible = true;
+      screenAnnotationStore.setPointer({
+        authorId: self.id,
+        authorName: self.name || '',
+        x: clampedX,
+        y: clampedY,
+        color,
+        now,
+      });
+      renderScreenAnnotationsFrame(now);
+      if (
+        immediate ||
+        now - lastScreenPointerSentAt >= MEETING_SCREEN_ANNOTATION_POINTER_THROTTLE_MS
+      ) {
+        lastScreenPointerSentAt = now;
+        triggerMeetingScreenAnnotation?.(active.spotId, {
+          action: 'pointer',
+          sessionId: active.sessionId,
+          x: clampedX,
+          y: clampedY,
+          color,
+        });
+      }
+      return true;
     }
     function updateLocalScreenPointer(event, { immediate = false } = {}) {
       const active = getActiveScreenSession();
@@ -10597,33 +10791,50 @@ export function createPrivateMeetingRuntime({
         if (localScreenPointerVisible) hideLocalScreenPointer({ emitHide: true });
         return false;
       }
-      const now = nowFn();
-      const color = MEETING_SCREEN_ANNOTATION_DEFAULT_POINTER_COLOR;
-      localScreenPointerVisible = true;
-      screenAnnotationStore.setPointer({
-        authorId: self.id,
-        authorName: self.name || '',
-        x: coords.x,
-        y: coords.y,
-        color,
-        now,
-      });
-      renderScreenAnnotationsFrame(now);
-      if (
-        immediate ||
-        now - lastScreenPointerSentAt >= MEETING_SCREEN_ANNOTATION_POINTER_THROTTLE_MS
-      ) {
-        lastScreenPointerSentAt = now;
-        triggerMeetingScreenAnnotation?.(active.spotId, {
-          action: 'pointer',
-          sessionId: active.sessionId,
-          x: coords.x,
-          y: coords.y,
-          color,
-        });
-      }
-      return true;
+      screenPointerSurface?.setPosition?.(coords.x, coords.y);
+      return updateLocalScreenPointerCoords(coords.x, coords.y, { immediate });
     }
+    screenPointerSurface = createKeyboard2DSurfaceController({
+      initialX: 0.5,
+      initialY: 0.5,
+      isEnabled: () => {
+        if (screenAnnotationMode !== 'pointer') return false;
+        const active = getActiveScreenSession();
+        if (!active || isSlideLockedByOther(active.spotId)) {
+          setScreenAnnotationMode('off', { emitHide: false });
+          return false;
+        }
+        return true;
+      },
+      allowActionKey: false,
+      allowEscapeKey: true,
+      onMove: ({ x, y }) => {
+        updateLocalScreenPointerCoords(x, y, { immediate: false });
+      },
+      onEscape: () => {
+        setScreenAnnotationMode('off', {
+          emitHide: true,
+          sync: true,
+          announce: true,
+          restoreFocus: true,
+        });
+      },
+    });
+    screenAnnotationCanvasEl?.addEventListener?.('keydown', (event) => {
+      if (screenAnnotationMode !== 'pointer') return;
+      screenPointerSurface.handleKeyDown(event);
+    });
+    screenAnnotationCanvasEl?.addEventListener?.('focus', () => {
+      if (screenAnnotationMode !== 'pointer') return;
+      if (activeScreenPointer) return;
+      const pos = screenPointerSurface?.getPosition?.() ?? { x: 0.5, y: 0.5 };
+      updateLocalScreenPointerCoords(pos.x, pos.y, { immediate: !localScreenPointerVisible });
+    });
+    screenAnnotationCanvasEl?.addEventListener?.('blur', () => {
+      if (screenAnnotationMode === 'pointer' && !activeScreenPointer && localScreenPointerVisible) {
+        hideLocalScreenPointer({ emitHide: true });
+      }
+    });
     screenAnnotationCanvasEl?.addEventListener?.('pointerdown', (event) => {
       if (event.button !== undefined && event.button !== 0) return;
       const active = getActiveScreenSession();
@@ -13600,6 +13811,7 @@ export function createPrivateMeetingRuntime({
     lastViewportSyncSentAt = -Infinity;
     boardCanvasFocused = false;
     slidePointerSurface?.reset?.();
+    screenPointerSurface?.reset?.();
     boardKeyboardSurface?.reset?.();
     boardMinimapKeyboardSurface?.reset?.();
     meetingPresenters.clear();

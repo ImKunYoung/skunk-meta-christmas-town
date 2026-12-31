@@ -2438,6 +2438,11 @@
   touch-action: none;
   cursor: crosshair;
 }
+.meeting-screen-annotation-canvas:focus-visible,
+#meeting-screen-annotation-canvas:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: -2px;
+}
 .meeting-screen-pointers-layer {
   position: absolute;
   left: 0;

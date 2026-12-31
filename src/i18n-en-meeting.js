@@ -342,11 +342,16 @@ export const MESSAGES_EN_MEETING = {
   'meeting.screenVideoAria': 'Live shared screen video',
   'meeting.screenViewControlsAria': 'Screen view controls',
   'meeting.screenAnnotationModeAria': 'Live annotation mode',
+  'meeting.screenAnnotationCanvasAria': 'Shared screen laser pointer surface',
   'meeting.screenAnnotateOff': 'Off',
   'meeting.screenAnnotatePointer': 'Pointer',
   'meeting.screenAnnotateDraw': 'Draw',
   'meeting.screenAnnotateFadeHint': 'Fades in 4s',
+  'meeting.screenAnnotatePointerHint': 'Arrows move · Shift+Arrows fine · Home center · Esc exit',
   'meeting.screenAnnotateLockedHint': 'Presenter Lock: {name}',
+  'meeting.screenPointerEnabledAnnounce':
+    'Screen pointer enabled. Focus the shared screen and use Arrow keys to move, Shift plus Arrows for fine steps, Home to center, and Escape to exit.',
+  'meeting.screenPointerDisabledAnnounce': 'Screen pointer disabled.',
   'meeting.screenFsToolbarAria': 'Fullscreen screen annotation controls',
   'meeting.screenIdleTitle': 'Share your screen, window, or browser tab',
   'meeting.screenIdleDetail':
