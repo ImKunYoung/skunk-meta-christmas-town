@@ -1311,6 +1311,8 @@ export function clearGothicCastleCorridor(city) {
   return { trimmedRails, clearedSpires, splitRailTris };
 }
 
+export const INTERIOR_ZONE_FILL = 0.45;
+
 export function applyMoodAtmosphereValues(
   hemiLight,
   personalLight,
@@ -1324,15 +1326,15 @@ export function applyMoodAtmosphereValues(
   const k = 1 - g;
   hemiLight.color.setRGB(0.545 + 0.345 * g, 0.349 + 0.19 * g, 0.914 - 0.659 * g);
   hemiLight.groundColor.setRGB(
-    (0.21 + 0.105 * zf) * k + 0.42 * g,
-    (0.044 + 0.036 * zf) * k + 0.21 * g,
-    (0.18 + 0.082 * zf) * k + 0.09 * g,
+    (0.21 + 0.26 * zf) * k + 0.42 * g,
+    (0.044 + 0.156 * zf) * k + 0.21 * g,
+    (0.18 + 0.18 * zf) * k + 0.09 * g,
   );
-  hemiLight.intensity = 1.14 + 0.24 * zf + 0.18 * g;
+  hemiLight.intensity = 1.14 + 0.32 * zf + 0.18 * g;
   personalLight.color.setRGB(1, 0.468 - 0.088 * g, 0.084 - 0.042 * g);
-  personalLight.distance = 16 + 12 * zf + 8 * g;
-  personalLight.decay = 1.85 - 0.4 * zf - 0.2 * g;
-  personalLight.intensity = 2.1 + 0.9 * zf + 1.1 * g;
+  personalLight.distance = 16 + 16 * zf + 8 * g;
+  personalLight.decay = 1.85 - 0.55 * zf - 0.2 * g;
+  personalLight.intensity = 2.1 + 1.3 * zf + 1.1 * g;
   if (bloomPass) {
     const bs = baseBloom?.bloomStrength ?? baseBloom?.strength ?? 0.095;
     const br = baseBloom?.bloomRadius ?? baseBloom?.radius ?? 0.16;
@@ -1358,7 +1360,9 @@ export function createMoodAtmosphereController({
     if (!player) return 0;
     if (targetMood === 'cave' || targetMood === 'tunnel') return 1;
     const f = player.floor;
-    return Number.isFinite(f) ? Math.min(1, Math.max(0, (-0.2 - f) / 3.4)) : 0;
+    const depthFill = Number.isFinite(f) ? Math.min(1, Math.max(0, (-0.2 - f) / 3.4)) : 0;
+    if (targetMood === 'interior') return Math.max(INTERIOR_ZONE_FILL, depthFill);
+    return depthFill;
   }
 
   return {

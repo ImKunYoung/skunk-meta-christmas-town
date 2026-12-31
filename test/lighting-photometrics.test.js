@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
+import * as THREE from 'three';
+import { regionAt } from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
+import {
+  applyMoodAtmosphereValues,
+  createMoodAtmosphereController,
+  INTERIOR_ZONE_FILL,
+} from '../src/city-batching.js';
+import { BLOOM_CONFIG } from '../src/world.js';
 import {
   LIGHTING_VIEWS,
   parseCliArgs,
@@ -509,4 +518,68 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
   assert.ok(UI_OVERLAY_ROI.width > 0 && UI_OVERLAY_ROI.height > 0);
   assert.ok(UI_OVERLAY_ROI.x + UI_OVERLAY_ROI.width <= VIEWPORT.width);
   assert.ok(UI_OVERLAY_ROI.y + UI_OVERLAY_ROI.height <= VIEWPORT.height);
+});
+
+test('dark-zone and interior fill lighting lifts shadowed bounce while preserving zoneFill = 0 landmarks', () => {
+  const hemiLight = new THREE.HemisphereLight('#c4a0f5', '#7e3b76', 1.14);
+  const personalLight = new THREE.PointLight('#ffb652', 2.1, 16, 1.85);
+  const bloomPass = {
+    strength: BLOOM_CONFIG.strength,
+    radius: BLOOM_CONFIG.radius,
+    threshold: BLOOM_CONFIG.threshold,
+  };
+
+  // zoneFill = 0 (open landmarks) stays strictly invariant
+  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, BLOOM_CONFIG);
+  assert.ok(Math.abs(hemiLight.groundColor.r - 0.21) < 1e-6);
+  assert.ok(Math.abs(hemiLight.groundColor.g - 0.044) < 1e-6);
+  assert.ok(Math.abs(hemiLight.groundColor.b - 0.18) < 1e-6);
+  assert.equal(hemiLight.intensity, 1.14);
+  assert.equal(personalLight.distance, 16);
+  assert.equal(personalLight.decay, 1.85);
+  assert.equal(personalLight.intensity, 2.1);
+  assert.equal(bloomPass.strength, BLOOM_CONFIG.strength);
+  assert.equal(bloomPass.radius, BLOOM_CONFIG.radius);
+  assert.equal(bloomPass.threshold, BLOOM_CONFIG.threshold);
+
+  // zoneFill = 1.0 (Lower City / cave / tunnel) lifts ground bounce and personalLight reach
+  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 1, 0, BLOOM_CONFIG);
+  assert.ok(hemiLight.groundColor.r > 0.4 && hemiLight.groundColor.g > 0.15);
+  assert.ok(hemiLight.intensity > 1.38);
+  assert.ok(personalLight.distance > 28);
+  assert.ok(personalLight.decay < 1.45);
+  assert.ok(personalLight.intensity > 3.0);
+  assert.equal(bloomPass.strength, BLOOM_CONFIG.strength);
+
+  // Controller applies partial fill for enclosed interiors such as casa-reloj-hearth
+  const controller = createMoodAtmosphereController({
+    scene: { fog: new THREE.FogExp2('#251858', 0.0024) },
+    hemiLight,
+    personalLight,
+    altitudeFogStrength: { value: 0 },
+    updateAtmosphericFogUniforms: () => {},
+    sharedFogUniforms: {},
+  });
+  const cameraDir = new THREE.Vector3(0, 0, -1);
+
+  controller.step('interior', { floor: 3.0441 }, cameraDir, 1, bloomPass, BLOOM_CONFIG);
+  const interiorGroundLum =
+    0.2126 * hemiLight.groundColor.r +
+    0.7152 * hemiLight.groundColor.g +
+    0.0722 * hemiLight.groundColor.b;
+  assert.ok(
+    Math.abs((hemiLight.intensity - 1.14) / 0.32 - INTERIOR_ZONE_FILL) < 1e-6,
+    'interior mood applies partial zoneFill',
+  );
+  assert.ok(interiorGroundLum > 0.14, 'interior mood lifts upward ground bounce');
+
+  controller.step('outdoor', { floor: 0.9 }, cameraDir, 1, bloomPass, BLOOM_CONFIG);
+  assert.equal(hemiLight.intensity, 1.14, 'returning to outdoor landmark restores baseline fill');
+  assert.equal(personalLight.intensity, 2.1);
+
+  // Enclosed classification matches casa-reloj-hearth and interior mood while keeping plazas outdoor
+  const hearthRegion = regionAt(183.96, 118.32, 3.0441)?.[0] ?? '';
+  assert.equal(isEnclosedLocation({ regionName: hearthRegion, mood: 'outdoor' }), true);
+  assert.equal(isEnclosedLocation({ mood: 'interior' }), true);
+  assert.equal(isEnclosedLocation({ regionName: 'Plaza of Memories', mood: 'outdoor' }), false);
 });
