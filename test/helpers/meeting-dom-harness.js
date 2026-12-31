@@ -113,6 +113,22 @@ const BOARD_ITEMS_IDS = [
   'meeting-board-items-layer',
 ];
 
+const BOARD_VIEWPORT_IDS = [
+  'meeting-board-stage',
+  'meeting-board-tool-hand',
+  'meeting-board-zoom-out',
+  'meeting-board-zoom-label',
+  'meeting-board-zoom-in',
+  'meeting-board-fit',
+  'meeting-board-follow',
+];
+
+const BOARD_MINIMAP_IDS = [
+  'meeting-board-viewport-controls',
+  'meeting-board-minimap',
+  'meeting-board-hint',
+];
+
 const PRESETS = {
   'whiteboard-pointer': {
     ids: [
@@ -149,6 +165,47 @@ const PRESETS = {
     withCreateElementNS: true,
     withBoardSwatches: true,
     hiddenIds: ['meeting-slide-reader', 'meeting-board-body'],
+  },
+  'whiteboard-canvas': {
+    ids: [
+      'meeting-slide-reader',
+      ...BOARD_BASE_IDS,
+      ...BOARD_ITEMS_IDS,
+      ...BOARD_VIEWPORT_IDS,
+      ...BOARD_MINIMAP_IDS,
+      'meeting-board-pages-tabs',
+      'meeting-board-pages-count',
+    ],
+    withBoardCanvas: true,
+    withBoardMinimapCanvas: true,
+    includeCompositeOp: false,
+    trackCanvases: true,
+    withFakeWindow: true,
+    withCreateElementNS: true,
+    withBoardSwatches: true,
+    hiddenIds: ['meeting-slide-reader', 'meeting-board-body'],
+  },
+  'whiteboard-pages-zoom': {
+    ids: [
+      'hud',
+      'meeting-slide-reader',
+      'meeting-slide-toggle',
+      'meeting-slide-body',
+      ...BOARD_BASE_IDS,
+      ...BOARD_ITEMS_IDS,
+      ...BOARD_VIEWPORT_IDS,
+      'meeting-board-pages-bar',
+      'meeting-board-pages-tabs',
+      'meeting-board-pages-count',
+      'meeting-board-page-add',
+    ],
+    withBoardCanvas: true,
+    withBoardMinimapCanvas: true,
+    includeCompositeOp: false,
+    trackCanvases: true,
+    trackAnchors: true,
+    withCreateElementNS: true,
+    hiddenIds: [],
   },
   'whiteboard-confirm-ack': {
     ids: [
@@ -211,11 +268,20 @@ export function createFakeCanvasContext(options = {}) {
     restore() {
       calls.push(['restore']);
     },
+    translate(x, y) {
+      calls.push(['translate', x, y]);
+    },
+    scale(x, y) {
+      calls.push(['scale', x, y]);
+    },
     clearRect(x, y, w, h) {
       calls.push(['clearRect', x, y, w, h]);
     },
     fillRect(x, y, w, h) {
       calls.push(['fillRect', x, y, w, h]);
+    },
+    strokeRect(x, y, w, h) {
+      calls.push(['strokeRect', x, y, w, h]);
     },
     beginPath() {
       calls.push(['beginPath']);
@@ -379,6 +445,20 @@ export function createFakeMeetingElement(id = '', tag = 'div', options = {}) {
       const list = [...(listeners.get(event.type) ?? [])];
       for (const fn of list) fn(event);
     },
+    dispatch(type, event = {}) {
+      const evt = {
+        type,
+        target: el,
+        currentTarget: el,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {},
+        ...event,
+      };
+      el.dispatchEvent(evt);
+      return evt;
+    },
     click() {
       if (el.disabled) return;
       this.dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
@@ -392,11 +472,17 @@ export function createFakeMeetingElement(id = '', tag = 'div', options = {}) {
     toDataURL(mime) {
       return `data:${mime || 'image/png'};base64,FAKEPNG`;
     },
+    setPointerCapture() {},
+    releasePointerCapture() {},
     querySelector() {
       return null;
     },
     querySelectorAll() {
       return [];
+    },
+    closest(selector) {
+      if (selector === '[data-item-id]' && el.dataset?.itemId) return el;
+      return null;
     },
     focus() {
       el.focused = true;
@@ -404,6 +490,7 @@ export function createFakeMeetingElement(id = '', tag = 'div', options = {}) {
       if (onFocus) onFocus(el);
       this.dispatchEvent({ type: 'focus' });
     },
+    select() {},
   };
   return el;
 }
@@ -411,6 +498,7 @@ export function createFakeMeetingElement(id = '', tag = 'div', options = {}) {
 function createFakeWindow() {
   const winListeners = new Map();
   return {
+    devicePixelRatio: 1,
     addEventListener(type, fn) {
       const list = winListeners.get(type) ?? [];
       list.push(fn);
@@ -424,6 +512,12 @@ function createFakeWindow() {
     dispatchEvent(event) {
       const list = [...(winListeners.get(event.type) ?? [])];
       for (const fn of list) fn(event);
+    },
+    requestAnimationFrame(cb) {
+      return setTimeout(() => cb(Date.now()), 0);
+    },
+    cancelAnimationFrame(id) {
+      clearTimeout(id);
     },
   };
 }
@@ -440,6 +534,7 @@ export function createFakeMeetingDom(options = {}) {
     ids = [],
     hiddenIds = [],
     withBoardCanvas = false,
+    withBoardMinimapCanvas = false,
     includeCompositeOp = false,
     trackAnchors = false,
     trackCanvases = false,
@@ -451,6 +546,7 @@ export function createFakeMeetingDom(options = {}) {
   } = config;
 
   const byId = new Map();
+  const docListeners = new Map();
   const state = { focusedEl: null };
   const onFocus = (el) => {
     state.focusedEl = el;
@@ -461,6 +557,20 @@ export function createFakeMeetingDom(options = {}) {
 
   const doc = {
     activeElement: null,
+    addEventListener(type, fn) {
+      const list = docListeners.get(type) ?? [];
+      list.push(fn);
+      docListeners.set(type, list);
+    },
+    removeEventListener(type, fn) {
+      const list = docListeners.get(type) ?? [];
+      const idx = list.indexOf(fn);
+      if (idx !== -1) list.splice(idx, 1);
+    },
+    dispatchEvent(event) {
+      const list = [...(docListeners.get(event.type) ?? [])];
+      for (const fn of list) fn(event);
+    },
     createElement(tag) {
       const el = createFakeMeetingElement('', tag, { doc, includeCompositeOp, onFocus });
       if (createdAnchors && tag === 'a') {
@@ -495,6 +605,10 @@ export function createFakeMeetingDom(options = {}) {
 
   for (const id of ids) register(id);
   if (withBoardCanvas) register('meeting-board-canvas', 'canvas');
+  if (withBoardMinimapCanvas) {
+    const miniCanvas = register('meeting-board-minimap-canvas', 'canvas');
+    miniCanvas._rect = { left: 340, top: 170, width: 132, height: 82 };
+  }
 
   let swatches = null;
   if (withBoardSwatches) {
@@ -561,6 +675,8 @@ export function createFakeMeetingDom(options = {}) {
     getElementById: (id) => byId.get(id) ?? null,
   };
   if (win) result.win = win;
+  if (createdAnchors) result.createdAnchors = createdAnchors;
+  if (createdCanvases) result.createdCanvases = createdCanvases;
   if (swatches) result.swatches = swatches;
   if (optionInputs) result.optionInputs = optionInputs;
   return result;
