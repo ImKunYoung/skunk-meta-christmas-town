@@ -204,6 +204,26 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <div id="meeting-screen-autoplay-prompt" class="meeting-screen-autoplay-prompt" hidden>
         <button id="meeting-screen-unmute-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary meeting-screen-unmute-btn target-min reflow-btn" data-i18n="meeting.screenUnmuteAudio" aria-label="Unmute audio for shared screen" data-i18n-aria-label="meeting.screenUnmuteAudioAria">Unmute audio</button>
       </div>
+      <div id="meeting-screen-fs-toolbar" class="meeting-screen-fs-toolbar" role="toolbar" aria-label="Fullscreen screen annotation controls" data-i18n-aria-label="meeting.screenFsToolbarAria" hidden>
+        <div class="meeting-screen-fs-toolbar-pill">
+          <div class="meeting-screen-annotation-group" role="group" aria-label="Live annotation mode" data-i18n-aria-label="meeting.screenAnnotationModeAria">
+            <button id="meeting-screen-fs-annotate-off" type="button" class="meeting-screen-annotate-btn target-min reflow-btn" data-annotate-mode="off" aria-pressed="true" data-i18n="meeting.screenAnnotateOff" disabled>Off</button>
+            <button id="meeting-screen-fs-annotate-pointer" type="button" class="meeting-screen-annotate-btn target-min reflow-btn" data-annotate-mode="pointer" aria-pressed="false" data-i18n="meeting.screenAnnotatePointer" disabled>Pointer</button>
+            <button id="meeting-screen-fs-annotate-draw" type="button" class="meeting-screen-annotate-btn target-min reflow-btn" data-annotate-mode="draw" aria-pressed="false" data-i18n="meeting.screenAnnotateDraw" disabled>Draw</button>
+          </div>
+          <span id="meeting-screen-fs-annotate-hint" class="meeting-screen-annotate-hint" data-i18n="meeting.screenAnnotateFadeHint">Fades in 4s</span>
+          <span id="meeting-screen-fs-lock-divider" class="meeting-screen-fs-divider" aria-hidden="true" hidden></span>
+          <span id="meeting-screen-fs-lock-badge" class="meeting-screen-fs-lock-badge" hidden>
+            <svg class="meeting-screen-fs-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            <span id="meeting-screen-fs-lock-text"></span>
+          </span>
+          <span class="meeting-screen-fs-divider" aria-hidden="true"></span>
+          <button id="meeting-screen-fs-exit-btn" type="button" class="meeting-screen-fs-exit-btn target-min reflow-btn">
+            <svg class="meeting-screen-fs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span data-i18n="meeting.screenExitFullscreen">Exit fullscreen</span>
+          </button>
+        </div>
+      </div>
     </div>
     <div class="meeting-screen-actions reflow-row">
       <div class="meeting-screen-primary-actions">

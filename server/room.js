@@ -6852,6 +6852,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!active) return;
       const senderId = peer.player.id;
       if (senderId !== active.presenterId && !active.viewers.has(senderId)) return;
+      if (isMeetingSpotLockedByOther(spot.id, senderId) && !canBypassPresenterLock(peer, spot.id)) {
+        return;
+      }
       if (!consumeToken(peer.rateLimits.meetingScreenAnnotation)) return;
 
       const relay = {
