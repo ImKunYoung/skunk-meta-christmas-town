@@ -8,6 +8,7 @@ import {
   formatChatFileSize,
   isAllowedChatImageMime,
 } from '../shared/chat-attachments.js';
+import { createAnnouncer } from '../src/announcer.js';
 import { populateChatLine } from '../src/chat-format.js';
 import { createChatImageController } from '../src/chat-images.js';
 import { createHudOverlayManager } from '../src/hud-controls.js';
@@ -2391,6 +2392,8 @@ test('uploadStaged and submitStaged map HTTP 507 chat_storage_full to localized 
   assert.match(MESSAGES_KO_HUD['chat.imageStorageFull'], /16MB/);
   assert.ok(MESSAGES_EN_HUD['chat.imageLoading']);
   assert.ok(MESSAGES_KO_HUD['chat.imageLoading']);
+  assert.ok(MESSAGES_EN_HUD['chat.imageLoadedAnnounce']);
+  assert.ok(MESSAGES_KO_HUD['chat.imageLoadedAnnounce']);
   assert.ok(MESSAGES_EN_HUD['chat.imageLoadErrorTitle']);
   assert.ok(MESSAGES_KO_HUD['chat.imageLoadErrorTitle']);
   assert.ok(MESSAGES_EN_HUD['chat.imageLoadErrorHint']);
@@ -2951,4 +2954,366 @@ test('chat lightbox error Retry button is keyboard focusable inside existing foc
   assert.equal(lightboxError.hidden, true);
   assert.equal(lightboxImg.hidden, false);
   assert.equal(lightboxImg.src, 'blob:focus-trap-ok');
+});
+
+test('chat image thumbnails preserve focus across error/retry/recovery and announce retry and error outcomes politely', async (t) => {
+  const byId = new Map();
+  let activeElement = null;
+
+  const doc = {
+    get activeElement() {
+      return activeElement;
+    },
+    getElementById: (id) => byId.get(id) ?? null,
+    createElement: (tagName) => makeEl(tagName),
+    createElementNS: (_ns, tagName) => makeEl(tagName),
+    contains: (node) => Boolean(node?.isConnected),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  function makeEl(tagName, { id = '', className = '', attrs = {} } = {}) {
+    const listeners = new Map();
+    const attrMap = new Map(Object.entries(attrs));
+    const el = {
+      tagName: tagName.toUpperCase(),
+      id,
+      className,
+      hidden: false,
+      inert: false,
+      disabled: false,
+      isConnected: true,
+      parentElement: null,
+      children: [],
+      dataset: {},
+      ownerDocument: doc,
+      textContent: '',
+      style: {
+        color: '',
+        removeProperty(prop) {
+          if (prop === 'color') this.color = '';
+        },
+      },
+      setAttribute(k, v) {
+        attrMap.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrMap.has(k) ? attrMap.get(k) : null;
+      },
+      hasAttribute(k) {
+        return attrMap.has(k);
+      },
+      removeAttribute(k) {
+        attrMap.delete(k);
+        if (k === 'src') delete el.src;
+      },
+      append(...nodes) {
+        for (const child of nodes) {
+          child.parentElement = el;
+          child.isConnected = el.isConnected;
+          el.children.push(child);
+        }
+      },
+      insertBefore(node, ref) {
+        node.parentElement = el;
+        node.isConnected = el.isConnected;
+        const idx = el.children.indexOf(ref);
+        if (idx === -1) el.children.push(node);
+        else el.children.splice(idx, 0, node);
+        return node;
+      },
+      contains(target) {
+        if (!target) return false;
+        if (target === el) return true;
+        return el.children.some((c) => c.contains?.(target));
+      },
+      focus() {
+        activeElement = el;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatch(type, extra = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ type, target: el, stopPropagation() {}, ...extra });
+        }
+      },
+    };
+    if (id) byId.set(id, el);
+    return el;
+  }
+
+  function findByClass(root, cls) {
+    if (!root) return null;
+    if (
+      String(root.className ?? '')
+        .split(/\s+/)
+        .includes(cls)
+    ) {
+      return root;
+    }
+    for (const child of root.children ?? []) {
+      const found = findByClass(child, cls);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+  };
+  const prevCreateObjectURL = URL.createObjectURL;
+  const prevRevokeObjectURL = URL.revokeObjectURL;
+  let blobSeq = 0;
+  URL.createObjectURL = () => `blob:retry-focus-${++blobSeq}`;
+  URL.revokeObjectURL = () => {};
+  t.after(() => {
+    globalThis.window = prevWindow;
+    URL.createObjectURL = prevCreateObjectURL;
+    URL.revokeObjectURL = prevRevokeObjectURL;
+  });
+
+  const hud = makeEl('div', { id: 'hud' });
+  const chatBody = makeEl('div', { id: 'chat-body' });
+  const chatLog = makeEl('ol', { id: 'chat-log' });
+  const chatForm = makeEl('form', { id: 'chat-form' });
+  const chatInput = makeEl('input', { id: 'chat-input' });
+  const politeEl = makeEl('div', { id: 'hud-live-polite' });
+
+  const lightboxEl = makeEl('div', {
+    id: 'chat-lightbox',
+    className: 'chat-lightbox',
+    attrs: { role: 'dialog', 'aria-modal': 'true' },
+  });
+  lightboxEl.hidden = true;
+  const lightboxClose = makeEl('button', { id: 'chat-lightbox-close' });
+  const lightboxMedia = makeEl('div', { id: 'chat-lightbox-media' });
+  const lightboxImg = makeEl('img', { id: 'chat-lightbox-img' });
+  const lightboxLoading = makeEl('div', { id: 'chat-lightbox-loading' });
+  lightboxLoading.hidden = true;
+  const lightboxError = makeEl('div', { id: 'chat-lightbox-error' });
+  lightboxError.hidden = true;
+  const lightboxRetry = makeEl('button', { id: 'chat-lightbox-retry' });
+  lightboxError.append(lightboxRetry);
+  lightboxMedia.append(lightboxImg, lightboxLoading, lightboxError);
+  lightboxEl.append(lightboxClose, lightboxMedia);
+  chatForm.append(chatInput);
+  chatBody.append(chatLog, chatForm);
+  hud.append(chatBody, lightboxEl, politeEl);
+
+  const observerInstances = [];
+  class MockIntersectionObserver {
+    constructor(cb) {
+      this.cb = cb;
+      observerInstances.push(this);
+    }
+    observe() {}
+    unobserve() {}
+    trigger(entries) {
+      this.cb(entries);
+    }
+  }
+
+  const realAnnouncer = createAnnouncer({
+    politeEl,
+    scheduleFrame: (fn) => {
+      fn();
+      return 1;
+    },
+    cancelFrame: () => {},
+  });
+  const announcements = [];
+  const announcer = {
+    announcePolite(message, options) {
+      const ok = realAnnouncer.announcePolite(message, options);
+      announcements.push({ message, options, ok, liveText: politeEl.textContent });
+      return ok;
+    },
+  };
+
+  let sessionToken = 'tok-a11y';
+  let fetchMode = 'fail';
+  const pendingResolvers = [];
+
+  const controller = createChatImageController({
+    hud,
+    getSessionToken: () => sessionToken,
+    announcer,
+    t: (key) => MESSAGES_EN_HUD[key] ?? key,
+    formatChatTime: () => '9:42 PM',
+    doc,
+    wireFocusTrap: null,
+    IntersectionObserverCtor: MockIntersectionObserver,
+    fetchFn: () => {
+      if (fetchMode === 'defer') {
+        return new Promise((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      }
+      if (fetchMode === 'fail') {
+        return Promise.resolve({ ok: false, status: 503 });
+      }
+      return Promise.resolve({
+        ok: true,
+        async blob() {
+          return new Blob([VALID_PNG_BYTES], { type: 'image/png' });
+        },
+      });
+    },
+  });
+  const observer = observerInstances[0];
+
+  function renderItem(id) {
+    const li = doc.createElement('li');
+    const payload = {
+      messageId: `msg-${id}`,
+      name: 'Mateo',
+      text: `Image ${id}`,
+      timestamp: Date.now(),
+      attachment: {
+        assetId: `asset-${id}`,
+        url: `/api/rooms/main/chat-assets/asset-${id}`,
+      },
+    };
+    controller.renderAttachment(li, payload, doc);
+    chatLog.append(li);
+    return {
+      li,
+      payload,
+      thumbBtn: findByClass(li, 'chat-attachment-btn'),
+      errorEl: findByClass(li, 'chat-attachment-error'),
+      retryBtn: findByClass(li, 'chat-attachment-retry'),
+      img: findByClass(li, 'chat-attachment-thumb'),
+    };
+  }
+
+  // 1. Unfocused offscreen thumbnail failure stays silent and does not steal focus.
+  const unfocusedItem = renderItem('unfocused');
+  chatInput.focus();
+  fetchMode = 'fail';
+  observer.trigger([{ target: unfocusedItem.img, isIntersecting: true }]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(unfocusedItem.errorEl.hidden, false);
+  assert.equal(unfocusedItem.thumbBtn.hidden, true);
+  assert.equal(doc.activeElement, chatInput);
+  assert.equal(announcements.length, 0);
+
+  // 2. Focused thumbnail moves focus to Retry on initial failure and announces the error.
+  const focusedItem = renderItem('focused');
+  focusedItem.thumbBtn.focus();
+  fetchMode = 'defer';
+  observer.trigger([{ target: focusedItem.img, isIntersecting: true }]);
+  assert.equal(doc.activeElement, focusedItem.thumbBtn);
+  pendingResolvers.shift()({ ok: false, status: 503 });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(focusedItem.errorEl.hidden, false);
+  assert.equal(focusedItem.thumbBtn.hidden, true);
+  assert.equal(doc.activeElement, focusedItem.retryBtn);
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0].message, MESSAGES_EN_HUD['chat.imageLoadErrorTitle']);
+  assert.deepEqual(announcements[0].options, {
+    dedupeKey: 'chat-image-status',
+    forceRepeat: true,
+  });
+  assert.equal(announcements[0].liveText, MESSAGES_EN_HUD['chat.imageLoadErrorTitle']);
+
+  // 3. Activating Retry moves focus to thumbBtn while loading, back to retryBtn on failed retry,
+  //    and announces both loading and repeated failure.
+  announcements.length = 0;
+  fetchMode = 'defer';
+  focusedItem.retryBtn.dispatch('click');
+  assert.equal(focusedItem.errorEl.hidden, true);
+  assert.equal(focusedItem.thumbBtn.hidden, false);
+  assert.equal(doc.activeElement, focusedItem.thumbBtn);
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0].message, MESSAGES_EN_HUD['chat.imageLoading']);
+
+  pendingResolvers.shift()({ ok: false, status: 503 });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(focusedItem.errorEl.hidden, false);
+  assert.equal(focusedItem.thumbBtn.hidden, true);
+  assert.equal(doc.activeElement, focusedItem.retryBtn);
+  assert.equal(announcements.length, 2);
+  assert.equal(announcements[1].message, MESSAGES_EN_HUD['chat.imageLoadErrorTitle']);
+  assert.equal(announcements[1].ok, true);
+
+  // 4. Successful retry keeps focus on thumbBtn and announces recovery.
+  announcements.length = 0;
+  fetchMode = 'ok';
+  focusedItem.retryBtn.dispatch('click');
+  assert.equal(doc.activeElement, focusedItem.thumbBtn);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(focusedItem.errorEl.hidden, true);
+  assert.equal(focusedItem.thumbBtn.hidden, false);
+  assert.equal(doc.activeElement, focusedItem.thumbBtn);
+  assert.deepEqual(
+    announcements.map((a) => a.message),
+    [MESSAGES_EN_HUD['chat.imageLoading'], MESSAGES_EN_HUD['chat.imageLoadedAnnounce']],
+  );
+
+  // 5. Lightbox open failure and repeated lightbox retries announce every failure and recovery.
+  announcements.length = 0;
+  const lightboxItem = renderItem('lightbox');
+  fetchMode = 'fail';
+  controller.openLightbox(lightboxItem.payload, lightboxItem.thumbBtn);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(lightboxEl.hidden, false);
+  assert.equal(lightboxError.hidden, false);
+  assert.deepEqual(
+    announcements.map((a) => a.message),
+    [MESSAGES_EN_HUD['chat.imageLoadErrorTitle']],
+  );
+
+  // First lightbox retry fails.
+  announcements.length = 0;
+  lightboxRetry.focus();
+  lightboxRetry.dispatch('click');
+  assert.equal(doc.activeElement, lightboxClose);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(lightboxError.hidden, false);
+  assert.deepEqual(
+    announcements.map((a) => a.message),
+    [MESSAGES_EN_HUD['chat.imageLoading'], MESSAGES_EN_HUD['chat.imageLoadErrorTitle']],
+  );
+
+  // Second lightbox retry also fails (forceRepeat re-announces identical error).
+  announcements.length = 0;
+  lightboxRetry.focus();
+  lightboxRetry.dispatch('click');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(
+    announcements.map((a) => a.message),
+    [MESSAGES_EN_HUD['chat.imageLoading'], MESSAGES_EN_HUD['chat.imageLoadErrorTitle']],
+  );
+  assert.equal(announcements[1].ok, true);
+
+  // Missing token during explicit retry still announces error.
+  announcements.length = 0;
+  sessionToken = '';
+  lightboxRetry.focus();
+  lightboxRetry.dispatch('click');
+  assert.deepEqual(
+    announcements.map((a) => a.message),
+    [MESSAGES_EN_HUD['chat.imageLoadErrorTitle']],
+  );
+
+  // Restored token + successful lightbox retry announces recovery.
+  announcements.length = 0;
+  sessionToken = 'tok-a11y';
+  fetchMode = 'ok';
+  lightboxRetry.focus();
+  lightboxRetry.dispatch('click');
+  assert.equal(doc.activeElement, lightboxClose);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(lightboxError.hidden, true);
+  assert.equal(lightboxImg.hidden, false);
+  assert.deepEqual(
+    announcements.map((a) => a.message),
+    [MESSAGES_EN_HUD['chat.imageLoading'], MESSAGES_EN_HUD['chat.imageLoadedAnnounce']],
+  );
 });

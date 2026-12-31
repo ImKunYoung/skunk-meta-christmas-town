@@ -5,7 +5,11 @@ import {
   isAllowedChatImageMime,
   normalizeChatAttachmentAlt,
 } from '../shared/chat-attachments.js';
-import { createModalDialogShell, wireFocusTrap as defaultWireFocusTrap } from './focus.js';
+import {
+  createModalDialogShell,
+  wireFocusTrap as defaultWireFocusTrap,
+  setElementHidden,
+} from './focus.js';
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -52,6 +56,7 @@ export function createChatImageController({
   const blobCache = new Map();
   const inFlight = new Map();
   const failedAssets = new Set();
+  const retryAnnounceAssets = new Set();
   const trackedThumbs = new Set();
   const observedThumbs = new Set();
   const pendingFallback = new Set();
@@ -130,15 +135,18 @@ export function createChatImageController({
       if (meta.loadingEl) {
         meta.loadingEl.hidden = state !== 'loading';
       }
-      if (meta.errorEl) {
-        if (state !== 'error' && doc.activeElement === meta.retryBtn && meta.thumbBtn) {
-          meta.thumbBtn.hidden = false;
-          meta.thumbBtn.focus?.({ preventScroll: true });
-        }
-        meta.errorEl.hidden = state !== 'error';
-      }
-      if (meta.thumbBtn) {
-        meta.thumbBtn.hidden = state === 'error';
+      if (state === 'error') {
+        setElementHidden(meta.errorEl, false);
+        setElementHidden(meta.thumbBtn, true, {
+          doc,
+          candidates: [meta.retryBtn, chatInput],
+        });
+      } else {
+        setElementHidden(meta.thumbBtn, false);
+        setElementHidden(meta.errorEl, true, {
+          doc,
+          candidates: [meta.thumbBtn, chatInput],
+        });
       }
     }
     if (state === 'loaded' && src) {
@@ -159,12 +167,10 @@ export function createChatImageController({
         lightboxImg.src = src;
       }
       if (lightboxLoading) lightboxLoading.hidden = true;
-      if (lightboxError) {
-        if (doc.activeElement === lightboxRetry) {
-          lightboxClose?.focus?.({ preventScroll: true });
-        }
-        lightboxError.hidden = true;
-      }
+      setElementHidden(lightboxError, true, {
+        doc,
+        candidates: [lightboxClose],
+      });
       return;
     }
     clearImageElementSrc(lightboxImg);
@@ -174,12 +180,10 @@ export function createChatImageController({
     if (lightboxLoading) {
       lightboxLoading.hidden = state !== 'loading';
     }
-    if (lightboxError) {
-      if (state !== 'error' && doc.activeElement === lightboxRetry) {
-        lightboxClose?.focus?.({ preventScroll: true });
-      }
-      lightboxError.hidden = state !== 'error';
-    }
+    setElementHidden(lightboxError, state !== 'error', {
+      doc,
+      candidates: [lightboxClose],
+    });
   }
 
   function syncAssetSurfaces(assetUrl, state, blobUrl = '') {
@@ -443,6 +447,7 @@ export function createChatImageController({
     }
     inFlight.delete(assetUrl);
     failedAssets.delete(assetUrl);
+    retryAnnounceAssets.delete(assetUrl);
   }
 
   function clearBlobCache() {
@@ -453,6 +458,30 @@ export function createChatImageController({
     blobCache.clear();
     inFlight.clear();
     failedAssets.clear();
+    retryAnnounceAssets.clear();
+  }
+
+  function announceImageStatus(message) {
+    announcer?.announcePolite?.(message, {
+      dedupeKey: 'chat-image-status',
+      forceRepeat: true,
+    });
+  }
+
+  function isAssetFocusedOrInLightbox(assetUrl) {
+    if (isLightboxOpen() && lightboxImg?.dataset?.assetUrl === assetUrl) {
+      return true;
+    }
+    const active = doc?.activeElement ?? null;
+    if (!active) return false;
+    for (const img of trackedThumbs) {
+      if (img.dataset?.assetUrl !== assetUrl) continue;
+      const meta = thumbMeta.get(img);
+      if (meta && (active === meta.thumbBtn || active === meta.retryBtn)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function loadAttachmentSrc(assetUrl, imgEl, { forceRetry = false } = {}) {
@@ -460,7 +489,11 @@ export function createChatImageController({
     const cached = touchBlobCache(assetUrl);
     if (cached) {
       failedAssets.delete(assetUrl);
+      retryAnnounceAssets.delete(assetUrl);
       syncAssetSurfaces(assetUrl, 'loaded', cached);
+      if (forceRetry) {
+        announceImageStatus(t('chat.imageLoadedAnnounce'));
+      }
       return cached;
     }
     const token = getSessionToken?.();
@@ -468,12 +501,18 @@ export function createChatImageController({
     if (!token) {
       if (forceRetry) {
         failedAssets.add(assetUrl);
+        retryAnnounceAssets.delete(assetUrl);
         syncAssetSurfaces(assetUrl, 'error');
+        announceImageStatus(t('chat.imageLoadErrorTitle'));
       }
       return '';
     }
     failedAssets.delete(assetUrl);
     syncAssetSurfaces(assetUrl, 'loading');
+    if (forceRetry) {
+      retryAnnounceAssets.add(assetUrl);
+      announceImageStatus(t('chat.imageLoading'));
+    }
     let pending = inFlight.get(assetUrl);
     if (!pending) {
       const requestEpoch = cacheEpoch;
@@ -511,10 +550,18 @@ export function createChatImageController({
       inFlight.set(assetUrl, pending);
       pending.then((result) => {
         if (!result || result.state === 'stale') return;
+        const wasRetry = retryAnnounceAssets.delete(assetUrl);
+        const shouldAnnounceError = wasRetry || isAssetFocusedOrInLightbox(assetUrl);
         if (result.state === 'loaded') {
           syncAssetSurfaces(assetUrl, 'loaded', result.blobUrl);
+          if (wasRetry) {
+            announceImageStatus(t('chat.imageLoadedAnnounce'));
+          }
         } else {
           syncAssetSurfaces(assetUrl, 'error');
+          if (shouldAnnounceError) {
+            announceImageStatus(t('chat.imageLoadErrorTitle'));
+          }
         }
       });
     }
