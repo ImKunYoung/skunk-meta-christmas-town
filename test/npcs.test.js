@@ -2182,9 +2182,20 @@ test('stationary NPCs derive initial spot baseYaw while unindexed and resolve op
       `expected spot < 0.35m to be skipped in favor of valid-east (-PI/2), got ${tooCloseMariachi.baseYaw}`,
     );
 
-    // Flip navigation to indexed and trigger initNavigationPaths()
+    // Flip navigation to indexed and drain time-sliced navigation initialization
     indexed = true;
-    sys.update(0.2, 0.05, camera, 1440, 900);
+    let t = 0.2;
+    let initFrames = 0;
+    while (!sys.isPlanningComplete() && initFrames < 120) {
+      initFrames += 1;
+      sys.update(t, 0.05, camera, 1440, 900);
+      t += 0.05;
+    }
+    assert.equal(
+      sys.isPlanningComplete(),
+      true,
+      'expected navigation init and planning to complete',
+    );
     assert.ok(navCalls > 0, 'expected nav clearance queries once indexed');
 
     // Every stationary NPC must face an unobstructed direction (>= 1.5m clearance)
@@ -2210,7 +2221,8 @@ test('stationary NPCs derive initial spot baseYaw while unindexed and resolve op
 
     // Idle sway stays centered around baseYaw rather than pulling back toward 0
     for (let f = 1; f <= 60; f++) {
-      sys.update(0.2 + f * 0.05, 0.05, camera, 1440, 900);
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900);
     }
     assert.ok(
       Math.abs(angleDiff(panteonViolin.yaw, panteonViolin.baseYaw)) <= 0.3,
@@ -2221,7 +2233,6 @@ test('stationary NPCs derive initial spot baseYaw while unindexed and resolve op
     const talkX = panteonViolin.x + 2.0;
     const talkNorth = panteonViolin.north + 2.0;
     sys.talk(panteonViolin, talkX, talkNorth);
-    let t = 4.0;
     while (panteonViolin.talkTimer > 0) {
       t += 0.1;
       sys.update(t, 0.1, camera, 1440, 900);
@@ -2441,14 +2452,18 @@ test('resumable A* yields across frames under tight planTimeBudgetMs, matches sy
       camera.lookAt(2.5, 11.4, -56);
       camera.updateMatrixWorld();
 
-      // Frame 1 runs initNavigationPaths() only and defers processPlanQueue() to frame 2+.
+      // Frame 1 runs time-sliced navigation init only and defers processPlanQueue() to later frames.
       sys.update(1 / 60, 0, camera, 1440, 900);
       assert.equal(sys.isPlanningComplete(), false, 'frame 1 must defer queue planning');
       assert.equal(createPathSearchCalls, 0, 'frame 1 must not start A* searches');
       assert.equal(stepCalls, 0, 'frame 1 must not step A* searches');
 
-      const bridgeNpc = sys.getAgents().find((a) => a.def.id === 'npc-panteon-bridge');
-      assert.ok(bridgeNpc?.snappedPath, 'frame 1 must snap NPC waypoints');
+      const agents = sys.getAgents();
+      assert.ok(
+        agents.some((a) => a.snappedPath !== null),
+        'frame 1 must make partial navigation init progress',
+      );
+      const bridgeNpc = agents.find((a) => a.def.id === 'npc-panteon-bridge');
 
       let framesToDrain = 1;
       while (!sys.isPlanningComplete() && framesToDrain < 500) {
@@ -2457,6 +2472,11 @@ test('resumable A* yields across frames under tight planTimeBudgetMs, matches sy
       }
 
       assert.equal(sys.isPlanningComplete(), true, 'time-sliced queue must drain cleanly');
+      assert.ok(bridgeNpc?.snappedPath, 'all NPCs must have snapped waypoints after drain');
+      assert.ok(
+        agents.every((a) => a.snappedPath !== null),
+        'every NPC must have snappedPath after drain',
+      );
       assert.equal(
         findPathCalls,
         0,
@@ -2538,6 +2558,92 @@ test('resumable A* yields across frames under tight planTimeBudgetMs, matches sy
       );
       assert.deepEqual(resumed.path, syncPath);
     });
+  });
+});
+
+test('time-sliced navigation initialization yields across frames under tight planTimeBudgetMs and completes cleanly', () => {
+  withMockDom(({ namesContainer }) => {
+    assert.notEqual(floorAt(0, 74, 0.9), undefined);
+    assert.equal(isIndexed(), true);
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(-13.4, 8.2, 21.5);
+    camera.lookAt(2.5, 11.4, -56);
+    camera.updateMatrixWorld();
+
+    // Tight budget forces navigation initialization to yield across multiple frames.
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, {
+      planTimeBudgetMs: 0.001,
+    });
+    const agents = sys.getAgents();
+    assert.ok(agents.length > 1, 'expected multiple district NPCs');
+    assert.equal(sys.isPlanningComplete(), false, 'must not be complete before first update');
+
+    let frame = 0;
+    let initFrames = 0;
+    let prevSnapped = 0;
+    while (prevSnapped < agents.length && frame < 500) {
+      frame += 1;
+      initFrames += 1;
+      sys.update(frame * (1 / 60), 0, camera, 1440, 900);
+      const snappedCount = agents.reduce((acc, a) => acc + (a.snappedPath !== null ? 1 : 0), 0);
+      assert.ok(
+        snappedCount > prevSnapped,
+        `expected at least 1 agent initialized on frame ${frame} (${snappedCount} vs ${prevSnapped})`,
+      );
+      if (snappedCount < agents.length) {
+        assert.equal(
+          sys.isPlanningComplete(),
+          false,
+          `isPlanningComplete() must remain false while only ${snappedCount}/${agents.length} NPCs are initialized`,
+        );
+      }
+      prevSnapped = snappedCount;
+    }
+
+    assert.equal(prevSnapped, agents.length, 'all NPCs must finish waypoint snapping');
+    assert.ok(
+      initFrames > 1,
+      `expected tight planTimeBudgetMs to yield navigation init across multiple frames, got ${initFrames}`,
+    );
+
+    // Drain remaining path-planning queue and verify completion.
+    while (!sys.isPlanningComplete() && frame < 1000) {
+      frame += 1;
+      sys.update(frame * (1 / 60), 0, camera, 1440, 900);
+    }
+    assert.equal(sys.isPlanningComplete(), true, 'planning must complete after all NPCs finish');
+    for (const a of agents) {
+      assert.ok(a.snappedPath, `expected snappedPath for ${a.def.id}`);
+      if (a.isMoving) {
+        assert.ok(
+          a.segPolylines?.every((poly) => poly !== null),
+          `expected all segment polylines resolved for ${a.def.id}`,
+        );
+      }
+    }
+
+    // Edge case: 0 NPCs becomes complete immediately once isIndexed() turns true.
+    let emptyIndexed = false;
+    const emptySys = createNpcSystem(new THREE.Scene(), namesContainer, {
+      npcs: [],
+      isIndexed: () => emptyIndexed,
+    });
+    assert.equal(emptySys.getAgents().length, 0);
+    emptySys.update(1 / 60, 0, camera, 1440, 900);
+    assert.equal(
+      emptySys.isPlanningComplete(),
+      false,
+      'empty NPC system must not report complete while unindexed',
+    );
+    emptyIndexed = true;
+    emptySys.update(2 / 60, 0, camera, 1440, 900);
+    assert.equal(
+      emptySys.isPlanningComplete(),
+      true,
+      'empty NPC system must report complete immediately once indexed',
+    );
   });
 });
 
