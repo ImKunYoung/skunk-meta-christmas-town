@@ -2604,11 +2604,14 @@
 }
 .meeting-screen-fs-toolbar-pill {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  gap: 6px 10px;
+  min-width: 0;
   max-width: 100%;
   padding: 5px 10px;
-  border-radius: 999px;
+  border-radius: 16px;
   background: rgba(25, 31, 47, 0.96);
   border: 1px solid #3c4a46;
   box-shadow: 0 10px 28px rgba(9, 12, 33, 0.72);
@@ -2627,6 +2630,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
   padding: 3px 10px;
   border-radius: 999px;
   background: #191f2f;
@@ -2635,7 +2640,10 @@
   font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
-  white-space: nowrap;
+}
+.meeting-screen-fs-lock-badge > span {
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 .meeting-screen-fs-lock-badge[hidden] {
   display: none;
@@ -2663,7 +2671,6 @@
   font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
-  white-space: nowrap;
   cursor: pointer;
 }
 .meeting-screen-fs-exit-btn:hover:not(:disabled) {
@@ -2695,8 +2702,11 @@
 }
 .meeting-screen-annotation-group {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
   padding: 2px;
   border-radius: 999px;
   background: #151b2b;
@@ -2716,7 +2726,6 @@
   font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
-  white-space: nowrap;
   cursor: pointer;
 }
 .meeting-screen-annotate-btn:hover:not(:disabled) {
@@ -2746,7 +2755,6 @@
   font-size: 11px;
   font-weight: 500;
   line-height: 1.25;
-  white-space: nowrap;
 }
 .meeting-screen-annotate-hint[data-state="locked"] {
   color: #ffda9e;
@@ -2948,6 +2956,24 @@ html[lang="ko"] .meeting-slide-reader {
   .meeting-screen-body {
     max-height: min(46dvh, 340px);
     padding: 5px 2px 2px;
+  }
+}
+@media (max-width: 480px) {
+  .meeting-screen-fs-toolbar {
+    inset: auto 8px 10px 8px;
+  }
+  .meeting-screen-fs-toolbar-pill {
+    justify-content: center;
+    gap: 4px 6px;
+    padding: 4px 8px;
+    border-radius: 14px;
+  }
+  .meeting-screen-fs-toolbar .meeting-screen-annotation-group {
+    justify-content: center;
+    border-radius: 14px;
+  }
+  .meeting-screen-fs-divider {
+    display: none;
   }
 }
 @media (max-width: 360px) {

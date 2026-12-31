@@ -9,6 +9,7 @@ import { createDistrictMap } from '../src/district-map.js';
 import {
   createBackgroundInertController,
   createDynamicTablistController,
+  createFullscreenFocusController,
   createHoverFocusAutoDismiss,
   createModalDialogShell,
   createTablistController,
@@ -3237,4 +3238,113 @@ test('createDynamicTablistController manages keyed tabs, roving tabindex, aria-c
   assert.equal(doc.activeElement, fallbackBtn);
   assert.equal(fallbackCalls, 0);
   assert.ok(selectedCalls.every((entry) => entry.viaKeyboard === true));
+});
+
+test('createFullscreenFocusController manages initial focus, background inertness, Tab trapping, and clean exit', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const listeners = new Map();
+  doc.addEventListener = (type, fn) => {
+    const list = listeners.get(type) ?? [];
+    list.push(fn);
+    listeners.set(type, list);
+  };
+  doc.removeEventListener = (type, fn) => {
+    const list = listeners.get(type) ?? [];
+    const idx = list.indexOf(fn);
+    if (idx >= 0) list.splice(idx, 1);
+  };
+  const dispatchDocKeydown = (key, { shiftKey = false } = {}) => {
+    let prevented = false;
+    const ev = {
+      key,
+      shiftKey,
+      preventDefault() {
+        prevented = true;
+      },
+    };
+    for (const fn of [...(listeners.get('keydown') ?? [])]) {
+      fn(ev);
+    }
+    return prevented;
+  };
+
+  // Build HTML -> HEAD + BODY -> MAIN -> (live region, background panel, screenBody -> (actions, stage -> toolbar))
+  const htmlEl = makeTyped('html', 'html-root');
+  const headEl = makeTyped('head', 'head-root');
+  doc.body.tagName = 'BODY';
+  for (const container of [htmlEl, doc.body]) {
+    Object.defineProperty(container, 'children', { get: () => container.childNodes });
+  }
+  htmlEl.insertBefore(headEl, null);
+  htmlEl.insertBefore(doc.body, null);
+
+  const mainEl = makeTyped('main', 'app');
+  Object.defineProperty(mainEl, 'children', { get: () => mainEl.childNodes });
+  const livePolite = makeTyped('div', 'hud-live-polite');
+  livePolite.getAttribute = (name) =>
+    name === 'role' ? 'status' : name === 'aria-live' ? 'polite' : null;
+  const bgSibling = makeTyped('div', 'bg-controls');
+  const screenBody = makeTyped('div', 'meeting-screen-body');
+  Object.defineProperty(screenBody, 'children', { get: () => screenBody.childNodes });
+  const actionsRow = makeTyped('div', 'meeting-screen-actions');
+  const triggerBtn = makeTyped('button', 'meeting-screen-fullscreen-btn');
+  actionsRow.insertBefore(triggerBtn, null);
+
+  const stageEl = makeTyped('div', 'meeting-screen-stage');
+  const toolbarEl = makeTyped('div', 'meeting-screen-fs-toolbar');
+  const offBtn = makeTyped('button', 'meeting-screen-fs-annotate-off');
+  const pointerBtn = makeTyped('button', 'meeting-screen-fs-annotate-pointer');
+  const exitBtn = makeTyped('button', 'meeting-screen-fs-exit-btn');
+  toolbarEl.insertBefore(offBtn, null);
+  toolbarEl.insertBefore(pointerBtn, null);
+  toolbarEl.insertBefore(exitBtn, null);
+  stageEl.insertBefore(toolbarEl, null);
+
+  screenBody.insertBefore(actionsRow, null);
+  screenBody.insertBefore(stageEl, null);
+  mainEl.insertBefore(livePolite, null);
+  mainEl.insertBefore(bgSibling, null);
+  mainEl.insertBefore(screenBody, null);
+  doc.body.insertBefore(mainEl, null);
+
+  const toolbarButtons = [offBtn, pointerBtn, exitBtn];
+  toolbarEl.querySelectorAll = () => toolbarButtons;
+  stageEl.querySelectorAll = () => toolbarButtons;
+
+  const fsCtrl = createFullscreenFocusController({
+    getStage: () => stageEl,
+    getToolbar: () => toolbarEl,
+    getInitialFocusCandidates: () => toolbarButtons,
+    getDocument: () => doc,
+  });
+
+  // 1. Entering fullscreen moves focus to first enabled toolbar button and marks background inert
+  triggerBtn.focus();
+  assert.equal(fsCtrl.enter(), true);
+  assert.equal(fsCtrl.isActive(), true);
+  assert.equal(doc.activeElement, offBtn);
+  assert.equal(actionsRow.inert, true);
+  assert.equal(bgSibling.inert, true);
+  assert.equal(Boolean(livePolite.inert), false, 'Live region must never be marked inert');
+  assert.equal(Boolean(headEl.inert), false, 'Ancestor walk must stop before <html>');
+
+  // 2. Shift+Tab on first button wraps to exit button; Tab on exit button wraps to first button
+  assert.equal(dispatchDocKeydown('Tab', { shiftKey: true }), true);
+  assert.equal(doc.activeElement, exitBtn);
+  assert.equal(dispatchDocKeydown('Tab', { shiftKey: false }), true);
+  assert.equal(doc.activeElement, offBtn);
+
+  // 3. Exiting clears inertness and removes Tab trap
+  assert.equal(fsCtrl.exit(), true);
+  assert.equal(fsCtrl.isActive(), false);
+  assert.equal(actionsRow.inert, false);
+  assert.equal(bgSibling.inert, false);
+  assert.equal(dispatchDocKeydown('Tab', { shiftKey: true }), false);
+
+  // 4. When annotation buttons are disabled, entering fullscreen falls back to exit button
+  offBtn.disabled = true;
+  pointerBtn.disabled = true;
+  assert.equal(fsCtrl.enter(), true);
+  assert.equal(doc.activeElement, exitBtn);
+  assert.equal(fsCtrl.exit(), true);
 });

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import '../src/i18n.js';
 import {
@@ -2732,4 +2733,259 @@ test('createPrivateMeetingRuntime deduplicates rAF chains, uses expiry-only time
       value: origResizeObserver,
     });
   }
+});
+
+test('fullscreen screen share moves focus into toolbar, traps Tab inside stage, marks background inert, restores focus on exit, and cleans up on zone leave', () => {
+  const docListeners = new Map();
+  const fakeDoc = {
+    activeElement: null,
+    fullscreenElement: null,
+    body: { tagName: 'BODY', children: [] },
+    contains(node) {
+      return Boolean(node);
+    },
+    addEventListener(type, fn) {
+      const list = docListeners.get(type) ?? [];
+      list.push(fn);
+      docListeners.set(type, list);
+    },
+    removeEventListener(type, fn) {
+      const list = docListeners.get(type) ?? [];
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    dispatchKeydown(key, { shiftKey = false } = {}) {
+      let prevented = false;
+      const ev = {
+        key,
+        shiftKey,
+        preventDefault() {
+          prevented = true;
+        },
+      };
+      for (const fn of [...(docListeners.get('keydown') ?? [])]) {
+        fn(ev);
+      }
+      return prevented;
+    },
+  };
+
+  function makeNode(id, tagName = 'DIV') {
+    const attrs = new Map();
+    const node = {
+      id,
+      tagName,
+      ownerDocument: fakeDoc,
+      parentElement: null,
+      children: [],
+      hidden: false,
+      disabled: false,
+      inert: false,
+      textContent: '',
+      dataset: {},
+      appendChild(child) {
+        child.parentElement = node;
+        node.children.push(child);
+        return child;
+      },
+      contains(other) {
+        let cur = other;
+        while (cur) {
+          if (cur === node) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      setAttribute(name, val) {
+        attrs.set(name, String(val));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      hasAttribute(name) {
+        return attrs.has(name);
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      focus() {
+        fakeDoc.activeElement = node;
+      },
+    };
+    return node;
+  }
+
+  const mainEl = makeNode('app', 'MAIN');
+  const livePoliteEl = makeNode('hud-live-polite', 'DIV');
+  livePoliteEl.setAttribute('role', 'status');
+  livePoliteEl.setAttribute('aria-live', 'polite');
+  const hudEl = makeNode('hud', 'DIV');
+  const headerEl = makeNode('hud-header', 'HEADER');
+  const screenBodyEl = makeNode('meeting-screen-body', 'DIV');
+  const actionsEl = makeNode('meeting-screen-actions', 'DIV');
+  const fullscreenBtn = makeNode('meeting-screen-fullscreen-btn', 'BUTTON');
+  const shareBtn = makeNode('meeting-screen-share-btn', 'BUTTON');
+  const toggleBtn = makeNode('meeting-screen-toggle', 'BUTTON');
+  actionsEl.appendChild(shareBtn);
+  actionsEl.appendChild(fullscreenBtn);
+
+  const stageEl = makeNode('meeting-screen-stage', 'DIV');
+  stageEl.requestFullscreen = () => {};
+  const fsToolbarEl = makeNode('meeting-screen-fs-toolbar', 'DIV');
+  fsToolbarEl.hidden = true;
+  const fsOffBtn = makeNode('meeting-screen-fs-annotate-off', 'BUTTON');
+  const fsPointerBtn = makeNode('meeting-screen-fs-annotate-pointer', 'BUTTON');
+  const fsDrawBtn = makeNode('meeting-screen-fs-annotate-draw', 'BUTTON');
+  const fsExitBtn = makeNode('meeting-screen-fs-exit-btn', 'BUTTON');
+  fsExitBtn.disabled = true;
+  fsToolbarEl.appendChild(fsOffBtn);
+  fsToolbarEl.appendChild(fsPointerBtn);
+  fsToolbarEl.appendChild(fsDrawBtn);
+  fsToolbarEl.appendChild(fsExitBtn);
+  stageEl.appendChild(fsToolbarEl);
+
+  const fsButtons = [fsOffBtn, fsPointerBtn, fsDrawBtn, fsExitBtn];
+  fsToolbarEl.querySelectorAll = () => fsButtons;
+  stageEl.querySelectorAll = () => fsButtons;
+
+  screenBodyEl.appendChild(stageEl);
+  screenBodyEl.appendChild(actionsEl);
+  hudEl.appendChild(headerEl);
+  hudEl.appendChild(toggleBtn);
+  hudEl.appendChild(screenBodyEl);
+  mainEl.appendChild(livePoliteEl);
+  mainEl.appendChild(hudEl);
+  fakeDoc.body.children.push(mainEl);
+  mainEl.parentElement = fakeDoc.body;
+
+  let presenterLock = null;
+  const screenState = {
+    role: 'viewer',
+    status: 'live',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-fs-focus-1',
+    selectedSessionId: 'sess-fs-focus-1',
+    presenterName: 'Alex',
+    stream: { getAudioTracks: () => [] },
+    hasAudio: false,
+    viewerCount: 2,
+    fps: 24,
+    errorReason: null,
+    isSupported: true,
+    supportReason: 'ok',
+    activeShares: [{ sessionId: 'sess-fs-focus-1', presenterId: 'p1', presenterName: 'Alex' }],
+  };
+
+  const ctrl = createPrivateZoneHudController({
+    screenToggleEl: toggleBtn,
+    screenStageEl: stageEl,
+    screenVideoEl: { muted: true, srcObject: null, play: () => Promise.resolve() },
+    screenShareBtnEl: shareBtn,
+    screenFsToolbarEl: fsToolbarEl,
+    screenFsAnnotateOffEl: fsOffBtn,
+    screenFsAnnotatePointerEl: fsPointerBtn,
+    screenFsAnnotateDrawEl: fsDrawBtn,
+    screenFsExitBtnEl: fsExitBtn,
+    screenFullscreenBtnEl: fullscreenBtn,
+    getSelfId: () => 'viewer-1',
+    getPresenter: () => presenterLock,
+    getScreenState: () => screenState,
+    getScreenAnnotationMode: () => 'off',
+  });
+
+  ctrl.setActiveZone(CONSEJO);
+  fullscreenBtn.focus();
+  assert.equal(fakeDoc.activeElement, fullscreenBtn);
+
+  // 1. Entering fullscreen moves focus into #meeting-screen-fs-toolbar, marks background inert, excludes live region
+  fakeDoc.fullscreenElement = stageEl;
+  ctrl.syncScreen(CONSEJO.id);
+  assert.equal(fsToolbarEl.hidden, false);
+  assert.equal(fsExitBtn.disabled, false);
+  assert.equal(stageEl.contains(fakeDoc.activeElement), true);
+  assert.equal(fakeDoc.activeElement, fsOffBtn);
+  assert.equal(actionsEl.inert, true);
+  assert.equal(headerEl.inert, true);
+  assert.equal(livePoliteEl.inert, false);
+
+  // 2. Tab wraps from #meeting-screen-fs-exit-btn -> #meeting-screen-fs-annotate-off and Shift+Tab wraps back
+  fsExitBtn.focus();
+  assert.equal(fakeDoc.dispatchKeydown('Tab', { shiftKey: false }), true);
+  assert.equal(fakeDoc.activeElement, fsOffBtn);
+  assert.equal(fakeDoc.dispatchKeydown('Tab', { shiftKey: true }), true);
+  assert.equal(fakeDoc.activeElement, fsExitBtn);
+
+  // 3. Exiting fullscreen clears inertness and restores focus to #meeting-screen-fullscreen-btn
+  fakeDoc.fullscreenElement = null;
+  ctrl.syncScreen(CONSEJO.id);
+  assert.equal(fsToolbarEl.hidden, true);
+  assert.equal(fsExitBtn.disabled, true);
+  assert.equal(actionsEl.inert, false);
+  assert.equal(headerEl.inert, false);
+  assert.equal(fakeDoc.activeElement, fullscreenBtn);
+  assert.equal(fakeDoc.dispatchKeydown('Tab', { shiftKey: false }), false);
+
+  // 4. Entering fullscreen when annotations are presenter-locked falls back to #meeting-screen-fs-exit-btn
+  presenterLock = { presenterId: 'presenter-1', presenterName: 'Alex' };
+  ctrl.syncScreen(CONSEJO.id);
+  fullscreenBtn.focus();
+  fakeDoc.fullscreenElement = stageEl;
+  ctrl.syncScreen(CONSEJO.id);
+  assert.equal(fsOffBtn.disabled, true);
+  assert.equal(fakeDoc.activeElement, fsExitBtn);
+  assert.equal(actionsEl.inert, true);
+
+  // 5. Leaving the meeting zone while fullscreen clears background inertness
+  ctrl.setActiveZone(null);
+  assert.equal(actionsEl.inert, false);
+  assert.equal(headerEl.inert, false);
+});
+
+test('fullscreen screen toolbar markup and CSS use shared reflow primitives for 320px viewports', () => {
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /class="meeting-screen-fs-toolbar-pill reflow-row"/,
+    'Fullscreen toolbar pill must use shared .reflow-row primitive',
+  );
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /id="meeting-screen-fs-toolbar"[\s\S]*class="meeting-screen-annotation-group reflow-row"/,
+    'Fullscreen annotation button group must use shared .reflow-row primitive',
+  );
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /id="meeting-screen-fs-annotate-hint"[^>]*class="meeting-screen-annotate-hint reflow-pill"/,
+    'Fullscreen annotation hint must use shared .reflow-pill primitive',
+  );
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /id="meeting-screen-fs-lock-badge"[^>]*class="meeting-screen-fs-lock-badge reflow-pill"/,
+    'Fullscreen lock badge must use shared .reflow-pill primitive',
+  );
+
+  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  for (const selector of [
+    '.meeting-screen-fs-lock-badge',
+    '.meeting-screen-fs-exit-btn',
+    '.meeting-screen-annotate-btn',
+    '.meeting-screen-annotate-hint',
+  ]) {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = css.match(new RegExp(`${escaped}\\s*\\{[^}]*\\}`));
+    assert.ok(match, `Expected CSS rule for ${selector}`);
+    assert.doesNotMatch(
+      match[0],
+      /white-space\s*:\s*nowrap/,
+      `${selector} must not declare white-space: nowrap`,
+    );
+  }
+  const pillRule = css.match(/\.meeting-screen-fs-toolbar-pill\s*\{[^}]*\}/);
+  assert.ok(pillRule, 'Expected CSS rule for .meeting-screen-fs-toolbar-pill');
+  assert.match(pillRule[0], /flex-wrap\s*:\s*wrap/);
+  assert.match(pillRule[0], /justify-content\s*:\s*center/);
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*480px\)\s*\{[\s\S]*\.meeting-screen-fs-divider\s*\{\s*display:\s*none;/,
+    'Expected @media (max-width: 480px) rule hiding decorative .meeting-screen-fs-divider',
+  );
 });
