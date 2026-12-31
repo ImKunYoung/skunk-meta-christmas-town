@@ -146,6 +146,7 @@ export const MESSAGES_KO_STARTUP = {
     '{room} 정원이 가득 찼습니다 ({players} / {capacity}). 열려 있는 방을 선택하거나 다른 방 이름을 입력하세요.',
   'room.lockedNotice': '호스트가 {room}을(를) 잠갔습니다. 입장을 요청하거나 다른 방을 선택하세요.',
   'knock.waitingStatus': '{room}에 입장 요청 중… 호스트의 수락을 기다리고 있습니다.',
+  'knock.waitingCountdownStatus': '{room}에 입장 요청 중… 호스트 응답 대기 ({seconds}초 남음).',
   'knock.admittedStatus': '호스트가 입장을 수락했습니다! {room}에 입장하는 중…',
   'knock.deniedStatus': '호스트가 {room} 입장 요청을 거절했습니다.',
   'knock.deniedWithReasonStatus': '호스트가 {room} 입장 요청을 거절했습니다: “{reason}”',

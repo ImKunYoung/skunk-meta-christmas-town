@@ -684,6 +684,33 @@
   color: #ffc32d;
   flex: none;
 }
+.hud-room-knock-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f5a623;
+  border: 1px solid #ffd166;
+  color: #291800;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 8px #f5a62344;
+}
+.hud-room-knock-badge[hidden] {
+  display: none;
+}
+.hud-room-knock-icon {
+  width: 11px;
+  height: 11px;
+  display: block;
+  color: #291800;
+  flex: none;
+}
 .search-field {
   position: relative;
   display: flex;

@@ -363,6 +363,11 @@ export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-p
           <button id="hud-room-unlisted-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostUnlistedToggle">Unlisted room</button>
           <button id="hud-room-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostLockToggle">Lock room</button>
         </div>
+        <div id="hud-room-pending-knocks-section" class="hud-room-pending-knocks-section" hidden>
+          <div id="hud-room-pending-knocks-label" class="room-list-label eyebrow"></div>
+          <ul id="hud-room-pending-knocks-list" class="hud-room-pending-knocks-list" hidden></ul>
+          <p id="hud-room-pending-knocks-empty" class="hud-room-note" data-i18n="knock.pendingEmpty" hidden>No visitors waiting right now.</p>
+        </div>
         <form id="hud-room-host-passcode-form" class="room-custom-group" novalidate>
           <label for="hud-room-host-passcode-input" class="eyebrow" data-i18n="room.hostPasscodeLabel">Room passcode</label>
           <div class="room-custom-row">
@@ -490,6 +495,10 @@ export function createHudRoomSwitcherController({
   onLowerAllHands = null,
   onRemoveCoHost = null,
   onUnbanPeer = null,
+  onAdmitKnock = null,
+  onDenyKnock = null,
+  onKnockDecision = null,
+  pendingKnocksById = null,
   onToggleFavoriteRoom = null,
   onRemoveSavedRoom = null,
   onShowToast = null,
@@ -498,6 +507,8 @@ export function createHudRoomSwitcherController({
   now = () => Date.now(),
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
+  setIntervalFn = setInterval,
+  clearIntervalFn = clearInterval,
   maxSpotlightSpeakers = MAX_SPOTLIGHT_SPEAKERS,
   getState,
 }) {
@@ -543,6 +554,13 @@ export function createHudRoomSwitcherController({
   const hostPrivacySectionEl = byIdEl('hud-room-host-privacy-section');
   const unlistedToggleEl = byIdEl('hud-room-unlisted-toggle');
   const lockToggleEl = byIdEl('hud-room-lock-toggle');
+  const pendingKnocksSectionEl = byIdEl('hud-room-pending-knocks-section');
+  const pendingKnocksLabelEl = byIdEl('hud-room-pending-knocks-label');
+  const pendingKnocksListEl = byIdEl('hud-room-pending-knocks-list');
+  const pendingKnocksEmptyEl = byIdEl('hud-room-pending-knocks-empty');
+  const knockBadgeEl = byIdEl('hud-room-knock-badge');
+  const knockBadgeCountEl = byIdEl('hud-room-knock-count');
+  const knockBadgeSrEl = byIdEl('hud-room-knock-sr');
   const hostPasscodeFormEl = byIdEl('hud-room-host-passcode-form');
   const hostPasscodeInputEl = byIdEl('hud-room-host-passcode-input');
   const hostPasscodeClearEl = byIdEl('hud-room-host-passcode-clear');
@@ -603,6 +621,8 @@ export function createHudRoomSwitcherController({
   let switchTokenSeq = 0;
   let gatherCooldownUntil = 0;
   let gatherCooldownTimer = null;
+  let pendingKnocksTimer = null;
+  let activePendingKnockEntries = [];
   let lastGatherStatusMode = 'ready';
 
   function clearGatherCooldownTimer() {
@@ -1310,6 +1330,239 @@ export function createHudRoomSwitcherController({
     (muteAllEl || gatherAllEl || summaryEl)?.focus?.();
   }
 
+  function stopPendingKnocksTimer() {
+    if (pendingKnocksTimer !== null) {
+      clearIntervalFn(pendingKnocksTimer);
+      pendingKnocksTimer = null;
+    }
+  }
+
+  function formatKnockRemaining(expiresAt) {
+    if (!Number.isFinite(expiresAt)) return '';
+    const seconds = Math.max(0, Math.ceil((expiresAt - now()) / 1000));
+    return t('knock.remainingSeconds', { seconds });
+  }
+
+  function captureFocusedKnockAction() {
+    const doc = getDoc();
+    const active = doc?.activeElement ?? null;
+    if (
+      !pendingKnocksListEl ||
+      !active ||
+      (typeof pendingKnocksListEl.contains === 'function' && !pendingKnocksListEl.contains(active))
+    ) {
+      return null;
+    }
+    const buttons =
+      typeof pendingKnocksListEl.querySelectorAll === 'function'
+        ? [...pendingKnocksListEl.querySelectorAll('button')]
+        : [];
+    const index = buttons.indexOf(active);
+    const knockId = active.getAttribute?.('data-knock-id') ?? null;
+    const action = active.getAttribute?.('data-knock-action') ?? null;
+    return { knockId, action, index };
+  }
+
+  function restoreFocusedKnockAction(focusState) {
+    if (!focusState || !pendingKnocksListEl) return;
+    const buttons =
+      typeof pendingKnocksListEl.querySelectorAll === 'function'
+        ? [...pendingKnocksListEl.querySelectorAll('button')]
+        : [];
+    const exact =
+      focusState.knockId && focusState.action
+        ? buttons.find(
+            (btn) =>
+              btn.getAttribute?.('data-knock-id') === focusState.knockId &&
+              btn.getAttribute?.('data-knock-action') === focusState.action,
+          )
+        : null;
+    if (exact) {
+      exact.focus?.();
+      return;
+    }
+    if (buttons.length > 0) {
+      const nextIndex = Math.min(Math.max(0, focusState.index), buttons.length - 1);
+      buttons[nextIndex]?.focus?.();
+      return;
+    }
+    (lockToggleEl || unlistedToggleEl || summaryEl)?.focus?.();
+  }
+
+  function tickPendingKnockCountdowns() {
+    if (!pendingKnocksListEl || activePendingKnockEntries.length === 0) {
+      stopPendingKnocksTimer();
+      return;
+    }
+    const nowMs = now();
+    let anyExpired = false;
+    for (const entry of activePendingKnockEntries) {
+      if (Number.isFinite(entry.expiresAt) && entry.expiresAt <= nowMs) {
+        anyExpired = true;
+        break;
+      }
+    }
+    if (anyExpired) {
+      renderPendingKnocks();
+      return;
+    }
+    const countdownEls =
+      typeof pendingKnocksListEl.querySelectorAll === 'function'
+        ? [...pendingKnocksListEl.querySelectorAll('[data-knock-countdown-id]')]
+        : [];
+    const byId = new Map(activePendingKnockEntries.map((entry) => [entry.knockId, entry]));
+    for (const el of countdownEls) {
+      const id = el.getAttribute?.('data-knock-countdown-id');
+      const entry = id ? byId.get(id) : null;
+      if (entry) {
+        const nextText = formatKnockRemaining(entry.expiresAt);
+        if (el.textContent !== nextText) {
+          el.textContent = nextText;
+        }
+      }
+    }
+  }
+
+  function syncKnockBadge(count) {
+    if (!knockBadgeEl) return;
+    const safeCount = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+    knockBadgeEl.hidden = safeCount === 0;
+    if (safeCount === 0) {
+      if (knockBadgeCountEl) knockBadgeCountEl.textContent = '0';
+      if (knockBadgeSrEl) knockBadgeSrEl.textContent = '';
+      knockBadgeEl.removeAttribute?.('title');
+      return;
+    }
+    if (knockBadgeCountEl) knockBadgeCountEl.textContent = String(safeCount);
+    const label =
+      safeCount === 1 ? t('knock.badgeSingular') : t('knock.badgePlural', { count: safeCount });
+    if (knockBadgeSrEl) knockBadgeSrEl.textContent = label;
+    knockBadgeEl.title = label;
+  }
+
+  function renderPendingKnocks(overrides = null) {
+    const state = getState?.() ?? {};
+    const activeRoomId = overrides?.activeRoomId ?? state.activeRoomId;
+    const roomSettings = overrides?.roomSettings ?? state.roomSettings;
+    const rawEntries =
+      overrides?.pendingKnocks ??
+      state.pendingKnocks ??
+      (pendingKnocksById ? Array.from(pendingKnocksById.values()) : []);
+    const isCustomRoom = !isAutoOverflowRoom(activeRoomId);
+    const isPrimaryHost = isCustomRoom && Boolean(roomSettings?.isHost);
+    const nowMs = now();
+    const entries = Array.isArray(rawEntries)
+      ? rawEntries
+          .filter(
+            (entry) =>
+              entry &&
+              typeof entry.knockId === 'string' &&
+              entry.knockId &&
+              (!Number.isFinite(entry.expiresAt) || entry.expiresAt > nowMs),
+          )
+          .sort(
+            (a, b) =>
+              (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) ||
+              (a.receivedAt ?? 0) - (b.receivedAt ?? 0),
+          )
+      : [];
+    syncKnockBadge(isPrimaryHost ? entries.length : 0);
+    if (!pendingKnocksSectionEl) return;
+    const shouldShowSection =
+      isPrimaryHost && (Boolean(roomSettings?.locked) || entries.length > 0);
+    setElementHidden(pendingKnocksSectionEl, !shouldShowSection, {
+      doc: getDoc(),
+      candidates: [lockToggleEl, unlistedToggleEl, summaryEl],
+    });
+    if (!shouldShowSection) {
+      activePendingKnockEntries = [];
+      stopPendingKnocksTimer();
+      return;
+    }
+    activePendingKnockEntries = entries;
+    if (pendingKnocksLabelEl) {
+      pendingKnocksLabelEl.textContent = t('knock.pendingHeading', { count: entries.length });
+    }
+    const doc = getDoc();
+    if (pendingKnocksListEl && doc?.createElement) {
+      const focusState = captureFocusedKnockAction();
+      pendingKnocksListEl.textContent = '';
+      for (const entry of entries) {
+        const visitorLabel = entry.name || entry.knockId;
+        const li = doc.createElement('li');
+        li.className = 'hud-room-knock-row';
+        li.dataset.knockId = entry.knockId;
+
+        const info = doc.createElement('div');
+        info.className = 'hud-room-knock-info';
+
+        const nameRow = doc.createElement('div');
+        nameRow.className = 'hud-room-knock-name-row';
+
+        const nameEl = doc.createElement('span');
+        nameEl.className = 'hud-room-knock-name';
+        nameEl.textContent = visitorLabel;
+        nameRow.append(nameEl);
+
+        if (Number.isFinite(entry.expiresAt)) {
+          const sepEl = doc.createElement('span');
+          sepEl.className = 'hud-room-knock-sep';
+          sepEl.setAttribute('aria-hidden', 'true');
+          sepEl.textContent = '·';
+
+          const countdownEl = doc.createElement('span');
+          countdownEl.className = 'hud-room-knock-countdown';
+          countdownEl.setAttribute('data-knock-countdown-id', entry.knockId);
+          countdownEl.textContent = formatKnockRemaining(entry.expiresAt);
+          nameRow.append(sepEl, countdownEl);
+        }
+
+        info.append(nameRow);
+
+        if (typeof entry.note === 'string' && entry.note.trim()) {
+          const noteEl = doc.createElement('span');
+          noteEl.className = 'hud-room-knock-note';
+          noteEl.textContent = entry.note.trim();
+          info.append(noteEl);
+        }
+
+        const actions = doc.createElement('div');
+        actions.className = 'hud-room-knock-row-actions';
+
+        const admitBtn = doc.createElement('button');
+        admitBtn.type = 'button';
+        admitBtn.className = 'hud-room-knock-admit-btn';
+        admitBtn.setAttribute('data-knock-id', entry.knockId);
+        admitBtn.setAttribute('data-knock-action', 'admit');
+        admitBtn.textContent = t('knock.admitAction');
+        admitBtn.setAttribute('aria-label', t('knock.admitActionAria', { name: visitorLabel }));
+
+        const denyBtn = doc.createElement('button');
+        denyBtn.type = 'button';
+        denyBtn.className = 'hud-room-secondary-btn hud-room-knock-deny-btn';
+        denyBtn.setAttribute('data-knock-id', entry.knockId);
+        denyBtn.setAttribute('data-knock-action', 'deny');
+        denyBtn.textContent = t('knock.denyAction');
+        denyBtn.setAttribute('aria-label', t('knock.denyActionAria', { name: visitorLabel }));
+
+        actions.append(admitBtn, denyBtn);
+        li.append(info, actions);
+        pendingKnocksListEl.append(li);
+      }
+      pendingKnocksListEl.hidden = entries.length === 0;
+      restoreFocusedKnockAction(focusState);
+    }
+    if (pendingKnocksEmptyEl) {
+      pendingKnocksEmptyEl.textContent = t('knock.pendingEmpty');
+      pendingKnocksEmptyEl.hidden = entries.length > 0;
+    }
+    if (entries.length > 0 && pendingKnocksTimer === null) {
+      pendingKnocksTimer = setIntervalFn(tickPendingKnockCountdowns, 1000);
+    } else if (entries.length === 0) {
+      stopPendingKnocksTimer();
+    }
+  }
+
   function renderCoHostsAndBans(roomSettings, { isPrimaryHost, sessionName, coHosts }) {
     const doc = getDoc();
     const coHostEntries = Array.isArray(coHosts)
@@ -1428,6 +1681,9 @@ export function createHudRoomSwitcherController({
       pendingHostPasscodeAction = null;
       clearGatherCooldown({ announce: false });
       clearHostPasscodeError();
+      stopPendingKnocksTimer();
+      activePendingKnockEntries = [];
+      syncKnockBadge(0);
       return;
     }
     if (hostPrivacySectionEl) {
@@ -1458,6 +1714,8 @@ export function createHudRoomSwitcherController({
     if (!isPrimaryHost) {
       pendingHostPasscodeAction = null;
       clearHostPasscodeError();
+      stopPendingKnocksTimer();
+      activePendingKnockEntries = [];
     }
     const isUnlisted = Boolean(roomSettings?.unlisted);
     const isLocked = Boolean(roomSettings?.locked);
@@ -1525,6 +1783,11 @@ export function createHudRoomSwitcherController({
       hostModerationLabelEl.textContent = t('room.hostModerationLabel');
     }
     const state = getState?.() ?? {};
+    renderPendingKnocks({
+      activeRoomId,
+      roomSettings,
+      pendingKnocks: state.pendingKnocks,
+    });
     const selfId = state.selfId ?? null;
     const spotlightSpeakerIds = Array.isArray(roomSettings?.spotlightSpeakerIds)
       ? roomSettings.spotlightSpeakerIds
@@ -1885,6 +2148,18 @@ export function createHudRoomSwitcherController({
     }
   });
 
+  pendingKnocksListEl?.addEventListener('click', (event) => {
+    const btn = event.target?.closest?.('[data-knock-id][data-knock-action]');
+    const knockId = btn?.getAttribute?.('data-knock-id');
+    const action = btn?.getAttribute?.('data-knock-action');
+    if (!knockId) return;
+    if (action === 'admit') {
+      (onAdmitKnock ?? ((id) => onKnockDecision?.(id, 'admit')))(knockId);
+    } else if (action === 'deny') {
+      (onDenyKnock ?? ((id) => onKnockDecision?.(id, 'deny')))(knockId);
+    }
+  });
+
   hostPasscodeFormEl?.addEventListener('submit', (event) => {
     event.preventDefault();
     const passcode = hostPasscodeInputEl?.value?.trim() ?? '';
@@ -1941,6 +2216,7 @@ export function createHudRoomSwitcherController({
 
   return {
     render,
+    renderPendingKnocks,
     renderStatus,
     clearError,
     clearInput,
@@ -2009,11 +2285,60 @@ export function createHudRoomModerationController(bridge) {
     refreshVisibleChatControls,
     renderPinnedMessagesBar,
     refreshHostModerationUI,
+    pendingKnocksById = null,
     onSpotlightSpeakersChanged = null,
   } = bridge;
 
   let roomModerationBanner = null;
   let chatPausedBanner = null;
+  let pendingKnockPruneTimer = null;
+
+  function clearPendingKnockTimer() {
+    if (pendingKnockPruneTimer !== null) {
+      clearTimeout(pendingKnockPruneTimer);
+      pendingKnockPruneTimer = null;
+    }
+  }
+
+  function clearPendingKnocks() {
+    clearPendingKnockTimer();
+    if (pendingKnocksById) {
+      for (const id of pendingKnocksById.keys()) {
+        toastController.dismissByKey(`knock:${id}`);
+      }
+      pendingKnocksById.clear();
+    }
+    getHudRoomController()?.renderPendingKnocks?.();
+  }
+
+  function schedulePendingKnockPrune() {
+    clearPendingKnockTimer();
+    if (!pendingKnocksById || pendingKnocksById.size === 0) return;
+    let earliestExpiry = Infinity;
+    for (const entry of pendingKnocksById.values()) {
+      if (Number.isFinite(entry.expiresAt) && entry.expiresAt < earliestExpiry) {
+        earliestExpiry = entry.expiresAt;
+      }
+    }
+    if (!Number.isFinite(earliestExpiry)) return;
+    const delayMs = Math.max(250, earliestExpiry - Date.now() + 50);
+    pendingKnockPruneTimer = setTimeout(() => {
+      pendingKnockPruneTimer = null;
+      const nowMs = Date.now();
+      let changed = false;
+      for (const [id, entry] of pendingKnocksById) {
+        if (Number.isFinite(entry.expiresAt) && entry.expiresAt <= nowMs) {
+          pendingKnocksById.delete(id);
+          toastController.dismissByKey(`knock:${id}`);
+          changed = true;
+        }
+      }
+      if (changed) {
+        getHudRoomController()?.renderPendingKnocks?.();
+      }
+      schedulePendingKnockPrune();
+    }, delayMs);
+  }
 
   function ensureRoomModerationBanner() {
     if (roomModerationBanner) return roomModerationBanner;
@@ -2137,6 +2462,7 @@ export function createHudRoomModerationController(bridge) {
   }
 
   function resetRoomModerationUI() {
+    clearPendingKnocks();
     if (micButton) micButton.disabled = false;
     if (touchPttButton) touchPttButton.disabled = false;
     if (roomModerationBanner) {
@@ -2165,12 +2491,20 @@ export function createHudRoomModerationController(bridge) {
       decision === 'deny' && typeof reason === 'string'
         ? reason.replace(/\s+/g, ' ').trim().slice(0, 120).trimEnd()
         : '';
-    sendModPacket({
-      type: 'knock_decision',
-      knockId,
-      decision,
-      ...(trimmedReason ? { reason: trimmedReason } : {}),
-    });
+    sendModPacket(
+      {
+        type: 'knock_decision',
+        knockId,
+        decision,
+        ...(trimmedReason ? { reason: trimmedReason } : {}),
+      },
+      true,
+    );
+    if (pendingKnocksById?.delete(knockId)) {
+      schedulePendingKnockPrune();
+    }
+    toastController.dismissByKey(`knock:${knockId}`);
+    getHudRoomController()?.renderPendingKnocks?.();
   }
 
   function requestHostMutePeer(targetId) {
@@ -2271,6 +2605,9 @@ export function createHudRoomModerationController(bridge) {
 
   function handleRoomSettingsPacket(packet, prev) {
     const roomSettings = getRoomSettings();
+    if (!roomSettings.isHost) {
+      clearPendingKnocks();
+    }
     const self = getSelf();
     roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
     syncRoomModerationUI();
@@ -2584,6 +2921,18 @@ export function createHudRoomModerationController(bridge) {
         if (!knockId) break;
         const visitorName = typeof packet.name === 'string' ? packet.name.trim() : '';
         const visitorNote = typeof packet.note === 'string' ? packet.note.trim() : '';
+        const nowMs = Date.now();
+        const expiresAt = Number.isFinite(packet.expiresAt) ? packet.expiresAt : nowMs + 60_000;
+        if (pendingKnocksById && expiresAt > nowMs) {
+          pendingKnocksById.set(knockId, {
+            knockId,
+            name: visitorName,
+            roomId: packet.roomId || getActiveRoomId(),
+            note: visitorNote,
+            expiresAt,
+            receivedAt: pendingKnocksById.get(knockId)?.receivedAt ?? nowMs,
+          });
+        }
         const roomLabel = formatRoomName(packet.roomId || getActiveRoomId());
         const detail = visitorNote
           ? t('knock.toastDetailWithNote', { room: roomLabel, note: visitorNote })
@@ -2620,12 +2969,17 @@ export function createHudRoomModerationController(bridge) {
         if (!getQuietMode() && !self?.quietMode && self?.status !== 'busy') {
           cocoAudio.playPresenceAlert?.();
         }
+        schedulePendingKnockPrune();
+        hudRoomController?.renderPendingKnocks?.();
         break;
       }
       case 'knock_resolved': {
         const knockId = typeof packet.knockId === 'string' ? packet.knockId.trim() : '';
         if (knockId) {
           toastController.dismissByKey(`knock:${knockId}`);
+          pendingKnocksById?.delete(knockId);
+          schedulePendingKnockPrune();
+          hudRoomController?.renderPendingKnocks?.();
         }
         break;
       }
@@ -2711,6 +3065,8 @@ export function createHudRoomModerationController(bridge) {
     requestLeaveSelfSpotlight,
     notifyMegaphonePausedInPrivateZone,
     sendKnockDecision,
+    clearPendingKnocks,
+    clearPendingKnockTimer,
     requestHostMutePeer,
     requestHostSetMegaphone,
     requestHostSetSpotlight,

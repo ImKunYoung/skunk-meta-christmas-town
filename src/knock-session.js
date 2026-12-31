@@ -37,6 +37,7 @@ export function createKnockSession({
     name,
     passcode = '',
     note = '',
+    onPending = null,
     onAdmitted = null,
     onDenied = null,
     onExpired = null,
@@ -85,7 +86,14 @@ export function createKnockSession({
         return;
       }
       if (!packet || typeof packet !== 'object') return;
-      if (packet.type === 'knock_admitted' && packet.admissionToken) {
+      if (packet.type === 'knock_pending') {
+        onPending?.({
+          knockId: typeof packet.knockId === 'string' ? packet.knockId : null,
+          roomId: typeof packet.roomId === 'string' ? packet.roomId : roomId,
+          expiresAt: Number.isFinite(packet.expiresAt) ? packet.expiresAt : null,
+          packet,
+        });
+      } else if (packet.type === 'knock_admitted' && packet.admissionToken) {
         finish({ close: true });
         onAdmitted?.(packet.admissionToken, packet);
       } else if (packet.type === 'knock_denied') {

@@ -425,6 +425,7 @@ export const MESSAGES_EN_STARTUP = {
   'room.lockedNotice':
     '{room} is locked by the host. Knock to request entry, or choose another room.',
   'knock.waitingStatus': 'Knocking on {room}… Waiting for the host to let you in.',
+  'knock.waitingCountdownStatus': 'Knocking on {room}… Waiting for the host ({seconds}s left).',
   'knock.admittedStatus': 'Host let you in! Entering {room}…',
   'knock.deniedStatus': 'The host declined your request to enter {room}.',
   'knock.deniedWithReasonStatus': 'The host declined your request to enter {room}: “{reason}”',

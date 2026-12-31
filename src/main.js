@@ -431,6 +431,7 @@ const ROOM_POLL_RETRY_MS = 15_000;
 let entryStatusKey = 'status.loading';
 let entryStatusVars = null;
 let activeRoomLocked = false;
+let lockedRoomOverrideId = null;
 let arrivalKnockController = null;
 let pendingAdmissionToken = '';
 let hudSession = null;
@@ -598,6 +599,7 @@ function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (!nextRoomId) return;
   arrivalKnockController?.cancel({ sendCancel: true, showCancelledStatus: false });
   activeRoomId = nextRoomId;
+  lockedRoomOverrideId = null;
   invalidRoomUrlNotice = false;
   resetArrivalPasscodeField(roomPasscodeField, roomPasscodeInput);
   if (roomKnockNoteField) roomKnockNoteField.hidden = true;
@@ -627,12 +629,22 @@ function syncRoomOverflowNotice(text, isWarning, announce) {
 function renderRoomOccupancy({ announce = true } = {}) {
   if (!roomCurrentLabel || !roomOccupancyCount) return;
   roomCurrentLabel.textContent = formatRoomName(activeRoomId);
+  const hasLockedOverride = Boolean(lockedRoomOverrideId && lockedRoomOverrideId === activeRoomId);
   if (!roomSummary) {
-    activeRoomLocked = false;
-    if (roomKnockNoteField) roomKnockNoteField.hidden = true;
+    activeRoomLocked = hasLockedOverride && !invalidRoomUrlNotice;
+    if (roomKnockNoteField) roomKnockNoteField.hidden = !activeRoomLocked;
     roomOccupancyCount.textContent = roomFetchFailed ? t('room.unavailable') : t('room.checking');
     roomStatusDot.dataset.state = roomFetchFailed ? 'offline' : 'checking';
-    syncRoomOverflowNotice(invalidRoomUrlNotice ? t('room.invalidUrlNotice') : '', true, announce);
+    if (activeRoomLocked) roomStatusDot.dataset.state = 'locked';
+    syncRoomOverflowNotice(
+      invalidRoomUrlNotice
+        ? t('room.invalidUrlNotice')
+        : activeRoomLocked
+          ? t('room.lockedNotice', { room: formatRoomName(activeRoomId) })
+          : '',
+      true,
+      announce,
+    );
     roomTotalMeta.hidden = true;
     arrivalSavedRooms?.render({ roomSummary: null, activeRoomId });
     updateInvitePreview();
@@ -646,14 +658,15 @@ function renderRoomOccupancy({ announce = true } = {}) {
     findNextOpenOverflowRoom,
     includeOverflow: !invalidRoomUrlNotice,
   });
-  activeRoomLocked = Boolean(current.locked) && !invalidRoomUrlNotice && !isFull;
+  const roomLocked = Boolean(current.locked) || hasLockedOverride;
+  activeRoomLocked = roomLocked && !invalidRoomUrlNotice && !isFull;
   syncArrivalPasscodeField(roomPasscodeField, current.hasPasscode);
   if (roomKnockNoteField) roomKnockNoteField.hidden = !activeRoomLocked;
   roomOccupancyCount.textContent = t('room.occupancyOnline', {
     players: current.players,
     capacity: current.capacity,
   });
-  roomStatusDot.dataset.state = dotState;
+  roomStatusDot.dataset.state = activeRoomLocked ? 'locked' : dotState;
 
   let noticeText = '';
   let noticeWarning = false;
@@ -661,6 +674,11 @@ function renderRoomOccupancy({ announce = true } = {}) {
     noticeText = t('room.invalidUrlNotice');
     noticeWarning = true;
   } else if (current.locked) {
+    noticeText = t('room.lockedNotice', {
+      room: formatRoomName(activeRoomId),
+    });
+    noticeWarning = true;
+  } else if (hasLockedOverride) {
     noticeText = t('room.lockedNotice', {
       room: formatRoomName(activeRoomId),
     });
@@ -1285,6 +1303,10 @@ const ensureHudSession = createSingleFlightLoader(
           fetchRoomOccupancy,
           startOccupancyPolling,
           stopOccupancyPolling,
+          onRoomLockedLanding: handleArrivalRoomLocked,
+          onRoomJoined: () => {
+            lockedRoomOverrideId = null;
+          },
           setEntryStatus,
           updateInvitePreview,
           renderMicLevel,
@@ -1440,13 +1462,31 @@ const ensureArrivalKnock = createSingleFlightLoader(() =>
       fetchRoomOccupancy: () => void fetchRoomOccupancy(),
       onAdmitted: (token) => resumeJoin(token),
       onRoomUnlocked: () => {
+        lockedRoomOverrideId = null;
         activeRoomLocked = false;
+        renderRoomOccupancy({ announce: false });
         resumeJoin('');
       },
     });
     return arrivalKnockController;
   }),
 );
+
+function handleArrivalRoomLocked() {
+  lockedRoomOverrideId = activeRoomId;
+  activeRoomLocked = true;
+  renderRoomOccupancy({ announce: false });
+  updateInvitePreview();
+  const name = visitorName.value.trim();
+  if (!name) return;
+  const passcode = roomPasscodeInput?.value.trim() ?? '';
+  const note = roomKnockNoteInput?.value?.trim() ?? '';
+  const targetRoomId = activeRoomId;
+  void ensureArrivalKnock().then((ctrl) => {
+    if (!ctrl || activeRoomId !== targetRoomId || !activeRoomLocked) return;
+    ctrl.start({ roomId: targetRoomId, name, passcode, note });
+  });
+}
 
 knockCancelButton?.addEventListener('click', () => {
   arrivalKnockController?.cancel({ sendCancel: true, showCancelledStatus: true });

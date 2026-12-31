@@ -172,6 +172,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <span id="presence-status-pill" class="presence-badge" aria-hidden="true" hidden></span>
           <span id="presence-hand-badge" class="presence-hand-badge" hidden><svg class="presence-hand-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg><span id="presence-hand-count" aria-hidden="true">0</span><span id="presence-hand-sr" class="sr-only"></span></span>
           <span id="presence-status-sr" class="sr-only">Status: Active</span>
+          <span id="hud-room-knock-badge" class="hud-room-knock-badge" hidden><svg class="hud-room-knock-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/></svg><span id="hud-room-knock-count" aria-hidden="true">0</span><span id="hud-room-knock-sr" class="sr-only"></span></span>
           <span id="connection-poor-badge" class="connection-poor-badge" aria-hidden="true" hidden></span>
           <svg class="hud-room-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
         </summary>
