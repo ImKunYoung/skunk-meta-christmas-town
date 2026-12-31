@@ -3877,3 +3877,156 @@ test('public/assets/ciudad.glb splits matte PBR buckets into plaster, paving, an
     'foliage/eye r80_m0 geometry must carry no plaster or masonry pbrSet',
   );
 });
+
+test('optimizeCityGlbBuffer bakes low-vertex high-count archetypes within vertex budget, consolidates excess CocoSpires, and omits non-semantic archetype names idempotently', async () => {
+  const encModule = await draco3d.createEncoderModule({});
+  const quadPos = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]);
+  const quadIdx = new Uint32Array([0, 1, 2, 0, 2, 3]);
+  const quad = await encodeTestDracoMesh(encModule, quadPos, null, quadIdx);
+
+  const tallPos = new Float32Array([0, 0, 0, 5, 0, 0, 5, 80, 0, 0, 80, 0]);
+  const tall = await encodeTestDracoMesh(encModule, tallPos, null, quadIdx);
+
+  const meshes = [
+    {
+      name: 'Archetype | TinyProp',
+      primitives: [
+        {
+          attributes: { POSITION: 0 },
+          indices: 1,
+          material: 0,
+          extensions: {
+            KHR_draco_mesh_compression: { bufferView: 0, attributes: quad.dracoAttrs },
+          },
+        },
+      ],
+    },
+    {
+      name: 'Archetype | SkullBaluster',
+      primitives: [
+        {
+          attributes: { POSITION: 0 },
+          indices: 1,
+          material: 0,
+          extensions: {
+            KHR_draco_mesh_compression: { bufferView: 0, attributes: quad.dracoAttrs },
+          },
+        },
+      ],
+    },
+  ];
+  for (let i = 0; i < 8; i++) {
+    meshes.push({
+      name: `Archetype | CocoSpire_0${i}`,
+      primitives: [
+        {
+          attributes: { POSITION: 2 },
+          indices: 3,
+          material: 0,
+          extensions: {
+            KHR_draco_mesh_compression: { bufferView: 1, attributes: tall.dracoAttrs },
+          },
+        },
+      ],
+    });
+  }
+
+  const nodes = [];
+  for (let i = 0; i < 12; i++) {
+    nodes.push({ name: `Tiny_${i}`, mesh: 0, translation: [i * 3.12345, 0.5, -2.5] });
+  }
+  for (let i = 0; i < 8; i++) {
+    nodes.push({ name: `Skull_${i}`, mesh: 1, translation: [i * 2, 1.5, 4.0] });
+  }
+  for (let i = 0; i < 8; i++) {
+    nodes.push({ name: `Spire_${i}`, mesh: 2 + i, translation: [i * 30, -20, -100] });
+    nodes.push({ name: `Spire_${i}_b`, mesh: 2 + i, translation: [i * 30 + 15, -20, -120] });
+  }
+
+  const input = buildSyntheticDracoGlb({
+    materials: [{ name: 'Coco | basalt', pbrMetallicRoughness: { roughnessFactor: 0.85 } }],
+    buffers: [quad.bytes, tall.bytes],
+    accessors: [
+      { componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+      { componentType: 5123, count: 6, type: 'SCALAR' },
+      { componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, 0], max: [5, 80, 0] },
+      { componentType: 5123, count: 6, type: 'SCALAR' },
+    ],
+    meshes,
+    nodes,
+    sceneNodes: nodes.map((_, idx) => idx),
+  });
+
+  const pass1 = await optimizeCityGlbBuffer(input, {
+    bakeMinInstances: 6,
+    bakeMaxVertexBudget: 10_000,
+    bakeBytesPerVertexEstimate: 2.0,
+    maxSkylineSpireArchetypes: 6,
+  });
+  const pass2 = await optimizeCityGlbBuffer(pass1, {
+    bakeMinInstances: 6,
+    bakeMaxVertexBudget: 10_000,
+    bakeBytesPerVertexEstimate: 2.0,
+    maxSkylineSpireArchetypes: 6,
+  });
+  assert.equal(
+    Buffer.compare(pass1, pass2),
+    0,
+    'expected static baking + spire consolidation + name stripping to be byte-identical on pass 2',
+  );
+
+  const { gltf } = parseGlb(pass1);
+  const meshNames = gltf.meshes.map((m) => m.name);
+  assert.ok(meshNames.includes('City_Static_Consolidated'), 'TinyProp must bake into static mesh');
+  assert.ok(
+    meshNames.includes('Archetype | SkullBaluster'),
+    'protected SkullBaluster must remain instanced and named',
+  );
+  assert.equal(
+    meshNames.some((n) => n === 'Archetype | TinyProp'),
+    false,
+    'baked TinyProp mesh must be folded into City_Static_Consolidated',
+  );
+  assert.equal(
+    meshNames.some((n) => n?.startsWith('Archetype | CocoSpire_')),
+    false,
+    'non-semantic CocoSpire mesh names must be omitted',
+  );
+  // 1 consolidated static mesh + 1 SkullBaluster + 6 kept CocoSpires = 8 meshes
+  assert.equal(gltf.meshes.length, 8, `expected 8 output meshes, got ${gltf.meshes.length}`);
+});
+
+test('public/assets/ciudad.glb reclaims > 90 KB headroom below 1,750,000 B and art scripts instance station gallery rails with 6 CocoSpire archetypes', () => {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const stats = inspectGlb(buf);
+  assert.ok(
+    stats.rawBytes < 1_660_000,
+    `expected public/assets/ciudad.glb rawBytes < 1,660,000 B, got ${stats.rawBytes} B`,
+  );
+  assert.ok(
+    stats.brotliBytes < 1_150_000,
+    `expected public/assets/ciudad.glb brotliBytes < 1,150,000 B, got ${stats.brotliBytes} B`,
+  );
+  assert.ok(
+    stats.uniqueVertices <= 500_000,
+    `expected uniqueVertices <= 500,000, got ${stats.uniqueVertices}`,
+  );
+  assert.ok(
+    stats.totalPrimitives <= 1_012,
+    `expected totalPrimitives <= 1,012, got ${stats.totalPrimitives}`,
+  );
+  assert.equal(stats.duplicateBufferViews, 0);
+  assert.ok(stats.instancedMeshes > 0);
+  assert.equal(stats.singleUseMeshes, 1);
+
+  const cocoGeomSrc = readFileSync(new URL('art/coco_geom.py', rootDir), 'utf8');
+  const cocoLandmarksSrc = readFileSync(new URL('art/coco_landmarks.py', rootDir), 'utf8');
+  assert.match(cocoGeomSrc, /def build_station_gallery_rail_bay_datablock\(/);
+  assert.match(cocoGeomSrc, /self\.station_gallery_rail_bay\s*=/);
+  assert.match(cocoGeomSrc, /def build_skyline_tower_archetypes\(materials,\s*count=6\):/);
+  assert.match(
+    cocoGeomSrc,
+    /self\.spires\s*=\s*build_skyline_tower_archetypes\(materials,\s*count=6\)/,
+  );
+  assert.match(cocoLandmarksSrc, /mesh\.archetypes\.station_gallery_rail_bay/);
+});

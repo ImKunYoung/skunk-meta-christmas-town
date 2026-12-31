@@ -1888,6 +1888,19 @@ def build_skybridge_rail_span_datablock(materials, span_len=20.0):
     return m.to_datablock(materials)
 
 
+def build_station_gallery_rail_bay_datablock(materials):
+    """5.4m Estacion Central side-gallery open bronze railing bay (3 rails, 5 balusters, amber top trim)."""
+    m = Mesh('Archetype | StationGalleryRailBay')
+    m.box(0.0, 0.0, 0.04, 0.12, 5.4, 0.10, 'bronze')
+    m.box(0.0, 0.0, 0.42, 0.08, 5.4, 0.08, 'iron')
+    m.box(0.0, 0.0, 0.80, 0.12, 5.4, 0.10, 'bronze')
+    for bi in range(5):
+        by = -2.15 + bi * 1.075
+        m.box(0.0, by, 0.42, 0.09, 0.09, 0.78, 'bronze')
+    m.box(0.10, 0.0, 1.02, 0.14, 5.4, 0.10, 'amber')
+    return m.to_datablock(materials)
+
+
 def build_fountain_datablock(materials, radius=2.1, accent='aqua'):
     m = Mesh(f'Archetype | Fountain_{accent}')
     local_rng = random.Random(31041 + sum(ord(c) for c in accent))
@@ -2229,13 +2242,13 @@ WIDE_UNDER_SPECS = _derive_house_specs(
 )
 
 
-def build_skyline_tower_archetypes(materials, count=10):
+def build_skyline_tower_archetypes(materials, count=6):
     """
     Creates ultra-dense vertical Coco city spire archetypes (inspired by Images 1, 2, 3, 9, 10!).
     Each spire rises 55–120m from a stepped pyramid/arch base with dozens of stacked crooked
     colorful glowing houses, fairy-light rooflines, domes, and upper iron scaffolding/cranes!
-    Instancing 10 shared datablocks ~220 times creates a jaw-dropping infinite vertical wonderland
-    with tiny GLB size and minimal draw calls!
+    Instancing 6 shared datablocks varied by yaw rotation and scale creates a jaw-dropping
+    infinite vertical wonderland with tiny GLB size and minimal draw calls!
     """
     towers = []
     local_rng = random.Random(77319)
@@ -2381,6 +2394,7 @@ class Archetypes:
         }
         self.skybridge_hanger_pair = build_skybridge_hanger_pair_datablock(materials)
         self.skybridge_rail_span = build_skybridge_rail_span_datablock(materials, 20.0)
+        self.station_gallery_rail_bay = build_station_gallery_rail_bay_datablock(materials)
         self.fountains = {acc: (2.1, build_fountain_datablock(materials, 2.1, acc)) for acc in ('aqua', 'amber', 'fuchsia')}
         self.planter = (1.3, build_planter_datablock(materials, 1.3))
         self.skull_baluster = build_skull_baluster_datablock(materials)
@@ -2415,7 +2429,7 @@ class Archetypes:
         self.terrace_houses = [(s, build_enterable_house_archetype(materials, s)) for s in TERRACE_HOUSE_SPECS]
         self.under_balcony_houses = [(s, build_enterable_house_archetype(materials, s)) for s in UNDER_BALCONY_SPECS]
         self.wide_under_houses = [(s, build_enterable_house_archetype(materials, s)) for s in WIDE_UNDER_SPECS]
-        self.spires = build_skyline_tower_archetypes(materials, count=10)
+        self.spires = build_skyline_tower_archetypes(materials, count=6)
         self.clusters = build_barrio_cluster_archetypes(materials, count=6)
         self.spire_radii = [max(sqrt(v.co.x ** 2 + v.co.y ** 2) for v in db.vertices) for db in self.spires]
         self.cluster_radii = [max(sqrt(v.co.x ** 2 + v.co.y ** 2) for v in db.vertices) for db in self.clusters]
