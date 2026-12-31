@@ -48,7 +48,7 @@ function createMockRenderer(pixelRatio = 1, width = 800, height = 600) {
   };
 }
 
-test('deriveGothicHallZones extracts interior hall zones from Gothic modules and skips open arcades', () => {
+test('deriveGothicHallZones includes candlelit-hall and enclosed corridors while excluding open arcades and solid towers by default', () => {
   const zones = deriveGothicHallZones([
     {
       id: 'great-hall-nave',
@@ -59,6 +59,21 @@ test('deriveGothicHallZones extracts interior hall zones from Gothic modules and
       width: 8.5,
       length: 18,
       height: 7.2,
+    },
+    {
+      id: 'candlelit-nave-defaults',
+      kind: 'candlelit-hall',
+      x: 0,
+      north: 260,
+      floor: 18.9,
+    },
+    {
+      id: 'candlelit-nave-opted-out',
+      kind: 'candlelit-hall',
+      x: 12,
+      north: 260,
+      floor: 18.9,
+      candles: false,
     },
     {
       id: 'open-viaduct',
@@ -81,7 +96,7 @@ test('deriveGothicHallZones extracts interior hall zones from Gothic modules and
       height: 1.5,
     },
     {
-      id: 'astronomy-tower',
+      id: 'solid-astronomy-tower',
       kind: 'clock-astronomy-tower',
       x: -20,
       north: 240,
@@ -89,13 +104,60 @@ test('deriveGothicHallZones extracts interior hall zones from Gothic modules and
       width: 6.4,
       shaftHeight: 10.8,
     },
+    {
+      id: 'solid-corner-turret',
+      kind: 'conical-turret',
+      x: -28,
+      north: 240,
+      floor: 18,
+      radius: 3.2,
+      shaftHeight: 14,
+    },
+    {
+      id: 'hollow-astronomy-tower',
+      kind: 'clock-astronomy-tower',
+      x: -40,
+      north: 240,
+      floor: 18,
+      width: 6.4,
+      shaftHeight: 10.8,
+      hall: true,
+    },
+    {
+      id: 'hollow-corner-turret',
+      kind: 'conical-turret',
+      x: -48,
+      north: 240,
+      floor: 18,
+      radius: 3.2,
+      shaftHeight: 14,
+      hall: true,
+    },
   ]);
 
-  assert.equal(zones.length, 2);
-  assert.equal(zones[0].id, 'great-hall-nave');
-  assert.equal(zones[1].id, 'astronomy-tower');
+  assert.deepEqual(
+    zones.map((z) => z.id),
+    [
+      'great-hall-nave',
+      'candlelit-nave-defaults',
+      'hollow-astronomy-tower',
+      'hollow-corner-turret',
+    ],
+  );
+  assert.equal(zones[1].width, 10.0);
+  assert.equal(zones[1].length, 24.0);
+  assert.equal(zones[1].height, 8.0);
   assert.ok(zones[0].candleCount >= 12 && zones[0].candleCount <= 48);
   assert.ok(zones[0].emberCount >= 24 && zones[0].emberCount <= 96);
+
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const districtZones = deriveGothicHallZones(district.gothicModules);
+  assert.deepEqual(
+    districtZones.map((z) => z.id),
+    ['gothic-candlelit-hall'],
+  );
 });
 
 test('createGothicHallCandles uses 1 body + 1 flame InstancedMesh per hall zone with tight frustum-culled bounds', () => {

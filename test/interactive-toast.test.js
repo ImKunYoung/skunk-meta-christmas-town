@@ -525,7 +525,10 @@ test('applyHandRaisedState announces once via showToast when shown and falls bac
   rawAnnouncer.destroy();
 });
 
-function createToastControllerHarness({ maxQueueSize = MAX_INTERACTIVE_TOAST_QUEUE } = {}) {
+function createToastControllerHarness({
+  maxQueueSize = MAX_INTERACTIVE_TOAST_QUEUE,
+  nowFn = null,
+} = {}) {
   const statusToast = createMockElement('div', {
     id: 'event-toast',
     className: 'event-toast plaque',
@@ -567,6 +570,7 @@ function createToastControllerHarness({ maxQueueSize = MAX_INTERACTIVE_TOAST_QUE
   const timers = new Map();
   let nextTimerId = 1;
   let statusClearedCalls = 0;
+  const now = 1_000_000;
 
   const controller = createHudToastController({
     statusToast,
@@ -602,6 +606,7 @@ function createToastControllerHarness({ maxQueueSize = MAX_INTERACTIVE_TOAST_QUE
     clearTimeoutFn: (id) => {
       timers.delete(id);
     },
+    nowFn: nowFn ?? (() => now),
     onStatusCleared: () => {
       statusClearedCalls += 1;
     },

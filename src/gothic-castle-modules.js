@@ -2040,27 +2040,47 @@ function buildCandlelitHall(def, { geometries, materials }) {
     }
   }
 
-  // Flanking stone nave walls with glowing stained-glass lancets (shifted 0.02 m proud of interior walls).
+  // Flanking stone nave walls framed with dado, lintel, and piers around stained-glass lancets.
   const wallOffset = halfW + wallT * 0.5;
   const bays = Math.max(3, Math.min(6, Math.round(length / 5.5)));
   const bayLen = length / bays;
+  const glassW = Math.min(bayLen * 0.42, Math.max(0.4, bayLen - 0.36));
+  const glassH = Math.max(0.5, Math.min(height - 0.6, height * 0.48));
+  const dadoH = Math.max(0.3, Math.min(height - glassH - 0.3, height * 0.3));
+  const glassBottomY = floor + dadoH;
+  const glassTopY = glassBottomY + glassH;
+  const lintelH = Math.max(0.18, height - dadoH - glassH);
+  const endPierLen = (bayLen - glassW) * 0.5;
+  const midPierLen = bayLen - glassW;
+  const pierY = glassBottomY + glassH * 0.5;
   for (const side of [-1, 1]) {
     const [wx, wz] = toWorldXZ(side * wallOffset, 0);
-    collector.pushBox([wx, floor + height * 0.5, wz], [wallT, height, length], stoneMat, {
+    collector.pushBox([wx, floor + dadoH * 0.5, wz], [wallT, dadoH, length], stoneMat, {
       rotation: [0, yaw, 0],
     });
+    collector.pushBox([wx, glassTopY + lintelH * 0.5, wz], [wallT, lintelH, length], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    for (const endLn of [-halfL + endPierLen * 0.5, halfL - endPierLen * 0.5]) {
+      const [px, pz] = toWorldXZ(side * wallOffset, endLn);
+      collector.pushBox([px, pierY, pz], [wallT, glassH, endPierLen], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
+    for (let i = 1; i < bays; i++) {
+      const pierLn = -halfL + i * bayLen;
+      const [px, pz] = toWorldXZ(side * wallOffset, pierLn);
+      collector.pushBox([px, pierY, pz], [wallT, glassH, midPierLen], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
     for (let i = 0; i < bays; i++) {
       const ln = -halfL + (i + 0.5) * bayLen;
-      const [gx, gz] = toWorldXZ(side * (halfW + 0.06), ln);
-      collector.pushBox(
-        [gx, floor + height * 0.54, gz],
-        [0.16, height * 0.48, bayLen * 0.42],
-        glassMat,
-        {
-          rotation: [0, yaw, 0],
-          color: i % 2 === 0 ? primaryGlass : secondaryGlass,
-        },
-      );
+      const [gx, gz] = toWorldXZ(side * wallOffset, ln);
+      collector.pushBox([gx, pierY, gz], [0.16, glassH, glassW], glassMat, {
+        rotation: [0, yaw, 0],
+        color: i % 2 === 0 ? primaryGlass : secondaryGlass,
+      });
     }
   }
 

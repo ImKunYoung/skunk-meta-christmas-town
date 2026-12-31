@@ -1590,6 +1590,61 @@ test('buildRibbedCorridor keeps clerestory stained-glass panels unoccluded from 
   }
 });
 
+test('buildCandlelitHall frames stained-glass lancets with non-overlapping stone and centers panes in wall openings', () => {
+  for (const def of [
+    { id: 'hall-default', kind: 'candlelit-hall' },
+    {
+      id: 'hall-live',
+      kind: 'candlelit-hall',
+      width: 10.0,
+      length: 26.0,
+      height: 8.4,
+      floor: 18.9,
+      southOpening: 6.0,
+    },
+    { id: 'hall-short', kind: 'candlelit-hall', width: 8.0, length: 16.0, height: 3.2 },
+  ]) {
+    const width = def.width ?? 10.0;
+    const wallT = def.wallThickness ?? 0.56;
+    const expectedWallOffset = width * 0.5 + wallT * 0.5;
+    const parts = buildSingleModuleParts(def);
+    const lancetPanels = parts.filter(
+      (p) => p.geoKey === 'unit-box' && p.matKey === 'stained-glass',
+    );
+    const opaqueBoxes = parts.filter(
+      (p) => p.geoKey === 'unit-box' && p.matKey !== 'stained-glass',
+    );
+    assert.ok(lancetPanels.length >= 6, `${def.id}: expected stained-glass lancets on both sides`);
+
+    for (const glass of lancetPanels) {
+      const centerX = (glass.box.min.x + glass.box.max.x) * 0.5;
+      assert.ok(
+        Math.abs(Math.abs(centerX) - expectedWallOffset) < 1e-3,
+        `${def.id}: expected lancet centered at +/-${expectedWallOffset}, got x=${centerX.toFixed(4)}`,
+      );
+      assert.ok(
+        glass.box.max.y - glass.box.min.y >= 0.5 - 1e-3,
+        `${def.id}: expected positive clamped lancet height`,
+      );
+
+      const innerY0 = glass.box.min.y + 0.02;
+      const innerY1 = glass.box.max.y - 0.02;
+      const innerZ0 = glass.box.min.z + 0.02;
+      const innerZ1 = glass.box.max.z - 0.02;
+      for (const wall of opaqueBoxes) {
+        const overlapsY = wall.box.min.y < innerY1 && wall.box.max.y > innerY0;
+        const overlapsZ = wall.box.min.z < innerZ1 && wall.box.max.z > innerZ0;
+        const overlapsX = wall.box.min.x < glass.box.max.x && wall.box.max.x > glass.box.min.x;
+        assert.equal(
+          overlapsX && overlapsY && overlapsZ,
+          false,
+          `${def.id}: opaque stone box must not overlap stained-glass lancet pane`,
+        );
+      }
+    }
+  }
+});
+
 test('buildStainedGlassWindow contains the rose medallion strictly between lancets, jambs, and crown lintel', () => {
   for (const def of [
     { id: 'window-default', kind: 'stained-glass-window' },

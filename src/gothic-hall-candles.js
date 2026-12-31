@@ -42,11 +42,17 @@ function normalizeGothicHallZone(def, index = 0) {
     width = width || 4.4;
     length = length || 12.0;
     height = height || 4.8;
+  } else if (def.kind === 'candlelit-hall') {
+    width = width || 10.0;
+    length = length || 24.0;
+    height = height || 8.0;
   } else if (def.kind === 'clock-astronomy-tower') {
+    if (!def.hall) return null;
     width = width || 6.4;
     length = length || width;
     height = height || (Number.isFinite(def.shaftHeight) ? Math.min(def.shaftHeight, 9.0) : 7.2);
   } else if (def.kind === 'conical-turret') {
+    if (!def.hall) return null;
     const r = Number.isFinite(def.radius) && def.radius > 0 ? def.radius : 2.8;
     width = width || r * 1.65;
     length = length || r * 1.65;
