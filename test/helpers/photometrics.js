@@ -17,6 +17,12 @@ export const DEFAULT_PHOTOMETRIC_BUDGETS = Object.freeze({
 
 export const DEFAULT_UI_ROI_COLOR_DRIFT_BUDGET = 0.08; // < 8% mean RGB channel drift
 
+export const DEFAULT_FRAME_INTEGRITY_THRESHOLDS = Object.freeze({
+  minLuminanceSpread: 4, // p95 - p5 must be >= 4 (0-255 scale) to reject uniform/blank frames
+  maxCrushedBlackRate: 0.98, // reject near-total black frames while tolerating dark night scenes
+  maxClippedHighlightRate: 0.98, // reject near-total white frames
+});
+
 export function rec709Luminance(r, g, b) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
@@ -330,6 +336,56 @@ export function analyzeRgba(rgba, width, height) {
 export function analyzePng(pngBytes) {
   const { data, width, height } = decodePng(pngBytes);
   return analyzeRgba(data, width, height);
+}
+
+export function validateRenderedFrame(pngBytes, thresholds = DEFAULT_FRAME_INTEGRITY_THRESHOLDS) {
+  const resolved = { ...DEFAULT_FRAME_INTEGRITY_THRESHOLDS, ...thresholds };
+  let metrics;
+  try {
+    const { data, width, height } = decodePng(pngBytes);
+    metrics = analyzeRgba(data, width, height);
+  } catch (error) {
+    return {
+      valid: false,
+      reasons: [`Invalid PNG frame: ${error?.message || String(error)}`],
+      metrics: null,
+    };
+  }
+
+  const luminanceSpread = roundTo(metrics.percentiles.p95 - metrics.percentiles.p5, 3);
+  const reasons = [];
+
+  if (metrics.crushedBlackRate >= resolved.maxCrushedBlackRate) {
+    reasons.push(
+      `crushed black rate ${formatPct(metrics.crushedBlackRate)} reached ceiling ${formatPct(resolved.maxCrushedBlackRate)}`,
+    );
+  }
+  if (metrics.clippedHighlightRate >= resolved.maxClippedHighlightRate) {
+    reasons.push(
+      `clipped highlight rate ${formatPct(metrics.clippedHighlightRate)} reached ceiling ${formatPct(resolved.maxClippedHighlightRate)}`,
+    );
+  }
+  if (luminanceSpread < resolved.minLuminanceSpread) {
+    reasons.push(
+      `luminance spread (p95 - p5) ${luminanceSpread.toFixed(2)} is below minimum ${resolved.minLuminanceSpread}`,
+    );
+  }
+
+  return {
+    valid: reasons.length === 0,
+    reasons,
+    metrics: {
+      width: metrics.width,
+      height: metrics.height,
+      meanLuminance: metrics.meanLuminance,
+      p5: metrics.percentiles.p5,
+      p50: metrics.percentiles.p50,
+      p95: metrics.percentiles.p95,
+      luminanceSpread,
+      crushedBlackRate: metrics.crushedBlackRate,
+      clippedHighlightRate: metrics.clippedHighlightRate,
+    },
+  };
 }
 
 export function computeBloomSkyDrift(bloomOnMetrics, bloomOffMetrics) {

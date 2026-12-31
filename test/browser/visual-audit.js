@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join as joinPath, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { captureFailureScreenshots, launchBrowser, startCityServer } from '../helpers/browser.js';
+import { validateRenderedFrame } from '../helpers/photometrics.js';
 import {
   flattenManifestAngles,
   VISUAL_AUDIT_CATEGORIES,
@@ -166,6 +167,7 @@ export async function runVisualAudit(options = {}) {
           const filePath = joinPath(outDir, fileName);
           const pngBytes = await page.screenshot({ type: 'png', animations: 'disabled' });
           await writeFile(filePath, pngBytes);
+          const frame = validateRenderedFrame(pngBytes);
 
           const diffSummary = baselineDir
             ? await diffAndWriteBaselinePng({
@@ -188,13 +190,15 @@ export async function runVisualAudit(options = {}) {
             yaw: angle.yaw,
             query: angle.query,
             bytes: pngBytes.length,
+            frame,
             diff: diffSummary,
           };
           const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
           const diffNote = diffSummary
             ? ` [diff ${(diffSummary.changedRatio * 100).toFixed(2)}%]`
             : '';
-          console.log(`  captured ${angle.name} (${elapsed}s)${diffNote}`);
+          const frameNote = frame.valid ? '' : ` [FRAME INVALID: ${frame.reasons.join('; ')}]`;
+          console.log(`  captured ${angle.name} (${elapsed}s)${diffNote}${frameNote}`);
         } catch (err) {
           await captureFailureScreenshots([page], {
             name: `visual-audit-failure-${angle.name}`,
@@ -224,6 +228,13 @@ export async function runVisualAudit(options = {}) {
     }
   }
 
+  const frameFailures = [];
+  for (const [name, entry] of Object.entries(captures)) {
+    if (entry.frame && !entry.frame.valid) {
+      frameFailures.push({ name, reasons: entry.frame.reasons, metrics: entry.frame.metrics });
+    }
+  }
+
   const exceeded = [];
   if (baselineDir && maxDiffRatio !== null) {
     for (const [name, entry] of Object.entries(captures)) {
@@ -241,6 +252,10 @@ export async function runVisualAudit(options = {}) {
     captureCount: Object.keys(captures).length,
     captures,
     errors,
+    frameCheck: {
+      passed: frameFailures.length === 0,
+      failed: frameFailures,
+    },
     diffCheck: baselineDir
       ? {
           baselineDir,
@@ -263,6 +278,13 @@ export async function runVisualAudit(options = {}) {
     console.warn(`Visual audit encountered ${errors.length} browser error(s):`);
     for (const err of errors) console.warn(`  - ${err}`);
     if (assertDiff) process.exitCode = 1;
+  }
+  if (assertDiff && frameFailures.length > 0) {
+    console.error(`Frame integrity validation failed on ${frameFailures.length} angle(s):`);
+    for (const failure of frameFailures) {
+      console.error(`  - ${failure.name}: ${failure.reasons.join('; ')}`);
+    }
+    process.exitCode = 1;
   }
   if (assertDiff && exceeded.length > 0) {
     console.error(`Pixel diff threshold exceeded on ${exceeded.length} angle(s):`, exceeded);

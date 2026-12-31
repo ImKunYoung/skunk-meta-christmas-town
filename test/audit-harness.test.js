@@ -18,6 +18,7 @@ import { parseCloseupCliArgs } from './browser/geometry-closeups.js';
 import { parseCliArgs as parseLightingCliArgs } from './browser/lighting-capture.js';
 import { compareAuditDirectories, parseVisualAuditCliArgs } from './browser/visual-audit.js';
 import { encodePngRgba } from './helpers/image-diff.js';
+import { validateRenderedFrame } from './helpers/photometrics.js';
 
 function makeSolidPng(width, height, [r, g, b, a = 255], mutatePixel = null) {
   const rgba = new Uint8Array(width * height * 4);
@@ -488,4 +489,73 @@ test('waitForAnimationFrames and navigateAndJoinAuditView coordinate asset waits
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+});
+
+test('validateRenderedFrame rejects invalid, solid black, solid white, and uniform gray frames while accepting textured and dark-night scenes', () => {
+  // Invalid / truncated buffer
+  const invalidResult = validateRenderedFrame(new Uint8Array([1, 2, 3, 4]));
+  assert.equal(invalidResult.valid, false);
+  assert.equal(invalidResult.metrics, null);
+  assert.ok(invalidResult.reasons.some((r) => r.includes('Invalid PNG frame')));
+
+  // Solid black frame
+  const blackPng = makeSolidPng(16, 16, [0, 0, 0, 255]);
+  const blackResult = validateRenderedFrame(blackPng);
+  assert.equal(blackResult.valid, false);
+  assert.equal(blackResult.metrics.crushedBlackRate, 1);
+  assert.equal(blackResult.metrics.luminanceSpread, 0);
+  assert.ok(blackResult.reasons.some((r) => r.includes('crushed black rate')));
+  assert.ok(blackResult.reasons.some((r) => r.includes('luminance spread')));
+
+  // Solid white frame
+  const whitePng = makeSolidPng(16, 16, [255, 255, 255, 255]);
+  const whiteResult = validateRenderedFrame(whitePng);
+  assert.equal(whiteResult.valid, false);
+  assert.equal(whiteResult.metrics.clippedHighlightRate, 1);
+  assert.equal(whiteResult.metrics.luminanceSpread, 0);
+  assert.ok(whiteResult.reasons.some((r) => r.includes('clipped highlight rate')));
+
+  // Uniform mid-gray frame
+  const grayPng = makeSolidPng(16, 16, [128, 128, 128, 255]);
+  const grayResult = validateRenderedFrame(grayPng);
+  assert.equal(grayResult.valid, false);
+  assert.equal(grayResult.metrics.crushedBlackRate, 0);
+  assert.equal(grayResult.metrics.clippedHighlightRate, 0);
+  assert.equal(grayResult.metrics.luminanceSpread, 0);
+  assert.ok(grayResult.reasons.some((r) => r.includes('luminance spread')));
+
+  // Textured gradient frame passes
+  const width = 16;
+  const height = 16;
+  const texturedRgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const off = (y * width + x) * 4;
+      const v = 30 + Math.round(((x + y) / (width + height - 2)) * 180);
+      texturedRgba[off] = v;
+      texturedRgba[off + 1] = Math.min(255, v + 10);
+      texturedRgba[off + 2] = Math.max(0, v - 10);
+      texturedRgba[off + 3] = 255;
+    }
+  }
+  const texturedResult = validateRenderedFrame(encodePngRgba(texturedRgba, width, height));
+  assert.equal(texturedResult.valid, true);
+  assert.deepEqual(texturedResult.reasons, []);
+  assert.ok(texturedResult.metrics.luminanceSpread >= 4);
+
+  // Dark night scene with lantern accents (low mean luminance, but real contrast and < 98% crushed black) passes
+  const nightRgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i += 1) {
+    const off = i * 4;
+    const isLantern = i % 10 === 0;
+    nightRgba[off] = isLantern ? 180 : 18;
+    nightRgba[off + 1] = isLantern ? 120 : 16;
+    nightRgba[off + 2] = isLantern ? 40 : 28;
+    nightRgba[off + 3] = 255;
+  }
+  const nightResult = validateRenderedFrame(encodePngRgba(nightRgba, width, height));
+  assert.equal(nightResult.valid, true);
+  assert.deepEqual(nightResult.reasons, []);
+  assert.ok(nightResult.metrics.meanLuminance < 40);
+  assert.ok(nightResult.metrics.luminanceSpread >= 4);
 });

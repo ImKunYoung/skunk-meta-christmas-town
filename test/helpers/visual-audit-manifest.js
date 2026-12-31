@@ -16,6 +16,25 @@ export const VISUAL_AUDIT_CATEGORIES = Object.freeze([
   'npcs',
 ]);
 
+export const VISUAL_AUDIT_EXPANSION_DISTRICTS = Object.freeze([
+  Object.freeze({
+    id: 'gothic-castle',
+    label: 'Gothic Castle',
+    minX: -18.8,
+    maxX: 18.8,
+    minNorth: 518,
+    maxNorth: 625,
+  }),
+  Object.freeze({
+    id: 'wizarding-village',
+    label: 'Wizarding Village',
+    minX: -314.6,
+    maxX: -216.9,
+    minNorth: 215.7,
+    maxNorth: 247.3,
+  }),
+]);
+
 const MIN_ANGLES_PER_VIEWPOINT = 2;
 const MIN_POSITION_SEPARATION_M = 0.5;
 const MIN_YAW_SEPARATION_RAD = 0.25;
@@ -168,6 +187,54 @@ export const VISUAL_AUDIT_MANIFEST = Object.freeze(
         },
       ],
     },
+    {
+      id: 'gothic-castle-courtyard',
+      category: 'landmarks',
+      district: 'gothic-castle',
+      label: 'Gothic Castle Courtyard & Candlelit Hall',
+      angles: [
+        {
+          id: 'courtyard-approach',
+          label: 'South courtyard looking north toward the Candlelit Hall portal and clock tower',
+          x: 0,
+          north: 556,
+          floor: 18.9,
+          yaw: 0,
+        },
+        {
+          id: 'gallery-west-overlook',
+          label: 'West ribbed gallery overlooking the castle interior and north ramparts',
+          x: -13.5,
+          north: 599,
+          floor: 23.7,
+          yaw: 1.15,
+        },
+      ],
+    },
+    {
+      id: 'wizarding-village-street',
+      category: 'landmarks',
+      district: 'wizarding-village',
+      label: 'Wizarding Village High Street & Starry Cauldron Square',
+      angles: [
+        {
+          id: 'high-street-west',
+          label: 'East high street looking west along crooked cobblestone storefronts',
+          x: -230,
+          north: 221.5,
+          floor: 8.1,
+          yaw: -1.42,
+        },
+        {
+          id: 'village-square-east',
+          label: 'East entrance to Starry Cauldron Square framing surrounding storefronts',
+          x: -290,
+          north: 232,
+          floor: 8.1,
+          yaw: -1.5708,
+        },
+      ],
+    },
   ].map(freezeViewpoint),
 );
 
@@ -202,19 +269,43 @@ function angularDistanceRad(a, b) {
   return diff;
 }
 
+function isAngleInDistrict(angle, district) {
+  return (
+    angle.x >= district.minX &&
+    angle.x <= district.maxX &&
+    angle.north >= district.minNorth &&
+    angle.north <= district.maxNorth
+  );
+}
+
 export function validateVisualAuditManifest(
   manifest = VISUAL_AUDIT_MANIFEST,
-  { floorAt, canStand, requiredCategories = VISUAL_AUDIT_CATEGORIES } = {},
+  {
+    floorAt,
+    canStand,
+    requiredCategories = VISUAL_AUDIT_CATEGORIES,
+    requiredExpansionDistricts = VISUAL_AUDIT_EXPANSION_DISTRICTS,
+  } = {},
 ) {
   const errors = [];
   const categoryCounts = Object.fromEntries(requiredCategories.map((cat) => [cat, 0]));
+  const expansionDistrictCounts = Object.fromEntries(
+    requiredExpansionDistricts.map((district) => [district.id, 0]),
+  );
   const seenViewpoints = new Set();
   const seenAngleKeys = new Set();
   let angleCount = 0;
 
   if (!Array.isArray(manifest) || manifest.length === 0) {
     errors.push('Manifest must be a non-empty array of viewpoints');
-    return { valid: false, errors, categoryCounts, viewpointCount: 0, angleCount: 0 };
+    return {
+      valid: false,
+      errors,
+      categoryCounts,
+      expansionDistrictCounts,
+      viewpointCount: 0,
+      angleCount: 0,
+    };
   }
 
   for (const vp of manifest) {
@@ -303,6 +394,15 @@ export function validateVisualAuditManifest(
         }
       }
     }
+
+    for (const district of requiredExpansionDistricts) {
+      const inDistrictCount = validAngles.filter((angle) =>
+        isAngleInDistrict(angle, district),
+      ).length;
+      if (inDistrictCount >= MIN_ANGLES_PER_VIEWPOINT) {
+        expansionDistrictCounts[district.id] += 1;
+      }
+    }
   }
 
   for (const cat of requiredCategories) {
@@ -311,10 +411,17 @@ export function validateVisualAuditManifest(
     }
   }
 
+  for (const district of requiredExpansionDistricts) {
+    if ((expansionDistrictCounts[district.id] ?? 0) === 0) {
+      errors.push(`Missing required expansion district "${district.id}"`);
+    }
+  }
+
   return {
     valid: errors.length === 0,
     errors,
     categoryCounts,
+    expansionDistrictCounts,
     viewpointCount: manifest.length,
     angleCount,
   };
