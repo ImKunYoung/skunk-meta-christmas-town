@@ -14,14 +14,15 @@ import {
   yawAxisXN,
 } from './overlay-specs.js';
 
-const AXIS_ALIGN_EPS = 1e-4;
+export const AXIS_ALIGN_EPS = 1e-4;
 const DEDUPE_POS_EPS = 0.02;
 const DEDUPE_ANG_EPS = 0.01;
 
 const OVERLAY_DISCOVERY_TYPES = new Set(['spot', 'transit', 'structural']);
 const STRUCTURAL_OVERLAY_KINDS = new Set(['station-stair', 'terrace-bridge']);
 
-function pushRotatedBox(boxes, obbs, cx, cn, halfW, halfD, c, s, bottom, top) {
+export function pushRotatedBox(boxes, obbs, cx, cn, halfW, halfD, c, s, bottom, top) {
+  if (!(halfW > 0 && halfD > 0 && top > bottom)) return;
   if (Math.abs(s) < AXIS_ALIGN_EPS) {
     boxes.push([cx - halfW, cx + halfW, cn - halfD, cn + halfD, bottom, top]);
   } else if (Math.abs(c) < AXIS_ALIGN_EPS) {
