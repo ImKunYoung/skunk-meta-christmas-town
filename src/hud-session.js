@@ -150,6 +150,9 @@ import {
   createAfkTracker,
   createPresenceCountdownController,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  PRESENCE_MIC_PROMPT_TOAST_KEY,
+  resolveAfkReturnMicPrompt,
+  resolveJoinMicAction,
   resolveOfflineReconnectPresence,
   resolveOfflineReconnectProfile,
   resolvePresenceAutoMute,
@@ -3410,6 +3413,7 @@ export function createHudSession(bridge) {
     if (enabled) {
       localVoiceSpeaking = false;
       releaseTouchPttHold('all');
+      clearPresenceMicPrompt();
     } else if (micMessageKey === 'quiet.unavailableTitle') {
       showMic(micState, '', null);
     }
@@ -6952,7 +6956,55 @@ export function createHudSession(bridge) {
     presenceCountdownController.schedule();
   }
 
+  let autoMutedByAfk = false;
+
+  function clearPresenceMicPrompt() {
+    autoMutedByAfk = false;
+    dismissToastByKey(PRESENCE_MIC_PROMPT_TOAST_KEY, { restoreFocus: false });
+  }
+
+  function showPresenceMicPrompt(kind) {
+    const isAwayJoin = kind === 'away-join';
+    const title = t(isAwayJoin ? 'presence.awayJoinMicTitle' : 'presence.afkReturnMicTitle');
+    const detail = t(isAwayJoin ? 'presence.awayJoinMicDetail' : 'presence.afkReturnMicDetail');
+    const actionLabel = t(
+      isAwayJoin ? 'presence.awayJoinUnmuteAction' : 'presence.afkReturnUnmuteAction',
+    );
+    const actionAriaLabel = t(
+      isAwayJoin ? 'presence.awayJoinUnmuteAria' : 'presence.afkReturnUnmuteAria',
+    );
+    showToast(title, detail, {
+      iconId: 'icon-mic-muted',
+      actionLabel,
+      actionAriaLabel,
+      onAction: () => {
+        autoMutedByAfk = false;
+        if (quietMode) {
+          notifyMicUnavailableInQuietMode();
+          return;
+        }
+        if (isRoomMicsLockedForSelf()) {
+          notifyMicLockedByHost();
+          return;
+        }
+        if (self?.afk) {
+          markLocalActivity();
+        }
+        ensureActiveBeforeUnmute();
+        if (micState !== 'on' && micState !== 'pending') {
+          requestMicToggle({ trigger: micButton });
+        }
+      },
+      onDismiss: () => {
+        autoMutedByAfk = false;
+      },
+      key: PRESENCE_MIC_PROMPT_TOAST_KEY,
+      scope: 'session',
+    });
+  }
+
   function ensureActiveBeforeUnmute() {
+    clearPresenceMicPrompt();
     if (self?.status !== 'away') return;
     sendPresenceStatus('active', false, { statusExpiresAt: null });
   }
@@ -6981,12 +7033,14 @@ export function createHudSession(bridge) {
     } else if (micState !== 'off') {
       showMic('off');
     }
-    const isAway = plan.reason === 'away';
-    showToast(
-      t(isAway ? 'presence.autoMuteAwayTitle' : 'presence.autoMuteAfkTitle'),
-      t(isAway ? 'presence.autoMuteAwayDetail' : 'presence.autoMuteAfkDetail'),
-      { iconId: 'icon-mic-muted', scope: 'session' },
-    );
+    if (plan.reason === 'away') {
+      showToast(t('presence.autoMuteAwayTitle'), t('presence.autoMuteAwayDetail'), {
+        iconId: 'icon-mic-muted',
+        scope: 'session',
+      });
+    } else if (plan.reason === 'afk') {
+      autoMutedByAfk = true;
+    }
   }
 
   function sendPresenceStatus(
@@ -7075,6 +7129,19 @@ export function createHudSession(bridge) {
       sendPresenceStatus(self.status, nextAfk, { persist: false });
       const nextEffective = resolveEffectivePresence(self.status, self.afk);
       if (nextEffective !== prevEffective) announcePresenceStatus(nextEffective);
+      const returnPrompt = resolveAfkReturnMicPrompt({
+        nextAfk,
+        autoMutedByAfk,
+        status: self.status,
+        micState,
+        quietMode,
+        micsLocked: isRoomMicsLockedForSelf(),
+      });
+      if (returnPrompt.clearAutoMuted) {
+        clearPresenceMicPrompt();
+      } else if (returnPrompt.showPrompt && returnPrompt.promptKind) {
+        showPresenceMicPrompt(returnPrompt.promptKind);
+      }
     },
   });
 
@@ -9851,7 +9918,15 @@ export function createHudSession(bridge) {
       }
       hudTitle.focus({ preventScroll: true });
       const savedJoinMuted = getSavedJoinMuted();
-      if (!savedJoinMuted) {
+      const joinMicAction = resolveJoinMicAction({
+        savedJoinMuted,
+        status: self?.status,
+        quietMode,
+        micsLocked: isRoomMicsLockedForSelf(),
+      });
+      if (joinMicAction.action === 'prompt-away') {
+        showPresenceMicPrompt('away-join');
+      } else if (joinMicAction.action === 'unmute') {
         requestMicToggle();
       }
       if (!getArrivalJoinCameraOff() && !isRoomCamerasLockedForSelf()) {
@@ -9918,6 +9993,9 @@ export function createHudSession(bridge) {
     }
     if (state === 'on' && mutedSpeechToastActive) {
       dismissStatusToast();
+    }
+    if (state === 'on') {
+      clearPresenceMicPrompt();
     }
     syncVoiceRangeHalo();
     renderMicStatus();
@@ -10049,6 +10127,7 @@ export function createHudSession(bridge) {
     self = undefined;
     invalidateMentionNamesCache();
     selectedStatusDuration = 'none';
+    autoMutedByAfk = false;
     presenceDirtyOffline = false;
     profileDirtyOffline = false;
     profileSaveState = null;
@@ -10436,6 +10515,20 @@ export function createHudSession(bridge) {
         }
         case 'voice':
           applyVoiceState(packet.id, packet.mic, packet.speaking);
+          break;
+        case 'mic_rejected':
+          stopLocalMicForHostLock();
+          localVoiceSpeaking = false;
+          if (!quietMode && !isRoomMicsLockedForSelf()) {
+            if (packet.reason === 'away') {
+              showPresenceMicPrompt('away-join');
+            } else if (packet.reason === 'afk') {
+              autoMutedByAfk = true;
+              if (!self?.afk) {
+                showPresenceMicPrompt('afk-return');
+              }
+            }
+          }
           break;
         case 'camera_state': {
           if (self && packet.id === self.id) {

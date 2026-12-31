@@ -22,15 +22,20 @@ import {
   resolveEffectivePresence,
   STATUS_AUTO_CLEAR_DURATIONS,
 } from '../shared/presence.js';
+import { VOICE_SAMPLES } from '../shared/voice.js';
 import { createAnnouncer } from '../src/announcer.js';
 import { applyPresenceDataset } from '../src/character.js';
 import { createHudRoomPopoverController } from '../src/hud-room-switcher.js';
+import { createHudToastController } from '../src/hud-toasts.js';
 import { setLocale, t } from '../src/i18n.js';
 import {
   applySinglePeerPresenceUpdate,
   createAfkTracker,
   createPresenceCountdownController,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  PRESENCE_MIC_PROMPT_TOAST_KEY,
+  resolveAfkReturnMicPrompt,
+  resolveJoinMicAction,
   resolveOfflineReconnectPresence,
   resolveOfflineReconnectProfile,
   resolvePresenceAutoMute,
@@ -38,6 +43,7 @@ import {
   syncPresenceSummary,
 } from '../src/presence.js';
 import { updateVisitorRowPresence } from '../src/visitor-card.js';
+import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 function createFakeClock() {
   let current = 0;
@@ -1549,4 +1555,307 @@ test('resolveOfflineReconnectProfile preserves offline profile edits and explici
     hudSessionSrc,
     /if \(preservedOfflineProfile && socket\?\.readyState === WebSocket\.OPEN\)\s*\{\s*profileDirtyOffline = false;[\s\S]*?type: 'profile',/,
   );
+});
+
+test('resolveAfkReturnMicPrompt and resolveJoinMicAction govern AFK return and Away join prompts', () => {
+  // Returning from AFK after AFK auto-mute shows afk-return prompt
+  assert.deepEqual(
+    resolveAfkReturnMicPrompt({
+      nextAfk: false,
+      autoMutedByAfk: true,
+      status: 'active',
+      micState: 'off',
+      quietMode: false,
+      micsLocked: false,
+    }),
+    { showPrompt: true, clearAutoMuted: false, promptKind: 'afk-return' },
+  );
+
+  // Returning from AFK while status is still Away offers away-join prompt
+  assert.deepEqual(
+    resolveAfkReturnMicPrompt({
+      nextAfk: false,
+      autoMutedByAfk: true,
+      status: 'away',
+      micState: 'off',
+      quietMode: false,
+      micsLocked: false,
+    }),
+    { showPrompt: true, clearAutoMuted: false, promptKind: 'away-join' },
+  );
+
+  // Going AFK (nextAfk: true) or not autoMutedByAfk does not prompt
+  assert.deepEqual(
+    resolveAfkReturnMicPrompt({
+      nextAfk: true,
+      autoMutedByAfk: true,
+      status: 'active',
+      micState: 'off',
+    }),
+    { showPrompt: false, clearAutoMuted: false, promptKind: null },
+  );
+  assert.deepEqual(
+    resolveAfkReturnMicPrompt({
+      nextAfk: false,
+      autoMutedByAfk: false,
+      status: 'active',
+      micState: 'off',
+    }),
+    { showPrompt: false, clearAutoMuted: false, promptKind: null },
+  );
+
+  // Quiet Mode, locked mics, or already unmuted mic clears autoMutedByAfk without prompting
+  for (const overrides of [
+    { quietMode: true },
+    { micsLocked: true },
+    { micState: 'on' },
+    { micState: 'pending' },
+  ]) {
+    assert.deepEqual(
+      resolveAfkReturnMicPrompt({
+        nextAfk: false,
+        autoMutedByAfk: true,
+        status: 'active',
+        micState: 'off',
+        quietMode: false,
+        micsLocked: false,
+        ...overrides,
+      }),
+      { showPrompt: false, clearAutoMuted: true, promptKind: null },
+    );
+  }
+
+  // Fresh arrival with saved Away status and !savedJoinMuted keeps mic off and prompts Away join
+  assert.deepEqual(
+    resolveJoinMicAction({
+      savedJoinMuted: false,
+      status: 'away',
+      quietMode: false,
+      micsLocked: false,
+    }),
+    { action: 'prompt-away' },
+  );
+
+  // Fresh arrival with saved Away status in Quiet Mode or locked mics stays silent
+  assert.deepEqual(
+    resolveJoinMicAction({
+      savedJoinMuted: false,
+      status: 'away',
+      quietMode: true,
+      micsLocked: false,
+    }),
+    { action: 'none' },
+  );
+  assert.deepEqual(
+    resolveJoinMicAction({
+      savedJoinMuted: false,
+      status: 'away',
+      quietMode: false,
+      micsLocked: true,
+    }),
+    { action: 'none' },
+  );
+
+  // Fresh arrival with savedJoinMuted: true does nothing regardless of status
+  assert.deepEqual(resolveJoinMicAction({ savedJoinMuted: true, status: 'away' }), {
+    action: 'none',
+  });
+  assert.deepEqual(resolveJoinMicAction({ savedJoinMuted: true, status: 'active' }), {
+    action: 'none',
+  });
+
+  // Fresh arrival as Active or Busy with !savedJoinMuted unmutes
+  assert.deepEqual(resolveJoinMicAction({ savedJoinMuted: false, status: 'active' }), {
+    action: 'unmute',
+  });
+  assert.deepEqual(resolveJoinMicAction({ savedJoinMuted: false, status: 'busy' }), {
+    action: 'unmute',
+  });
+});
+
+test('AFK return and Away join interactive toasts persist, deduplicate in place, localize in EN/KO, and wire hud-session.js guards', () => {
+  // Verify localized strings exist in both EN and KO
+  for (const key of [
+    'presence.afkReturnMicTitle',
+    'presence.afkReturnMicDetail',
+    'presence.afkReturnUnmuteAction',
+    'presence.afkReturnUnmuteAria',
+    'presence.awayJoinMicTitle',
+    'presence.awayJoinMicDetail',
+    'presence.awayJoinUnmuteAction',
+    'presence.awayJoinUnmuteAria',
+  ]) {
+    assert.ok(t(key, null, 'en').length > 0, `missing en key ${key}`);
+    assert.ok(t(key, null, 'ko').length > 0, `missing ko key ${key}`);
+  }
+
+  // Exercise persistent interactive toast lifecycle with createToastController
+  const statusToast = createMiniElement('div', 'event-toast');
+  statusToast.hidden = true;
+  const interactiveToast = createMiniElement('div', 'interactive-toast');
+  interactiveToast.hidden = true;
+  const doc = {
+    activeElement: null,
+    createElement: (tag) => createMiniElement(tag),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text ?? '') }),
+  };
+  const clock = createFakeClock();
+  const announcer = createAnnouncer({ politeEl: createMiniElement('div') });
+  const toasts = createHudToastController({
+    statusToast,
+    interactiveToast,
+    doc,
+    t,
+    announcer,
+    segmentText: (text) => [{ text: String(text ?? '') }],
+    buildLangNodes: (segments) => segments.map((s) => doc.createTextNode(s.text)),
+    createVoiceIcon: (iconId, className) => {
+      const span = createMiniElement('span');
+      span.className = className;
+      span.dataset.icon = iconId;
+      return span;
+    },
+    setTimeoutFn: clock.setTimer,
+    clearTimeoutFn: clock.clearTimer,
+  });
+
+  let unmuteClicks = 0;
+  let dismissClicks = 0;
+  toasts.showToast(
+    t('presence.afkReturnMicTitle', null, 'en'),
+    t('presence.afkReturnMicDetail', null, 'en'),
+    {
+      iconId: 'icon-mic-muted',
+      actionLabel: t('presence.afkReturnUnmuteAction', null, 'en'),
+      actionAriaLabel: t('presence.afkReturnUnmuteAria', null, 'en'),
+      onAction: () => {
+        unmuteClicks += 1;
+      },
+      onDismiss: () => {
+        dismissClicks += 1;
+      },
+      key: PRESENCE_MIC_PROMPT_TOAST_KEY,
+      scope: 'session',
+    },
+  );
+
+  // Must persist past the 4800ms status toast timeout and survive room-scoped dismissals
+  clock.advance(60_000);
+  assert.equal(interactiveToast.hidden, false);
+  assert.equal(toasts.hasActiveInteractive(), true);
+  toasts.dismissByScope('room');
+  assert.equal(toasts.hasActiveInteractive(), true);
+
+  // Repeated AFK/Away prompt updates in place instead of stacking in the queue
+  toasts.showToast(
+    t('presence.awayJoinMicTitle', null, 'en'),
+    t('presence.awayJoinMicDetail', null, 'en'),
+    {
+      iconId: 'icon-mic-muted',
+      actionLabel: t('presence.awayJoinUnmuteAction', null, 'en'),
+      actionAriaLabel: t('presence.awayJoinUnmuteAria', null, 'en'),
+      onAction: () => {
+        unmuteClicks += 1;
+      },
+      onDismiss: () => {
+        dismissClicks += 1;
+      },
+      key: PRESENCE_MIC_PROMPT_TOAST_KEY,
+      scope: 'session',
+    },
+  );
+  assert.equal(toasts.getQueueLength(), 0);
+  assert.equal(toasts.hasActiveInteractive(), true);
+
+  // Manual unmute dismisses the prompt by key
+  assert.equal(toasts.dismissByKey(PRESENCE_MIC_PROMPT_TOAST_KEY, { restoreFocus: false }), true);
+  assert.equal(toasts.hasActiveInteractive(), false);
+  assert.equal(interactiveToast.hidden, true);
+  assert.equal(unmuteClicks, 0);
+  assert.equal(dismissClicks, 0);
+
+  // Verify hud-session.js wires autoMutedByAfk, AFK return toast, Away join guard, and mic_rejected
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSessionSrc, /let autoMutedByAfk = false;/);
+  assert.match(hudSessionSrc, /autoMutedByAfk = true;/);
+  assert.match(hudSessionSrc, /resolveAfkReturnMicPrompt\(\{/);
+  assert.match(hudSessionSrc, /resolveJoinMicAction\(\{/);
+  assert.match(hudSessionSrc, /key: PRESENCE_MIC_PROMPT_TOAST_KEY/);
+  assert.match(hudSessionSrc, /case 'mic_rejected':/);
+});
+
+test('server rejects mic: true when peer is AFK or Away, broadcasts mic: false, sends mic_rejected, and allows unmute once active', async (t) => {
+  const srv = await startRoomServer(t, {
+    maxConnectionsPerIp: 32,
+    maxPlayersPerIp: 32,
+    joinRateBurst: 64,
+    joinRateIntervalMs: 500,
+  });
+
+  const speaker = connectRoomClient(t, srv.origin, { roomId: 'afk-mic-guard' });
+  const listener = connectRoomClient(t, srv.origin, { roomId: 'afk-mic-guard' });
+  t.after(() => speaker.close(true));
+  t.after(() => listener.close(true));
+
+  await speaker.ready();
+  speaker.send({ type: 'join', name: 'SpeakerMateo' });
+  const speakerWelcome = await speaker.nextPacket((p) => p.type === 'welcome');
+  const speakerId = speakerWelcome.self.id;
+
+  await listener.ready();
+  listener.send({ type: 'join', name: 'ListenerElena' });
+  await listener.nextPacket((p) => p.type === 'welcome');
+
+  // 1. Peer sets status to Away, then sends mic: true (simulating out-of-sync Away join)
+  speaker.send({ type: 'status', status: 'away', afk: false });
+  await listener.nextPacket(
+    (p) => p.type === 'status' && p.id === speakerId && p.status === 'away',
+  );
+
+  speaker.send({ type: 'mic', enabled: true });
+  const [awayVoiceSpeaker, awayVoiceListener, awayRejected] = await Promise.all([
+    speaker.nextPacket((p) => p.type === 'voice' && p.id === speakerId && p.mic === false),
+    listener.nextPacket((p) => p.type === 'voice' && p.id === speakerId && p.mic === false),
+    speaker.nextPacket((p) => p.type === 'mic_rejected' && p.reason === 'away'),
+  ]);
+  assert.equal(awayVoiceSpeaker.speaking, false);
+  assert.equal(awayVoiceListener.speaking, false);
+  assert.equal(awayRejected.reason, 'away');
+
+  // Binary voice frames sent while Away are still dropped
+  const audioFrame = Buffer.alloc(VOICE_SAMPLES, 0x2a);
+  speaker.sendBinary(audioFrame);
+  await assert.rejects(() => listener.nextBinary(250), /Timed out waiting for binary/);
+
+  // 2. Peer switches to Active + AFK, then sends mic: true
+  speaker.send({ type: 'status', status: 'active', afk: true });
+  await listener.nextPacket(
+    (p) => p.type === 'status' && p.id === speakerId && p.status === 'active' && p.afk === true,
+  );
+
+  speaker.send({ type: 'mic', enabled: true });
+  const [afkVoiceSpeaker, afkVoiceListener, afkRejected] = await Promise.all([
+    speaker.nextPacket((p) => p.type === 'voice' && p.id === speakerId && p.mic === false),
+    listener.nextPacket((p) => p.type === 'voice' && p.id === speakerId && p.mic === false),
+    speaker.nextPacket((p) => p.type === 'mic_rejected' && p.reason === 'afk'),
+  ]);
+  assert.equal(afkVoiceSpeaker.speaking, false);
+  assert.equal(afkVoiceListener.speaking, false);
+  assert.equal(afkRejected.reason, 'afk');
+
+  // 3. Peer returns Active (afk: false), now mic: true succeeds and voice relays
+  speaker.send({ type: 'status', status: 'active', afk: false });
+  await listener.nextPacket(
+    (p) => p.type === 'status' && p.id === speakerId && p.status === 'active' && p.afk === false,
+  );
+
+  speaker.send({ type: 'mic', enabled: true });
+  const activeVoice = await listener.nextPacket(
+    (p) => p.type === 'voice' && p.id === speakerId && p.mic === true,
+  );
+  assert.equal(activeVoice.mic, true);
+
+  speaker.sendBinary(audioFrame);
+  const relayed = await listener.nextBinary(1000);
+  assert.ok(relayed.length > VOICE_SAMPLES);
 });
