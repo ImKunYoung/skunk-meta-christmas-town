@@ -368,8 +368,8 @@ function buildVillageGateway(def, { geometries, materials }) {
     farCollector.pushBox([px, floor + height * 0.5, pz], [pierWidth, height, depth], stoneMat, {
       rotation: [0, yaw, 0],
     });
-    // Base plinth & capital trim
-    collector.pushBox([px, floor + 0.28, pz], [pierWidth + 0.22, 0.56, depth + 0.22], stoneMat, {
+    // Base plinth & capital trim (plinth underside lowered 40 mm to clear pier body underside)
+    collector.pushBox([px, floor + 0.26, pz], [pierWidth + 0.22, 0.6, depth + 0.22], stoneMat, {
       rotation: [0, yaw, 0],
       color: 0x635d6e,
     });
@@ -399,13 +399,15 @@ function buildVillageGateway(def, { geometries, materials }) {
     }
 
     if (foundationBase !== null) {
-      const fH = floor - foundationBase;
-      collector.pushBox(
-        [px, foundationBase + fH * 0.5, pz],
-        [pierWidth + 0.25, fH, depth + 0.25],
-        stoneMat,
-        { rotation: [0, yaw, 0], color: 0x585364 },
-      );
+      const fH = floor - 0.04 - foundationBase;
+      if (fH > 0) {
+        collector.pushBox(
+          [px, foundationBase + fH * 0.5, pz],
+          [pierWidth + 0.25, fH, depth + 0.25],
+          stoneMat,
+          { rotation: [0, yaw, 0], color: 0x585364 },
+        );
+      }
     }
   }
 
@@ -419,10 +421,16 @@ function buildVillageGateway(def, { geometries, materials }) {
     const ly = archSpringY + Math.sin(angle) * 1.15;
     const [vx, vz] = toWorldXZ(lx, 0);
     const tilt = -(angle - Math.PI * 0.5) * 0.72;
-    collector.pushBox([vx, ly, vz], [archSpan / segments + 0.14, 0.52, depth * 0.88], stoneMat, {
-      rotation: [0, yaw, tilt],
-      color: i === 2 ? 0x90879c : 0x766f80,
-    });
+    const voussoirDepthScale = i === 2 ? 0.92 : i % 2 === 0 ? 0.88 : 0.84;
+    collector.pushBox(
+      [vx, ly, vz],
+      [archSpan / segments + 0.14, 0.52, depth * voussoirDepthScale],
+      stoneMat,
+      {
+        rotation: [0, yaw, tilt],
+        color: i === 2 ? 0x90879c : 0x766f80,
+      },
+    );
   }
 
   // Carved dark-timber lintel beam + pitched slate gatehouse gable + central glowing lantern crest
@@ -509,24 +517,26 @@ function buildCobbleStreet(def, { geometries, materials }) {
     const midN = (p0[1] + p1[1]) * 0.5;
     const { toWorldXZ } = createLocalTransform(midX, midN, segYaw);
 
-    // Cobblestone roadbed slab with slight overlap at bends for zero visual seams
+    // Cobblestone roadbed slab with alternating vertical stagger to avoid bend & transition Z-fighting
     const [cx, cz] = toWorldXZ(0, 0);
     const slabLen = segLen + 0.65;
-    collector.pushBox([cx, midY - 0.24, cz], [width + curbT * 2, 0.48, slabLen], stoneMat, {
+    const slabStagger = i % 2 === 0 ? -0.012 : -0.024;
+    const slabTop = midY + slabStagger;
+    collector.pushBox([cx, slabTop - 0.24, cz], [width + curbT * 2, 0.48, slabLen], stoneMat, {
       rotation: [0, segYaw, 0],
       color: 0x6c6578,
     });
-    farCollector.pushBox([cx, midY - 0.26, cz], [width + curbT * 2, 0.52, slabLen], stoneMat, {
+    farCollector.pushBox([cx, slabTop - 0.26, cz], [width + curbT * 2, 0.52, slabLen], stoneMat, {
       rotation: [0, segYaw, 0],
     });
 
-    // Subtle cobblestone runner inlays along the lane for rich surface detail
+    // Subtle cobblestone runner inlays along the lane positioned relative to staggered roadbed top
     const rows = Math.max(2, Math.round(segLen / 3.2));
     for (let r = 0; r < rows; r++) {
       const ln = -segLen * 0.5 + ((r + 0.5) / rows) * segLen;
       const offset = (r % 2 === 0 ? -1 : 1) * (width * 0.22);
       const [px, pz] = toWorldXZ(offset, ln);
-      collector.pushBox([px, midY - 0.008, pz], [width * 0.36, 0.024, 1.35], stoneMat, {
+      collector.pushBox([px, slabTop - 0.006, pz], [width * 0.36, 0.024, 1.35], stoneMat, {
         rotation: [0, segYaw, 0],
         color: paverTints[(i * 3 + r) % paverTints.length],
       });
@@ -535,15 +545,21 @@ function buildCobbleStreet(def, { geometries, materials }) {
     // Flanking low stone curbs / parapets matching collider positions
     if (def.curbs !== false) {
       const curbOffset = halfW + curbT * 0.5;
+      const curbBaseY = midY + (i % 2 === 0 ? 0 : 0.012);
       for (const side of [-1, 1]) {
         const [bx, bz] = toWorldXZ(side * curbOffset, 0);
-        collector.pushBox([bx, midY + curbH * 0.5, bz], [curbT, curbH, segLen + 0.28], stoneMat, {
-          rotation: [0, segYaw, 0],
-          color: 0x625b6d,
-        });
+        collector.pushBox(
+          [bx, curbBaseY + curbH * 0.5, bz],
+          [curbT, curbH, segLen + 0.28],
+          stoneMat,
+          {
+            rotation: [0, segYaw, 0],
+            color: 0x625b6d,
+          },
+        );
         // Coping cap along curb top
         collector.pushBox(
-          [bx, midY + curbH + 0.06, bz],
+          [bx, curbBaseY + curbH + 0.06, bz],
           [curbT + 0.1, 0.12, segLen + 0.3],
           timberMat,
           { rotation: [0, segYaw, 0] },
@@ -560,7 +576,7 @@ function buildCobbleStreet(def, { geometries, materials }) {
         geometries,
         materials,
         lx,
-        midY + curbH * 0.45,
+        midY + curbH * 0.5,
         lz,
         segYaw,
         glowColor,
@@ -630,8 +646,8 @@ function buildCrookedStorefront(def, { geometries, materials }) {
   const [cx, cz] = toWorldXZ(0, 0);
   const totalWallH = stories * storyHeight;
 
-  // Stone cellar plinth & optional deep foundation pier
-  collector.pushBox([cx, floor + 0.25, cz], [width + 0.24, 0.5, depth + 0.24], stoneMat, {
+  // Stone cellar plinth & optional deep foundation pier (plinth bottom lowered 40 mm to clear brick underside)
+  collector.pushBox([cx, floor + 0.23, cz], [width + 0.24, 0.54, depth + 0.24], stoneMat, {
     rotation: [0, yaw, 0],
     color: 0x625b6e,
   });
@@ -668,21 +684,22 @@ function buildCrookedStorefront(def, { geometries, materials }) {
 
   // Ground floor dark-timber corner posts & shopfront fascia lintel (+ln faces the street!)
   const frontLn = depth * 0.5;
+  const postHeight = Math.max(0.1, storyHeight - 0.04);
   for (const sx of [-1, 1]) {
-    const [px, pz] = toWorldXZ(sx * (width * 0.5 - 0.12), frontLn - 0.08);
-    collector.pushBox([px, floor + storyHeight * 0.5, pz], [0.24, storyHeight, 0.24], timberMat, {
+    const [px, pz] = toWorldXZ(sx * (width * 0.5 - 0.09), frontLn - 0.08);
+    collector.pushBox([px, floor + storyHeight * 0.5, pz], [0.24, postHeight, 0.24], timberMat, {
       rotation: [0, yaw, 0],
     });
   }
   const [fx, fz] = toWorldXZ(0, frontLn + 0.04);
-  collector.pushBox([fx, floor + storyHeight - 0.14, fz], [width + 0.28, 0.28, 0.26], timberMat, {
+  collector.pushBox([fx, floor + storyHeight - 0.17, fz], [width + 0.28, 0.28, 0.26], timberMat, {
     rotation: [0, yaw, 0],
   });
 
   // Protruding glowing bay window on the front facade (+ln)
   const bayW = Math.min(width * 0.48, 2.8);
   const bayH = 1.95;
-  const bayD = 0.62;
+  const bayD = 0.6;
   const bayLx = -width * 0.16;
   const [bwx, bwz] = toWorldXZ(bayLx, frontLn + bayD * 0.45);
   collector.pushBox([bwx, floor + 1.55, bwz], [bayW, bayH, bayD], glowMat, {
@@ -707,10 +724,10 @@ function buildCrookedStorefront(def, { geometries, materials }) {
     rotation: [0, yaw, 0],
   });
 
-  // Arched/timber shop door next to the bay window + glowing transom
+  // Arched/timber shop door next to the bay window + glowing transom (door bottom raised 20 mm)
   const doorLx = width * 0.28;
   const [dx, dz] = toWorldXZ(doorLx, frontLn + 0.05);
-  collector.pushBox([dx, floor + 1.15, dz], [1.18, 2.3, 0.16], timberMat, {
+  collector.pushBox([dx, floor + 1.16, dz], [1.18, 2.28, 0.16], timberMat, {
     rotation: [0, yaw, 0],
   });
   collector.pushBox([dx, floor + 1.85, dz], [0.76, 0.58, 0.2], glowMat, {
@@ -736,10 +753,12 @@ function buildCrookedStorefront(def, { geometries, materials }) {
   let topY = floor + storyHeight;
   for (let s = 1; s < stories; s++) {
     const overhang = 0.28 * s;
+    const rearOffset = 0.03 * s;
     const storyW = width + 0.36 * s;
-    const storyD = depth + overhang;
+    const storyD = depth + overhang - rearOffset;
+    const storyLn = overhang * 0.5 + rearOffset * 0.5;
     const storyLean = lean * (s % 2 === 1 ? 1 : -0.85);
-    const [ux, uz] = toWorldXZ(storyLean * 1.4, overhang * 0.5);
+    const [ux, uz] = toWorldXZ(storyLean * 1.4, storyLn);
     const centerY = topY + storyHeight * 0.5;
 
     collector.pushBox([ux, centerY, uz], [storyW, storyHeight, storyD], brickMat, {
@@ -748,7 +767,7 @@ function buildCrookedStorefront(def, { geometries, materials }) {
     });
 
     // Half-timber horizontal sill, top plate, and vertical studs on front face
-    const uFrontLn = overhang * 0.5 + storyD * 0.5 + 0.04;
+    const uFrontLn = storyLn + storyD * 0.5 + 0.04;
     const [ufx, ufz] = toWorldXZ(storyLean * 1.4, uFrontLn);
     collector.pushBox([ufx, topY + 0.12, ufz], [storyW + 0.16, 0.22, 0.18], timberMat, {
       rotation: [0, yaw, storyLean],
@@ -894,12 +913,12 @@ function buildVillageSquare(def, { geometries, materials }) {
     },
   );
 
-  // Decorative concentric cobblestone inlay border
-  collector.pushBox([cx, floor - 0.008, cz], [width * 0.68, 0.024, depth * 0.68], stoneMat, {
+  // Decorative concentric cobblestone inlay border (8 mm vertical steps clear 4 mm coplanar threshold)
+  collector.pushBox([cx, floor - 0.004, cz], [width * 0.68, 0.024, depth * 0.68], stoneMat, {
     rotation: [0, yaw, 0],
     color: 0x7d748a,
   });
-  collector.pushBox([cx, floor - 0.004, cz], [width * 0.36, 0.024, depth * 0.36], stoneMat, {
+  collector.pushBox([cx, floor + 0.004, cz], [width * 0.36, 0.024, depth * 0.36], stoneMat, {
     rotation: [0, yaw, 0],
     color: 0x665f73,
   });

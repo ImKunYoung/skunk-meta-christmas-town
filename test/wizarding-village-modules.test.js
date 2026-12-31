@@ -283,3 +283,150 @@ test('isolated buildWizardingVillageModules and createWizardingAtmosphere work w
   const nav = createNavigation({ walks: [], wizardingModules: [] });
   assert.equal(nav.canStand(-250, 225, 8.1), false);
 });
+
+function clipPolygonAgainstEdge(poly, ax, ay, bx, by) {
+  const out = [];
+  const ex = bx - ax;
+  const ey = by - ay;
+  for (let i = 0; i < poly.length; i++) {
+    const p1 = poly[i];
+    const p2 = poly[(i + 1) % poly.length];
+    const c1 = ex * (p1[1] - ay) - ey * (p1[0] - ax);
+    const c2 = ex * (p2[1] - ay) - ey * (p2[0] - ax);
+    if (c1 >= -1e-9) out.push(p1);
+    if (c1 >= 0 !== c2 >= 0) {
+      const t = c1 / (c1 - c2);
+      out.push([p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]);
+    }
+  }
+  return out;
+}
+
+function coplanarOverlapArea(t1, t2) {
+  const [nx, ny, nz] = t1.n;
+  let ux;
+  let uy;
+  let uz;
+  if (Math.abs(nx) < 0.9) {
+    ux = 0;
+    uy = nz;
+    uz = -ny;
+  } else {
+    ux = -nz;
+    uy = 0;
+    uz = nx;
+  }
+  const ul = Math.hypot(ux, uy, uz);
+  ux /= ul;
+  uy /= ul;
+  uz /= ul;
+  const vx = ny * uz - nz * uy;
+  const vy = nz * ux - nx * uz;
+  const vz = nx * uy - ny * ux;
+  const proj = (p) => [p[0] * ux + p[1] * uy + p[2] * uz, p[0] * vx + p[1] * vy + p[2] * vz];
+
+  let p1 = [proj(t1.a), proj(t1.b), proj(t1.c)];
+  const cross =
+    (p1[1][0] - p1[0][0]) * (p1[2][1] - p1[0][1]) - (p1[1][1] - p1[0][1]) * (p1[2][0] - p1[0][0]);
+  if (cross < 0) p1 = [p1[0], p1[2], p1[1]];
+
+  let poly = [proj(t2.a), proj(t2.b), proj(t2.c)];
+  for (let i = 0; i < 3; i++) {
+    poly = clipPolygonAgainstEdge(poly, p1[i][0], p1[i][1], p1[(i + 1) % 3][0], p1[(i + 1) % 3][1]);
+    if (poly.length < 3) return 0;
+  }
+  let doubleArea = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const q1 = poly[i];
+    const q2 = poly[(i + 1) % poly.length];
+    doubleArea += q1[0] * q2[1] - q2[0] * q1[1];
+  }
+  return Math.abs(doubleArea) * 0.5;
+}
+
+test('buildWizardingVillageModules produces zero coplanar near-LOD triangle pairs (area >= 0.05 m², Δd <= 4 mm)', () => {
+  const MIN_OVERLAP_AREA = 0.05;
+  const MAX_PLANE_DELTA = 0.004;
+  const MIN_NORMAL_DOT = 0.999;
+
+  const scene = new THREE.Scene();
+  const built = buildWizardingVillageModules(scene, district.wizardingModules);
+  const triangles = [];
+  const matrix = new THREE.Matrix4();
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+
+  let meshIdx = 0;
+  for (const child of built.group.children) {
+    if (!child.isBatchedMesh || !child.name.endsWith(':near')) continue;
+    meshIdx += 1;
+    const pos = child.geometry.getAttribute('position');
+    const idx = child.geometry.getIndex();
+    for (let instId = 0; instId < child.instanceCount; instId++) {
+      const geoId = child.getGeometryIdAt(instId);
+      const range = child.getGeometryRangeAt(geoId);
+      child.getMatrixAt(instId, matrix);
+      const instKey = meshIdx * 100_000 + instId;
+      for (let k = range.start; k < range.start + range.count; k += 3) {
+        const i0 = idx ? idx.getX(k) : k;
+        const i1 = idx ? idx.getX(k + 1) : k + 1;
+        const i2 = idx ? idx.getX(k + 2) : k + 2;
+        vA.fromBufferAttribute(pos, i0).applyMatrix4(matrix);
+        vB.fromBufferAttribute(pos, i1).applyMatrix4(matrix);
+        vC.fromBufferAttribute(pos, i2).applyMatrix4(matrix);
+        e1.subVectors(vB, vA);
+        e2.subVectors(vC, vA);
+        normal.crossVectors(e1, e2);
+        if (normal.length() * 0.5 < MIN_OVERLAP_AREA) continue;
+        normal.normalize();
+        triangles.push({
+          instKey,
+          a: [vA.x, vA.y, vA.z],
+          b: [vB.x, vB.y, vB.z],
+          c: [vC.x, vC.y, vC.z],
+          n: [normal.x, normal.y, normal.z],
+          d: normal.dot(vA),
+          minX: Math.min(vA.x, vB.x, vC.x),
+          maxX: Math.max(vA.x, vB.x, vC.x),
+          minY: Math.min(vA.y, vB.y, vC.y),
+          maxY: Math.max(vA.y, vB.y, vC.y),
+          minZ: Math.min(vA.z, vB.z, vC.z),
+          maxZ: Math.max(vA.z, vB.z, vC.z),
+        });
+      }
+    }
+  }
+
+  assert.ok(triangles.length > 0, 'expected near-LOD triangles from wizarding village modules');
+
+  const coplanarPairs = [];
+  for (let i = 0; i < triangles.length; i++) {
+    const t1 = triangles[i];
+    for (let j = i + 1; j < triangles.length; j++) {
+      const t2 = triangles[j];
+      if (t1.instKey === t2.instKey) continue;
+      if (t1.maxX + MAX_PLANE_DELTA < t2.minX || t2.maxX + MAX_PLANE_DELTA < t1.minX) continue;
+      if (t1.maxY + MAX_PLANE_DELTA < t2.minY || t2.maxY + MAX_PLANE_DELTA < t1.minY) continue;
+      if (t1.maxZ + MAX_PLANE_DELTA < t2.minZ || t2.maxZ + MAX_PLANE_DELTA < t1.minZ) continue;
+      const dot = t1.n[0] * t2.n[0] + t1.n[1] * t2.n[1] + t1.n[2] * t2.n[2];
+      if (dot < MIN_NORMAL_DOT) continue;
+      const deltaD = Math.abs(t1.d - t2.d);
+      if (deltaD > MAX_PLANE_DELTA) continue;
+      const area = coplanarOverlapArea(t1, t2);
+      if (area >= MIN_OVERLAP_AREA) {
+        coplanarPairs.push({ deltaD, area, y: [t1.minY, t1.maxY] });
+      }
+    }
+  }
+
+  built.dispose();
+  assert.equal(
+    coplanarPairs.length,
+    0,
+    `expected zero coplanar near-LOD triangle pairs (area >= ${MIN_OVERLAP_AREA} m², Δd <= ${MAX_PLANE_DELTA} m), found ${coplanarPairs.length}: ${JSON.stringify(coplanarPairs.slice(0, 5))}`,
+  );
+});
