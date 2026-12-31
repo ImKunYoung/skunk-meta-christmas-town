@@ -3738,10 +3738,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       );
     }
 
+    function isPeerExemptFromMicLock(peer) {
+      return isRoomModerator(peer) || Boolean(peer?.hostSpotlight);
+    }
+
     function enforceMicsLockedForAudience(hostSocket, hostPeer) {
       for (const [targetSocket, targetPeer] of players) {
         if (targetSocket === hostSocket || targetPeer.player.id === hostPeer.player.id) continue;
-        if (isRoomModerator(targetPeer)) continue;
+        if (isPeerExemptFromMicLock(targetPeer)) continue;
         if (!targetPeer.player.mic && !targetPeer.player.speaking) continue;
         applyHostMute(targetSocket, targetPeer, hostPeer.player.name, { all: true, locked: true });
       }
@@ -5119,7 +5123,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       ) {
         return;
       }
-      if (micsLocked && !isRoomModerator(peer)) return;
+      if (micsLocked && !isPeerExemptFromMicLock(peer)) return;
       if (!consumeToken(peer.rateLimits.voice)) return;
       relayVoiceFrame(players, socket, peer, data, computeDirectionalVoiceVolume);
     }
@@ -5133,7 +5137,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       ) {
         return;
       }
-      if (micsLocked && !isRoomModerator(peer)) return;
+      if (micsLocked && !isPeerExemptFromMicLock(peer)) return;
       if (!consumeToken(peer.rateLimits.voiceCaption)) return;
       const captionText = sanitizeVoiceCaptionText(message.text);
       if (!captionText) return;
@@ -7388,7 +7392,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'meeting_zone_knock') handleMeetingZoneKnock(socket, peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') {
         const nextMic = message.enabled;
-        if (nextMic && micsLocked && !isRoomModerator(peer)) {
+        if (nextMic && micsLocked && !isPeerExemptFromMicLock(peer)) {
           if (peer.player.mic || peer.player.speaking) {
             peer.player.mic = false;
             peer.player.speaking = false;
@@ -7460,7 +7464,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           peer.player.mic &&
           !peer.player.afk &&
           peer.player.status !== 'away' &&
-          !(micsLocked && !isRoomModerator(peer)) &&
+          !(micsLocked && !isPeerExemptFromMicLock(peer)) &&
           message.speaking;
         if (peer.player.speaking !== nextSpeaking && consumeToken(peer.rateLimits.speaking)) {
           peer.player.speaking = nextSpeaking;
@@ -8624,23 +8628,40 @@ export function attachRoom(http, publicOrigin, options = {}) {
           spotlightSpeakerIds.delete(selfId);
           peer.hostSpotlight = false;
         }
+        const pausedInPrivateZone = enable && Boolean(peer.privateVoiceZone);
         broadcastRoomSettings();
         sendModerationResult(socket, 'set_megaphone', {
           targetId: selfId,
           targetName: selfName,
           enabled: enable,
+          pausedInPrivateZone,
         });
       }
       if (message.type === 'set_spotlight' && typeof message.enabled === 'boolean') {
-        const target = resolveModerationTarget(peer, message, {
-          allowSelf: true,
-          enforceHierarchy: true,
-        });
+        const enable = message.enabled;
+        const isModeratorActor = isRoomModerator(peer);
+        let target = null;
+        if (isModeratorActor) {
+          target = resolveModerationTarget(peer, message, {
+            allowSelf: true,
+            enforceHierarchy: true,
+          });
+        } else {
+          const rawTargetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+          if (
+            !enable &&
+            rawTargetId === peer.player.id &&
+            peer.hostSpotlight &&
+            spotlightSpeakerIds.has(peer.player.id) &&
+            consumeToken(peer.rateLimits.hostModeration)
+          ) {
+            target = { socket, peer };
+          }
+        }
         if (!target) return;
         const targetId = target.peer.player.id;
         const targetName = target.peer.player.name;
         const isSelfTarget = targetId === peer.player.id;
-        const enable = message.enabled;
         if (enable) {
           if (spotlightSpeakerIds.has(targetId)) return;
           if (spotlightSpeakerIds.size >= maxSpotlightSpeakers) {
@@ -8657,6 +8678,24 @@ export function attachRoom(http, publicOrigin, options = {}) {
           if (!spotlightSpeakerIds.has(targetId)) return;
           spotlightSpeakerIds.delete(targetId);
           target.peer.hostSpotlight = false;
+          if (
+            micsLocked &&
+            !isRoomModerator(target.peer) &&
+            (target.peer.player.mic || target.peer.player.speaking)
+          ) {
+            if (isSelfTarget) {
+              target.peer.player.mic = false;
+              target.peer.player.speaking = false;
+              broadcast({
+                type: 'voice',
+                id: targetId,
+                mic: false,
+                speaking: false,
+              });
+            } else {
+              applyHostMute(target.socket, target.peer, peer.player.name, { locked: true });
+            }
+          }
         }
         broadcastRoomSettings();
         if (!isSelfTarget) {
@@ -8669,11 +8708,22 @@ export function attachRoom(http, publicOrigin, options = {}) {
             }),
           );
         }
-        sendModerationResult(socket, isSelfTarget ? 'set_megaphone' : 'set_spotlight', {
-          targetId,
-          targetName,
-          enabled: enable,
-        });
+        if (isSelfTarget && !isModeratorActor) {
+          sendModerationResult(socket, 'leave_spotlight', {
+            targetId,
+            targetName,
+            enabled: false,
+          });
+        } else {
+          sendModerationResult(socket, isSelfTarget ? 'set_megaphone' : 'set_spotlight', {
+            targetId,
+            targetName,
+            enabled: enable,
+            ...(isSelfTarget
+              ? { pausedInPrivateZone: enable && Boolean(peer.privateVoiceZone) }
+              : null),
+          });
+        }
       }
       if (message.type === 'knock_decision') {
         if (!isRoomHost(peer)) return;

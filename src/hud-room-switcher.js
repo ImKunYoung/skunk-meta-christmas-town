@@ -2053,11 +2053,23 @@ export function createHudRoomModerationController(bridge) {
 
   function syncRoomModerationUI() {
     const roomSettings = getRoomSettings();
+    const self = getSelf();
     const customRoom = !isAutoOverflowRoom(getActiveRoomId());
     const micsLocked = customRoom && Boolean(roomSettings.micsLocked);
     const chatPaused = customRoom && Boolean(roomSettings.chatPaused);
     const isHost = customRoom && (Boolean(roomSettings.isHost) || Boolean(roomSettings.isCoHost));
-    const micLockedForSelf = micsLocked && !isHost;
+    const isSpotlightedSelf =
+      customRoom &&
+      !isHost &&
+      Boolean(
+        self?.id &&
+          Array.isArray(roomSettings.spotlightSpeakerIds) &&
+          roomSettings.spotlightSpeakerIds.includes(self.id),
+      );
+    const micLockedForSelf =
+      typeof isRoomMicsLockedForSelf === 'function'
+        ? isRoomMicsLockedForSelf()
+        : micsLocked && !isHost && !isSpotlightedSelf;
 
     if (micButton) {
       setElementDisabled(micButton, micLockedForSelf, {
@@ -2078,20 +2090,34 @@ export function createHudRoomModerationController(bridge) {
       if (micsLocked || chatPaused) {
         let key;
         if (micsLocked && chatPaused) {
-          key = isHost ? 'moderation.hostMicsAndChatBanner' : 'moderation.micsAndChatBanner';
+          key = isHost
+            ? 'moderation.hostMicsAndChatBanner'
+            : isSpotlightedSelf
+              ? 'moderation.spotlightMicsAndChatBanner'
+              : 'moderation.micsAndChatBanner';
         } else if (micsLocked) {
-          key = isHost ? 'moderation.hostMicsLockedBanner' : 'moderation.micsLockedBanner';
+          key = isHost
+            ? 'moderation.hostMicsLockedBanner'
+            : isSpotlightedSelf
+              ? 'moderation.spotlightMicsLockedBanner'
+              : 'moderation.micsLockedBanner';
         } else {
           key = isHost ? 'moderation.hostChatPausedBanner' : 'moderation.chatPausedBanner';
         }
         banner.textContent = t(key);
         banner.dataset.micsLocked = String(micsLocked);
         banner.dataset.chatPaused = String(chatPaused);
+        if (isSpotlightedSelf && micsLocked) {
+          banner.dataset.spotlightOverride = 'true';
+        } else {
+          delete banner.dataset.spotlightOverride;
+        }
         banner.hidden = false;
       } else {
         banner.textContent = '';
         delete banner.dataset.micsLocked;
         delete banner.dataset.chatPaused;
+        delete banner.dataset.spotlightOverride;
         banner.hidden = true;
       }
     }
@@ -2511,9 +2537,13 @@ export function createHudRoomModerationController(bridge) {
         } else if (packet.action === 'set_megaphone') {
           message = t(
             packet.enabled
-              ? 'moderation.megaphoneEnabledToast'
+              ? packet.pausedInPrivateZone
+                ? 'moderation.megaphonePausedPrivateZoneToast'
+                : 'moderation.megaphoneEnabledToast'
               : 'moderation.megaphoneDisabledToast',
           );
+        } else if (packet.action === 'leave_spotlight') {
+          message = t('moderation.spotlightLeftToast');
         } else if (packet.action === 'set_spotlight') {
           message = t(
             packet.enabled ? 'moderation.hostSpotlightedPeer' : 'moderation.hostEndedSpotlightPeer',
@@ -2650,9 +2680,36 @@ export function createHudRoomModerationController(bridge) {
     void socket;
   }
 
+  function requestLeaveSelfSpotlight() {
+    const self = getSelf();
+    const roomSettings = getRoomSettings();
+    const socket = getSocket();
+    if (
+      !self?.id ||
+      isModeratorInCustomRoom() ||
+      !Array.isArray(roomSettings?.spotlightSpeakerIds) ||
+      !roomSettings.spotlightSpeakerIds.includes(self.id) ||
+      socket?.readyState !== WebSocket.OPEN
+    ) {
+      return;
+    }
+    socket.send(JSON.stringify({ type: 'set_spotlight', targetId: self.id, enabled: false }));
+  }
+
+  function notifyMegaphonePausedInPrivateZone() {
+    const message = t('moderation.megaphonePausedPrivateZoneToast');
+    showToast(message, '', { key: 'host-mod-result:set_megaphone', scope: 'room' });
+    announcer.announcePolite(message, {
+      dedupeKey: 'host-moderation-result',
+      forceRepeat: true,
+    });
+  }
+
   return {
     syncRoomModerationUI,
     resetRoomModerationUI,
+    requestLeaveSelfSpotlight,
+    notifyMegaphonePausedInPrivateZone,
     sendKnockDecision,
     requestHostMutePeer,
     requestHostSetMegaphone,

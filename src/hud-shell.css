@@ -282,6 +282,37 @@
   background: #241400;
   box-shadow: none;
 }
+.spotlight-zone-badge[data-mode="spotlight"] {
+  pointer-events: auto;
+}
+.spotlight-leave-btn {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid #ffd166;
+  background: #241400;
+  color: #fff3d1;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+.spotlight-leave-btn:hover:not(:disabled) {
+  background: #3b2205;
+  border-color: #ffe299;
+}
+.spotlight-leave-btn:focus-visible {
+  outline: 2px solid #241400;
+  outline-offset: 2px;
+}
+.spotlight-leave-btn[hidden] {
+  display: none;
+}
 .spotlight-zone-dot {
   width: 8px;
   height: 8px;
@@ -558,6 +589,18 @@
   background: #fbbf24;
   border-color: #ffe299;
   color: #1f1100;
+}
+.megaphone-toggle[data-state="paused"] {
+  background: #38240c;
+  border: 1px dashed #f7be4f;
+  color: #ffe3a3;
+  font-weight: 700;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.22);
+}
+.megaphone-toggle[data-state="paused"]:hover:not(:disabled) {
+  background: #4a3010;
+  border-color: #ffd166;
+  color: #fff3d1;
 }
 .online-dot {
   position: relative;

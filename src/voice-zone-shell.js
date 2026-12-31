@@ -12,6 +12,7 @@ export function createVoiceZoneShellController({
   labelEl = null,
   spotlightBadgeEl = null,
   spotlightLabelEl = null,
+  spotlightLeaveButtonEl = null,
   voiceRangeHintEl = null,
   announcer = null,
   t: translate = t,
@@ -19,6 +20,7 @@ export function createVoiceZoneShellController({
   getZones = () => DEFAULT_PRIVATE_VOICE_ZONES,
   getSpotlightZones = () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
   getSelfBroadcastMode = () => null,
+  onLeaveSpotlight = null,
   onZoneChange = null,
   onSpotlightZoneChange = null,
   onRender = null,
@@ -30,6 +32,14 @@ export function createVoiceZoneShellController({
   let activeZone = null;
   let activeSpotlightZone = null;
   let hasRendered = false;
+
+  if (spotlightLeaveButtonEl && typeof onLeaveSpotlight === 'function') {
+    spotlightLeaveButtonEl.addEventListener('click', (event) => {
+      event?.preventDefault?.();
+      event?.stopPropagation?.();
+      onLeaveSpotlight();
+    });
+  }
 
   function render(zone, spotlightZone = null) {
     hasRendered = true;
@@ -73,6 +83,18 @@ export function createVoiceZoneShellController({
         : !zone && spotlightZone
           ? translate('voice.spotlightZoneBadge', { name: spotlightName })
           : '';
+    }
+    if (spotlightLeaveButtonEl) {
+      const showLeaveSpotlight = !zone && broadcastMode === 'spotlight';
+      if (
+        !showLeaveSpotlight &&
+        spotlightLeaveButtonEl.ownerDocument?.activeElement === spotlightLeaveButtonEl
+      ) {
+        spotlightLeaveButtonEl.blur?.();
+      }
+      spotlightLeaveButtonEl.hidden = !showLeaveSpotlight;
+      spotlightLeaveButtonEl.textContent = translate('voice.leaveSpotlight');
+      spotlightLeaveButtonEl.setAttribute('aria-label', translate('voice.leaveSpotlightAria'));
     }
     if (currentVoiceRangeHintEl) {
       currentVoiceRangeHintEl.textContent = zone

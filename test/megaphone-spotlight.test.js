@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../shared/voice.js';
 import { createActiveSpeakerHudController } from '../src/active-speaker-hud.js';
 import {
+  createHudRoomModerationController,
   createHudRoomSwitcherController,
   HOST_MODERATION_CONTROLS_HTML,
 } from '../src/hud-room-switcher.js';
@@ -462,6 +463,55 @@ test('client: voice-zone-shell displays megaphone/spotlight badge and hides it i
   assert.equal(spotlightBadgeEl.hidden, true);
 });
 
+test('client: voice-zone-shell renders inline Leave spotlight button only for guest spotlight and triggers callback', () => {
+  setLocale('en');
+  let mode = 'megaphone';
+  let leaveClicks = 0;
+  const badgeEl = makeMockElement('div', 'private-zone-badge');
+  const labelEl = makeMockElement('span', 'private-zone-label');
+  const spotlightBadgeEl = makeMockElement('div', 'spotlight-zone-badge');
+  const spotlightLabelEl = makeMockElement('span', 'spotlight-zone-label');
+  const spotlightLeaveButtonEl = makeMockElement('button', 'spotlight-leave-btn');
+
+  const ctrl = createVoiceZoneShellController({
+    badgeEl,
+    labelEl,
+    spotlightBadgeEl,
+    spotlightLabelEl,
+    spotlightLeaveButtonEl,
+    t,
+    localizeSpot: (s) => s,
+    getSelfBroadcastMode: () => mode,
+    onLeaveSpotlight: () => {
+      leaveClicks += 1;
+    },
+  });
+
+  // Moderator megaphone hides the guest leave-spotlight button.
+  ctrl.render();
+  assert.equal(spotlightBadgeEl.hidden, false);
+  assert.equal(spotlightLeaveButtonEl.hidden, true);
+
+  // Guest spotlight shows the inline Leave spotlight button and invokes onLeaveSpotlight on click.
+  mode = 'spotlight';
+  ctrl.render();
+  assert.equal(spotlightBadgeEl.hidden, false);
+  assert.equal(spotlightLeaveButtonEl.hidden, false);
+  assert.equal(spotlightLeaveButtonEl.textContent, t('voice.leaveSpotlight'));
+  assert.equal(spotlightLeaveButtonEl.getAttribute('aria-label'), t('voice.leaveSpotlightAria'));
+  spotlightLeaveButtonEl.click();
+  assert.equal(leaveClicks, 1);
+
+  // Entering a private zone hides both the spotlight badge and Leave spotlight button.
+  ctrl.sync({
+    x: PRIVATE_ZONE.x,
+    north: PRIVATE_ZONE.north,
+    floor: PRIVATE_ZONE.floor ?? 0,
+  });
+  assert.equal(spotlightBadgeEl.hidden, true);
+  assert.equal(spotlightLeaveButtonEl.hidden, true);
+});
+
 test('client: active-speaker-hud renders Megaphone and Spotlight tags and passes chip element on click', () => {
   setLocale('en');
   const doc = makeMockDoc();
@@ -712,12 +762,16 @@ test('i18n: all megaphone and speaker spotlight keys have English and Korean tra
   const keys = [
     'hud.megaphone',
     'hud.megaphoneAria',
+    'hud.megaphonePaused',
+    'hud.megaphonePausedAria',
     'room.hostMegaphoneToggle',
     'room.hostSpotlightLimitNote',
     'activeSpeakers.megaphoneTag',
     'activeSpeakers.guestSpotlightTag',
     'voice.megaphoneActiveBadge',
     'voice.spotlightActiveBadge',
+    'voice.leaveSpotlight',
+    'voice.leaveSpotlightAria',
     'voice.rangeHintMegaphone',
     'voice.rangeHintGuestSpotlight',
     'voice.micOnMegaphoneCount',
@@ -730,6 +784,8 @@ test('i18n: all megaphone and speaker spotlight keys have English and Korean tra
     'roster.megaphoneAria',
     'roster.guestSpotlightBadge',
     'roster.guestSpotlightAria',
+    'moderation.spotlightMicsLockedBanner',
+    'moderation.spotlightMicsAndChatBanner',
     'moderation.spotlightSpeaker',
     'moderation.spotlightSpeakerAria',
     'moderation.endSpotlight',
@@ -737,7 +793,9 @@ test('i18n: all megaphone and speaker spotlight keys have English and Korean tra
     'moderation.spotlightLimitReached',
     'moderation.spotlightLimitToast',
     'moderation.megaphoneEnabledToast',
+    'moderation.megaphonePausedPrivateZoneToast',
     'moderation.megaphoneDisabledToast',
+    'moderation.spotlightLeftToast',
     'moderation.hostSpotlightedPeer',
     'moderation.hostEndedSpotlightPeer',
     'moderation.spotlightGrantedTitle',
@@ -751,4 +809,310 @@ test('i18n: all megaphone and speaker spotlight keys have English and Korean tra
     assert.equal(typeof MESSAGES_KO_HUD[key], 'string', `Missing KO key: ${key}`);
     assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `KO key should contain Hangul: ${key}`);
   }
+});
+
+test('server: spotlighted guest can speak under locked audience mics, stays unmuted on lock, auto-mutes on revoke, and can self-revoke', async (tCtx) => {
+  const srv = await startRoomServer(tCtx, SERVER_OPTIONS);
+
+  const host = await joinRoomClient(tCtx, srv.origin, 'HostAna', { roomId: 'qa-lock' });
+  const guest = await joinRoomClient(tCtx, srv.origin, 'GuestLuis', { roomId: 'qa-lock' });
+  const audience = await joinRoomClient(tCtx, srv.origin, 'AudienceMia', { roomId: 'qa-lock' });
+
+  // 1. Host locks audience mics first, then spotlights guest.
+  host.send({ type: 'room_settings', micsLocked: true });
+  await Promise.all([
+    guest.nextPacket((p) => p.type === 'room_settings' && p.roomSettings?.micsLocked === true),
+    audience.nextPacket((p) => p.type === 'room_settings' && p.roomSettings?.micsLocked === true),
+  ]);
+
+  // Audience member cannot unmute while mics are locked.
+  audience.inbox.length = 0;
+  audience.send({ type: 'mic', enabled: true });
+  const lockedNotice = await audience.nextPacket(
+    (p) => p.type === 'host_moderation' && p.action === 'mic_locked',
+  );
+  assert.equal(lockedNotice.action, 'mic_locked');
+
+  // Host spotlights guest while mics are locked.
+  guest.inbox.length = 0;
+  host.send({ type: 'set_spotlight', targetId: guest.id, enabled: true });
+  await Promise.all([
+    guest.nextPacket((p) => p.type === 'host_moderation' && p.action === 'spotlight_granted'),
+    guest.nextPacket(
+      (p) => p.type === 'room_settings' && p.roomSettings?.spotlightSpeakerIds?.includes(guest.id),
+    ),
+  ]);
+
+  // Spotlighted guest can unmute, set speaking, transmit audio frames, and send live captions.
+  audience.inbox.length = 0;
+  guest.send({ type: 'mic', enabled: true });
+  const guestVoiceOn = await audience.nextPacket(
+    (p) => p.type === 'voice' && p.id === guest.id && p.mic === true,
+  );
+  assert.equal(guestVoiceOn.mic, true);
+
+  guest.send({ type: 'speaking', speaking: true });
+  const guestSpeakingOn = await audience.nextPacket(
+    (p) => p.type === 'voice' && p.id === guest.id && p.speaking === true,
+  );
+  assert.equal(guestSpeakingOn.speaking, true);
+
+  const frame = Buffer.alloc(VOICE_SAMPLES, 0x44);
+  audience.binaryFrames.length = 0;
+  guest.sendBinary(frame);
+  const relayed = await audience.nextBinary();
+  assert.equal(relayed.subarray(0, VOICE_ID_BYTES).toString('ascii'), guest.id);
+  assert.equal(relayed[VOICE_ID_BYTES], 255);
+
+  guest.send({ type: 'voice_caption', text: 'Can everyone hear me?', final: true, seq: 1 });
+  const caption = await audience.nextPacket((p) => p.type === 'voice_caption' && p.id === guest.id);
+  assert.equal(caption.text, 'Can everyone hear me?');
+  assert.equal(caption.spotlightMode, 'spotlight');
+
+  // 2. Host ends guest spotlight while mics are locked -> server immediately mutes guest and blocks re-unmute.
+  guest.inbox.length = 0;
+  audience.inbox.length = 0;
+  host.send({ type: 'set_spotlight', targetId: guest.id, enabled: false });
+  const [mutedVoice, mutedNotice, revokedNotice] = await Promise.all([
+    audience.nextPacket((p) => p.type === 'voice' && p.id === guest.id && p.mic === false),
+    guest.nextPacket(
+      (p) => p.type === 'host_moderation' && p.action === 'muted' && p.locked === true,
+    ),
+    guest.nextPacket((p) => p.type === 'host_moderation' && p.action === 'spotlight_revoked'),
+  ]);
+  assert.equal(mutedVoice.speaking, false);
+  assert.equal(mutedNotice.locked, true);
+  assert.equal(revokedNotice.action, 'spotlight_revoked');
+
+  guest.inbox.length = 0;
+  guest.send({ type: 'mic', enabled: true });
+  await guest.nextPacket((p) => p.type === 'host_moderation' && p.action === 'mic_locked');
+
+  // 3. Unlock mics, unmute both guest & audience, spotlight guest, then re-lock mics:
+  //    spotlighted guest stays unmuted while non-spotlighted audience member is muted.
+  host.send({ type: 'room_settings', micsLocked: false });
+  await Promise.all([
+    guest.nextPacket((p) => p.type === 'room_settings' && p.roomSettings?.micsLocked === false),
+    audience.nextPacket((p) => p.type === 'room_settings' && p.roomSettings?.micsLocked === false),
+  ]);
+
+  guest.send({ type: 'mic', enabled: true });
+  await host.nextPacket((p) => p.type === 'voice' && p.id === guest.id && p.mic === true);
+  audience.send({ type: 'mic', enabled: true });
+  await host.nextPacket((p) => p.type === 'voice' && p.id === audience.id && p.mic === true);
+
+  host.send({ type: 'set_spotlight', targetId: guest.id, enabled: true });
+  await guest.nextPacket(
+    (p) => p.type === 'room_settings' && p.roomSettings?.spotlightSpeakerIds?.includes(guest.id),
+  );
+
+  guest.inbox.length = 0;
+  audience.inbox.length = 0;
+  host.send({ type: 'room_settings', micsLocked: true });
+  await audience.nextPacket(
+    (p) => p.type === 'host_moderation' && p.action === 'muted' && p.locked === true,
+  );
+  // Guest should NOT be muted and can still relay audio.
+  audience.binaryFrames.length = 0;
+  guest.sendBinary(frame);
+  const stillRelayed = await audience.nextBinary();
+  assert.equal(stillRelayed.subarray(0, VOICE_ID_BYTES).toString('ascii'), guest.id);
+
+  // 4. Non-moderator cannot grant spotlight to self or modify another peer's spotlight.
+  audience.inbox.length = 0;
+  audience.send({ type: 'set_spotlight', targetId: audience.id, enabled: true });
+  audience.send({ type: 'set_spotlight', targetId: guest.id, enabled: false });
+  await audience.expectNone(
+    (p) => p.type === 'room_settings' || p.type === 'host_moderation_result',
+  );
+
+  // 5. Spotlighted guest self-revokes spotlight -> removed from spotlight, muted under mic lock, receives leave_spotlight result.
+  guest.inbox.length = 0;
+  host.inbox.length = 0;
+  guest.send({ type: 'set_spotlight', targetId: guest.id, enabled: false });
+  const [leaveResult, updatedSettings, selfMutedVoice] = await Promise.all([
+    guest.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'leave_spotlight'),
+    host.nextPacket(
+      (p) => p.type === 'room_settings' && !p.roomSettings?.spotlightSpeakerIds?.includes(guest.id),
+    ),
+    host.nextPacket((p) => p.type === 'voice' && p.id === guest.id && p.mic === false),
+  ]);
+  assert.equal(leaveResult.enabled, false);
+  assert.equal(updatedSettings.roomSettings.spotlightSpeakerIds.includes(guest.id), false);
+  assert.equal(selfMutedVoice.mic, false);
+});
+
+test('server: enabling megaphone inside a private voice zone reports pausedInPrivateZone and preserves audio isolation', async (tCtx) => {
+  const srv = await startRoomServer(tCtx, SERVER_OPTIONS);
+
+  const host = await joinRoomClient(tCtx, srv.origin, 'HostVera', { roomId: 'private-mega' });
+  const outside = await joinRoomClient(tCtx, srv.origin, 'OutsideNora', { roomId: 'private-mega' });
+
+  host.send({ type: 'mic', enabled: true });
+  await outside.nextPacket((p) => p.type === 'voice' && p.id === host.id && p.mic === true);
+
+  // Move host into a private meeting zone.
+  host.send({ type: 'teleport', targetType: 'spot', spotId: PRIVATE_ZONE.id });
+  await host.nextPacket('teleport');
+  host.send({
+    type: 'move',
+    x: PRIVATE_ZONE.x,
+    north: PRIVATE_ZONE.north,
+    floor: PRIVATE_ZONE.floor ?? 0,
+    yaw: 0,
+  });
+  await new Promise((r) => setTimeout(r, 80));
+
+  // Enable megaphone while inside private zone -> result reports pausedInPrivateZone: true.
+  host.inbox.length = 0;
+  host.send({ type: 'set_megaphone', enabled: true });
+  const megaResult = await host.nextPacket(
+    (p) => p.type === 'host_moderation_result' && p.action === 'set_megaphone',
+  );
+  assert.equal(megaResult.enabled, true);
+  assert.equal(megaResult.pausedInPrivateZone, true);
+
+  // Audio must NOT leak to outside listener while inside private zone.
+  const frame = Buffer.alloc(VOICE_SAMPLES, 0x66);
+  host.sendBinary(frame);
+  await expectNoBinaryFrame(outside, 120);
+
+  // Turning megaphone off reports pausedInPrivateZone: false.
+  host.inbox.length = 0;
+  host.send({ type: 'set_megaphone', enabled: false });
+  const megaOffResult = await host.nextPacket(
+    (p) => p.type === 'host_moderation_result' && p.action === 'set_megaphone',
+  );
+  assert.equal(megaOffResult.enabled, false);
+  assert.equal(megaOffResult.pausedInPrivateZone, false);
+});
+
+test('client: room moderation controller exempts spotlighted guest from mic lock, updates banner, and shows private-zone megaphone pause toast', () => {
+  setLocale('en');
+  const doc = makeMockDoc();
+  const hudStack = makeMockElement('div', 'hud-stack');
+  const spotlightZoneBadge = makeMockElement('div', 'spotlight-zone-badge');
+  const activeSpeakerPill = makeMockElement('div', 'active-speaker-pill');
+  hudStack.append(spotlightZoneBadge, activeSpeakerPill);
+  const micButton = makeMockElement('button', 'mic-toggle');
+  const touchPttButton = makeMockElement('button', 'touch-ptt');
+  const toasts = [];
+  const announced = [];
+  let stopLocalMicCalls = 0;
+
+  let roomSettings = {
+    isHost: false,
+    isCoHost: false,
+    hostId: 'host-1',
+    coHostIds: [],
+    spotlightSpeakerIds: ['guest-1'],
+    micsLocked: true,
+    camerasLocked: false,
+    chatPaused: false,
+    topic: '',
+  };
+
+  const ctrl = createHudRoomModerationController({
+    doc,
+    maxCoHosts: 2,
+    maxSpotlightSpeakers: 3,
+    hudStack,
+    spotlightZoneBadge,
+    activeSpeakerPill,
+    chatBody: null,
+    chatOutboxBar: null,
+    chatForm: null,
+    micButton,
+    touchPttButton,
+    voiceButton: null,
+    audioButton: null,
+    hudTitle: null,
+    blockedPeers: new Set(),
+    getSelf: () => ({ id: 'guest-1', name: 'Mateo' }),
+    getSocket: () => null,
+    getRoomSettings: () => roomSettings,
+    getActiveRoomId: () => 'townhall',
+    getQuietMode: () => false,
+    getMicState: () => 'on',
+    getVoice: () => ({ micOn: true }),
+    isHostInCustomRoom: () => false,
+    isModeratorInCustomRoom: () => false,
+    isRoomMicsLockedForSelf: () =>
+      Boolean(roomSettings.micsLocked) &&
+      !roomSettings.isHost &&
+      !roomSettings.isCoHost &&
+      !roomSettings.spotlightSpeakerIds.includes('guest-1'),
+    formatRoomName: (id) => id,
+    markLocalActivity: () => {},
+    stopLocalMicForHostLock: () => {
+      stopLocalMicCalls += 1;
+    },
+    notifyMicLockedByHost: () => {},
+    showToast: (title, detail) => toasts.push({ title, detail }),
+    toastController: { dismissByKey: () => {} },
+    announcer: {
+      announcePolite: (msg) => announced.push(msg),
+    },
+    cocoAudio: null,
+    roomTopicNotice: { sync: () => {} },
+    getHudRoomController: () => null,
+    getMeetingRuntime: () => null,
+    inviteShareModal: { isOpen: () => false },
+    refreshVisibleChatControls: () => {},
+    renderPinnedMessagesBar: () => {},
+    refreshHostModerationUI: () => {},
+  });
+
+  // Spotlighted guest under locked mics: mic controls stay enabled and banner states they can speak.
+  ctrl.syncRoomModerationUI();
+  assert.equal(micButton.disabled, false);
+  assert.equal(touchPttButton.disabled, false);
+  const banner = hudStack.children.find((c) => c.id === 'room-moderation-banner');
+  assert.ok(banner);
+  assert.equal(banner.hidden, false);
+  assert.equal(banner.textContent, t('moderation.spotlightMicsLockedBanner'));
+  assert.equal(banner.dataset.spotlightOverride, 'true');
+
+  // When spotlight ends while mics remain locked, mic controls disable and local mic stops.
+  const prev = {
+    micsLocked: true,
+    camerasLocked: false,
+    chatPaused: false,
+    isHost: false,
+    isCoHost: false,
+    hostId: 'host-1',
+    coHostKey: '',
+    spotlightKey: 'guest-1',
+  };
+  roomSettings = { ...roomSettings, spotlightSpeakerIds: [] };
+  ctrl.handleRoomSettingsPacket({ type: 'room_settings', roomSettings }, prev);
+  assert.equal(micButton.disabled, true);
+  assert.equal(touchPttButton.disabled, true);
+  assert.equal(stopLocalMicCalls, 1);
+  assert.equal(banner.textContent, t('moderation.micsLockedBanner'));
+  assert.equal(banner.dataset.spotlightOverride, undefined);
+
+  // Private-zone megaphone pause toast vs active room-wide toast and self-leave spotlight toast.
+  ctrl.handleSocketPacket({
+    type: 'host_moderation_result',
+    action: 'set_megaphone',
+    enabled: true,
+    pausedInPrivateZone: true,
+  });
+  assert.equal(toasts.at(-1).title, t('moderation.megaphonePausedPrivateZoneToast'));
+
+  ctrl.handleSocketPacket({
+    type: 'host_moderation_result',
+    action: 'set_megaphone',
+    enabled: true,
+    pausedInPrivateZone: false,
+  });
+  assert.equal(toasts.at(-1).title, t('moderation.megaphoneEnabledToast'));
+
+  ctrl.handleSocketPacket({
+    type: 'host_moderation_result',
+    action: 'leave_spotlight',
+    enabled: false,
+  });
+  assert.equal(toasts.at(-1).title, t('moderation.spotlightLeftToast'));
 });
