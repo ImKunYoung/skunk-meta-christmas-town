@@ -1,5 +1,9 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
-import { normalizeWebcamBlurMode, WEBCAM_BLUR_INIT_TIMEOUT_MS } from '../shared/webcam.js';
+import {
+  isWebcamBackgroundPreset,
+  normalizeWebcamBlurMode,
+  WEBCAM_BLUR_INIT_TIMEOUT_MS,
+} from '../shared/webcam.js';
 import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import { setElementHidden } from './focus.js';
 import {
@@ -8,6 +12,7 @@ import {
   DEFAULT_SPOTLIGHT_VOICE_ZONES,
 } from './voice-range.js';
 import { getWebcamVideoProfile, openWebcamStream, stopWebcamStream } from './webcam.js';
+import { getWebcamBackgroundPresetLabelKey } from './webcam-backgrounds.js';
 import { createWebcamBubblesHudController } from './webcam-bubbles-hud.js';
 import { createProximityWebcamController } from './webcam-rtc.js';
 
@@ -456,6 +461,7 @@ export function createWebcamRuntime({
   }
 
   async function handleBlurModeChange(nextMode, { announceToggle = false } = {}) {
+    const previousMode = rtc.blurMode;
     const normalized = normalizeWebcamBlurMode(nextMode);
     setSavedWebcamBlur?.(normalized);
     settingsErrorKey = null;
@@ -466,10 +472,22 @@ export function createWebcamRuntime({
       await applyBlurToSettingsPreview(settingsPreviewGen);
     }
     if (res.ok && announceToggle) {
-      announcer.announcePolite(
-        t(normalized === 'off' ? 'webcam.blurOffAnnounce' : 'webcam.blurOnAnnounce'),
-        { dedupeKey: 'webcam-blur-toggle' },
-      );
+      let announceText;
+      if (normalized === 'off') {
+        announceText = t(
+          isWebcamBackgroundPreset(previousMode)
+            ? 'webcam.presetOffAnnounce'
+            : 'webcam.blurOffAnnounce',
+        );
+      } else if (isWebcamBackgroundPreset(normalized)) {
+        const presetKey = getWebcamBackgroundPresetLabelKey(normalized);
+        announceText = t('webcam.presetOnAnnounce', {
+          name: presetKey ? t(presetKey) : normalized,
+        });
+      } else {
+        announceText = t('webcam.blurOnAnnounce');
+      }
+      announcer.announcePolite(announceText, { dedupeKey: 'webcam-blur-toggle' });
     }
     renderSettingsUI();
     return res;

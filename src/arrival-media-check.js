@@ -1,9 +1,11 @@
+import './webcam-presets.css';
 import { announceMicTestStatus, announceSpeakerStatus } from './announcer.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import { supportsAudioOutputSelection } from './audio-output.js';
 import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import { getLocale, hasLocaleMessages, loadLocaleMessages, t } from './i18n-core.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
+import { getWebcamBackgroundPresetLabelKey } from './webcam-backgrounds.js';
 
 export function createArrivalMediaCheckController({
   get,
@@ -61,6 +63,7 @@ export function createArrivalMediaCheckController({
   const arrivalCameraTestLabel = get('arrival-camera-test-label');
   const arrivalCameraPreview = get('arrival-camera-preview');
   const arrivalCameraPreviewVideo = get('arrival-camera-preview-video');
+  const arrivalCameraPreviewBadge = get('arrival-camera-preview-badge');
   const arrivalCameraTestStatus = get('arrival-camera-test-status');
   const arrivalCameraRecoveryNote = get('arrival-camera-recovery-note');
   const arrivalCameraBlurGroup = get('arrival-camera-blur');
@@ -82,10 +85,21 @@ export function createArrivalMediaCheckController({
   }
 
   function renderArrivalCameraBlurUI() {
-    if (!arrivalCameraBlurGroup) return;
     const savedBlur = getSavedWebcamBlur();
-    for (const btn of arrivalCameraBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? []) {
-      btn.setAttribute('aria-pressed', String(btn.dataset?.blurMode === savedBlur));
+    if (arrivalCameraBlurGroup) {
+      for (const btn of arrivalCameraBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? []) {
+        btn.setAttribute('aria-pressed', String(btn.dataset?.blurMode === savedBlur));
+      }
+    }
+    if (arrivalCameraPreviewBadge) {
+      const presetKey = getWebcamBackgroundPresetLabelKey(savedBlur);
+      if (presetKey) {
+        arrivalCameraPreviewBadge.textContent = t(presetKey);
+        arrivalCameraPreviewBadge.hidden = false;
+      } else {
+        arrivalCameraPreviewBadge.textContent = '';
+        arrivalCameraPreviewBadge.hidden = true;
+      }
     }
   }
 
@@ -638,6 +652,25 @@ export function createArrivalMediaCheckController({
     writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, normalized);
     renderArrivalCameraBlurUI();
     arrivalCameraPreviewController?.onBlurModeSelected();
+  });
+  arrivalCameraBlurGroup?.addEventListener('keydown', (event) => {
+    const key = event?.key;
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'Home' && key !== 'End') return;
+    const btn = event.target?.closest?.('[data-blur-mode]');
+    if (!btn) return;
+    const group = btn.closest?.('[role="group"]');
+    const items = Array.from(group?.querySelectorAll?.('[data-blur-mode]') ?? []);
+    if (items.length <= 1) return;
+    const idx = items.indexOf(btn);
+    if (idx < 0) return;
+    event.preventDefault?.();
+    const nextIdx =
+      key === 'Home'
+        ? 0
+        : key === 'End'
+          ? items.length - 1
+          : (idx + (key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
+    items[nextIdx]?.focus?.();
   });
 
   // Initial drawer hydration (silencing live announcements on mount)

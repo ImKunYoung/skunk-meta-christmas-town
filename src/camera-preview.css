@@ -22,3 +22,26 @@
   display: block;
   transform: scaleX(-1);
 }
+
+.camera-preview-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(20, 10, 28, 0.84);
+  border: 1px solid rgba(255, 200, 128, 0.38);
+  color: #ffc880;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.camera-preview-badge[hidden] {
+  display: none;
+}
