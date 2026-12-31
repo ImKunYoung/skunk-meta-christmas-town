@@ -9,6 +9,11 @@ import {
 } from './batched-mesh-utils.js';
 
 const DEFAULT_MAX_MERGED_SPHERE_RADIUS = 120;
+const DEFAULT_MOUNT_FRAME_BUDGET_MS = 8;
+const nextPaint = () =>
+  typeof globalThis.requestAnimationFrame === 'function'
+    ? new Promise((resolve) => globalThis.requestAnimationFrame(resolve))
+    : new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
  * Creates a spatial-chunked THREE.BatchedMesh runtime with distance-based LOD
@@ -87,6 +92,7 @@ export function createSpatialBatchedRuntime({
   let lastLodDist = Number.NaN;
   let lastNearCullDist = Number.NaN;
   let lastFarCullDist = Number.NaN;
+  let disposedRuntime = false;
 
   const tempColor = new THREE.Color();
   const tempBox = new THREE.Box3();
@@ -513,7 +519,7 @@ export function createSpatialBatchedRuntime({
     lastFarCullDist = Number.NaN;
   }
 
-  function rebuildDirtyChunks() {
+  function prepareDirtyChunks() {
     const cellKeyMap = computeSpatialCellKeys();
     const desired = new Map();
 
@@ -548,38 +554,46 @@ export function createSpatialBatchedRuntime({
       }
     }
 
-    for (const [fullKey, target] of desired) {
-      const signature = target.sigParts.join(',');
-      const existing = builtBuckets.get(fullKey);
-      if (existing && existing.signature === signature) {
-        continue;
-      }
-      if (existing?.mesh) {
-        group.remove(existing.mesh);
-        existing.mesh.dispose();
-      }
-      const builtChunk = buildChunkMesh(
-        target.spatialKey,
-        target.tier,
-        target.material,
-        target.rawBuckets,
-      );
-      if (builtChunk) {
-        group.add(builtChunk.mesh);
-        builtBuckets.set(fullKey, {
-          spatialKey: target.spatialKey,
-          tier: target.tier,
-          material: target.material,
-          attrSig: target.attrSig,
-          mesh: builtChunk.mesh,
-          triangles: builtChunk.triangles,
-          signature,
-        });
-      } else {
-        builtBuckets.delete(fullKey);
-      }
-    }
+    return desired;
+  }
 
+  function rebuildSingleChunk(fullKey, target) {
+    const signature = target.sigParts.join(',');
+    const existing = builtBuckets.get(fullKey);
+    if (existing && existing.signature === signature) {
+      return;
+    }
+    if (existing?.mesh) {
+      group.remove(existing.mesh);
+      existing.mesh.dispose();
+    }
+    const builtChunk = buildChunkMesh(
+      target.spatialKey,
+      target.tier,
+      target.material,
+      target.rawBuckets,
+    );
+    if (builtChunk) {
+      group.add(builtChunk.mesh);
+      builtBuckets.set(fullKey, {
+        spatialKey: target.spatialKey,
+        tier: target.tier,
+        material: target.material,
+        attrSig: target.attrSig,
+        mesh: builtChunk.mesh,
+        triangles: builtChunk.triangles,
+        signature,
+      });
+    } else {
+      builtBuckets.delete(fullKey);
+    }
+  }
+
+  function rebuildDirtyChunks() {
+    const desired = prepareDirtyChunks();
+    for (const [fullKey, target] of desired) {
+      rebuildSingleChunk(fullKey, target);
+    }
     syncSpatialCells();
   }
 
@@ -689,6 +703,77 @@ export function createSpatialBatchedRuntime({
     return true;
   }
 
+  function mountSingleDef(def, baseContext) {
+    if (!def || typeof def !== 'object') return false;
+    const id = def.id ?? `${def.kind ?? defaultIdPrefix}-${entries.length}`;
+    if (builtIds.has(id)) return false;
+    const builder = registry.get(def.kind);
+    if (!builder) return false;
+    const context = getBuilderContext ? getBuilderContext(baseContext) : baseContext;
+    const built = builder(def, context);
+    if (!built) return false;
+    const hasInstances = Array.isArray(built.instances);
+    const hasFarInstances = Array.isArray(built.farInstances);
+    const hasMeshes = Array.isArray(built.meshes);
+    if (!hasInstances && !hasFarInstances && !hasMeshes) return false;
+
+    builtIds.add(id);
+    let addedInstances = 0;
+    let addedAnyInstance = false;
+
+    if (hasInstances) {
+      for (const inst of built.instances) {
+        const added = addInstanceToRawCells(inst, 'near');
+        if (added > 0) {
+          addedInstances += 1;
+          if (trackTriangles) totalTriangles += added;
+          addedAnyInstance = true;
+        }
+      }
+    }
+
+    if (hasFarInstances) {
+      for (const inst of built.farInstances) {
+        const added = addInstanceToRawCells(inst, 'far');
+        if (added > 0) {
+          addedInstances += 1;
+          if (trackTriangles) totalTriangles += added;
+          addedAnyInstance = true;
+        }
+      }
+    }
+
+    if (hasMeshes) {
+      for (const mesh of built.meshes) {
+        group.add(mesh);
+        directMeshes.push(mesh);
+        if (trackTriangles) {
+          const perInstance = geometryTriangleCount(mesh.geometry);
+          totalTriangles += mesh.isInstancedMesh ? perInstance * mesh.count : perInstance;
+        }
+      }
+      addedInstances += built.instanceCount ?? 0;
+    }
+
+    totalInstances += addedInstances;
+    entries.push({ id, kind: def.kind });
+    return addedAnyInstance;
+  }
+
+  function finishMountWithoutInstanceRebuild() {
+    if (trackTriangles) {
+      visibleTriangles =
+        directMeshTriangles() +
+        spatialCells.reduce(
+          (sum, c) =>
+            sum +
+            (c.lodState === 'near' ? c.nearTriangles : c.lodState === 'far' ? c.farTriangles : 0),
+          0,
+        );
+    }
+    drawCalls = nearChunks + farChunks + directMeshes.length;
+  }
+
   function mount(mountDefs) {
     if (!Array.isArray(mountDefs) || mountDefs.length === 0) return entries.length;
     let addedAnyInstance = false;
@@ -698,74 +783,76 @@ export function createSpatialBatchedRuntime({
 
     const baseContext = { geometries, materials };
     for (const def of mountDefs) {
-      if (!def || typeof def !== 'object') continue;
-      const id = def.id ?? `${def.kind ?? defaultIdPrefix}-${entries.length}`;
-      if (builtIds.has(id)) continue;
-      const builder = registry.get(def.kind);
-      if (!builder) continue;
-      const context = getBuilderContext ? getBuilderContext(baseContext) : baseContext;
-      const built = builder(def, context);
-      if (!built) continue;
-      const hasInstances = Array.isArray(built.instances);
-      const hasFarInstances = Array.isArray(built.farInstances);
-      const hasMeshes = Array.isArray(built.meshes);
-      if (!hasInstances && !hasFarInstances && !hasMeshes) continue;
-
-      builtIds.add(id);
-      let addedInstances = 0;
-
-      if (hasInstances) {
-        for (const inst of built.instances) {
-          const added = addInstanceToRawCells(inst, 'near');
-          if (added > 0) {
-            addedInstances += 1;
-            if (trackTriangles) totalTriangles += added;
-            addedAnyInstance = true;
-          }
-        }
+      if (mountSingleDef(def, baseContext)) {
+        addedAnyInstance = true;
       }
-
-      if (hasFarInstances) {
-        for (const inst of built.farInstances) {
-          const added = addInstanceToRawCells(inst, 'far');
-          if (added > 0) {
-            addedInstances += 1;
-            if (trackTriangles) totalTriangles += added;
-            addedAnyInstance = true;
-          }
-        }
-      }
-
-      if (hasMeshes) {
-        for (const mesh of built.meshes) {
-          group.add(mesh);
-          directMeshes.push(mesh);
-          if (trackTriangles) {
-            const perInstance = geometryTriangleCount(mesh.geometry);
-            totalTriangles += mesh.isInstancedMesh ? perInstance * mesh.count : perInstance;
-          }
-        }
-        addedInstances += built.instanceCount ?? 0;
-      }
-
-      totalInstances += addedInstances;
-      entries.push({ id, kind: def.kind });
     }
 
     if (addedAnyInstance) {
       rebuildDirtyChunks();
     } else {
-      if (trackTriangles) {
-        visibleTriangles =
-          directMeshTriangles() +
-          spatialCells.reduce(
-            (sum, c) =>
-              sum +
-              (c.lodState === 'near' ? c.nearTriangles : c.lodState === 'far' ? c.farTriangles : 0),
-            0,
-          );
+      finishMountWithoutInstanceRebuild();
+    }
+    return entries.length;
+  }
+
+  async function mountAsync(
+    mountDefs,
+    {
+      frameBudgetMs = DEFAULT_MOUNT_FRAME_BUDGET_MS,
+      yieldFrame = nextPaint,
+      shouldAbort = null,
+    } = {},
+  ) {
+    const aborted = () => disposedRuntime || Boolean(shouldAbort?.());
+    if (aborted() || !Array.isArray(mountDefs) || mountDefs.length === 0) return entries.length;
+    const budget =
+      Number.isFinite(frameBudgetMs) && frameBudgetMs >= 0
+        ? frameBudgetMs
+        : DEFAULT_MOUNT_FRAME_BUDGET_MS;
+    const now = () => globalThis.performance?.now?.() ?? Date.now();
+
+    let addedAnyInstance = false;
+    if (beforeMount) {
+      beforeMount(mountDefs);
+    }
+
+    const baseContext = { geometries, materials };
+    let sliceStart = now();
+    for (let i = 0; i < mountDefs.length; i++) {
+      if (aborted()) return entries.length;
+      if (mountSingleDef(mountDefs[i], baseContext)) {
+        addedAnyInstance = true;
       }
-      drawCalls = nearChunks + farChunks + directMeshes.length;
+      if (i + 1 < mountDefs.length && now() - sliceStart >= budget) {
+        await yieldFrame();
+        if (aborted()) return entries.length;
+        sliceStart = now();
+      }
+    }
+
+    if (addedAnyInstance) {
+      if (now() - sliceStart >= budget) {
+        await yieldFrame();
+        if (aborted()) return entries.length;
+        sliceStart = now();
+      }
+      const desired = prepareDirtyChunks();
+      const desiredEntries = Array.from(desired.entries());
+      for (let i = 0; i < desiredEntries.length; i++) {
+        if (aborted()) return entries.length;
+        const [fullKey, target] = desiredEntries[i];
+        rebuildSingleChunk(fullKey, target);
+        if (i + 1 < desiredEntries.length && now() - sliceStart >= budget) {
+          await yieldFrame();
+          if (aborted()) return entries.length;
+          sliceStart = now();
+        }
+      }
+      if (aborted()) return entries.length;
+      syncSpatialCells();
+    } else {
+      finishMountWithoutInstanceRebuild();
     }
     return entries.length;
   }
@@ -776,6 +863,7 @@ export function createSpatialBatchedRuntime({
   return {
     group,
     mount,
+    mountAsync,
     updateLod,
     getStats() {
       const stats = {
@@ -796,6 +884,7 @@ export function createSpatialBatchedRuntime({
       return stats;
     },
     dispose() {
+      disposedRuntime = true;
       scene.remove(group);
       for (const built of builtBuckets.values()) {
         if (built.mesh) {
