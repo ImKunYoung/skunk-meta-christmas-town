@@ -838,7 +838,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
   // Lazy navigation state (stays dormant while isIndexed() === false)
   let navInitialized = false;
+  let navInitCursor = 0;
   let pathfinder = providedPathfinder;
+  const deferredSegments = [];
   const planQueue = [];
   let planQueueCursor = 0;
   let activeSearch = null;
@@ -903,21 +905,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     return clear;
   }
 
-  function initNavigationPaths() {
-    navInitialized = true;
-    if (!pathfinder) {
-      pathfinder = createLocalPathfinder({
-        floorAt,
-        canStand,
-        moveFloor,
-        getFloorBounds,
-        ...pathfinderOptions,
-      });
-    }
-
-    const deferredSegments = [];
-    for (let i = 0; i < agents.length; i++) {
-      const a = agents[i];
+  function stepNavigationInit() {
+    const deadline = performance.now() + planTimeBudget;
+    let didWork = false;
+    while (navInitCursor < agents.length && (!didWork || performance.now() < deadline)) {
+      didWork = true;
+      const a = agents[navInitCursor++];
       const rawPath = a.def.path.length > 0 ? a.def.path : [[0, 0, a.def.floor]];
       const snapped = rawPath.map((wp) => {
         const [x, n, f] = wp;
@@ -980,8 +973,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       }
     }
 
-    for (let i = 0; i < deferredSegments.length; i++) {
-      planQueue.push(deferredSegments[i]);
+    if (navInitCursor >= agents.length && deferredSegments.length > 0) {
+      for (let i = 0; i < deferredSegments.length; i++) {
+        planQueue.push(deferredSegments[i]);
+      }
+      deferredSegments.length = 0;
     }
   }
 
@@ -1141,7 +1137,21 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     }
 
     if (!navInitialized && isIndexed()) {
-      initNavigationPaths();
+      navInitialized = true;
+      if (!pathfinder) {
+        pathfinder = createLocalPathfinder({
+          floorAt,
+          canStand,
+          moveFloor,
+          getFloorBounds,
+          ...pathfinderOptions,
+        });
+      }
+      if (navInitCursor < agents.length) {
+        stepNavigationInit();
+      }
+    } else if (navInitialized && navInitCursor < agents.length) {
+      stepNavigationInit();
     } else if (navInitialized && (activeSearch !== null || planQueueCursor < planQueue.length)) {
       processPlanQueue();
     }
@@ -1957,7 +1967,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   }
 
   function isPlanningComplete() {
-    return navInitialized && activeSearch === null && planQueueCursor >= planQueue.length;
+    return (
+      navInitialized &&
+      navInitCursor >= agents.length &&
+      activeSearch === null &&
+      planQueueCursor >= planQueue.length
+    );
   }
 
   function dispose() {
