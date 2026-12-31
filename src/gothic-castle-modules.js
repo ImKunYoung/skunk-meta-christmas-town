@@ -151,8 +151,8 @@ function getGothicMaterialPreset(key) {
       return {
         color: 0xffffff,
         emissive: 0xffffff,
-        emissiveIntensity: 1.35,
-        roughness: 0.22,
+        emissiveIntensity: 0.92,
+        roughness: 0.44,
         metalness: 0.05,
       };
     default:

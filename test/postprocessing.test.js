@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { meetingScreens as meetingScreenDefs } from '../shared/navigation.js';
+import { applyMoodAtmosphereValues, resolveGothicHallBloomTarget } from '../src/city-batching.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { createGroundRing } from '../src/ground-ring.js';
 import { createPresentationScreens } from '../src/presentation-screens.js';
@@ -409,6 +410,66 @@ test('createPostProcessing applies per-preset bloom parameters and updates activ
   assert.equal(bloomPass.strength, GRAPHICS_PRESETS.low.bloomStrength);
   assert.equal(bloomPass.radius, GRAPHICS_PRESETS.low.bloomRadius);
   assert.equal(bloomPass.threshold, GRAPHICS_PRESETS.low.bloomThreshold);
+
+  dispose();
+});
+
+test('Gothic hall mood scales active bloomPass relative to medium/high presets and restores exact outdoor values on exit', () => {
+  const renderer = createMockRenderer(1.0);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 1400);
+  const hemiLight = new THREE.HemisphereLight('#c4a0f5', '#7e3b76', 1.14);
+  const personalLight = new THREE.PointLight('#ffb652', 2.1, 16, 1.85);
+
+  const { bloomPass, dispose } = createPostProcessing(
+    renderer,
+    scene,
+    camera,
+    GRAPHICS_PRESETS.medium,
+  );
+
+  // Entering Gothic Hall on medium vs high yields distinct preset-relative indoor targets
+  const mediumTarget = resolveGothicHallBloomTarget(GRAPHICS_PRESETS.medium);
+  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 1, GRAPHICS_PRESETS.medium);
+  const mediumIndoor = {
+    strength: bloomPass.strength,
+    radius: bloomPass.radius,
+    threshold: bloomPass.threshold,
+  };
+  assert.equal(mediumIndoor.strength, mediumTarget.strength);
+  assert.equal(mediumIndoor.radius, mediumTarget.radius);
+  assert.equal(mediumIndoor.threshold, mediumTarget.threshold);
+
+  const highTarget = resolveGothicHallBloomTarget(GRAPHICS_PRESETS.high);
+  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 1, GRAPHICS_PRESETS.high);
+  const highIndoor = {
+    strength: bloomPass.strength,
+    radius: bloomPass.radius,
+    threshold: bloomPass.threshold,
+  };
+  assert.equal(highIndoor.strength, highTarget.strength);
+  assert.equal(highIndoor.radius, highTarget.radius);
+  assert.equal(highIndoor.threshold, highTarget.threshold);
+
+  assert.ok(mediumIndoor.threshold > highIndoor.threshold);
+  assert.ok(mediumIndoor.strength < highIndoor.strength);
+
+  // Exiting restores exact outdoor preset values for both medium and high
+  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, GRAPHICS_PRESETS.medium);
+  assert.equal(bloomPass.strength, GRAPHICS_PRESETS.medium.bloomStrength);
+  assert.equal(bloomPass.radius, GRAPHICS_PRESETS.medium.bloomRadius);
+  assert.equal(bloomPass.threshold, GRAPHICS_PRESETS.medium.bloomThreshold);
+
+  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, GRAPHICS_PRESETS.high);
+  assert.equal(bloomPass.strength, GRAPHICS_PRESETS.high.bloomStrength);
+  assert.equal(bloomPass.radius, GRAPHICS_PRESETS.high.bloomRadius);
+  assert.equal(bloomPass.threshold, GRAPHICS_PRESETS.high.bloomThreshold);
+
+  // Low preset keeps bloom disabled by default and tolerates a null bloomPass
+  assert.equal(GRAPHICS_PRESETS.low.bloom, false);
+  assert.doesNotThrow(() =>
+    applyMoodAtmosphereValues(hemiLight, personalLight, null, 0, 1, GRAPHICS_PRESETS.low),
+  );
 
   dispose();
 });
