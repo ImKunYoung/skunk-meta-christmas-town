@@ -230,6 +230,48 @@
     border-color: #f6ba7099;
     opacity: 0.85;
   }
+  .touch-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    justify-self: start;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1.1;
+    white-space: nowrap;
+    color: #dcfff9;
+    border-color: #4ddcc6;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+    transition:
+      background 0.15s,
+      border-color 0.15s,
+      color 0.15s,
+      box-shadow 0.15s,
+      transform 0.12s;
+  }
+  .touch-ghost svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+  .touch-ghost[data-state="on"],
+  .touch-ghost[aria-pressed="true"] {
+    color: #dcfff9;
+    border-color: #6ef9e2;
+    background: #103034;
+    box-shadow:
+      0 0 16px #4ddcc655,
+      0 4px 16px #0b082475;
+    transform: scale(0.97);
+  }
   .touch-mode-toggle {
     width: 100%;
     min-width: 44px;
@@ -336,6 +378,9 @@
   }
 }
 @media (pointer: coarse) and (max-width: 420px) {
+  #ghost-toggle {
+    display: none;
+  }
   .touch-controls {
     grid-row: 4;
     grid-column: 1;

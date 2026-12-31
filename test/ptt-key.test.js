@@ -255,3 +255,14 @@ test('createPttKeyController handles preset selection, capture mode, conflict fe
   assert.equal(field.hidden, true);
   assert.equal(ctrl.isCapturing(), false);
 });
+
+test('KeyG is reserved for hold-to-ghost pass-through mode', () => {
+  assert.equal(RESERVED_PTT_KEYS.has('KeyG'), true);
+  assert.equal(isValidPttKeyCode('KeyG'), false);
+  assert.equal(parseSavedPttKey('KeyG'), DEFAULT_PTT_KEY);
+  assert.deepEqual(validatePttKeyEvent({ code: 'KeyG', key: 'g' }), {
+    status: 'reserved',
+    code: 'KeyG',
+    label: 'G',
+  });
+});

@@ -1,415 +1,416 @@
 import { mountTemplateRoot } from './hud-template-mount.js';
 
 export const HUD_SVG_SYMBOLS_HTML = `<symbol id="icon-chat" viewBox="0 0 24 24">
-  <path d="M3 4h18v12H9l-6 4Zm4 5h10M7 12h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3 4h18v12H9l-6 4Zm4 5h10M7 12h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-emoji" viewBox="0 0 24 24">
-  <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
-  <circle cx="9" cy="10" r="1.1" fill="currentColor"/>
-  <circle cx="15" cy="10" r="1.1" fill="currentColor"/>
-  <path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
+<circle cx="9" cy="10" r="1.1" fill="currentColor"/>
+<circle cx="15" cy="10" r="1.1" fill="currentColor"/>
+<path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
 </symbol>
 <symbol id="icon-mic-muted" viewBox="0 0 24 24">
-  <path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Zm-3 6v1a6 6 0 0 0 12 0v-1m-6 7v4m-3 0h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+<path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Zm-3 6v1a6 6 0 0 0 12 0v-1m-6 7v4m-3 0h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
 </symbol>
 <symbol id="icon-voice" viewBox="0 0 24 24">
-  <path d="M4 9v6h4l5 4V5L8 9H4Zm11.5 1a4 4 0 0 1 0 4m2.5-6.5a7.5 7.5 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M4 9v6h4l5 4V5L8 9H4Zm11.5 1a4 4 0 0 1 0 4m2.5-6.5a7.5 7.5 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-speaking" viewBox="0 0 24 24">
-  <path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-5v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+<path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-5v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
 </symbol>
 <symbol id="icon-music" viewBox="0 0 24 24">
-  <path d="M9 18V6l11-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11-2a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M9 18V6l11-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11-2a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-compass" viewBox="0 0 24 24">
-  <path d="M12 2a10 10 0 1 1-.001 20.001A10 10 0 0 1 12 2Zm4.5 5.5-2.6 6.4-6.4 2.6 2.6-6.4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M12 2a10 10 0 1 1-.001 20.001A10 10 0 0 1 12 2Zm4.5 5.5-2.6 6.4-6.4 2.6 2.6-6.4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-respawn" viewBox="0 0 24 24">
-  <path d="M9 14 4 9l5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M20 20v-7a4 4 0 0 0-4-4H4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M9 14 4 9l5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M20 20v-7a4 4 0 0 0-4-4H4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-plus" viewBox="0 0 24 24">
-  <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
 </symbol>
 <symbol id="icon-minus" viewBox="0 0 24 24">
-  <path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+<path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
 </symbol>
 <symbol id="icon-chevron-up" viewBox="0 0 24 24">
-  <path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-chevron-down" viewBox="0 0 24 24">
-  <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-chevron-left" viewBox="0 0 24 24">
-  <path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-chevron-right" viewBox="0 0 24 24">
-  <path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-check" viewBox="0 0 24 24">
-  <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/>
-  <path d="m8.5 12.2 2.4 2.4 4.8-5.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/>
+<path d="m8.5 12.2 2.4 2.4 4.8-5.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-circle" viewBox="0 0 24 24">
-  <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/>
 </symbol>
 <symbol id="icon-keys" viewBox="0 0 24 24">
-  <rect x="2.5" y="5.5" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
-  <path d="M6.5 9.5h1m3 0h1m3 0h1m3 0h1M6.5 12.5h1m3 0h1m3 0h1m3 0h1M8 15.5h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="2.5" y="5.5" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+<path d="M6.5 9.5h1m3 0h1m3 0h1m3 0h1M6.5 12.5h1m3 0h1m3 0h1m3 0h1M8 15.5h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
 </symbol>
 <symbol id="icon-link" viewBox="0 0 24 24">
-  <path d="M10 14a4.5 4.5 0 0 0 6.36 0l2.83-2.83a4.5 4.5 0 0 0-6.36-6.36L11.2 6.44M14 10a4.5 4.5 0 0 0-6.36 0l-2.83 2.83a4.5 4.5 0 0 0 6.36 6.36l1.63-1.63" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M10 14a4.5 4.5 0 0 0 6.36 0l2.83-2.83a4.5 4.5 0 0 0-6.36-6.36L11.2 6.44M14 10a4.5 4.5 0 0 0-6.36 0l-2.83 2.83a4.5 4.5 0 0 0 6.36 6.36l1.63-1.63" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-expand" viewBox="0 0 24 24">
-  <path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-close" viewBox="0 0 24 24">
-  <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-search" viewBox="0 0 24 24">
-  <circle cx="11" cy="11" r="6.8" fill="none" stroke="currentColor" stroke-width="1.8"/>
-  <path d="m16.2 16.2 4.3 4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+<circle cx="11" cy="11" r="6.8" fill="none" stroke="currentColor" stroke-width="1.8"/>
+<path d="m16.2 16.2 4.3 4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
 </symbol>
 <symbol id="icon-sliders" viewBox="0 0 24 24">
-  <path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-  <circle cx="9" cy="6" r="2" fill="currentColor"/>
-  <circle cx="15" cy="12" r="2" fill="currentColor"/>
-  <circle cx="11" cy="18" r="2" fill="currentColor"/>
+<path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+<circle cx="9" cy="6" r="2" fill="currentColor"/>
+<circle cx="15" cy="12" r="2" fill="currentColor"/>
+<circle cx="11" cy="18" r="2" fill="currentColor"/>
 </symbol>
 <symbol id="icon-camera-view" viewBox="0 0 24 24">
-  <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-  <circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.6"/>
+<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+<circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.6"/>
 </symbol>
 <symbol id="icon-photo" viewBox="0 0 24 24">
-  <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.4-2h5.2L16 6h1.5A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-  <circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.4-2h5.2L16 6h1.5A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+<circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
 </symbol>
 <symbol id="icon-orbit" viewBox="0 0 24 24">
-  <path d="M20 12a8 8 0 0 1-13.66 5.66M4 12a8 8 0 0 1 13.66-5.66" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-  <path d="M16.5 4.5 18 6.5l-2.4.6M7.5 19.5 6 17.5l2.4-.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="12" cy="12" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+<path d="M20 12a8 8 0 0 1-13.66 5.66M4 12a8 8 0 0 1 13.66-5.66" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M16.5 4.5 18 6.5l-2.4.6M7.5 19.5 6 17.5l2.4-.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="12" cy="12" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6"/>
 </symbol>
 <symbol id="icon-timer" viewBox="0 0 24 24">
-  <line x1="10" y1="2.5" x2="14" y2="2.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-  <line x1="12" y1="13.5" x2="15.2" y2="10.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-  <circle cx="12" cy="13.5" r="7.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+<line x1="10" y1="2.5" x2="14" y2="2.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+<line x1="12" y1="13.5" x2="15.2" y2="10.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+<circle cx="12" cy="13.5" r="7.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
 </symbol>
 <symbol id="icon-copy" viewBox="0 0 24 24">
-  <rect x="8.5" y="8.5" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-  <path d="M5.5 15.5h-1A1.5 1.5 0 0 1 3 14V4.5A1.5 1.5 0 0 1 4.5 3H14a1.5 1.5 0 0 1 1.5 1.5v1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="8.5" y="8.5" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+<path d="M5.5 15.5h-1A1.5 1.5 0 0 1 3 14V4.5A1.5 1.5 0 0 1 4.5 3H14a1.5 1.5 0 0 1 1.5 1.5v1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-help" viewBox="0 0 24 24">
-  <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
-  <path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.6-2.4 2-2.4 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-  <circle cx="12" cy="17" r="1" fill="currentColor"/>
+<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
+<path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.6-2.4 2-2.4 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+<circle cx="12" cy="17" r="1" fill="currentColor"/>
 </symbol>
 <symbol id="icon-quiet" viewBox="0 0 24 24">
-  <path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-bell" viewBox="0 0 24 24">
-  <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-door" viewBox="0 0 24 24">
-  <path d="M5 20V5.5A1.5 1.5 0 0 1 6.5 4h9A1.5 1.5 0 0 1 17 5.5V20M3 20h18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="13.5" cy="12" r="1.1" fill="currentColor"/>
+<path d="M5 20V5.5A1.5 1.5 0 0 1 6.5 4h9A1.5 1.5 0 0 1 17 5.5V20M3 20h18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="13.5" cy="12" r="1.1" fill="currentColor"/>
 </symbol>
 <symbol id="icon-hand" viewBox="0 0 24 24">
-  <path d="M18 11.5V6a1.5 1.5 0 0 0-3 0v4.5m0-5.5V4.5a1.5 1.5 0 0 0-3 0V10m0-4.5a1.5 1.5 0 0 0-3 0v6.5m0-3.5a1.5 1.5 0 0 0-3 0V14a6 6 0 0 0 12 0v-2.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M18 11.5V6a1.5 1.5 0 0 0-3 0v4.5m0-5.5V4.5a1.5 1.5 0 0 0-3 0V10m0-4.5a1.5 1.5 0 0 0-3 0v6.5m0-3.5a1.5 1.5 0 0 0-3 0V14a6 6 0 0 0 12 0v-2.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="icon-megaphone" viewBox="0 0 24 24">
-  <path d="M4 10.5v3a1.5 1.5 0 0 0 1.5 1.5H7l2.2 4.5a1 1 0 0 0 1.8-.8L9.6 15H11l8 3.5v-13L11 9H5.5A1.5 1.5 0 0 0 4 10.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M21 9.5a3.5 3.5 0 0 1 0 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M4 10.5v3a1.5 1.5 0 0 0 1.5 1.5H7l2.2 4.5a1 1 0 0 0 1.8-.8L9.6 15H11l8 3.5v-13L11 9H5.5A1.5 1.5 0 0 0 4 10.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M21 9.5a3.5 3.5 0 0 1 0 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
 </symbol>
 <defs>
-  <pattern id="map-skyway-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-    <rect width="6" height="6" fill="#45e3ce" fill-opacity="0.22"/>
-    <path d="M0 0 L0 6" fill="none" stroke="#45e3ce" stroke-opacity="0.72" stroke-width="1.4"/>
-  </pattern>
+<pattern id="map-skyway-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+<rect width="6" height="6" fill="#45e3ce" fill-opacity="0.22"/>
+<path d="M0 0 L0 6" fill="none" stroke="#45e3ce" stroke-opacity="0.72" stroke-width="1.4"/>
+</pattern>
 </defs>
 <symbol id="map-pin-trolley" viewBox="-10 -10 20 20">
-  <polygon points="0,-6.5 6.5,0 0,6.5 -6.5,0"/>
+<polygon points="0,-6.5 6.5,0 0,6.5 -6.5,0"/>
 </symbol>
 <symbol id="map-pin-cable" viewBox="-10 -10 20 20">
-  <rect x="-5.5" y="-5.5" width="11" height="11" rx="1.2"/>
+<rect x="-5.5" y="-5.5" width="11" height="11" rx="1.2"/>
 </symbol>
 <symbol id="map-pin-landmark-undiscovered" viewBox="-10 -10 20 20">
-  <circle cx="0" cy="0" r="5"/>
+<circle cx="0" cy="0" r="5"/>
 </symbol>
 <symbol id="map-pin-landmark-discovered" viewBox="-10 -10 20 20">
-  <circle cx="0" cy="0" r="6"/>
-  <path d="M-2.6 0.2 L-0.7 2.2 L2.9 -2.1" fill="none" stroke="#120b1a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="0" cy="0" r="6"/>
+<path d="M-2.6 0.2 L-0.7 2.2 L2.9 -2.1" fill="none" stroke="#120b1a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 <symbol id="map-pin-visitor" viewBox="-10 -10 20 20">
-  <circle cx="0" cy="0" r="6.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.9"/>
-  <circle cx="0" cy="0" r="3.6" fill="currentColor"/>
+<circle cx="0" cy="0" r="6.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.9"/>
+<circle cx="0" cy="0" r="3.6" fill="currentColor"/>
 </symbol>
 <symbol id="map-pin-npc" viewBox="-10 -10 20 20">
-  <circle cx="0" cy="-3.2" r="2.6"/>
-  <path d="M-5.2 6.2 C-5.2 2.4 -2.8 0.8 0 0.8 C2.8 0.8 5.2 2.4 5.2 6.2 Z"/>
+<circle cx="0" cy="-3.2" r="2.6"/>
+<path d="M-5.2 6.2 C-5.2 2.4 -2.8 0.8 0 0.8 C2.8 0.8 5.2 2.4 5.2 6.2 Z"/>
 </symbol>
 <symbol id="map-pin-alebrije" viewBox="-10 -10 20 20">
-  <path d="M0 -7.2 L2.2 -2.2 L7.6 -3.4 L3.4 0.8 L5.6 6.4 L0 3.2 L-5.6 6.4 L-3.4 0.8 L-7.6 -3.4 L-2.2 -2.2 Z"/>
+<path d="M0 -7.2 L2.2 -2.2 L7.6 -3.4 L3.4 0.8 L5.6 6.4 L0 3.2 L-5.6 6.4 L-3.4 0.8 L-7.6 -3.4 L-2.2 -2.2 Z"/>
 </symbol>`;
 
 export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hidden>
 <div class="hud-top">
-  <header class="top-bar">
-    <div class="brand plaque">
-      <div class="brand-icon"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
-      <div><h1 id="hud-title" class="brand-title" tabindex="-1" data-i18n="hud.brandTitle">Land of the Dead</h1><div class="eyebrow world-label" lang="es">TIERRA DE LOS MUERTOS</div></div>
-    </div>
-    <div class="presence">
-      <details id="hud-room-switcher" class="plaque hud-room-switcher presence-card">
-        <summary id="hud-room-trigger">
-          <svg class="hud-room-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-door"/></svg>
-          <span id="hud-room-dot" class="room-dot" data-state="open" aria-hidden="true"></span>
-          <span id="hud-room-label" class="hud-room-label" data-i18n="room.mainName">Main District</span>
-          <span class="hud-room-presence-sep" aria-hidden="true">·</span>
-          <span id="presence-dot" class="online-dot" data-presence="active" aria-hidden="true"></span>
-          <span id="presence-count">1</span> <span id="presence-label">visitor</span>
-          <span id="presence-status-pill" class="presence-badge" aria-hidden="true" hidden></span>
-          <span id="presence-hand-badge" class="presence-hand-badge" hidden><svg class="presence-hand-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg><span id="presence-hand-count" aria-hidden="true">0</span><span id="presence-hand-sr" class="sr-only"></span></span>
-          <span id="presence-status-sr" class="sr-only">Status: Active</span>
-          <span id="hud-room-knock-badge" class="hud-room-knock-badge" hidden><svg class="hud-room-knock-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/></svg><span id="hud-room-knock-count" aria-hidden="true">0</span><span id="hud-room-knock-sr" class="sr-only"></span></span>
-          <span id="connection-poor-badge" class="connection-poor-badge" aria-hidden="true" hidden></span>
-          <svg class="hud-room-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
-        </summary>
-        <div id="hud-room-switcher-status" class="hud-popover-status hud-popover-status-room" role="status" aria-live="polite" data-state="loading">
-          <span class="hud-popover-spinner" aria-hidden="true"></span>
-          <span class="hud-popover-status-text" data-i18n="room.loadingPopover">Loading room switcher…</span>
-          <button type="button" id="hud-room-switcher-retry" class="hud-popover-retry target-min" data-i18n="hud.popoverRetry" aria-label="Retry opening room switcher" data-i18n-aria-label="room.retryLoadAria" hidden>Retry</button>
-        </div>
-      </details>
-      <button id="hud-invite-btn" type="button" class="plaque hud-invite-btn" aria-haspopup="dialog" aria-label="Invite — share link and QR code" data-i18n-aria-label="hud.inviteAria" title="Invite — share link and QR code" data-i18n-title="hud.inviteAria">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
-        <span id="hud-invite-label" data-i18n="hud.invite">Invite</span>
-      </button>
-      <div class="audio-quick-group" role="group" aria-label="Quick audio controls" data-i18n-aria-label="hud.quickAudioAria">
-        <button id="voice-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true" title="Voice" data-i18n-title="hud.voice">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-voice"/><path class="voice-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-          <span id="voice-label" data-i18n="hud.voice">Voice</span>
-        </button>
-        <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false" title="Mic" data-i18n-title="hud.mic">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-          <span id="mic-label" data-i18n="hud.mic">Mic</span>
-        </button>
-        <button id="megaphone-toggle" type="button" class="plaque button-quiet megaphone-toggle" data-state="off" aria-pressed="false" title="Megaphone" data-i18n-title="hud.megaphone" aria-label="Megaphone — broadcast voice room-wide" data-i18n-aria-label="hud.megaphoneAria" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-megaphone"/></svg>
-          <span id="megaphone-label" data-i18n="hud.megaphone">Megaphone</span>
-        </button>
-        <button id="camera-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false" title="Camera" data-i18n-title="hud.webcam">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="13" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m16 10 5-2.6v9.2L16 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path class="camera-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-          <span id="camera-label" data-i18n="hud.webcam">Camera</span>
-        </button>
-        <button id="captions-toggle" type="button" class="plaque button-quiet captions-toggle" data-state="off" aria-pressed="false" aria-label="Live captions CC" data-i18n-aria-label="hud.captionsToggleAria" title="Live captions" data-i18n-title="hud.liveCaptions">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.2 10.2a2.2 2.2 0 1 0 0 3.6m6.2-3.6a2.2 2.2 0 1 0 0 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          <span id="captions-label" data-i18n="hud.captionsShort">CC</span>
-        </button>
-      </div>
-      <details id="audio-settings" class="plaque audio-settings settings-menu">
-        <summary aria-label="Settings" data-i18n-aria-label="hud.settingsAria">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
-          <span class="audio-settings-label" data-i18n="hud.settings">Settings</span>
-        </summary>
-        <div id="audio-settings-status" class="hud-popover-status hud-popover-status-settings" role="status" aria-live="polite" data-state="loading">
-          <span class="hud-popover-spinner" aria-hidden="true"></span>
-          <span class="hud-popover-status-text" data-i18n="settings.loadingPopover">Loading settings…</span>
-          <button type="button" id="audio-settings-retry" class="hud-popover-retry target-min" data-i18n="hud.popoverRetry" aria-label="Retry opening settings" data-i18n-aria-label="settings.retryLoadAria" hidden>Retry</button>
-        </div>
-      </details>
-      <button id="leave" type="button" class="plaque button-quiet" title="Leave" data-i18n-title="hud.leave"><span data-i18n="hud.leave">Leave</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
-    </div>
-  </header>
-
-  <section id="webcam-bubble-strip" class="webcam-bubble-strip" role="region" aria-label="Nearby webcam videos" data-i18n-aria-label="webcam.stripAria" data-expanded="false" hidden></section>
-
-  <div id="hud-stack" class="hud-stack" role="region" aria-label="Status notices" data-i18n-aria-label="hud.stackAria">
-    <div class="hud-location-row">
-      <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
-      <button id="quick-jump-trigger" type="button" class="plaque quick-jump-trigger target-min" aria-haspopup="dialog" aria-expanded="false" aria-label="Open Quick Jump" data-i18n-aria-label="quickJump.openAria" title="Quick Jump (Cmd/Ctrl+K)" data-i18n-title="quickJump.openTitle">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
-      </button>
-    </div>
-    <div id="webcam-blur-gate" class="webcam-blur-gate plaque" role="region" aria-label="Background blur privacy check" data-i18n-aria-label="webcam.blurGateRegionAria" data-mode="preparing" hidden>
-      <div class="webcam-blur-gate-head">
-        <p id="webcam-blur-gate-title" class="webcam-blur-gate-title" data-i18n="webcam.blurGatePreparingTitle">Preparing background blur</p>
-        <button id="webcam-blur-gate-close" type="button" class="button-quiet webcam-blur-gate-close target-min" aria-label="Close preview and keep camera off" data-i18n-aria-label="webcam.blurGateCloseAria"><span aria-hidden="true">&times;</span></button>
-      </div>
-      <div class="webcam-blur-gate-preview">
-        <video id="webcam-blur-gate-video" class="webcam-blur-gate-video is-mirrored" autoplay muted playsinline aria-label="Your webcam preview" data-i18n-aria-label="webcam.selfPreviewAria"></video>
-        <span id="webcam-blur-gate-badge" class="webcam-blur-gate-badge" data-i18n="webcam.blurGateNotShared">Not shared yet</span>
-      </div>
-      <div id="webcam-blur-gate-progress" class="webcam-blur-gate-progress" role="progressbar" aria-labelledby="webcam-blur-gate-title" aria-valuemin="0" aria-valuemax="100" hidden>
-        <span class="webcam-blur-gate-progress-bar"></span>
-      </div>
-      <p id="webcam-blur-gate-body" class="webcam-blur-gate-body" data-i18n="webcam.blurGatePreparingBody">Preparing background blur… Your camera stays private until blur is ready.</p>
-      <div id="webcam-blur-gate-actions" class="webcam-blur-gate-actions">
-        <button id="webcam-blur-gate-keep-off" type="button" class="webcam-blur-gate-primary" data-i18n="webcam.blurGateKeepOff">Keep camera off</button>
-        <button id="webcam-blur-gate-stream-raw" type="button" class="button-quiet webcam-blur-gate-secondary" data-i18n="webcam.blurGateStreamWithoutBlur" hidden>Stream without blur</button>
-      </div>
-    </div>
-    <div id="private-zone-badge" class="private-zone-badge plaque" hidden>
-      <span class="private-zone-dot" aria-hidden="true"></span>
-      <span id="private-zone-label" class="private-zone-label"></span>
-    </div>
-    <div id="spotlight-zone-badge" class="spotlight-zone-badge plaque" hidden>
-      <span class="spotlight-zone-dot" aria-hidden="true"></span>
-      <span id="spotlight-zone-label" class="spotlight-zone-label"></span>
-      <button id="spotlight-leave-btn" type="button" class="spotlight-leave-btn" data-i18n="voice.leaveSpotlight" hidden>Leave spotlight</button>
-    </div>
-    <div id="active-speaker-pill" class="active-speaker-pill plaque reflow-row" role="region" aria-label="Active speakers" data-i18n-aria-label="activeSpeakers.regionAria" hidden></div>
-    <p id="mic-status" class="plaque"></p>
-    <div id="camera-recovery" class="mic-recovery plaque" role="region" aria-label="Camera recovery" data-i18n-aria-label="webcam.recoveryRegionAria" hidden>
-      <div class="mic-recovery-copy">
-        <p id="camera-recovery-title" class="mic-recovery-title"></p>
-        <p id="camera-recovery-steps" class="mic-recovery-steps"></p>
-      </div>
-      <div class="mic-recovery-actions">
-        <button id="camera-dismiss" type="button" class="button-quiet mic-dismiss" data-i18n="voice.dismiss">Dismiss</button>
-        <button id="camera-retry" type="button" class="mic-retry" data-i18n="webcam.retry">Retry camera</button>
-      </div>
-    </div>
-  </div>
+<header class="top-bar">
+<div class="brand plaque">
+<div class="brand-icon"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
+<div><h1 id="hud-title" class="brand-title" tabindex="-1" data-i18n="hud.brandTitle">Land of the Dead</h1><div class="eyebrow world-label" lang="es">TIERRA DE LOS MUERTOS</div></div>
 </div>
-
+<div class="presence">
+<details id="hud-room-switcher" class="plaque hud-room-switcher presence-card">
+<summary id="hud-room-trigger">
+<svg class="hud-room-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-door"/></svg>
+<span id="hud-room-dot" class="room-dot" data-state="open" aria-hidden="true"></span>
+<span id="hud-room-label" class="hud-room-label" data-i18n="room.mainName">Main District</span>
+<span class="hud-room-presence-sep" aria-hidden="true">·</span>
+<span id="presence-dot" class="online-dot" data-presence="active" aria-hidden="true"></span>
+<span id="presence-count">1</span> <span id="presence-label">visitor</span>
+<span id="presence-status-pill" class="presence-badge" aria-hidden="true" hidden></span>
+<span id="presence-hand-badge" class="presence-hand-badge" hidden><svg class="presence-hand-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg><span id="presence-hand-count" aria-hidden="true">0</span><span id="presence-hand-sr" class="sr-only"></span></span>
+<span id="presence-status-sr" class="sr-only">Status: Active</span>
+<span id="hud-room-knock-badge" class="hud-room-knock-badge" hidden><svg class="hud-room-knock-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/></svg><span id="hud-room-knock-count" aria-hidden="true">0</span><span id="hud-room-knock-sr" class="sr-only"></span></span>
+<span id="connection-poor-badge" class="connection-poor-badge" aria-hidden="true" hidden></span>
+<svg class="hud-room-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+</summary>
+<div id="hud-room-switcher-status" class="hud-popover-status hud-popover-status-room" role="status" aria-live="polite" data-state="loading">
+<span class="hud-popover-spinner" aria-hidden="true"></span>
+<span class="hud-popover-status-text" data-i18n="room.loadingPopover">Loading room switcher…</span>
+<button type="button" id="hud-room-switcher-retry" class="hud-popover-retry target-min" data-i18n="hud.popoverRetry" aria-label="Retry opening room switcher" data-i18n-aria-label="room.retryLoadAria" hidden>Retry</button>
+</div>
+</details>
+<button id="hud-invite-btn" type="button" class="plaque hud-invite-btn" aria-haspopup="dialog" aria-label="Invite — share link and QR code" data-i18n-aria-label="hud.inviteAria" title="Invite — share link and QR code" data-i18n-title="hud.inviteAria">
+<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
+<span id="hud-invite-label" data-i18n="hud.invite">Invite</span>
+</button>
+<div class="audio-quick-group" role="group" aria-label="Quick audio controls" data-i18n-aria-label="hud.quickAudioAria">
+<button id="voice-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true" title="Voice" data-i18n-title="hud.voice">
+<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-voice"/><path class="voice-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+<span id="voice-label" data-i18n="hud.voice">Voice</span>
+</button>
+<button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false" title="Mic" data-i18n-title="hud.mic">
+<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+<span id="mic-label" data-i18n="hud.mic">Mic</span>
+</button>
+<button id="megaphone-toggle" type="button" class="plaque button-quiet megaphone-toggle" data-state="off" aria-pressed="false" title="Megaphone" data-i18n-title="hud.megaphone" aria-label="Megaphone — broadcast voice room-wide" data-i18n-aria-label="hud.megaphoneAria" hidden>
+<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-megaphone"/></svg>
+<span id="megaphone-label" data-i18n="hud.megaphone">Megaphone</span>
+</button>
+<button id="camera-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false" title="Camera" data-i18n-title="hud.webcam">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="13" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m16 10 5-2.6v9.2L16 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path class="camera-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+<span id="camera-label" data-i18n="hud.webcam">Camera</span>
+</button>
+<button id="captions-toggle" type="button" class="plaque button-quiet captions-toggle" data-state="off" aria-pressed="false" aria-label="Live captions CC" data-i18n-aria-label="hud.captionsToggleAria" title="Live captions" data-i18n-title="hud.liveCaptions">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.2 10.2a2.2 2.2 0 1 0 0 3.6m6.2-3.6a2.2 2.2 0 1 0 0 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+<span id="captions-label" data-i18n="hud.captionsShort">CC</span>
+</button>
+<button id="ghost-toggle" type="button" class="plaque button-quiet ghost-toggle" data-state="off" aria-pressed="false" aria-label="Ghost — hold to pass through silently" data-i18n-aria-label="hud.ghostHoldAria" title="Hold G for Ghost pass-through" data-i18n-title="hud.ghostHoldTitle">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20v-9a6 6 0 1 1 12 0v9l-3-2-3 2-3-2-3 2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="10" cy="10.5" r="1" fill="currentColor"/><circle cx="14" cy="10.5" r="1" fill="currentColor"/></svg>
+<span id="ghost-label" data-i18n="hud.ghost">Ghost</span>
+</button>
+</div>
+<details id="audio-settings" class="plaque audio-settings settings-menu">
+<summary aria-label="Settings" data-i18n-aria-label="hud.settingsAria">
+<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
+<span class="audio-settings-label" data-i18n="hud.settings">Settings</span>
+</summary>
+<div id="audio-settings-status" class="hud-popover-status hud-popover-status-settings" role="status" aria-live="polite" data-state="loading">
+<span class="hud-popover-spinner" aria-hidden="true"></span>
+<span class="hud-popover-status-text" data-i18n="settings.loadingPopover">Loading settings…</span>
+<button type="button" id="audio-settings-retry" class="hud-popover-retry target-min" data-i18n="hud.popoverRetry" aria-label="Retry opening settings" data-i18n-aria-label="settings.retryLoadAria" hidden>Retry</button>
+</div>
+</details>
+<button id="leave" type="button" class="plaque button-quiet" title="Leave" data-i18n-title="hud.leave"><span data-i18n="hud.leave">Leave</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+</div>
+</header>
+<section id="webcam-bubble-strip" class="webcam-bubble-strip" role="region" aria-label="Nearby webcam videos" data-i18n-aria-label="webcam.stripAria" data-expanded="false" hidden></section>
+<div id="hud-stack" class="hud-stack" role="region" aria-label="Status notices" data-i18n-aria-label="hud.stackAria">
+<div class="hud-location-row">
+<div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
+<button id="quick-jump-trigger" type="button" class="plaque quick-jump-trigger target-min" aria-haspopup="dialog" aria-expanded="false" aria-label="Open Quick Jump" data-i18n-aria-label="quickJump.openAria" title="Quick Jump (Cmd/Ctrl+K)" data-i18n-title="quickJump.openTitle">
+<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+</button>
+</div>
+<div id="ghost-mode-pill" class="ghost-mode-pill plaque" hidden>
+<span class="ghost-mode-dot" aria-hidden="true"></span>
+<span id="ghost-mode-label" class="ghost-mode-label" data-i18n="hud.ghostPill">Ghost pass-through · Release G</span>
+</div>
+<div id="webcam-blur-gate" class="webcam-blur-gate plaque" role="region" aria-label="Background blur privacy check" data-i18n-aria-label="webcam.blurGateRegionAria" data-mode="preparing" hidden>
+<div class="webcam-blur-gate-head">
+<p id="webcam-blur-gate-title" class="webcam-blur-gate-title" data-i18n="webcam.blurGatePreparingTitle">Preparing background blur</p>
+<button id="webcam-blur-gate-close" type="button" class="button-quiet webcam-blur-gate-close target-min" aria-label="Close preview and keep camera off" data-i18n-aria-label="webcam.blurGateCloseAria"><span aria-hidden="true">&times;</span></button>
+</div>
+<div class="webcam-blur-gate-preview">
+<video id="webcam-blur-gate-video" class="webcam-blur-gate-video is-mirrored" autoplay muted playsinline aria-label="Your webcam preview" data-i18n-aria-label="webcam.selfPreviewAria"></video>
+<span id="webcam-blur-gate-badge" class="webcam-blur-gate-badge" data-i18n="webcam.blurGateNotShared">Not shared yet</span>
+</div>
+<div id="webcam-blur-gate-progress" class="webcam-blur-gate-progress" role="progressbar" aria-labelledby="webcam-blur-gate-title" aria-valuemin="0" aria-valuemax="100" hidden>
+<span class="webcam-blur-gate-progress-bar"></span>
+</div>
+<p id="webcam-blur-gate-body" class="webcam-blur-gate-body" data-i18n="webcam.blurGatePreparingBody">Preparing background blur… Your camera stays private until blur is ready.</p>
+<div id="webcam-blur-gate-actions" class="webcam-blur-gate-actions">
+<button id="webcam-blur-gate-keep-off" type="button" class="webcam-blur-gate-primary" data-i18n="webcam.blurGateKeepOff">Keep camera off</button>
+<button id="webcam-blur-gate-stream-raw" type="button" class="button-quiet webcam-blur-gate-secondary" data-i18n="webcam.blurGateStreamWithoutBlur" hidden>Stream without blur</button>
+</div>
+</div>
+<div id="private-zone-badge" class="private-zone-badge plaque" hidden>
+<span class="private-zone-dot" aria-hidden="true"></span>
+<span id="private-zone-label" class="private-zone-label"></span>
+</div>
+<div id="spotlight-zone-badge" class="spotlight-zone-badge plaque" hidden>
+<span class="spotlight-zone-dot" aria-hidden="true"></span>
+<span id="spotlight-zone-label" class="spotlight-zone-label"></span>
+<button id="spotlight-leave-btn" type="button" class="spotlight-leave-btn" data-i18n="voice.leaveSpotlight" hidden>Leave spotlight</button>
+</div>
+<div id="active-speaker-pill" class="active-speaker-pill plaque reflow-row" role="region" aria-label="Active speakers" data-i18n-aria-label="activeSpeakers.regionAria" hidden></div>
+<p id="mic-status" class="plaque"></p>
+<div id="camera-recovery" class="mic-recovery plaque" role="region" aria-label="Camera recovery" data-i18n-aria-label="webcam.recoveryRegionAria" hidden>
+<div class="mic-recovery-copy">
+<p id="camera-recovery-title" class="mic-recovery-title"></p>
+<p id="camera-recovery-steps" class="mic-recovery-steps"></p>
+</div>
+<div class="mic-recovery-actions">
+<button id="camera-dismiss" type="button" class="button-quiet mic-dismiss" data-i18n="voice.dismiss">Dismiss</button>
+<button id="camera-retry" type="button" class="mic-retry" data-i18n="webcam.retry">Retry camera</button>
+</div>
+</div>
+</div>
+</div>
 <div id="hud-toast-slot" class="hud-toast-slot">
-  <div id="interactive-toast" class="event-toast event-toast-interactive plaque" hidden></div>
-  <div id="event-toast" class="event-toast plaque" hidden></div>
+<div id="interactive-toast" class="event-toast event-toast-interactive plaque" hidden></div>
+<div id="event-toast" class="event-toast plaque" hidden></div>
 </div>
-
 <div class="hud-bottom-center">
-  <div id="emote-self-badge" class="emote-self-badge plaque" hidden></div>
-  <div id="prompt-stack" class="prompt-stack">
-    <div id="prompt-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
-    <div id="transit-eta" class="transit-eta plaque" hidden></div>
-    <div id="prompt-bar" class="prompt-bar" hidden>
-      <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-      <button id="spot-cycle" type="button" class="spot-cycle plaque" hidden></button>
-    </div>
-  </div>
-  <div class="emote-bar plaque reflow-row" id="emote-bar" role="group" aria-label="Avatar emotes" data-i18n-aria-label="emote.barAria">
-    <button type="button" class="emote-btn reflow-btn" data-emote="wave" aria-label="Wave 1" data-i18n-aria-label="emote.waveAria" aria-keyshortcuts="1" data-i18n-title="emote.waveAria" title="Wave 1"><span class="emote-icon" aria-hidden="true">👋</span><kbd aria-hidden="true">1</kbd></button>
-    <button type="button" class="emote-btn reflow-btn" data-emote="clap" aria-label="Clap 2" data-i18n-aria-label="emote.clapAria" aria-keyshortcuts="2" data-i18n-title="emote.clapAria" title="Clap 2"><span class="emote-icon" aria-hidden="true">👏</span><kbd aria-hidden="true">2</kbd></button>
-    <button type="button" class="emote-btn reflow-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span class="emote-icon" aria-hidden="true">🎉</span><kbd aria-hidden="true">3</kbd></button>
-    <button type="button" class="emote-btn reflow-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span class="emote-icon" aria-hidden="true">❤️</span><kbd aria-hidden="true">4</kbd></button>
-    <button type="button" id="emote-picker-toggle" class="emote-btn emote-picker-toggle reflow-btn" aria-expanded="false" aria-haspopup="dialog" aria-controls="emote-picker-popover" aria-label="More reactions" data-i18n-aria-label="emote.pickerToggleAria" title="More reactions" data-i18n-title="emote.pickerToggleAria"><svg aria-hidden="true"><use href="#icon-emoji"/></svg></button>
-    <div id="emote-picker-popover" class="emote-picker-popover" role="dialog" aria-label="Emoji reactions" data-i18n-aria-label="emote.pickerAria" hidden></div>
-    <button type="button" class="emote-btn emote-hand-btn reflow-btn" id="raise-hand-btn" data-action="raise-hand" aria-pressed="false" aria-label="Raise hand 5" data-i18n-aria-label="emote.raiseHandAria" aria-keyshortcuts="5" data-i18n-title="emote.raiseHandAria" title="Raise hand 5"><svg class="emote-hand-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg><span id="raise-hand-label" class="emote-hand-label" data-i18n="emote.raiseHand">Raise hand</span> <kbd aria-hidden="true">5</kbd></button>
-  </div>
-  <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <b>·</b> <span id="click-walk-hint" class="controls-highlight"><kbd><span data-i18n="controls.clickGround">Click ground</span></kbd> <span data-i18n="controls.walk">walk</span></span> <span id="interact-hint" data-char-shortcut-hint><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>5</kbd> <span data-i18n="controls.raiseHand">raise hand</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>C</kbd> <span data-i18n="controls.view">view</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>P</kbd> <span data-i18n="controls.photo">photo</span></span> <span data-char-shortcut-hint><b>·</b> <span id="mic-hint"><kbd>V</kbd> <span data-i18n="controls.mute">mute</span></span></span> <span data-char-shortcut-hint><b>·</b> <kbd>M</kbd> <span data-i18n="controls.map">map</span></span> <b>·</b> <span id="look-hint">Drag to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+<div id="emote-self-badge" class="emote-self-badge plaque" hidden></div>
+<div id="prompt-stack" class="prompt-stack">
+<div id="prompt-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="transit-eta" class="transit-eta plaque" hidden></div>
+<div id="prompt-bar" class="prompt-bar" hidden>
+<button id="spot-action" type="button" class="spot-action plaque" hidden></button>
+<button id="spot-cycle" type="button" class="spot-cycle plaque" hidden></button>
 </div>
-
+</div>
+<div class="emote-bar plaque reflow-row" id="emote-bar" role="group" aria-label="Avatar emotes" data-i18n-aria-label="emote.barAria">
+<button type="button" class="emote-btn reflow-btn" data-emote="wave" aria-label="Wave 1" data-i18n-aria-label="emote.waveAria" aria-keyshortcuts="1" data-i18n-title="emote.waveAria" title="Wave 1"><span class="emote-icon" aria-hidden="true">👋</span><kbd aria-hidden="true">1</kbd></button>
+<button type="button" class="emote-btn reflow-btn" data-emote="clap" aria-label="Clap 2" data-i18n-aria-label="emote.clapAria" aria-keyshortcuts="2" data-i18n-title="emote.clapAria" title="Clap 2"><span class="emote-icon" aria-hidden="true">👏</span><kbd aria-hidden="true">2</kbd></button>
+<button type="button" class="emote-btn reflow-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span class="emote-icon" aria-hidden="true">🎉</span><kbd aria-hidden="true">3</kbd></button>
+<button type="button" class="emote-btn reflow-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span class="emote-icon" aria-hidden="true">❤️</span><kbd aria-hidden="true">4</kbd></button>
+<button type="button" id="emote-picker-toggle" class="emote-btn emote-picker-toggle reflow-btn" aria-expanded="false" aria-haspopup="dialog" aria-controls="emote-picker-popover" aria-label="More reactions" data-i18n-aria-label="emote.pickerToggleAria" title="More reactions" data-i18n-title="emote.pickerToggleAria"><svg aria-hidden="true"><use href="#icon-emoji"/></svg></button>
+<div id="emote-picker-popover" class="emote-picker-popover" role="dialog" aria-label="Emoji reactions" data-i18n-aria-label="emote.pickerAria" hidden></div>
+<button type="button" class="emote-btn emote-hand-btn reflow-btn" id="raise-hand-btn" data-action="raise-hand" aria-pressed="false" aria-label="Raise hand 5" data-i18n-aria-label="emote.raiseHandAria" aria-keyshortcuts="5" data-i18n-title="emote.raiseHandAria" title="Raise hand 5"><svg class="emote-hand-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg><span id="raise-hand-label" class="emote-hand-label" data-i18n="emote.raiseHand">Raise hand</span> <kbd aria-hidden="true">5</kbd></button>
+</div>
+<div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <b>·</b> <span id="click-walk-hint" class="controls-highlight"><kbd><span data-i18n="controls.clickGround">Click ground</span></kbd> <span data-i18n="controls.walk">walk</span></span> <span id="interact-hint" data-char-shortcut-hint><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>5</kbd> <span data-i18n="controls.raiseHand">raise hand</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>C</kbd> <span data-i18n="controls.view">view</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>P</kbd> <span data-i18n="controls.photo">photo</span></span> <span data-char-shortcut-hint><b>·</b> <span id="ghost-hint"><span data-i18n="controls.hold">Hold</span> <kbd>G</kbd> <span data-i18n="controls.ghost">ghost</span></span></span> <span data-char-shortcut-hint><b>·</b> <span id="mic-hint"><kbd>V</kbd> <span data-i18n="controls.mute">mute</span></span></span> <span data-char-shortcut-hint><b>·</b> <kbd>M</kbd> <span data-i18n="controls.map">map</span></span> <b>·</b> <span id="look-hint">Drag to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+</div>
 <div class="side-panels">
-  <div class="chat plaque">
-    <header>
-      <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread reflow-pill" hidden>0</span></h2>
-      <div class="chat-header-actions">
-        <button type="button" class="chat-alert-toggle target-min" id="chat-alert-toggle" aria-haspopup="dialog" aria-expanded="false" data-state="on" aria-label="Chat alerts" data-i18n-aria-label="chat.alertAria" title="Chat alerts on" data-i18n-title="chat.alertOnTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="chat-alert-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
-        <button type="button" class="collapse target-min" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
-      </div>
-    </header>
-    <div id="chat-body">
-      <div id="chat-room-topic" class="chat-room-topic" role="region" aria-label="Pinned room notice" data-i18n-aria-label="chat.roomTopicAria" hidden>
-        <span class="chat-room-topic-label" data-i18n="chat.roomTopicLabel">Notice</span>
-        <p id="chat-room-topic-text" class="chat-room-topic-text"></p>
-        <button type="button" id="chat-room-topic-dismiss" class="chat-room-topic-dismiss target-min" aria-label="Dismiss pinned room notice" data-i18n-aria-label="chat.roomTopicDismissAria" title="Dismiss pinned room notice" data-i18n-title="chat.roomTopicDismissAria">×</button>
-      </div>
-      <div id="chat-tabs" class="chat-tabs" role="tablist" aria-label="Chat channels" data-i18n-aria-label="chat.tabsAria">
-        <button type="button" id="chat-tab-all" class="chat-tab is-active" role="tab" aria-selected="true" aria-controls="chat-tabpanel" tabindex="0" data-chat-tab="all">
-          <span class="chat-tab-label" data-i18n="chat.tabAll">All</span>
-        </button>
-        <button type="button" id="chat-tab-room" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="room">
-          <span class="chat-tab-label" data-i18n="chat.tabRoom">Room</span>
-          <span id="chat-tab-room-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
-        </button>
-        <button type="button" id="chat-tab-nearby" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="nearby">
-          <span id="chat-tab-nearby-label" class="chat-tab-label" data-i18n="chat.tabNearby">Nearby</span>
-          <span id="chat-tab-nearby-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
-        </button>
-        <button type="button" id="chat-tab-dm" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="dm">
-          <span class="chat-tab-label" data-i18n="chat.tabDm">DMs</span>
-          <span id="chat-tab-dm-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
-        </button>
-      </div>
-      <div class="search-field chat-search">
-        <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
-        <input
-          id="chat-search"
-          type="search"
-          class="search-field-input"
-          placeholder="Search messages…"
-          data-i18n-placeholder="chat.searchPlaceholder"
-          aria-label="Search messages"
-          data-i18n-aria-label="chat.searchAria"
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <button
-          id="chat-search-clear"
-          type="button"
-          class="search-field-clear"
-          aria-label="Clear message search"
-          data-i18n-aria-label="chat.searchClearAria"
-          hidden
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
-        </button>
-      </div>
-      <div id="chat-dm-threads" class="chat-dm-threads" role="group" aria-label="Direct message threads" data-i18n-aria-label="chat.dmThreadsAria" hidden></div>
-      <div id="chat-tabpanel" class="chat-log-wrap" role="tabpanel" aria-labelledby="chat-tab-all">
-        <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
-        <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite" tabindex="0"></ol>
-        <button type="button" id="chat-jump-latest" class="chat-jump-latest target-min" hidden></button>
-      </div>
-      <p id="chat-typing" class="chat-typing" hidden></p>
-      <p id="chat-dm-prompt" class="chat-dm-prompt" data-i18n="chat.dmPrompt" hidden>Pick a visitor from the roster or click Reply on a DM.</p>
-      <div id="chat-target" class="chat-target" hidden>
-        <span id="chat-target-label" class="chat-target-label"></span>
-        <button type="button" id="chat-target-clear" class="chat-target-clear target-min" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
-      </div>
-      <div id="chat-scope" class="chat-scope reflow-row" role="group" aria-label="Chat audience" data-i18n-aria-label="chat.scopeAria">
-        <span id="chat-scope-label" class="chat-scope-label" data-i18n="chat.scopeLabel">Send to</span>
-        <div id="chat-scope-pills" class="chat-scope-pills">
-          <button type="button" id="chat-scope-room" class="chat-scope-btn reflow-btn" data-chat-scope="room" aria-pressed="true" data-i18n="chat.scopeRoom">Room</button>
-          <button type="button" id="chat-scope-nearby" class="chat-scope-btn reflow-btn" data-chat-scope="nearby" aria-pressed="false">Nearby (0)</button>
-        </div>
-        <span id="chat-scope-status" class="chat-scope-status" hidden><span id="chat-scope-status-text" aria-hidden="true"></span><span id="chat-scope-status-sr" class="sr-only"></span></span>
-      </div>
-      <div id="chat-outbox" class="chat-outbox" role="region" aria-label="Offline outbox" data-i18n-aria-label="chat.outboxAria" hidden></div>
-      <form id="chat-form" autocomplete="off">
-        <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp,.pdf,.txt,.md,.csv,.json,.docx,.xlsx,.pptx" hidden />
-        <textarea id="chat-input" rows="1" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="chat-mention-popover" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="1000"></textarea>
-        <button type="button" id="chat-attach-btn" class="chat-attach-btn" aria-label="Attach file or image (images, PDF, or documents)" data-i18n-aria-label="chat.attachImageAria" title="Attach file or image" data-i18n-title="chat.attachImageTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.44 11.05 12.25 20.24a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <button type="button" id="chat-emoji-toggle" class="chat-emoji-toggle" aria-expanded="false" aria-haspopup="dialog" aria-controls="chat-emoji-popover" aria-label="Insert emoji" data-i18n-aria-label="chat.emojiToggleAria" title="Insert emoji" data-i18n-title="chat.emojiToggleAria"><svg aria-hidden="true"><use href="#icon-emoji"/></svg></button>
-        <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria" title="Send message" data-i18n-title="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
-      </form>
-      <p id="chat-status" role="status" aria-live="polite"></p>
-    </div>
-  </div>
-
-  <aside id="route-card" class="route plaque" aria-label="District map" data-i18n-aria-label="map.ariaLabel">
-    <div class="route-header">
-      <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> <span data-i18n="map.caption">DISTRICT MAP</span></div>
-      <button id="map-toggle" type="button" class="map-toggle target-min" aria-label="Open District Map (M)" data-i18n-aria-label="map.openAria" title="Open District Map (M)" data-i18n-title="map.openAria" aria-haspopup="dialog" aria-expanded="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-expand"/></svg>
-      </button>
-    </div>
-    <svg id="district-plan" class="route-map" aria-hidden="true">
-      <g transform="scale(1 -1)">
-        <g id="map-regions"></g>
-        <g id="map-visitors"></g>
-        <g id="map-waypoint"></g>
-        <path id="map-aim" d="M -2.5 3.9 L 0 7.1 L 2.5 3.9"/>
-        <circle id="map-marker" r="3.2"/>
-      </g>
-    </svg>
-    <span id="route-name" lang="es">Puente de Flores</span>
-    <span id="route-waypoint" class="route-waypoint" hidden></span>
-  </aside>
+<div class="chat plaque">
+<header>
+<h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread reflow-pill" hidden>0</span></h2>
+<div class="chat-header-actions">
+<button type="button" class="chat-alert-toggle target-min" id="chat-alert-toggle" aria-haspopup="dialog" aria-expanded="false" data-state="on" aria-label="Chat alerts" data-i18n-aria-label="chat.alertAria" title="Chat alerts on" data-i18n-title="chat.alertOnTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="chat-alert-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+<button type="button" class="collapse target-min" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
 </div>
-
+</header>
+<div id="chat-body">
+<div id="chat-room-topic" class="chat-room-topic" role="region" aria-label="Pinned room notice" data-i18n-aria-label="chat.roomTopicAria" hidden>
+<span class="chat-room-topic-label" data-i18n="chat.roomTopicLabel">Notice</span>
+<p id="chat-room-topic-text" class="chat-room-topic-text"></p>
+<button type="button" id="chat-room-topic-dismiss" class="chat-room-topic-dismiss target-min" aria-label="Dismiss pinned room notice" data-i18n-aria-label="chat.roomTopicDismissAria" title="Dismiss pinned room notice" data-i18n-title="chat.roomTopicDismissAria">×</button>
+</div>
+<div id="chat-tabs" class="chat-tabs" role="tablist" aria-label="Chat channels" data-i18n-aria-label="chat.tabsAria">
+<button type="button" id="chat-tab-all" class="chat-tab is-active" role="tab" aria-selected="true" aria-controls="chat-tabpanel" tabindex="0" data-chat-tab="all">
+<span class="chat-tab-label" data-i18n="chat.tabAll">All</span>
+</button>
+<button type="button" id="chat-tab-room" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="room">
+<span class="chat-tab-label" data-i18n="chat.tabRoom">Room</span>
+<span id="chat-tab-room-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
+</button>
+<button type="button" id="chat-tab-nearby" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="nearby">
+<span id="chat-tab-nearby-label" class="chat-tab-label" data-i18n="chat.tabNearby">Nearby</span>
+<span id="chat-tab-nearby-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
+</button>
+<button type="button" id="chat-tab-dm" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="dm">
+<span class="chat-tab-label" data-i18n="chat.tabDm">DMs</span>
+<span id="chat-tab-dm-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
+</button>
+</div>
+<div class="search-field chat-search">
+<svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+<input
+id="chat-search"
+type="search"
+class="search-field-input"
+placeholder="Search messages…"
+data-i18n-placeholder="chat.searchPlaceholder"
+aria-label="Search messages"
+data-i18n-aria-label="chat.searchAria"
+autocomplete="off"
+spellcheck="false"
+/>
+<button
+id="chat-search-clear"
+type="button"
+class="search-field-clear"
+aria-label="Clear message search"
+data-i18n-aria-label="chat.searchClearAria"
+hidden
+>
+<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+</button>
+</div>
+<div id="chat-dm-threads" class="chat-dm-threads" role="group" aria-label="Direct message threads" data-i18n-aria-label="chat.dmThreadsAria" hidden></div>
+<div id="chat-tabpanel" class="chat-log-wrap" role="tabpanel" aria-labelledby="chat-tab-all">
+<p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
+<ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite" tabindex="0"></ol>
+<button type="button" id="chat-jump-latest" class="chat-jump-latest target-min" hidden></button>
+</div>
+<p id="chat-typing" class="chat-typing" hidden></p>
+<p id="chat-dm-prompt" class="chat-dm-prompt" data-i18n="chat.dmPrompt" hidden>Pick a visitor from the roster or click Reply on a DM.</p>
+<div id="chat-target" class="chat-target" hidden>
+<span id="chat-target-label" class="chat-target-label"></span>
+<button type="button" id="chat-target-clear" class="chat-target-clear target-min" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
+</div>
+<div id="chat-scope" class="chat-scope reflow-row" role="group" aria-label="Chat audience" data-i18n-aria-label="chat.scopeAria">
+<span id="chat-scope-label" class="chat-scope-label" data-i18n="chat.scopeLabel">Send to</span>
+<div id="chat-scope-pills" class="chat-scope-pills">
+<button type="button" id="chat-scope-room" class="chat-scope-btn reflow-btn" data-chat-scope="room" aria-pressed="true" data-i18n="chat.scopeRoom">Room</button>
+<button type="button" id="chat-scope-nearby" class="chat-scope-btn reflow-btn" data-chat-scope="nearby" aria-pressed="false">Nearby (0)</button>
+</div>
+<span id="chat-scope-status" class="chat-scope-status" hidden><span id="chat-scope-status-text" aria-hidden="true"></span><span id="chat-scope-status-sr" class="sr-only"></span></span>
+</div>
+<div id="chat-outbox" class="chat-outbox" role="region" aria-label="Offline outbox" data-i18n-aria-label="chat.outboxAria" hidden></div>
+<form id="chat-form" autocomplete="off">
+<input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp,.pdf,.txt,.md,.csv,.json,.docx,.xlsx,.pptx" hidden />
+<textarea id="chat-input" rows="1" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="chat-mention-popover" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="1000"></textarea>
+<button type="button" id="chat-attach-btn" class="chat-attach-btn" aria-label="Attach file or image (images, PDF, or documents)" data-i18n-aria-label="chat.attachImageAria" title="Attach file or image" data-i18n-title="chat.attachImageTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.44 11.05 12.25 20.24a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+<button type="button" id="chat-emoji-toggle" class="chat-emoji-toggle" aria-expanded="false" aria-haspopup="dialog" aria-controls="chat-emoji-popover" aria-label="Insert emoji" data-i18n-aria-label="chat.emojiToggleAria" title="Insert emoji" data-i18n-title="chat.emojiToggleAria"><svg aria-hidden="true"><use href="#icon-emoji"/></svg></button>
+<button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria" title="Send message" data-i18n-title="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+</form>
+<p id="chat-status" role="status" aria-live="polite"></p>
+</div>
+</div>
+<aside id="route-card" class="route plaque" aria-label="District map" data-i18n-aria-label="map.ariaLabel">
+<div class="route-header">
+<div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> <span data-i18n="map.caption">DISTRICT MAP</span></div>
+<button id="map-toggle" type="button" class="map-toggle target-min" aria-label="Open District Map (M)" data-i18n-aria-label="map.openAria" title="Open District Map (M)" data-i18n-title="map.openAria" aria-haspopup="dialog" aria-expanded="false">
+<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-expand"/></svg>
+</button>
+</div>
+<svg id="district-plan" class="route-map" aria-hidden="true">
+<g transform="scale(1 -1)">
+<g id="map-regions"></g>
+<g id="map-visitors"></g>
+<g id="map-waypoint"></g>
+<path id="map-aim" d="M -2.5 3.9 L 0 7.1 L 2.5 3.9"/>
+<circle id="map-marker" r="3.2"/>
+</g>
+</svg>
+<span id="route-name" lang="es">Puente de Flores</span>
+<span id="route-waypoint" class="route-waypoint" hidden></span>
+</aside>
+</div>
 <span class="reticle" aria-hidden="true"></span>
 </section>`;
 

@@ -2967,3 +2967,93 @@ test('createVoice falls back to AudioBufferSourceNode when audioWorklet is missi
     failModuleEnv.restore();
   }
 });
+
+test('setGhostMode suppresses inbound and outbound voice without stopping capture and resumes on release', async () => {
+  const peerId = '00000000-0000-4000-8000-000000000399';
+  const { createVoice } = await import('../src/voice.js');
+  const env = createVoiceTestEnv();
+  const sentPackets = [];
+  const inputLevels = [];
+  const micStates = [];
+  const speakingChanges = [];
+  const socket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send(payload) {
+      sentPackets.push(payload);
+    },
+  };
+  const prevWebSocket = globalThis.WebSocket;
+  globalThis.WebSocket = { OPEN: 1 };
+  try {
+    const voice = createVoice(socket, (state) => micStates.push(state), {
+      onInputLevel: (level) => inputLevels.push(level),
+      onSpeaking: (speaking) => speakingChanges.push(speaking),
+    });
+    await Promise.resolve();
+    await voice.toggle();
+    assert.equal(micStates.at(-1), 'on');
+    const track = env.createdTracks.at(-1);
+    const captureWorklet = env.workletNodes.find((n) => n.name === 'voice-capture');
+    assert.ok(captureWorklet, 'expected voice-capture worklet node');
+    assert.equal(track.readyState, 'live');
+
+    // Outbound and inbound work normally before ghost mode.
+    const outboundFrame = new Uint8Array([1, 2, 3, 4]);
+    sentPackets.length = 0;
+    captureWorklet.port.onmessage({ data: { frame: outboundFrame, speaking: true, level: 0.7 } });
+    assert.equal(sentPackets.includes(outboundFrame), true);
+    assert.equal(speakingChanges.at(-1), true);
+
+    voice.receive(makeVoiceFrame(peerId).buffer);
+    const playbackWorklet = env.workletNodes.find((n) => n.name === 'voice-playback');
+    assert.ok(playbackWorklet, 'expected voice-playback worklet node');
+    assert.equal(playbackWorklet.postedMessages.length, 1);
+
+    // Activating ghost mode keeps capture live, clears speaking/input level, and drops inbound & outbound audio.
+    sentPackets.length = 0;
+    inputLevels.length = 0;
+    assert.equal(voice.setGhostMode(true), true);
+    assert.equal(track.readyState, 'live', 'ghost mode must not stop mic capture track');
+    assert.equal(micStates.at(-1), 'on', 'ghost mode must not turn mic off');
+    assert.equal(inputLevels.at(-1), 0);
+    assert.equal(speakingChanges.at(-1), false);
+
+    captureWorklet.port.onmessage({ data: { frame: outboundFrame, speaking: true, level: 0.8 } });
+    assert.equal(sentPackets.includes(outboundFrame), false);
+    assert.equal(inputLevels.at(-1), 0);
+
+    const postedBeforeGhostReceive = playbackWorklet.postedMessages.length;
+    voice.receive(makeVoiceFrame(peerId).buffer);
+    assert.equal(playbackWorklet.postedMessages.length, postedBeforeGhostReceive);
+
+    // Releasing ghost mode resumes inbound and outbound without reopening getUserMedia.
+    const gumCountBeforeRelease = env.gumConstraints.length;
+    assert.equal(voice.setGhostMode(false), false);
+    assert.equal(env.gumConstraints.length, gumCountBeforeRelease);
+
+    sentPackets.length = 0;
+    captureWorklet.port.onmessage({ data: { frame: outboundFrame, speaking: true, level: 0.65 } });
+    assert.equal(sentPackets.includes(outboundFrame), true);
+
+    voice.receive(makeVoiceFrame(peerId).buffer);
+    const activePlaybackWorklets = env.workletNodes.filter((n) => n.name === 'voice-playback');
+    assert.equal(activePlaybackWorklets.at(-1).postedMessages.length >= 1, true);
+
+    // When persistent quietMode is on, releasing ghostMode keeps quietMode suppression active.
+    voice.setQuietMode(true);
+    voice.setGhostMode(true);
+    voice.setGhostMode(false);
+    const playbackCountInQuiet = env.workletNodes.filter((n) => n.name === 'voice-playback').length;
+    voice.receive(makeVoiceFrame(peerId).buffer);
+    assert.equal(
+      env.workletNodes.filter((n) => n.name === 'voice-playback').length,
+      playbackCountInQuiet,
+    );
+
+    voice.close();
+  } finally {
+    globalThis.WebSocket = prevWebSocket;
+    env.restore();
+  }
+});
