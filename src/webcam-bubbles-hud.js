@@ -16,6 +16,7 @@ import {
 } from './voice-range.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const SELF_ACTIONS_ID = 'webcam-self-actions';
 const OVERFLOW_ENTRY_KEY = '__overflow__';
 const COLLAPSE_ENTRY_KEY = '__collapse__';
 
@@ -112,12 +113,41 @@ export function createWebcamBubblesHudController({
     ariaLabel: null,
   };
 
+  function closeSelfControls({ focusToggle = false } = {}) {
+    if (!selfControlsOpen) return;
+    const selfTile = tileNodes.get('self');
+    if (selfTile?.actions) {
+      restoreFocusBeforeHide(selfTile.actions, {
+        doc,
+        candidates: [selfTile.toggleBtn, ...fallbackTargets],
+        fallback: onRestoreFocus,
+      });
+    }
+    selfControlsOpen = false;
+    sync();
+    if (focusToggle && selfTile?.toggleBtn && doc?.activeElement !== selfTile.toggleBtn) {
+      focusElement(selfTile.toggleBtn, { doc });
+    }
+  }
+
+  function resolveSelfFocusTarget(tile) {
+    if (!tile) return null;
+    const preferred = selfControlsOpen
+      ? [tile.flipBtn, tile.blurBtn, tile.toggleBtn]
+      : [tile.toggleBtn, tile.flipBtn, tile.blurBtn];
+    for (const candidate of preferred) {
+      if (candidate && isFocusableElement(candidate, doc)) {
+        return candidate;
+      }
+    }
+    return tile.toggleBtn || tile.flipBtn || tile.blurBtn || null;
+  }
+
   function handleDocumentClick(event) {
     if (!selfControlsOpen) return;
     const selfTile = tileNodes.get('self');
     if (selfTile?.el?.contains?.(event?.target)) return;
-    selfControlsOpen = false;
-    sync();
+    closeSelfControls();
   }
   doc?.addEventListener?.('click', handleDocumentClick);
 
@@ -199,10 +229,11 @@ export function createWebcamBubblesHudController({
     wrapper.dataset.peerId = 'self';
     const controlsOpenStr = String(selfControlsOpen);
     wrapper.dataset.controlsOpen = controlsOpenStr;
-    wrapper.addEventListener('click', (event) => {
-      event?.stopPropagation?.();
-      selfControlsOpen = !selfControlsOpen;
-      sync();
+    wrapper.addEventListener('keydown', (event) => {
+      if (event?.key !== 'Escape' || !selfControlsOpen) return;
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      closeSelfControls({ focusToggle: true });
     });
 
     const video = doc.createElement('video');
@@ -215,7 +246,27 @@ export function createWebcamBubblesHudController({
     const selfPreviewAria = t('webcam.selfPreviewAria');
     video.setAttribute('aria-label', selfPreviewAria);
 
+    const toggleBtn = doc.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'webcam-bubble-hit webcam-bubble-self-toggle';
+    const toggleLabel = t('webcam.selfControlsToggleAria');
+    toggleBtn.setAttribute('aria-label', toggleLabel);
+    toggleBtn.title = toggleLabel;
+    toggleBtn.setAttribute('aria-controls', SELF_ACTIONS_ID);
+    toggleBtn.setAttribute('aria-expanded', controlsOpenStr);
+    toggleBtn.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      if (selfControlsOpen) {
+        closeSelfControls();
+      } else {
+        selfControlsOpen = true;
+        sync();
+      }
+    });
+
     const actions = doc.createElement('div');
+    actions.id = SELF_ACTIONS_ID;
+    actions.setAttribute('id', SELF_ACTIONS_ID);
     actions.className = 'webcam-bubble-actions';
 
     const flipBtn = doc.createElement('button');
@@ -263,7 +314,7 @@ export function createWebcamBubblesHudController({
     );
 
     footer.append(nameEl, micIcon);
-    wrapper.append(video, actions, footer);
+    wrapper.append(video, toggleBtn, actions, footer);
     const isMirrored = webcam?.mirrored !== false;
     if (isMirrored) {
       video.classList.add('is-mirrored');
@@ -271,6 +322,8 @@ export function createWebcamBubblesHudController({
     return {
       el: wrapper,
       video,
+      toggleBtn,
+      actions,
       nameEl,
       micIcon,
       flipBtn,
@@ -282,6 +335,7 @@ export function createWebcamBubblesHudController({
         speaking: null,
         pinned: null,
         controlsOpen: controlsOpenStr,
+        toggleLabel,
         flipLabel,
         blurActive,
         blurPending,
@@ -537,7 +591,16 @@ export function createWebcamBubblesHudController({
       const controlsOpenStr = String(selfControlsOpen);
       if (cache.controlsOpen !== controlsOpenStr) {
         tile.el.dataset.controlsOpen = controlsOpenStr;
+        tile.toggleBtn?.setAttribute('aria-expanded', controlsOpenStr);
         cache.controlsOpen = controlsOpenStr;
+      }
+      if (tile.toggleBtn) {
+        const toggleLabel = t('webcam.selfControlsToggleAria');
+        if (cache.toggleLabel !== toggleLabel) {
+          tile.toggleBtn.setAttribute('aria-label', toggleLabel);
+          tile.toggleBtn.title = toggleLabel;
+          cache.toggleLabel = toggleLabel;
+        }
       }
       if (tile.flipBtn) {
         const flipLabel = t('webcam.flipSelfView');
@@ -557,7 +620,7 @@ export function createWebcamBubblesHudController({
           tile.blurBtn.setAttribute('aria-busy', String(blurPending));
           setElementDisabled(tile.blurBtn, blurPending, {
             doc,
-            candidates: [tile.flipBtn, ...fallbackTargets],
+            candidates: [tile.flipBtn, tile.toggleBtn, ...fallbackTargets],
             fallback: onRestoreFocus,
           });
           cache.blurPending = blurPending;
@@ -575,7 +638,9 @@ export function createWebcamBubblesHudController({
       updateMicIcon(tile.micIcon, Boolean(self.mic), Boolean(self.speaking), cache);
       attachStreamToVideo(tile.video, webcam.localStream);
       orderedNodes.push(tile.el);
-      nextFocusMap.set('self', tile.flipBtn || tile.blurBtn || null);
+      nextFocusMap.set('self', resolveSelfFocusTarget(tile));
+    } else if (selfControlsOpen) {
+      selfControlsOpen = false;
     }
 
     for (const entry of visibleRemote) {
@@ -792,6 +857,7 @@ export function createWebcamBubblesHudController({
       if (!tile.cache) continue;
       if ('flipLabel' in tile.cache) {
         tile.cache.name = null;
+        tile.cache.toggleLabel = null;
         tile.cache.flipLabel = null;
         tile.cache.blurLabel = null;
         tile.cache.selfPreviewAria = null;

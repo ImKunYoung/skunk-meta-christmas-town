@@ -12,6 +12,7 @@ export const MESSAGES_KO_WEBCAM = {
   'webcam.blurFallback':
     '이 기기에서 배경 흐림을 시작할 수 없습니다. 계속할 방법을 선택할 때까지 비디오 공유가 일시 중지됩니다.',
   'webcam.selfPreviewAria': '내 웹캠 미리보기',
+  'webcam.selfControlsToggleAria': '내 카메라 컨트롤',
   'webcam.youLabel': '나',
   'webcam.flipSelfView': '좌우 반전 전환',
   'webcam.blurToggleOn': '배경 흐림 켜기',

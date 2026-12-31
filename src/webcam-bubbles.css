@@ -92,6 +92,10 @@
   box-shadow: inset 0 0 0 4px rgba(14, 7, 24, 0.72);
 }
 
+.webcam-bubble-self-toggle {
+  display: none;
+}
+
 .webcam-bubble-video {
   position: absolute;
   inset: 0;
@@ -521,7 +525,10 @@
     width: 104px;
     height: 104px;
     overflow: visible;
-    cursor: pointer;
+  }
+
+  .webcam-bubble-self-toggle {
+    display: block;
   }
 
   .webcam-bubble-self .webcam-bubble-video {

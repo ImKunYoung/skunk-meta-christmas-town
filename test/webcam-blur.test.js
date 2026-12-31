@@ -1102,11 +1102,20 @@ test('createWebcamBubblesHudController renders blurPending, blurPaused, aria-pre
   assert.equal(blurBtn.dataset.blurState, 'off');
   assert.equal(blurBtn.getAttribute('aria-label'), 'webcam.blurToggleOn');
 
-  // Tapping self-bubble toggles tap-to-reveal action tray
-  selfTile.dispatch('click');
-  assert.equal(selfTile.dataset.controlsOpen, 'true');
+  // Clicking plain self-bubble wrapper div must not toggle controls; native disclosure button toggles tray
   selfTile.dispatch('click');
   assert.equal(selfTile.dataset.controlsOpen, 'false');
+  const toggleBtn = selfTile.children.find((c) => c.className.includes('webcam-bubble-hit'));
+  assert.ok(toggleBtn, 'expected native disclosure button with .webcam-bubble-hit');
+  assert.equal(toggleBtn.tagName, 'BUTTON');
+  assert.equal(toggleBtn.type, 'button');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+  toggleBtn.dispatch('click');
+  assert.equal(selfTile.dataset.controlsOpen, 'true');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
+  toggleBtn.dispatch('click');
+  assert.equal(selfTile.dataset.controlsOpen, 'false');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
 });
 
 test('createProximityWebcamController fails closed into blur_failed_paused when blur module load rejects', async () => {
