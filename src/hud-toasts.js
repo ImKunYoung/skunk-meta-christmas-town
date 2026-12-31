@@ -59,9 +59,11 @@ export function createHudToastController({
   maxQueueSize = MAX_INTERACTIVE_TOAST_QUEUE,
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
+  nowFn = () => Date.now(),
   onStatusCleared = null,
 }) {
   let statusTimer;
+  let interactiveTimer;
   let statusScope = null;
   let activeInteractive = null;
   let interactiveQueue = [];
@@ -182,9 +184,47 @@ export function createHudToastController({
     );
   }
 
+  function clearInteractiveTimer() {
+    if (interactiveTimer !== undefined) {
+      clearTimeoutFn(interactiveTimer);
+      interactiveTimer = undefined;
+    }
+  }
+
+  function isInteractiveExpired(entry) {
+    return entry?.expiresAt != null && entry.expiresAt <= nowFn();
+  }
+
+  function advanceInteractive(opts) {
+    const { restoreFocus = true, returnToWorld = false } = opts;
+    const hadFocus = Boolean(interactiveToast?.contains?.(doc.activeElement));
+    if (!promoteNextInteractive({ hadFocus: restoreFocus && hadFocus, returnToWorld })) {
+      clearInteractiveSlot({ restoreFocus, returnToWorld });
+    }
+  }
+
+  function scheduleInteractiveExpiry(entry) {
+    clearInteractiveTimer();
+    if (entry?.expiresAt == null) return;
+    const ms = entry.expiresAt - nowFn();
+    if (ms <= 0) {
+      dismissInteractive({ notifyDismiss: false });
+      return;
+    }
+    interactiveTimer = setTimeoutFn(() => {
+      interactiveTimer = undefined;
+      if (activeInteractive === entry) dismissInteractive({ notifyDismiss: false });
+    }, ms);
+    interactiveTimer?.unref?.();
+  }
+
   function renderActiveInteractive({ preserveFocus = false } = {}) {
     if (!interactiveToast || !activeInteractive) return;
     const entry = activeInteractive;
+    if (isInteractiveExpired(entry)) {
+      dismissInteractive({ notifyDismiss: false });
+      return;
+    }
     let focusedActionIndex = -1;
     if (preserveFocus && doc.activeElement?.classList?.contains?.('event-toast-action')) {
       const existingActionBtns =
@@ -256,7 +296,7 @@ export function createHudToastController({
         const submitDecline = () => {
           const customReason = (reasonInput.value ?? '').trim();
           const finalReason = customReason || selectedPreset;
-          dismissInteractive({ returnToWorld: true });
+          dismissInteractive({ returnToWorld: true, notifyDismiss: false });
           prompt.onSubmit(finalReason);
         };
 
@@ -338,7 +378,7 @@ export function createHudToastController({
       } else {
         actionBtn.addEventListener('click', (event) => {
           event.stopPropagation();
-          dismissInteractive({ returnToWorld: true });
+          dismissInteractive({ returnToWorld: true, notifyDismiss: false });
           action.onAction?.();
         });
       }
@@ -353,17 +393,29 @@ export function createHudToastController({
     dismissBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       dismissInteractive();
-      entry.onDismiss?.();
     });
 
     actions.append(...renderedActionBtns, dismissBtn);
-    if (declineRow) {
-      interactiveToast.append(copy, actions, declineRow);
-    } else {
-      interactiveToast.append(copy, actions);
+    const nodes = declineRow ? [copy, actions, declineRow] : [copy, actions];
+    if (entry.expiresAt != null && entry.durationMs > 0) {
+      const ms = Math.max(1, entry.expiresAt - nowFn());
+      const progress = doc.createElement('div');
+      progress.className = 'event-toast-progress';
+      progress.setAttribute('aria-hidden', 'true');
+      const bar = doc.createElement('div');
+      bar.className = 'event-toast-progress-bar';
+      bar.style?.setProperty?.(
+        '--toast-progress-start',
+        String(Math.min(1, ms / entry.durationMs)),
+      );
+      bar.style?.setProperty?.('--toast-duration-ms', `${ms}ms`);
+      progress.append(bar);
+      nodes.push(progress);
     }
+    interactiveToast.append(...nodes);
     interactiveToast.hidden = false;
     updateQueueBadge();
+    scheduleInteractiveExpiry(entry);
 
     if (focusedActionIndex >= 0 && renderedActionBtns.length > 0) {
       const targetBtn =
@@ -375,6 +427,7 @@ export function createHudToastController({
   }
 
   function hideInteractiveElement() {
+    clearInteractiveTimer();
     if (!interactiveToast) return;
     interactiveToast.hidden = true;
     interactiveToast.classList.remove('has-action');
@@ -384,6 +437,7 @@ export function createHudToastController({
   }
 
   function clearInteractiveSlot({ restoreFocus = true, returnToWorld = false } = {}) {
+    clearInteractiveTimer();
     if (restoreFocus && interactiveToast && !interactiveToast.hidden) {
       restoreInteractiveFocus({ returnToWorld });
     }
@@ -393,34 +447,41 @@ export function createHudToastController({
   }
 
   function promoteNextInteractive({ hadFocus = false, returnToWorld = false } = {}) {
-    if (interactiveQueue.length === 0) return false;
-    activeInteractive = interactiveQueue.shift();
-    renderActiveInteractive();
-    announceEntry(activeInteractive, { interactive: true });
-    if (hadFocus) {
-      if (returnToWorld) {
-        focusWorld?.();
-      } else {
-        const nextControl =
-          interactiveToast?.querySelector('.event-toast-action') ??
-          interactiveToast?.querySelector('.event-toast-dismiss');
-        nextControl?.focus?.({ preventScroll: true });
+    while (interactiveQueue.length > 0) {
+      const next = interactiveQueue.shift();
+      if (isInteractiveExpired(next)) continue;
+      activeInteractive = next;
+      renderActiveInteractive();
+      announceEntry(activeInteractive, { interactive: true });
+      if (hadFocus) {
+        if (returnToWorld) {
+          focusWorld?.();
+        } else {
+          const nextControl =
+            interactiveToast?.querySelector('.event-toast-action') ??
+            interactiveToast?.querySelector('.event-toast-dismiss');
+          nextControl?.focus?.({ preventScroll: true });
+        }
       }
+      return true;
     }
-    return true;
+    return false;
   }
 
-  function dismissInteractive({ restoreFocus = true, returnToWorld = false } = {}) {
-    if (interactivePaused) return;
-    if (!activeInteractive && (!interactiveToast || interactiveToast.hidden)) {
+  function dismissInteractive({
+    restoreFocus = true,
+    returnToWorld = false,
+    notifyDismiss = true,
+  } = {}) {
+    if (
+      interactivePaused ||
+      (!activeInteractive && (!interactiveToast || interactiveToast.hidden))
+    ) {
       return;
     }
-    const hadFocus = Boolean(interactiveToast?.contains?.(doc.activeElement));
-    if (interactiveQueue.length > 0) {
-      promoteNextInteractive({ hadFocus: restoreFocus && hadFocus, returnToWorld });
-      return;
-    }
-    clearInteractiveSlot({ restoreFocus, returnToWorld });
+    const dismissedEntry = activeInteractive;
+    advanceInteractive({ restoreFocus, returnToWorld });
+    if (notifyDismiss) dismissedEntry?.onDismiss?.();
   }
 
   function dismissByKey(key, { restoreFocus = true, returnToWorld = false } = {}) {
@@ -435,14 +496,10 @@ export function createHudToastController({
     if (activeInteractive?.key === normalizedKey) {
       removed = true;
       if (interactivePaused) {
+        clearInteractiveTimer();
         activeInteractive = null;
       } else {
-        const hadFocus = Boolean(interactiveToast?.contains?.(doc.activeElement));
-        if (interactiveQueue.length > 0) {
-          promoteNextInteractive({ hadFocus: restoreFocus && hadFocus, returnToWorld });
-        } else {
-          clearInteractiveSlot({ restoreFocus, returnToWorld });
-        }
+        advanceInteractive({ restoreFocus, returnToWorld });
       }
     } else if (removed && activeInteractive && !interactivePaused) {
       updateQueueBadge();
@@ -476,11 +533,16 @@ export function createHudToastController({
       hideInteractiveElement();
       return;
     }
+    if (activeInteractive && isInteractiveExpired(activeInteractive)) {
+      activeInteractive = null;
+    }
     if (activeInteractive) {
       renderActiveInteractive();
       announceEntry(activeInteractive, { interactive: true });
     } else if (interactiveQueue.length > 0) {
-      promoteNextInteractive({ hadFocus: false, returnToWorld: false });
+      if (!promoteNextInteractive({ hadFocus: false, returnToWorld: false })) {
+        clearInteractiveSlot({ restoreFocus: false, returnToWorld: false });
+      }
     }
   }
 
@@ -494,14 +556,10 @@ export function createHudToastController({
     }
     if (activeInteractive?.scope === targetScope) {
       if (interactivePaused) {
+        clearInteractiveTimer();
         activeInteractive = null;
       } else {
-        const hadFocus = Boolean(interactiveToast?.contains?.(doc.activeElement));
-        if (interactiveQueue.length > 0) {
-          promoteNextInteractive({ hadFocus: restoreFocus && hadFocus, returnToWorld: false });
-        } else {
-          clearInteractiveSlot({ restoreFocus, returnToWorld: false });
-        }
+        advanceInteractive({ restoreFocus, returnToWorld: false });
       }
     } else if (activeInteractive && !interactivePaused) {
       updateQueueBadge();
@@ -539,6 +597,7 @@ export function createHudToastController({
       actions = null,
       onDismiss = null,
       durationMs = 4800,
+      autoDismiss = false,
       announce = true,
       scope = 'room',
       key = null,
@@ -551,6 +610,8 @@ export function createHudToastController({
     const normalizedKey = normalizeKey(key, dedupeKey);
 
     if (hasAction) {
+      const interactiveDurationMs =
+        autoDismiss && Number.isFinite(durationMs) && durationMs > 0 ? Math.ceil(durationMs) : null;
       const entry = {
         title,
         titleText: String(title ?? ''),
@@ -561,6 +622,8 @@ export function createHudToastController({
         onAction: normalizedActions[0].onAction,
         actions: normalizedActions,
         onDismiss: typeof onDismiss === 'function' ? onDismiss : null,
+        durationMs: interactiveDurationMs,
+        expiresAt: interactiveDurationMs !== null ? nowFn() + interactiveDurationMs : null,
         announce,
         scope: normalizedScope,
         key: normalizedKey,

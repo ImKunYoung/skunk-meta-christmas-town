@@ -346,7 +346,7 @@ test('createFollowInviteController handles opt-in Follow, Jump to, Decline, and 
   assert.equal(toasts.at(-1).title, t('followInvite.senderUnavailableTitle'));
   quietMode = false;
 
-  // Incoming invite renders 12s toast with Follow (primary) + Jump to (secondary)
+  // Incoming invite renders 60s auto-dismiss toast with Follow (primary) + Jump to (secondary)
   ctrl.handleSocketPacket({
     type: 'follow_invite',
     fromId: 'peer-1',
@@ -358,7 +358,8 @@ test('createFollowInviteController handles opt-in Follow, Jump to, Decline, and 
   const inviteToast = toasts.at(-1);
   assert.equal(inviteToast.title, 'Mateo invited you to follow');
   assert.equal(inviteToast.detail, 'At Plaza of Memories · 5m away');
-  assert.equal(inviteToast.opts.durationMs, 12000);
+  assert.equal(inviteToast.opts.durationMs, 60_000);
+  assert.equal(inviteToast.opts.autoDismiss, true);
   assert.equal(inviteToast.opts.actions.length, 2);
   assert.equal(inviteToast.opts.actions[0].label, 'Follow');
   assert.equal(inviteToast.opts.actions[0].secondary, false);
@@ -374,14 +375,27 @@ test('createFollowInviteController handles opt-in Follow, Jump to, Decline, and 
     action: 'follow',
   });
 
-  // Clicking Jump to teleports and sends jump response
+  // Clicking Jump to passes followInviteFromId on teleport and does NOT emit client follow_invite_response
+  const sentBeforeJump = sentPackets.length;
   inviteToast.opts.actions[1].onAction();
-  assert.deepEqual(teleports, [{ targetType: 'player', playerId: 'peer-1' }]);
-  assert.deepEqual(sentPackets.at(-1), {
-    type: 'follow_invite_response',
+  assert.deepEqual(teleports, [
+    { targetType: 'player', playerId: 'peer-1', followInviteFromId: 'peer-1' },
+  ]);
+  assert.equal(
+    sentPackets.length,
+    sentBeforeJump,
+    'client must not emit follow_invite_response jump directly',
+  );
+
+  // Server expired response notice displays localized expired toast
+  ctrl.handleSocketPacket({
+    type: 'follow_invite_response_expired',
     fromId: 'peer-1',
-    action: 'jump',
+    action: 'follow',
+    reason: 'expired',
   });
+  assert.equal(toasts.at(-1).title, t('followInvite.expiredTitle'));
+  assert.equal(toasts.at(-1).detail, t('followInvite.expiredDetail'));
 
   // Dismissing sends decline response
   inviteToast.opts.onDismiss();
@@ -472,16 +486,27 @@ test('visitor action rows render Invite to follow, disable with accessible reaso
       focusWorld: () => {},
     };
 
-    // Active cooldown disables button with countdown aria-label
+    // Active cooldown disables button with live countdown text, title, and aria-label
     updateVisitorRowVoice(row, peer, {
       ...baseOpts,
       getFollowInviteCooldownRemaining: () => 8400,
     });
     assert.equal(row.inviteFollowBtn.disabled, true);
+    assert.equal(row.inviteFollowBtn.textContent, 'Invite in 9s');
+    assert.equal(row.inviteFollowBtn.title, 'Wait 9s before inviting again.');
     assert.equal(
       row.inviteFollowBtn.getAttribute('aria-label'),
-      'Invite to follow, Mateo — wait 9s',
+      'Invite to follow, Mateo — Invite in 9s',
     );
+
+    // Cooldown completion restores visible label and removes title
+    updateVisitorRowVoice(row, peer, {
+      ...baseOpts,
+      getFollowInviteCooldownRemaining: () => 0,
+    });
+    assert.equal(row.inviteFollowBtn.disabled, false);
+    assert.equal(row.inviteFollowBtn.textContent, 'Invite to follow');
+    assert.equal(row.inviteFollowBtn.getAttribute('aria-label'), 'Invite to follow, Mateo');
 
     // Busy peer disables button with Busy aria-label
     peer.status = 'busy';
@@ -634,4 +659,255 @@ test('createFollowInviteController supports compact tuple-array bridge from hud-
   assert.deepEqual(synced, ['p2']);
   assert.equal(toasts.length, 1);
   ctrl.clrAll();
+});
+
+test('server handleTeleport confirms follow_invite jump atomically on success and suppresses response on rejection or missing followInviteFromId', async (tc) => {
+  const { origin } = await startRoomServer(tc, {
+    followInviteGlobalCooldownMs: 0,
+    followInviteTargetCooldownMs: 0,
+    teleportIntervalMs: 400,
+  });
+  const inviter = await joinRoomClient(tc, origin, 'Marisol');
+  const guest = await joinRoomClient(tc, origin, 'Mateo');
+
+  // 1. Standard teleport without followInviteFromId stays backward compatible and sends no jump response
+  inviter.send({ type: 'follow_invite', targetId: guest.welcome.self.id });
+  await inviter.nextPacket('follow_invite_sent');
+  const invite1 = await guest.nextPacket('follow_invite');
+  assert.equal(invite1.ttlMs, 60_000);
+
+  guest.send({ type: 'teleport', targetType: 'player', playerId: inviter.welcome.self.id });
+  await guest.nextPacket('teleport');
+  await delay(30);
+  assert.equal(
+    inviter.inbox.some((m) => m.type === 'follow_invite_response'),
+    false,
+    'standard teleport without followInviteFromId must not emit follow_invite_response',
+  );
+
+  // 2. Teleport rejected by cooldown sends only teleport_rejected and zero follow_invite_response
+  guest.send({
+    type: 'teleport',
+    targetType: 'player',
+    playerId: inviter.welcome.self.id,
+    followInviteFromId: inviter.welcome.self.id,
+  });
+  const cooldownRej = await guest.nextPacket('teleport_rejected');
+  assert.equal(cooldownRej.reason, 'cooldown');
+  await delay(30);
+  assert.equal(
+    inviter.inbox.some((m) => m.type === 'follow_invite_response'),
+    false,
+    'rejected teleport must not emit follow_invite_response',
+  );
+
+  // 3. After cooldown, teleport with followInviteFromId succeeds and atomically notifies inviter
+  await delay(420);
+  guest.send({
+    type: 'teleport',
+    targetType: 'player',
+    playerId: inviter.welcome.self.id,
+    followInviteFromId: inviter.welcome.self.id,
+  });
+  const tp = await guest.nextPacket('teleport');
+  assert.equal(tp.playerId, inviter.welcome.self.id);
+  const jumpResp = await inviter.nextPacket('follow_invite_response');
+  assert.equal(jumpResp.byId, guest.welcome.self.id);
+  assert.equal(jumpResp.byName, 'Mateo');
+  assert.equal(jumpResp.action, 'jump');
+
+  // Consumed token cannot be replayed
+  guest.send({
+    type: 'follow_invite_response',
+    fromId: inviter.welcome.self.id,
+    action: 'decline',
+  });
+  await delay(30);
+  assert.equal(
+    inviter.inbox.some((m) => m.type === 'follow_invite_response'),
+    false,
+    'consumed follow invite must not accept follow-up response',
+  );
+
+  // 4. Target becoming busy before jump rejects teleport with target_unavailable and sends no response
+  await delay(420);
+  inviter.send({ type: 'follow_invite', targetId: guest.welcome.self.id });
+  await inviter.nextPacket('follow_invite_sent');
+  await guest.nextPacket('follow_invite');
+  inviter.send({ type: 'status', status: 'busy' });
+  await guest.nextPacket('status');
+  guest.send({
+    type: 'teleport',
+    targetType: 'player',
+    playerId: inviter.welcome.self.id,
+    followInviteFromId: inviter.welcome.self.id,
+  });
+  const busyRej = await guest.nextPacket('teleport_rejected');
+  assert.equal(busyRej.reason, 'target_unavailable');
+  await delay(30);
+  assert.equal(
+    inviter.inbox.some((m) => m.type === 'follow_invite_response'),
+    false,
+    'target_unavailable teleport must not emit follow_invite_response',
+  );
+
+  inviter.ws.close();
+  guest.ws.close();
+});
+
+test('server returns follow_invite_response_expired when a late follow_invite_response arrives after TTL', async (tc) => {
+  const { origin } = await startRoomServer(tc, {
+    followInviteGlobalCooldownMs: 0,
+    followInviteTargetCooldownMs: 0,
+    followInviteResponseTtlMs: 60,
+  });
+  const inviter = await joinRoomClient(tc, origin, 'Marisol');
+  const guest = await joinRoomClient(tc, origin, 'Mateo');
+
+  inviter.send({ type: 'follow_invite', targetId: guest.welcome.self.id });
+  await inviter.nextPacket('follow_invite_sent');
+  const incoming = await guest.nextPacket('follow_invite');
+  assert.equal(incoming.ttlMs, 60);
+
+  await delay(90);
+  guest.send({
+    type: 'follow_invite_response',
+    fromId: inviter.welcome.self.id,
+    action: 'follow',
+  });
+  const expired = await guest.nextPacket('follow_invite_response_expired');
+  assert.equal(expired.fromId, inviter.welcome.self.id);
+  assert.equal(expired.action, 'follow');
+  assert.equal(expired.reason, 'expired');
+
+  await delay(30);
+  assert.equal(
+    inviter.inbox.some((m) => m.type === 'follow_invite_response'),
+    false,
+    'expired response must not be forwarded to inviter',
+  );
+
+  inviter.ws.close();
+  guest.ws.close();
+});
+
+test('createFollowInviteController runs a 1-second cooldown interval updating visitor card countdown and clears interval on expiry or disconnect', () => {
+  setLocale('en');
+  let now = 10_000;
+  let nextTimerId = 1;
+  const timeouts = new Map();
+  const intervals = new Map();
+
+  const doc = { createElement: (tag) => makeMockElement(tag), activeElement: null };
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const controls = createVisitorActionRows(doc, {
+      t,
+      createVoiceIcon: (id, cls) => {
+        const el = makeMockElement('svg');
+        el.className = cls;
+        el.dataset.icon = id;
+        return el;
+      },
+      playerName: 'Mateo',
+    });
+    const peer = { id: 'p1', name: 'Mateo', status: 'active', quietMode: false };
+    const row = { item: makeMockElement('li'), ...controls };
+    const baseOpts = {
+      self: { id: 'self', name: 'Mina', x: 0, north: 0, floor: 0 },
+      blockedPeers: new Set(),
+      voice: null,
+      t,
+      locale: 'en',
+      isPlayerRoomHost: () => false,
+      isHostInCustomRoom: () => false,
+      isFollowing: () => false,
+      focusWorld: () => {},
+    };
+
+    const ctrl = createFollowInviteController({
+      getSelf: () => baseOpts.self,
+      getOthers: () => new Map([['p1', peer]]),
+      blockedPeers: baseOpts.blockedPeers,
+      getSocket: () => ({ readyState: WebSocket.OPEN, send() {} }),
+      isQuietMode: () => false,
+      getWayfinding: () => null,
+      t,
+      localizeRegion: (raw) => ({ location: raw }),
+      showToast: () => {},
+      markLocalActivity: () => {},
+      requestTeleport: () => true,
+      handleIncomingAlert: () => {},
+      onSyncPeer: () => {
+        updateVisitorRowVoice(row, peer, {
+          ...baseOpts,
+          getFollowInviteCooldownRemaining: (id) => ctrl.getCooldownRemaining(id),
+        });
+      },
+      nowFn: () => now,
+      setTimeoutFn: (fn, ms) => {
+        const id = nextTimerId++;
+        timeouts.set(id, { fn, ms });
+        return id;
+      },
+      clearTimeoutFn: (id) => timeouts.delete(id),
+      setIntervalFn: (fn, ms) => {
+        const id = nextTimerId++;
+        intervals.set(id, { fn, ms });
+        return id;
+      },
+      clearIntervalFn: (id) => intervals.delete(id),
+    });
+
+    ctrl.handleSocketPacket({
+      type: 'follow_invite_sent',
+      targetId: 'p1',
+      targetName: 'Mateo',
+      cooldownMs: 15_000,
+    });
+    assert.equal(intervals.size, 1);
+    const intervalEntry = [...intervals.values()][0];
+    assert.equal(intervalEntry.ms, 1000);
+    assert.equal(row.inviteFollowBtn.textContent, 'Invite in 15s');
+    assert.equal(row.inviteFollowBtn.title, 'Wait 15s before inviting again.');
+    assert.equal(
+      row.inviteFollowBtn.getAttribute('aria-label'),
+      'Invite to follow, Mateo — Invite in 15s',
+    );
+
+    // Tick down every second from 14s to 1s
+    for (let sec = 14; sec >= 1; sec -= 1) {
+      now += 1000;
+      intervalEntry.fn();
+      assert.equal(row.inviteFollowBtn.textContent, `Invite in ${sec}s`);
+      assert.equal(row.inviteFollowBtn.title, `Wait ${sec}s before inviting again.`);
+      assert.equal(
+        row.inviteFollowBtn.getAttribute('aria-label'),
+        `Invite to follow, Mateo — Invite in ${sec}s`,
+      );
+    }
+
+    // Final tick expires cooldown, restores label, and clears interval
+    now += 1000;
+    intervalEntry.fn();
+    assert.equal(row.inviteFollowBtn.disabled, false);
+    assert.equal(row.inviteFollowBtn.textContent, 'Invite to follow');
+    assert.equal(row.inviteFollowBtn.getAttribute('aria-label'), 'Invite to follow, Mateo');
+    assert.equal(intervals.size, 0, 'interval must clear on expiry');
+
+    // Disconnect (clearAllCooldowns) also clears active interval
+    ctrl.handleSocketPacket({
+      type: 'follow_invite_sent',
+      targetId: 'p1',
+      targetName: 'Mateo',
+      cooldownMs: 15_000,
+    });
+    assert.equal(intervals.size, 1);
+    ctrl.clearAllCooldowns();
+    assert.equal(intervals.size, 0, 'interval must clear on disconnect');
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
 });

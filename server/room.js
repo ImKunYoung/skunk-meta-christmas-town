@@ -4788,6 +4788,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         targetsAtKey,
         checkSenderAvailable,
         onBeforeDeliver,
+        extraDeliverFields,
         extraSentFields,
       } = config;
       const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
@@ -4838,6 +4839,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           x: peer.player.x,
           north: peer.player.north,
           floor: peer.player.floor,
+          ...extraDeliverFields,
         }),
       );
       send(
@@ -4880,6 +4882,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           }
         }
       },
+      extraDeliverFields: { ttlMs: followInviteResponseTtlMs },
       extraSentFields: { cooldownMs: followInviteTargetCooldownMs },
     };
 
@@ -4917,6 +4920,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       let spotId;
       let platformId;
       let playerId;
+      let targetEntry = null;
 
       if (targetType === 'spawn') {
         const existing = [];
@@ -4973,7 +4977,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           sendTeleportRejected(socket, 'self_target');
           return;
         }
-        const targetEntry = findPeerById(message.playerId);
+        targetEntry = findPeerById(message.playerId);
         if (!targetEntry) {
           sendTeleportRejected(socket, 'player_not_found');
           return;
@@ -5077,6 +5081,33 @@ export function attachRoom(http, publicOrigin, options = {}) {
         },
         socket,
       );
+
+      if (targetType === 'player' && playerId && targetEntry) {
+        const followInviteFromId =
+          typeof message.followInviteFromId === 'string' ? message.followInviteFromId.trim() : '';
+        if (followInviteFromId && followInviteFromId === playerId) {
+          const invitedAt = peer.receivedFollowInvitesAt.get(followInviteFromId);
+          if (invitedAt !== undefined) {
+            peer.receivedFollowInvitesAt.delete(followInviteFromId);
+            if (
+              now - invitedAt <= followInviteResponseTtlMs &&
+              targetEntry.socket.readyState === WebSocket.OPEN &&
+              isPeerAvailableTo(targetEntry.peer, peer.player.id) &&
+              !peer.blockedIds.has(followInviteFromId)
+            ) {
+              send(
+                targetEntry.socket,
+                JSON.stringify({
+                  type: 'follow_invite_response',
+                  byId: peer.player.id,
+                  byName: peer.player.name,
+                  action: 'jump',
+                }),
+              );
+            }
+          }
+        }
+      }
     }
 
     function relayVoice(socket, peer, data) {
@@ -8092,7 +8123,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (invitedAt === undefined) return;
         peer.receivedFollowInvitesAt.delete(fromId);
         const now = performance.now();
-        if (now - invitedAt > followInviteResponseTtlMs) return;
+        if (now - invitedAt > followInviteResponseTtlMs) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'follow_invite_response_expired',
+              fromId,
+              action,
+              reason: 'expired',
+            }),
+          );
+          return;
+        }
         const sender = findPeerById(fromId);
         if (!sender || sender.socket.readyState !== WebSocket.OPEN) return;
         if (!isPeerAvailableTo(sender.peer, peer.player.id) || peer.blockedIds.has(fromId)) {
