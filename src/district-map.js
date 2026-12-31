@@ -4405,7 +4405,14 @@ export function createDistrictMap({
     if (!elevationSearchHint) return;
     const otherCount = countOtherElevationSearchMatches();
     if (otherCount <= 0) {
-      elevationSearchHint.hidden = true;
+      setElementHidden(elevationSearchHint, true, {
+        candidates: [
+          elevationBar?.querySelector?.('[data-elevation-tier="all"]'),
+          mapStage,
+          mapSearchInput,
+          closeBtn,
+        ],
+      });
       if (elevationSearchHintText) setTextIfChanged(elevationSearchHintText, '');
       return;
     }
@@ -4414,7 +4421,7 @@ export function createDistrictMap({
         ? t('map.elevationSearchHintSingular')
         : t('map.elevationSearchHintPlural', { count: otherCount });
     if (elevationSearchHintText) setTextIfChanged(elevationSearchHintText, hintText);
-    elevationSearchHint.hidden = false;
+    setElementHidden(elevationSearchHint, false);
   }
 
   function setElevationTier(tierId, { announce = true, fromMyLevel = false } = {}) {
