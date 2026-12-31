@@ -282,15 +282,410 @@ export function applyPbrMacroVariationShader(material) {
   return applyPbrWorldSpaceShader(material, { macroVariation: true });
 }
 
+export const CITY_PBR_TEXTURE_SIZE = 256;
+
+const TAU = Math.PI * 2;
+const cachedPbrBuffers = new Map();
+
+function clamp01(x) {
+  return Math.max(0, Math.min(1, x));
+}
+
+function toByte(x) {
+  return Math.round(clamp01(x) * 255);
+}
+
+function linearToSrgb(c) {
+  const v = clamp01(c);
+  return v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+}
+
+function hash2(ix, iy, period, seed) {
+  const x = ((ix % period) + period) % period;
+  const y = ((iy % period) + period) % period;
+  const n = Math.sin((x + seed * 17.3) * 127.1 + (y + seed * 31.7) * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+function createNoiseGrid(period, seed) {
+  const grid = new Float32Array(period * period);
+  for (let y = 0; y < period; y++) {
+    const row = y * period;
+    for (let x = 0; x < period; x++) {
+      grid[row + x] = hash2(x, y, period, seed);
+    }
+  }
+  return { period, grid };
+}
+
+function sampleNoiseGrid(layer, u, v) {
+  const { period, grid } = layer;
+  const px = u * period;
+  const py = v * period;
+  const ix = Math.floor(px);
+  const iy = Math.floor(py);
+  const fx = px - ix;
+  const fy = py - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const x0 = ((ix % period) + period) % period;
+  const y0 = ((iy % period) + period) % period;
+  const x1 = x0 + 1 < period ? x0 + 1 : 0;
+  const y1 = y0 + 1 < period ? y0 + 1 : 0;
+  const row0 = y0 * period;
+  const row1 = y1 * period;
+  const a = grid[row0 + x0];
+  const b = grid[row0 + x1];
+  const c = grid[row1 + x0];
+  const d = grid[row1 + x1];
+  return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
+}
+
+function createFbmSampler(basePeriod, octaves, seed) {
+  const layers = [];
+  let period = basePeriod;
+  let norm = 0;
+  let amp = 0.5;
+  for (let o = 0; o < octaves; o++) {
+    layers.push({ grid: createNoiseGrid(period, seed + o * 13), amp });
+    norm += amp;
+    amp *= 0.5;
+    period *= 2;
+  }
+  const invNorm = 1 / norm;
+  return (u, v) => {
+    let total = 0;
+    for (let i = 0; i < layers.length; i++) {
+      total += layers[i].amp * sampleNoiseGrid(layers[i].grid, u, v);
+    }
+    return total * invNorm;
+  };
+}
+
+function buildNormalDataFromHeights(heights, size, strength) {
+  const normalData = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = y + 1 < size ? y + 1 : 0;
+    const rowM = ym * size;
+    const row = y * size;
+    const rowP = yp * size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = x + 1 < size ? x + 1 : 0;
+      const dx =
+        (heights[rowM + xp] +
+          2 * heights[row + xp] +
+          heights[rowP + xp] -
+          (heights[rowM + xm] + 2 * heights[row + xm] + heights[rowP + xm])) *
+        strength;
+      const dy =
+        (heights[rowP + xm] +
+          2 * heights[rowP + x] +
+          heights[rowP + xp] -
+          (heights[rowM + xm] + 2 * heights[rowM + x] + heights[rowM + xp])) *
+        strength;
+      // Top-down row layout paired with texture.flipY = true maps +V upward,
+      // so upright OpenGL tangent-space normals encode ny = +dy.
+      const nx = -dx;
+      const ny = dy;
+      const invLen = 1 / Math.hypot(nx, ny, 1);
+      const base = (row + x) * 4;
+      normalData[base] = toByte(nx * invLen * 0.5 + 0.5);
+      normalData[base + 1] = toByte(ny * invLen * 0.5 + 0.5);
+      normalData[base + 2] = toByte(invLen * 0.5 + 0.5);
+      normalData[base + 3] = 255;
+    }
+  }
+  return normalData;
+}
+
+function createRecipeSampler(setId) {
+  switch (setId) {
+    case 'plaster': {
+      const macroFbm = createFbmSampler(4, 4, 101);
+      const trowelFbm = createFbmSampler(8, 3, 211);
+      const grainFbm = createFbmSampler(32, 2, 307);
+      return {
+        normalStrength: 1.4,
+        sample(u, v, out) {
+          const macro = macroFbm(u, v);
+          const trowel = trowelFbm(u + 0.17 * Math.sin(v * TAU * 2), v);
+          const grain = grainFbm(u, v);
+          const h = 0.55 * trowel + 0.3 * macro + 0.15 * grain;
+          const lum = 0.955 + 0.045 * (macro * 0.6 + trowel * 0.4) - 0.015 * (1 - grain);
+          const warm = 0.008 * (macro - 0.5);
+          out[0] = lum + warm;
+          out[1] = lum;
+          out[2] = lum - warm * 0.7;
+          out[3] = h;
+          out[4] = 0.86 + 0.14 * h;
+          out[5] = 0.9 + 0.1 * (1 - trowel * 0.5);
+          out[6] = 0;
+        },
+      };
+    }
+    case 'masonry': {
+      const stoneFbm = createFbmSampler(16, 3, 503);
+      const microFbm = createFbmSampler(32, 2, 601);
+      return {
+        normalStrength: 3.2,
+        sample(u, v, out) {
+          const rows = 8;
+          const cols = 4;
+          const ry = v * rows;
+          const row = Math.floor(ry);
+          const fy = ry - row;
+          const stagger = (row & 1) === 1 ? 0.5 : 0;
+          const rx = u * cols + stagger;
+          const col = Math.floor(rx);
+          const fx = rx - col;
+          const jy = Math.min(fy, 1 - fy);
+          const jx = Math.min(fx, 1 - fx);
+          const edgeY = clamp01((jy - 0.0425) / 0.0595);
+          const edgeX = clamp01((jx - 0.0225) / 0.0315);
+          const brickMask = edgeX * edgeY;
+          const blockTint = hash2(col, row, cols * rows, 409);
+          const stoneTex = stoneFbm(u, v);
+          const micro = microFbm(u, v);
+          const h =
+            brickMask * (0.55 + 0.25 * stoneTex + 0.12 * micro + 0.08 * blockTint) +
+            (1 - brickMask) * (0.12 * micro);
+          const lum =
+            brickMask * (0.958 + 0.028 * blockTint + 0.014 * stoneTex) +
+            (1 - brickMask) * (0.865 + 0.035 * micro);
+          out[0] = lum;
+          out[1] = lum * 0.996;
+          out[2] = lum * 0.99;
+          out[3] = h;
+          out[4] = 0.52 + 0.48 * brickMask * (0.88 + 0.12 * stoneTex);
+          out[5] = 1 - 0.16 * brickMask * (0.6 + 0.4 * stoneTex);
+          out[6] = 0;
+        },
+      };
+    }
+    case 'paving': {
+      const surfaceFbm = createFbmSampler(12, 3, 809);
+      const gritFbm = createFbmSampler(32, 2, 907);
+      return {
+        normalStrength: 3.6,
+        sample(u, v, out) {
+          const rows = 6;
+          const cols = 6;
+          const ry = v * rows;
+          const row = Math.floor(ry);
+          const fy = ry - row;
+          const stagger = (row & 1) === 1 ? 0.5 : 0;
+          const rx = u * cols + stagger;
+          const col = Math.floor(rx);
+          const fx = rx - col;
+          const dx = Math.abs(fx - 0.5) * 2;
+          const dy = Math.abs(fy - 0.5) * 2;
+          const dist = (dx ** 4 + dy ** 4) ** 0.25;
+          const stoneMask = clamp01((0.92 - dist) / 0.14);
+          const cellVar = hash2(col, row, 12, 709);
+          const surface = surfaceFbm(u, v);
+          const grit = gritFbm(u, v);
+          const dScaled = Math.min(1, dist * 0.95);
+          const pillow = Math.sqrt(Math.max(0, 1 - dScaled * dScaled));
+          const h =
+            stoneMask * (0.48 + 0.28 * pillow + 0.16 * surface + 0.08 * grit) +
+            (1 - stoneMask) * (0.1 * grit);
+          const lum =
+            stoneMask * (0.962 + 0.026 * cellVar + 0.012 * surface) +
+            (1 - stoneMask) * (0.875 + 0.03 * grit);
+          out[0] = lum * 1.004;
+          out[1] = lum;
+          out[2] = lum * 0.992;
+          out[3] = h;
+          out[4] = 0.46 + 0.54 * stoneMask * (0.85 + 0.15 * pillow);
+          out[5] = 1 - 0.2 * stoneMask * (0.55 + 0.45 * pillow);
+          out[6] = 0;
+        },
+      };
+    }
+    case 'wood': {
+      const warpFbm = createFbmSampler(4, 3, 1103);
+      const fibersFbm = createFbmSampler(8, 3, 1217);
+      const fineFbm = createFbmSampler(16, 2, 1301);
+      return {
+        normalStrength: 2.4,
+        sample(u, v, out) {
+          const planks = 6;
+          const py = v * planks;
+          const plankId = Math.floor(py);
+          const fy = py - plankId;
+          const seam = clamp01((Math.min(fy, 1 - fy) - 0.018) / 0.035);
+          const plankVar = hash2(plankId, 0, planks, 1013);
+          const warp = warpFbm(u, v * 2) * 0.35;
+          const rings = 0.5 + 0.5 * Math.sin((v * 18 + warp * 5 + plankVar * 3.1) * TAU);
+          const fibers = fibersFbm(u, v * 4);
+          const fine = fineFbm(u, v * 8);
+          const h = seam * (0.52 + 0.24 * rings + 0.16 * fibers + 0.08 * fine) + (1 - seam) * 0.08;
+          const lum =
+            seam * (0.945 + 0.03 * plankVar + 0.02 * rings + 0.01 * fibers) + (1 - seam) * 0.82;
+          out[0] = lum * 1.008;
+          out[1] = lum * 0.997;
+          out[2] = lum * 0.982;
+          out[3] = h;
+          out[4] = 0.5 + 0.5 * seam * (0.88 + 0.12 * rings);
+          out[5] = 1 - 0.18 * seam * (0.4 + 0.6 * rings);
+          out[6] = 0;
+        },
+      };
+    }
+    case 'metal': {
+      const hammerFbm = createFbmSampler(8, 4, 1409);
+      const brushFbm = createFbmSampler(16, 3, 1511);
+      const patinaFbm = createFbmSampler(4, 3, 1601);
+      return {
+        normalStrength: 1.8,
+        sample(u, v, out) {
+          const hammer = hammerFbm(u, v);
+          const brush = brushFbm(u * 2, v * 0.5);
+          const patina = patinaFbm(u, v);
+          const h = 0.5 * hammer + 0.35 * brush + 0.15 * patina;
+          const lum = 0.945 + 0.04 * hammer + 0.015 * brush - 0.018 * (1 - patina);
+          out[0] = lum;
+          out[1] = lum;
+          out[2] = lum * 1.004;
+          out[3] = h;
+          out[4] = 0.78 + 0.22 * h;
+          out[5] = 0.76 + 0.18 * (1 - patina * 0.7) + 0.06 * (1 - brush);
+          out[6] = 0.82 + 0.18 * patina;
+        },
+      };
+    }
+    case 'fabric': {
+      const softFbm = createFbmSampler(8, 3, 1709);
+      return {
+        normalStrength: 2.0,
+        sample(u, v, out) {
+          const warp = 0.5 + 0.5 * Math.sin(u * 64 * TAU);
+          const weft = 0.5 + 0.5 * Math.sin(v * 64 * TAU);
+          const checker = (Math.floor(u * 64) + Math.floor(v * 64)) & 1;
+          const weave = checker === 0 ? warp * 0.7 + weft * 0.3 : weft * 0.7 + warp * 0.3;
+          const soft = softFbm(u, v);
+          const h = 0.65 * weave + 0.35 * soft;
+          const lum = 0.94 + 0.04 * weave + 0.02 * soft;
+          out[0] = lum;
+          out[1] = lum;
+          out[2] = lum;
+          out[3] = h;
+          out[4] = 0.72 + 0.28 * weave;
+          out[5] = 0.9 + 0.1 * (1 - soft * 0.5);
+          out[6] = 0;
+        },
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+function getOrSynthesizePbrBuffers(
+  setId,
+  { size = CITY_PBR_TEXTURE_SIZE, includePbrMaps = true } = {},
+) {
+  const cacheKey = `${setId}:${size}`;
+  const cached = cachedPbrBuffers.get(cacheKey);
+  if (cached && (!includePbrMaps || (cached.normalData && cached.ormData))) {
+    return cached;
+  }
+
+  const recipe = createRecipeSampler(setId);
+  if (!recipe) return null;
+
+  const pixelCount = size * size;
+  const albedoData = cached?.albedoData ?? new Uint8Array(pixelCount * 4);
+  const needAlbedo = !cached?.albedoData;
+  const heights = includePbrMaps ? new Float32Array(pixelCount) : null;
+  const aoValues = includePbrMaps ? new Float32Array(pixelCount) : null;
+  const roughValues = includePbrMaps ? new Float32Array(pixelCount) : null;
+  const metalValues = includePbrMaps ? new Float32Array(pixelCount) : null;
+  const out = new Float64Array(7);
+  let maxRough = 0;
+  let maxMetal = 0;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const rowOffset = y * size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      recipe.sample(u, v, out);
+      const idx = rowOffset + x;
+      if (needAlbedo) {
+        const base = idx * 4;
+        albedoData[base] = toByte(linearToSrgb(out[0]));
+        albedoData[base + 1] = toByte(linearToSrgb(out[1]));
+        albedoData[base + 2] = toByte(linearToSrgb(out[2]));
+        albedoData[base + 3] = 255;
+      }
+      if (includePbrMaps) {
+        heights[idx] = out[3];
+        aoValues[idx] = out[4];
+        roughValues[idx] = out[5];
+        metalValues[idx] = out[6];
+        if (out[5] > maxRough) maxRough = out[5];
+        if (out[6] > maxMetal) maxMetal = out[6];
+      }
+    }
+  }
+
+  let normalData = cached?.normalData ?? null;
+  let ormData = cached?.ormData ?? null;
+  if (includePbrMaps) {
+    const roughScale = maxRough > 0 ? 1 / maxRough : 1;
+    const metalScale = maxMetal > 0 ? 1 / maxMetal : 1;
+    ormData = new Uint8Array(pixelCount * 4);
+    for (let i = 0; i < pixelCount; i++) {
+      const base = i * 4;
+      ormData[base] = toByte(aoValues[i]);
+      ormData[base + 1] = toByte(roughValues[i] * roughScale);
+      ormData[base + 2] = toByte(metalValues[i] * metalScale);
+      ormData[base + 3] = 255;
+    }
+    normalData = buildNormalDataFromHeights(heights, size, recipe.normalStrength);
+  }
+
+  const entry = { size, albedoData, normalData, ormData };
+  cachedPbrBuffers.set(cacheKey, entry);
+  return entry;
+}
+
+function createPbrDataTexture(data, size) {
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.flipY = true;
+  return texture;
+}
+
+/**
+ * Synthesizes (or retrieves from session cache) procedural PBR DataTextures for a city set.
+ */
+export function synthesizeCityPbrSet(
+  setId,
+  { size = CITY_PBR_TEXTURE_SIZE, includePbrMaps = true } = {},
+) {
+  const buffers = getOrSynthesizePbrBuffers(setId, { size, includePbrMaps });
+  if (!buffers) return null;
+  return {
+    albedo: createPbrDataTexture(buffers.albedoData, buffers.size),
+    normal: includePbrMaps ? createPbrDataTexture(buffers.normalData, buffers.size) : null,
+    orm: includePbrMaps ? createPbrDataTexture(buffers.ormData, buffers.size) : null,
+  };
+}
+
+function yieldMainThread() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 export function createCityPbrManager({
   renderer = null,
   maxAnisotropy = 8,
-  baseUrl = '/assets/textures',
-  ktx2Loader = null,
-  loadTexture = null,
+  synthesizeSet = null,
   softwareRenderer = false,
+  textureSize = CITY_PBR_TEXTURE_SIZE,
 } = {}) {
-  const textureLoader = new THREE.TextureLoader();
   const loadedSets = new Map();
   const allTextures = new Set();
   const resolveAnisotropy = (requested) =>
@@ -298,14 +693,12 @@ export function createCityPbrManager({
   let currentAnisotropy = resolveAnisotropy(maxAnisotropy);
   let disposed = false;
 
-  const fetchTexture = (url) => {
-    if (typeof loadTexture === 'function') {
-      return Promise.resolve(loadTexture(url));
+  const generateSet = (setId) => {
+    const includePbrMaps = !softwareRenderer;
+    if (typeof synthesizeSet === 'function') {
+      return Promise.resolve(synthesizeSet(setId, { includePbrMaps, size: textureSize }));
     }
-    if (url.endsWith('.ktx2') && ktx2Loader) {
-      return ktx2Loader.loadAsync(url);
-    }
-    return textureLoader.loadAsync(url);
+    return Promise.resolve(synthesizeCityPbrSet(setId, { includePbrMaps, size: textureSize }));
   };
 
   async function loadSet(setId) {
@@ -314,16 +707,10 @@ export function createCityPbrManager({
     const spec = CITY_PBR_SETS[setId];
     if (!spec) return null;
 
-    const urls = softwareRenderer
-      ? [`${baseUrl}/${setId}/albedo.webp`]
-      : [
-          `${baseUrl}/${setId}/albedo.webp`,
-          `${baseUrl}/${setId}/normal.webp`,
-          `${baseUrl}/${setId}/orm.webp`,
-        ];
-
-    const promise = Promise.all(urls.map(fetchTexture))
-      .then(([albedo, normal = null, orm = null]) => {
+    const promise = generateSet(setId)
+      .then((generated) => {
+        if (!generated?.albedo) return null;
+        const { albedo, normal = null, orm = null } = generated;
         if (disposed) {
           albedo?.dispose?.();
           normal?.dispose?.();
@@ -389,9 +776,17 @@ export function createCityPbrManager({
 
       if (neededSets.size === 0) return { setsLoaded: 0, materialsBound: 0 };
 
-      const entries = await Promise.all(
-        [...neededSets].map(async (setId) => [setId, await loadSet(setId)]),
-      );
+      const entries = [];
+      let sliceStart = typeof performance !== 'undefined' ? performance.now() : 0;
+      for (const setId of neededSets) {
+        if (disposed) return { setsLoaded: 0, materialsBound: 0 };
+        const bundle = await loadSet(setId);
+        entries.push([setId, bundle]);
+        if (typeof performance !== 'undefined' && performance.now() - sliceStart >= 8) {
+          await yieldMainThread();
+          sliceStart = performance.now();
+        }
+      }
       if (disposed) return { setsLoaded: 0, materialsBound: 0 };
 
       const resolvedBySet = new Map(entries.filter(([, bundle]) => Boolean(bundle)));
