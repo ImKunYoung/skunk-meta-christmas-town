@@ -24,6 +24,7 @@ import {
   DOUBLE_CLICK_MS,
   isDoubleClickGround,
   lerpAngle,
+  MIN_APPROACH_SPEED,
   pickGroundPoint,
   STALL_TIMEOUT_MS,
   TOUCH_DOUBLE_TAP_MAX_PX,
@@ -1717,7 +1718,8 @@ test('createClickToMoveController requires floor elevation match for intermediat
 });
 
 test('click-to-move slows smoothly inside APPROACH_SLOWDOWN_RADIUS and arrives without false stalls across frame rates', () => {
-  for (const dt of [0.05, 1 / 60, 1 / 120]) {
+  for (const hz of [20, 30, 60, 120, 144, 240]) {
+    const dt = 1 / hz;
     const controller = createClickToMoveController({
       moveFloor,
       resolveSlidingStep,
@@ -1736,7 +1738,7 @@ test('click-to-move slows smoothly inside APPROACH_SLOWDOWN_RADIUS and arrives w
     let stalled = false;
     let blockedCount = 0;
 
-    for (let i = 0; i < 600 && controller.isActive(); i++) {
+    for (let i = 0; i < 1000 && controller.isActive(); i++) {
       const remainingBefore = Math.hypot(goal.x - self.x, goal.north - self.north);
       const status = controller.step({
         dt,
@@ -1763,26 +1765,183 @@ test('click-to-move slows smoothly inside APPROACH_SLOWDOWN_RADIUS and arrives w
       if (status === 'blocked') blockedCount += 1;
     }
 
-    assert.equal(arrived, true, `Expected arrival at dt=${dt}`);
-    assert.equal(stalled, false, `Must not false-stall at dt=${dt}`);
-    assert.equal(blockedCount, 0, `Must not register blocked frames during slowdown at dt=${dt}`);
+    assert.equal(arrived, true, `Expected arrival at ${hz}Hz`);
+    assert.equal(stalled, false, `Must not false-stall at ${hz}Hz`);
+    assert.equal(blockedCount, 0, `Must not register blocked frames during slowdown at ${hz}Hz`);
     assert.ok(
       Math.hypot(self.x - goal.x, self.north - goal.north) <= ARRIVAL_RADIUS + 0.01,
-      `Expected stop within ARRIVAL_RADIUS at dt=${dt}`,
+      `Expected stop within ARRIVAL_RADIUS at ${hz}Hz`,
     );
     assert.ok(farSpeeds.length > 0 && approachSpeeds.length >= 2);
+    const finalApproachSpeed = approachSpeeds[approachSpeeds.length - 1];
     assert.ok(
-      approachSpeeds[approachSpeeds.length - 1] < farSpeeds[0] - 0.5,
-      `Expected approach speed (${approachSpeeds[approachSpeeds.length - 1]}) to slow below cruise (${farSpeeds[0]}) at dt=${dt}`,
+      finalApproachSpeed < farSpeeds[0] - 0.5,
+      `Expected approach speed (${finalApproachSpeed}) to slow below cruise (${farSpeeds[0]}) at ${hz}Hz`,
+    );
+    // Final approach step reaches near MIN_APPROACH_SPEED regardless of refresh rate.
+    const maxAllowedFinalSpeed =
+      MIN_APPROACH_SPEED + ((WALK_SPEED - MIN_APPROACH_SPEED) * (dt * MIN_APPROACH_SPEED * 2)) / 1;
+    assert.ok(
+      finalApproachSpeed >= MIN_APPROACH_SPEED - 1e-6 &&
+        finalApproachSpeed <= Math.max(MIN_APPROACH_SPEED + 0.08, maxAllowedFinalSpeed),
+      `Expected final approach speed (${finalApproachSpeed.toFixed(4)}) near MIN_APPROACH_SPEED (${MIN_APPROACH_SPEED}) at ${hz}Hz`,
     );
     // Speeds inside approach zone decrease monotonically.
     for (let j = 1; j < approachSpeeds.length; j++) {
       assert.ok(
         approachSpeeds[j] <= approachSpeeds[j - 1] + 1e-6,
-        `Approach speed should decrease monotonically at dt=${dt}`,
+        `Approach speed should decrease monotonically at ${hz}Hz`,
       );
     }
   }
+});
+
+test('click-to-move slides smoothly along oblique walls without false stalls and still stalls when blocked across 30Hz to 240Hz', () => {
+  const refreshRates = [30, 60, 120, 144, 240];
+
+  for (const slideSpeed of [1.2, 2.0]) {
+    for (const hz of refreshRates) {
+      const dt = 1 / hz;
+      const controller = createClickToMoveController({
+        moveFloor: (_x0, _n0, _x1, _n1, f) => f,
+        resolveSlidingStep: (x, north, floor, desiredAngle, stepDistance) => {
+          // Simulate an oblique wall that limits travel along the wall to slideSpeed (m/s).
+          const moved = Math.min(stepDistance, slideSpeed * dt);
+          return {
+            x: x + Math.sin(desiredAngle) * moved,
+            north: north + Math.cos(desiredAngle) * moved,
+            floor,
+            moved,
+          };
+        },
+        walkSpeed: WALK_SPEED,
+        runSpeed: RUN_SPEED,
+        angleLerp: lerpAngle,
+      });
+
+      const self = { x: 0, north: 0, floor: 0 };
+      const goal = { x: 0, north: 2.5, floor: 0 };
+      controller.setTarget(goal, { running: false });
+
+      let arrived = false;
+      let stalled = false;
+      let blockedCount = 0;
+
+      for (let i = 0; i < 1500 && controller.isActive(); i++) {
+        const status = controller.step({
+          dt,
+          self,
+          currentYaw: 0,
+          onStepMoved: ({ x, north, floor }) => {
+            self.x = x;
+            self.north = north;
+            self.floor = floor;
+          },
+          onArrived: () => {
+            arrived = true;
+          },
+          onStalled: () => {
+            stalled = true;
+          },
+        });
+        if (status === 'blocked') blockedCount += 1;
+      }
+
+      assert.equal(
+        arrived,
+        true,
+        `Expected arrival for ${slideSpeed} m/s oblique slide at ${hz}Hz`,
+      );
+      assert.equal(stalled, false, `Must not false-stall for ${slideSpeed} m/s slide at ${hz}Hz`);
+      assert.equal(
+        blockedCount,
+        0,
+        `Must not count blocked frames for ${slideSpeed} m/s slide at ${hz}Hz`,
+      );
+    }
+  }
+
+  // Blocked movement (zero progress or sub-epsilon floating-point jitter) still stalls at STALL_TIMEOUT_MS across 30Hz to 240Hz.
+  for (const hz of refreshRates) {
+    const dt = 1 / hz;
+    for (const jitter of [0, 1e-6]) {
+      const controller = createClickToMoveController({
+        moveFloor: (_x0, _n0, _x1, _n1, f) => f,
+        resolveSlidingStep: (x, north, floor) => ({
+          x,
+          north: north + jitter,
+          floor,
+          moved: jitter,
+        }),
+        walkSpeed: WALK_SPEED,
+        runSpeed: RUN_SPEED,
+        angleLerp: lerpAngle,
+      });
+
+      const self = { x: 0, north: 0, floor: 0 };
+      controller.setTarget({ x: 0, north: 5, floor: 0 }, { running: false });
+
+      let stalled = false;
+      let elapsedMs = 0;
+      let finalStatus = 'idle';
+
+      for (let i = 0; i < 400 && controller.isActive(); i++) {
+        elapsedMs += dt * 1000;
+        finalStatus = controller.step({
+          dt,
+          self,
+          currentYaw: 0,
+          onStalled: () => {
+            stalled = true;
+          },
+        });
+      }
+
+      assert.equal(finalStatus, 'stalled', `Expected stall at ${hz}Hz (jitter=${jitter})`);
+      assert.equal(stalled, true, `Expected onStalled at ${hz}Hz (jitter=${jitter})`);
+      assert.ok(
+        elapsedMs >= STALL_TIMEOUT_MS - 1e-6 && elapsedMs <= STALL_TIMEOUT_MS + dt * 1000 + 1e-6,
+        `Expected stall near ${STALL_TIMEOUT_MS}ms at ${hz}Hz (jitter=${jitter}), got ${elapsedMs.toFixed(2)}ms`,
+      );
+    }
+  }
+
+  // Large dt lag spike near the goal must not falsely stall a valid final arrival step.
+  const lagController = createClickToMoveController({
+    moveFloor: (_x0, _n0, _x1, _n1, f) => f,
+    resolveSlidingStep: (x, north, floor, desiredAngle, stepDistance) => ({
+      x: x + Math.sin(desiredAngle) * stepDistance,
+      north: north + Math.cos(desiredAngle) * stepDistance,
+      floor,
+      moved: stepDistance,
+    }),
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    angleLerp: lerpAngle,
+  });
+  const lagSelf = { x: 0, north: 0, floor: 0 };
+  lagController.setTarget({ x: 0, north: ARRIVAL_RADIUS + 0.04, floor: 0 }, { running: false });
+  let lagArrived = false;
+  let lagStalled = false;
+  const lagStatus = lagController.step({
+    dt: 1.5,
+    self: lagSelf,
+    currentYaw: 0,
+    onStepMoved: ({ x, north, floor }) => {
+      lagSelf.x = x;
+      lagSelf.north = north;
+      lagSelf.floor = floor;
+    },
+    onArrived: () => {
+      lagArrived = true;
+    },
+    onStalled: () => {
+      lagStalled = true;
+    },
+  });
+  assert.equal(lagStatus, 'arrived');
+  assert.equal(lagArrived, true);
+  assert.equal(lagStalled, false);
 });
 
 test('click-to-move skips arrival easing when reducedMotion is active', () => {
