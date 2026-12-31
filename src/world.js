@@ -1105,62 +1105,6 @@ export const BLOOM_CONFIG = Object.freeze({
   mipWeights: Object.freeze([1.0, 0.55, 0.18, 0.06, 0.015]),
 });
 
-export const GOTHIC_HALL_BLOOM_CONFIG = Object.freeze({
-  strength: 0.24,
-  radius: 0.28,
-  threshold: 1.15,
-});
-
-function applyMoodValues(
-  hemiLight,
-  personalLight,
-  bloomPass,
-  zoneFill = 0,
-  gothicBlend = 0,
-  baseBloom = BLOOM_CONFIG,
-) {
-  const g = Math.max(0, Math.min(1, gothicBlend));
-  const zf = Math.max(0, Math.min(1, zoneFill));
-  const k = 1 - g;
-  hemiLight.color.setRGB(0.545 + 0.345 * g, 0.349 + 0.19 * g, 0.914 - 0.659 * g);
-  hemiLight.groundColor.setRGB(
-    (0.21 + 0.105 * zf) * k + 0.42 * g,
-    (0.044 + 0.036 * zf) * k + 0.21 * g,
-    (0.18 + 0.082 * zf) * k + 0.09 * g,
-  );
-  hemiLight.intensity = 1.14 + 0.24 * zf + 0.18 * g;
-  personalLight.color.setRGB(1, 0.468 - 0.088 * g, 0.084 - 0.042 * g);
-  personalLight.distance = 16 + 12 * zf + 8 * g;
-  personalLight.decay = 1.85 - 0.4 * zf - 0.2 * g;
-  personalLight.intensity = 2.1 + 0.9 * zf + 1.1 * g;
-  if (bloomPass) {
-    const bs = baseBloom?.bloomStrength ?? baseBloom?.strength ?? 0.095;
-    const br = baseBloom?.bloomRadius ?? baseBloom?.radius ?? 0.16;
-    const bt = baseBloom?.bloomThreshold ?? baseBloom?.threshold ?? 1.6;
-    bloomPass.strength = bs + (0.24 - bs) * g;
-    bloomPass.radius = br + (0.28 - br) * g;
-    bloomPass.threshold = bt + (1.15 - bt) * g;
-  }
-}
-
-export function applyMoodAtmosphere({
-  hemiLight,
-  personalLight,
-  bloomPass = null,
-  zoneFill = 0,
-  gothicBlend = 0,
-  baseBloom = BLOOM_CONFIG,
-}) {
-  applyMoodValues(hemiLight, personalLight, bloomPass, zoneFill, gothicBlend, baseBloom);
-}
-
-export function computeZoneFillFactor(player, targetMood) {
-  if (!player) return 0;
-  if (targetMood === 'cave' || targetMood === 'tunnel') return 1;
-  const f = player.floor;
-  return Number.isFinite(f) ? Math.min(1, Math.max(0, (-0.2 - f) / 3.4)) : 0;
-}
-
 const OUTPUT_PASS_IGN_FN =
   'float ignDither( vec2 p ) { return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056, 0.00583715 ) ) ) ); }';
 const OUTPUT_PASS_IGN_APPLY =

@@ -22,6 +22,7 @@ import {
 } from '../shared/webcam.js';
 import { createArrivalCameraPreviewController } from '../src/arrival-camera-preview.js';
 import { syncToggleButton } from '../src/audio-check-ui.js';
+import { createHudSettingsPopoverController } from '../src/hud-settings-popover.js';
 import { MESSAGES_EN_WEBCAM } from '../src/i18n-en-webcam.js';
 import { MESSAGES_KO_WEBCAM } from '../src/i18n-ko-webcam.js';
 import { computePeerVoiceRange } from '../src/voice-range.js';
@@ -34,10 +35,7 @@ import {
 } from '../src/webcam.js';
 import { createWebcamBubblesHudController } from '../src/webcam-bubbles-hud.js';
 import { createProximityWebcamController } from '../src/webcam-rtc.js';
-import {
-  createSettingsWebcamPreviewSubscriber,
-  createWebcamRuntime,
-} from '../src/webcam-runtime.js';
+import { createWebcamRuntime } from '../src/webcam-runtime.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 function createFakeTrack(kind = 'video') {
@@ -1283,6 +1281,79 @@ test('arrival camera preview controller starts, populates devices, stops cleanly
   assert.equal(previewVideo.srcObject, null);
 });
 
+function createSettingsPopoverPreviewRenderer({
+  webcamPreviewToggle = null,
+  webcamPreviewLabel = null,
+  webcamSettingsPreview = null,
+  webcamSettingsPreviewVideo = null,
+  webcamSettingsStatus = null,
+  webcamSettingsRecovery = null,
+  webcamLowBandwidthInput = null,
+  webcamBlurGroup = null,
+} = {}) {
+  const elements = new Map([
+    ['webcam-preview-toggle', webcamPreviewToggle],
+    ['webcam-preview-label', webcamPreviewLabel],
+    ['webcam-settings-preview', webcamSettingsPreview],
+    ['webcam-settings-preview-video', webcamSettingsPreviewVideo],
+    ['webcam-settings-status', webcamSettingsStatus],
+    ['webcam-settings-recovery', webcamSettingsRecovery],
+    ['webcam-low-bandwidth', webcamLowBandwidthInput],
+    ['webcam-blur-group', webcamBlurGroup],
+  ]);
+  const prevDoc = globalThis.document;
+  globalThis.document = { getElementById: () => null };
+  try {
+    const controller = createHudSettingsPopoverController({
+      doc: globalThis.document,
+      get: (id) => elements.get(id) ?? null,
+      audioSettings: null,
+      coarsePointer: { matches: false },
+      cocoAudio: {
+        musicVolume: 0.5,
+        sfxVolume: 0.5,
+        active: false,
+        supportsOutputDevice: false,
+      },
+      getSelf: () => null,
+      getWorld: () => null,
+      getVoice: () => null,
+      getVoiceVolume: () => 1,
+      getLookSensitivity: () => 1,
+      getInvertY: () => false,
+      getGraphicsSettings: () => ({ preset: 'medium', bloom: true }),
+      getSavedAudioProcessing: () => ({
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      }),
+      getSavedMicMode: () => 'toggle',
+      getActivePttKey: () => 'KeyV',
+      getActivePttKeyLabel: () => 'V',
+      applyPttKeySelection: () => {},
+      getMusicDuckingEnabled: () => false,
+      getMusicDuckingActive: () => false,
+      getQuietMode: () => false,
+      getLiveCaptionsEnabled: () => false,
+      getCharacterShortcutsEnabled: () => true,
+      getPhotoMode: () => false,
+      getRespawnEnabled: () => true,
+      getBackgroundAlerts: () => null,
+      ensureBackgroundAlerts: async () => null,
+      announcer: { announcePolite() {} },
+      renderMicTestUI: () => {},
+      renderSpeakerStatus: () => {},
+    });
+    return controller.renderWebcamPreviewState;
+  } finally {
+    if (prevDoc === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDoc;
+    }
+  }
+}
+
 test('Settings preview subscriber mounted after createWebcamRuntime binds video/errors cleanly and prevents unmounted camera activation', async () => {
   let openCalls = 0;
   let nextOpenResult = null;
@@ -1329,7 +1400,7 @@ test('Settings preview subscriber mounted after createWebcamRuntime binds video/
   const recoveryEl = createMockElement('p');
   const lowBwInput = createMockElement('input');
   const blurGroup = createMockElement('div');
-  const subscriber = createSettingsWebcamPreviewSubscriber({
+  const subscriber = createSettingsPopoverPreviewRenderer({
     webcamPreviewToggle: toggleBtn,
     webcamPreviewLabel: toggleLabel,
     webcamSettingsPreview: previewWrap,
@@ -1338,8 +1409,6 @@ test('Settings preview subscriber mounted after createWebcamRuntime binds video/
     webcamSettingsRecovery: recoveryEl,
     webcamLowBandwidthInput: lowBwInput,
     webcamBlurGroup: blurGroup,
-    syncToggleButton,
-    t: (k) => k,
   });
   const unsubscribe = runtime.subscribeSettingsPreview(subscriber);
 
@@ -1762,15 +1831,13 @@ test('Settings preview wires live-region attributes, aria-describedby, and annou
   recoveryEl.id = 'webcam-settings-recovery';
 
   const unsubscribe = runtime.subscribeSettingsPreview(
-    createSettingsWebcamPreviewSubscriber({
+    createSettingsPopoverPreviewRenderer({
       webcamPreviewToggle: toggleBtn,
       webcamPreviewLabel: toggleLabel,
       webcamSettingsPreview: previewWrap,
       webcamSettingsPreviewVideo: previewVideo,
       webcamSettingsStatus: statusEl,
       webcamSettingsRecovery: recoveryEl,
-      syncToggleButton,
-      t: (k) => k,
     }),
   );
 

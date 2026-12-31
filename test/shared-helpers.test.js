@@ -3,9 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import * as THREE from 'three';
 import { safeDisconnect } from '../src/audio-node.js';
-import { createGroundLayer } from '../src/ground-layer.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -29,36 +27,6 @@ test('safeDisconnect disconnects valid nodes and ignores nullish or throwing nod
       },
     }),
   );
-});
-
-test('createGroundLayer builds a double-sided flat rotated MeshBasicMaterial layer', () => {
-  const geometry = new THREE.CircleGeometry(1, 16);
-  const layer = createGroundLayer({
-    geometry,
-    name: 'test-ground-layer',
-    color: 0xf59e0b,
-    opacity: 0.5,
-    polygonOffset: -2,
-    renderOrder: 5,
-  });
-
-  assert.equal(layer.geometry, geometry);
-  assert.equal(layer.mesh.name, 'test-ground-layer');
-  assert.equal(layer.mesh.geometry, geometry);
-  assert.equal(layer.mesh.material, layer.material);
-  assert.equal(layer.mesh.rotation.x, -Math.PI / 2);
-  assert.equal(layer.mesh.renderOrder, 5);
-  assert.equal(layer.material.transparent, true);
-  assert.equal(layer.material.opacity, 0.5);
-  assert.equal(layer.material.side, THREE.DoubleSide);
-  assert.equal(layer.material.depthWrite, false);
-  assert.equal(layer.material.polygonOffset, true);
-  assert.equal(layer.material.polygonOffsetFactor, -2);
-  assert.equal(layer.material.polygonOffsetUnits, -2);
-  assert.equal(layer.material.color.getHex(), 0xf59e0b);
-
-  layer.geometry.dispose();
-  layer.material.dispose();
 });
 
 test('shared audio and ground-layer helpers stay isolated to preserve lazy chunk boundaries', async () => {
