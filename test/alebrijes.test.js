@@ -55,7 +55,12 @@ test('createSoaringAlebrijes builds 3 InstancedMesh batches, 2 shared materials,
       assert.equal(mat.isMeshStandardMaterial, true);
       assert.equal(mat.color.getHex(), 0xffffff);
       assert.equal(mat.emissive.getHex(), 0xffffff);
-      assert.equal(mat.roughness, 0.3);
+      assert.equal(mat.roughness, 1.0);
+      assert.ok(mat.map instanceof THREE.DataTexture);
+      assert.ok(mat.roughnessMap instanceof THREE.DataTexture);
+      assert.ok(mat.bumpMap instanceof THREE.DataTexture);
+      assert.ok(mat.bumpScale > 0);
+      assert.ok(mat.emissiveMap instanceof THREE.DataTexture);
       return mat.emissiveIntensity;
     })
     .sort((a, b) => a - b);
@@ -68,6 +73,167 @@ test('createSoaringAlebrijes builds 3 InstancedMesh batches, 2 shared materials,
     assert.ok(batch.instanceColor, 'expected per-instance color buffer');
     assert.equal(batch.instanceColor.count, batch.count);
   }
+});
+
+test('shared alebrije materials attach deterministic folk-art PBR and selective emissive DataTextures and dispose them cleanly', () => {
+  assert.equal(typeof globalThis.document, 'undefined', 'must run without DOM/canvas polyfill');
+
+  const sceneA = new THREE.Scene();
+  const alebrijesA = createSoaringAlebrijes(sceneA);
+  const batchesA = collectBatches(sceneA).instancedMeshes;
+  const bodyMatA = batchesA.find(
+    (m) => m.count === 12 && m.material.emissiveIntensity === 1.25,
+  )?.material;
+  const wingMatA = batchesA.find((m) => m.count === 24)?.material;
+  const tailMatA = batchesA.find(
+    (m) => m.count === 12 && m.material.emissiveIntensity === 1.4,
+  )?.material;
+
+  assert.ok(bodyMatA && wingMatA && tailMatA);
+  assert.equal(wingMatA, tailMatA, 'wings and tails must share the secondary alebrije material');
+  assert.notEqual(bodyMatA, wingMatA, 'body and wing/tail materials must be distinct');
+
+  const slots = [
+    ['map', THREE.SRGBColorSpace],
+    ['roughnessMap', THREE.NoColorSpace],
+    ['bumpMap', THREE.NoColorSpace],
+    ['emissiveMap', THREE.NoColorSpace],
+  ];
+
+  const allTextures = [];
+  for (const [label, mat] of [
+    ['body', bodyMatA],
+    ['wing', wingMatA],
+  ]) {
+    assert.equal(
+      mat.roughness,
+      1.0,
+      `${label} roughness must be 1.0 so roughnessMap drives full range`,
+    );
+    assert.ok(
+      mat.bumpScale > 0 && mat.bumpScale <= 0.1,
+      `${label} bumpScale must be subtle positive`,
+    );
+
+    for (const [slot, expectedColorSpace] of slots) {
+      const tex = mat[slot];
+      assert.ok(tex instanceof THREE.DataTexture, `${label}.${slot} must be a THREE.DataTexture`);
+      allTextures.push(tex);
+      assert.equal(tex.colorSpace, expectedColorSpace, `${label}.${slot} colorSpace mismatch`);
+      assert.equal(
+        tex.wrapS,
+        THREE.RepeatWrapping,
+        `${label}.${slot} wrapS must be RepeatWrapping`,
+      );
+      assert.equal(
+        tex.wrapT,
+        THREE.RepeatWrapping,
+        `${label}.${slot} wrapT must be RepeatWrapping`,
+      );
+      assert.equal(tex.generateMipmaps, true, `${label}.${slot} must enable mipmaps`);
+      assert.equal(
+        tex.minFilter,
+        THREE.LinearMipmapLinearFilter,
+        `${label}.${slot} minFilter must be LinearMipmapLinearFilter`,
+      );
+      assert.equal(
+        tex.magFilter,
+        THREE.LinearFilter,
+        `${label}.${slot} magFilter must be LinearFilter`,
+      );
+
+      const { data, width, height } = tex.image;
+      assert.ok(width >= 64 && height >= 64, `${label}.${slot} dimensions must be >= 64`);
+      assert.equal(data.length, width * height * 4, `${label}.${slot} must be RGBA byte buffer`);
+
+      let minV = 255;
+      let maxV = 0;
+      let zeroCount = 0;
+      const totalPixels = width * height;
+      for (let i = 0; i < data.length; i += 4) {
+        const v = data[i];
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+        if (v === 0) zeroCount += 1;
+      }
+      assert.ok(
+        maxV - minV >= 40,
+        `${label}.${slot} must have non-flat procedural contrast (${minV}..${maxV})`,
+      );
+
+      if (slot === 'emissiveMap') {
+        const darkFraction = zeroCount / totalPixels;
+        assert.ok(
+          darkFraction >= 0.55,
+          `${label}.emissiveMap must keep majority of base hide dark (got ${(darkFraction * 100).toFixed(1)}% zero)`,
+        );
+        assert.ok(
+          maxV >= 200,
+          `${label}.emissiveMap must contain bright luminous folk-art markings (max=${maxV})`,
+        );
+      } else if (slot === 'roughnessMap') {
+        assert.ok(
+          minV <= 85 && maxV >= 170,
+          `${label}.roughnessMap must span matte-to-lacquer range (${minV}..${maxV})`,
+        );
+      }
+    }
+  }
+
+  assert.equal(
+    new Set(allTextures).size,
+    8,
+    'expected 8 distinct procedural DataTextures (4 body + 4 wing/tail)',
+  );
+
+  // Determinism check across independent flock instances
+  const sceneB = new THREE.Scene();
+  const alebrijesB = createSoaringAlebrijes(sceneB);
+  const batchesB = collectBatches(sceneB).instancedMeshes;
+  const bodyMatB = batchesB.find(
+    (m) => m.count === 12 && m.material.emissiveIntensity === 1.25,
+  )?.material;
+  const wingMatB = batchesB.find((m) => m.count === 24)?.material;
+
+  for (const [slot] of slots) {
+    assert.deepEqual(
+      bodyMatA[slot].image.data,
+      bodyMatB[slot].image.data,
+      `body.${slot} must be deterministic across instances`,
+    );
+    assert.deepEqual(
+      wingMatA[slot].image.data,
+      wingMatB[slot].image.data,
+      `wing.${slot} must be deterministic across instances`,
+    );
+    assert.notDeepEqual(
+      bodyMatA[slot].image.data,
+      wingMatA[slot].image.data,
+      `body.${slot} and wing.${slot} must use distinct folk-art patterns`,
+    );
+  }
+
+  // Disposal check: every procedural texture must be disposed cleanly, and repeated dispose() must not throw
+  const disposeCounts = new Map();
+  for (const tex of allTextures) {
+    disposeCounts.set(tex, 0);
+    const origDispose = tex.dispose.bind(tex);
+    tex.dispose = () => {
+      disposeCounts.set(tex, disposeCounts.get(tex) + 1);
+      return origDispose();
+    };
+  }
+
+  alebrijesA.dispose();
+  for (const tex of allTextures) {
+    assert.equal(
+      disposeCounts.get(tex),
+      1,
+      'expected every procedural texture to be disposed once',
+    );
+  }
+  assert.doesNotThrow(() => alebrijesA.dispose(), 'repeated dispose() must not throw');
+  alebrijesB.dispose();
 });
 
 test('shared alebrije materials inject per-instance emissive color hook and cache key', () => {
