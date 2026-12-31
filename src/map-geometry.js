@@ -1,5 +1,6 @@
 import { deriveGothicColliders } from '../shared/gothic-colliders.js';
-import { gothicModules, quads, transit, walks } from '../shared/navigation.js';
+import { gothicModules, quads, transit, walks, wizardingModules } from '../shared/navigation.js';
+import { deriveWizardingColliders } from '../shared/wizarding-colliders.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -16,13 +17,21 @@ export function resolveMapSurfaces(options = {}) {
     walks: sourceWalks = walks,
     quads: sourceQuads = quads,
     gothicModules: sourceGothicModules = gothicModules,
+    wizardingModules: sourceWizardingModules = wizardingModules,
   } = options && typeof options === 'object' ? options : {};
   const baseWalks = Array.isArray(sourceWalks) ? sourceWalks : [];
   const baseQuads = Array.isArray(sourceQuads) ? sourceQuads : [];
   const gothic = deriveGothicColliders(sourceGothicModules);
+  const wizarding = deriveWizardingColliders(sourceWizardingModules);
   return {
-    walks: gothic.walks.length ? [...baseWalks, ...gothic.walks] : baseWalks,
-    quads: gothic.quads.length ? [...baseQuads, ...gothic.quads] : baseQuads,
+    walks:
+      gothic.walks.length || wizarding.walks.length
+        ? [...baseWalks, ...gothic.walks, ...wizarding.walks]
+        : baseWalks,
+    quads:
+      gothic.quads.length || wizarding.quads.length
+        ? [...baseQuads, ...gothic.quads, ...wizarding.quads]
+        : baseQuads,
   };
 }
 

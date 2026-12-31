@@ -23,6 +23,7 @@ import {
   gothicModules as gothicModuleDefs,
   meetingScreens as meetingScreenDefs,
   overlays as overlayDefs,
+  wizardingModules as wizardingModuleDefs,
 } from '../shared/navigation.js';
 import {
   ADDITIVE_FOG_FRAGMENT_GLSL,
@@ -1514,6 +1515,28 @@ export function createWorld(canvas, names, initialGraphics) {
       },
     ),
   );
+  let wizardingVillage = null;
+  const ensureWizardingVillage = createSingleFlightLoader(() =>
+    Promise.all([import('./wizarding-village-modules.js'), import('./city-batching.js')]).then(
+      ([m, { applyAltitudeFogToCity }]) => {
+        if (disposed) return null;
+        applyAltitudeFog = applyAltitudeFogToCity;
+        wizardingVillage = m.buildWizardingVillageRuntime(scene, wizardingModuleDefs, {
+          pointScale: getPointScale(),
+          particleDensity: graphics.particleDensity,
+        });
+        applyAltitudeFogToCity(wizardingVillage.group, altitudeFogStrength);
+        const mountVillage = wizardingVillage.mount.bind(wizardingVillage);
+        wizardingVillage.mount = (defs) => {
+          const count = mountVillage(defs);
+          applyAltitudeFogToCity(wizardingVillage.group, altitudeFogStrength);
+          return count;
+        };
+        wizardingVillage.updateLod(camera.position, graphics);
+        return wizardingVillage;
+      },
+    ),
+  );
   let lanterns = null;
   let fireworks = null;
   let fireflies = null;
@@ -1572,6 +1595,7 @@ export function createWorld(canvas, names, initialGraphics) {
     if (fireworks) fireworks.setDensity(graphics.particleDensity);
     fountainSparkles?.setDensity(d);
     gothicCastle?.setCandleDensity(d);
+    wizardingVillage?.setAtmosphereDensity(d);
     alebrijes?.setDensity(graphics.particleDensity);
     npcSystem?.setDensity(graphics.particleDensity);
   }
@@ -1845,6 +1869,7 @@ export function createWorld(canvas, names, initialGraphics) {
     npcSystem?.setScale(pointScale);
     alebrijes?.setScale(pointScale);
     gothicCastle?.setCandleScale(pointScale);
+    wizardingVillage?.setAtmosphereScale(pointScale);
   }
 
   resize();
@@ -1948,6 +1973,21 @@ export function createWorld(canvas, names, initialGraphics) {
     getGothicCastleStats() {
       return gothicCastle?.getStats() ?? null;
     },
+    syncWizardingVillage(defs = wizardingModuleDefs) {
+      const apply = (v) => {
+        v?.mount(defs);
+        v?.updateLod(camera.position, graphics);
+        return v;
+      };
+      return wizardingVillage
+        ? Promise.resolve(apply(wizardingVillage))
+        : defs?.length
+          ? ensureWizardingVillage().then(apply)
+          : Promise.resolve(null);
+    },
+    getWizardingVillageStats() {
+      return wizardingVillage?.getStats() ?? null;
+    },
     getRendererInfo() {
       return readWebglRendererInfo(renderer.getContext?.());
     },
@@ -1975,6 +2015,7 @@ export function createWorld(canvas, names, initialGraphics) {
       });
       expansionOverlays?.updateLod?.(camera.position, graphics);
       gothicCastle?.updateLod?.(camera.position, graphics);
+      wizardingVillage?.updateLod?.(camera.position, graphics);
       if (!graphics.bloom) {
         disposePostProcessing();
       } else if (postProcessing) {
@@ -2214,6 +2255,7 @@ export function createWorld(canvas, names, initialGraphics) {
         screens.refreshLocale();
         if (overlayDefs.length || hasRuntimeBenches()) ensureExpansionOverlays();
         if (gothicModuleDefs.length) ensureGothicCastle();
+        if (wizardingModuleDefs.length) ensureWizardingVillage();
       }
       return Promise.all([districtSystems.init(), ensureAmbientParticles()]).then(
         ([systems]) => systems,
@@ -2511,6 +2553,7 @@ export function createWorld(canvas, names, initialGraphics) {
         target?.dispose();
       }
       gothicCastle?.dispose();
+      wizardingVillage?.dispose();
       lanterns =
         fireworks =
         fireflies =
@@ -2523,6 +2566,7 @@ export function createWorld(canvas, names, initialGraphics) {
         runtimeBenches =
         expansionOverlaysModule =
         gothicCastle =
+        wizardingVillage =
           null;
       if (voiceRangeHalo) {
         uiScene.remove(voiceRangeHalo.group);
@@ -2754,6 +2798,7 @@ export function createWorld(canvas, names, initialGraphics) {
       cityFarLod?.update(camera.position, graphics.preset);
       expansionOverlays?.updateLod?.(camera.position, graphics);
       gothicCastle?.updateLod?.(camera.position, graphics);
+      wizardingVillage?.updateLod?.(camera.position, graphics);
       syncCameraMatrix();
 
       sky.position.copy(camera.position);
@@ -2764,6 +2809,7 @@ export function createWorld(canvas, names, initialGraphics) {
       fountainSparkles?.update(ambientTime);
       fireflies?.update(ambientTime);
       gothicCastle?.updateCandles(ambientTime, reducedMotionActive);
+      wizardingVillage?.updateAtmosphere(ambientTime, reducedMotionActive);
       const nameplateBatch = npcSystem ?? characters.nameplateBatch;
       nameplateBatch?.beginNameplateFrame?.();
       try {

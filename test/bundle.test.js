@@ -32,6 +32,7 @@ const EXPECTED_NAV_KEYS = [
   'alebrijes',
   'overlays',
   'gothicModules',
+  'wizardingModules',
 ];
 
 test('production build emits a pruned district JSON asset and excludes district.json and dead keys from index bundle', async () => {
@@ -437,6 +438,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'hud-shell-',
       'expansion-overlays-',
       'gothic-castle-modules-',
+      'wizarding-village-modules-',
       'npcs-',
       'transit-',
       'particles-',

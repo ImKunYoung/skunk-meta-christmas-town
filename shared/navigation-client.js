@@ -24,6 +24,7 @@ export let alebrijes = [];
 export let meetingScreens = [];
 export let overlays = [];
 export let gothicModules = [];
+export let wizardingModules = [];
 export let transit = EMPTY_TRANSIT;
 export let doorwayCount = 0;
 export let benchCount = 0;
@@ -144,6 +145,7 @@ export const loadDistrictNav = createCachedLoader(() =>
       alebrijes = [],
       overlays = [],
       gothicModules = [],
+      wizardingModules = [],
     } = nav);
     benchCount ||= benches.length;
     eventCount ||= events.length;

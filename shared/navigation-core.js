@@ -12,6 +12,7 @@ import {
 } from './movement-constants.js';
 import { collectTransitPlatforms } from './navigation-shared.js';
 import { deriveRuntimeColliders } from './overlay-colliders.js';
+import { deriveWizardingColliders } from './wizarding-colliders.js';
 
 export { RUN_SPEED, WALK_SPEED };
 
@@ -614,11 +615,27 @@ export function createNavigation(initialDistrict = null, options = null) {
     const staticQuads = district.quads ?? [];
     const derived = deriveRuntimeColliders(district);
     const gothic = deriveGothicColliders(district.gothicModules);
-    const walks = gothic.walks.length ? [...staticWalks, ...gothic.walks] : staticWalks;
-    const quads = gothic.quads.length ? [...staticQuads, ...gothic.quads] : staticQuads;
-    boxes = gothic.boxes.length ? [...derived.boxes, ...gothic.boxes] : derived.boxes;
-    obbs = gothic.obbs.length ? [...derived.obbs, ...gothic.obbs] : derived.obbs;
-    circles = gothic.circles.length ? [...derived.circles, ...gothic.circles] : derived.circles;
+    const wizarding = deriveWizardingColliders(district.wizardingModules);
+    const walks =
+      gothic.walks.length || wizarding.walks.length
+        ? [...staticWalks, ...gothic.walks, ...wizarding.walks]
+        : staticWalks;
+    const quads =
+      gothic.quads.length || wizarding.quads.length
+        ? [...staticQuads, ...gothic.quads, ...wizarding.quads]
+        : staticQuads;
+    boxes =
+      gothic.boxes.length || wizarding.boxes.length
+        ? [...derived.boxes, ...gothic.boxes, ...wizarding.boxes]
+        : derived.boxes;
+    obbs =
+      gothic.obbs.length || wizarding.obbs.length
+        ? [...derived.obbs, ...gothic.obbs, ...wizarding.obbs]
+        : derived.obbs;
+    circles =
+      gothic.circles.length || wizarding.circles.length
+        ? [...derived.circles, ...gothic.circles, ...wizarding.circles]
+        : derived.circles;
 
     // Unified surfaces array: axis-aligned walks first, followed by curved/bumpy ribbon quads.
     // Quad format: [name, ax, ay, bx, by, cx, cy, dx, dy, h0, h1] where (a,b) is start edge at h0 and (d,c) is end edge at h1.
