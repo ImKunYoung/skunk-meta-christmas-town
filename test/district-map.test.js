@@ -3717,6 +3717,78 @@ test('District Map My level toggle selects player floor tier, announces via poli
   }
 });
 
+test('District Map elevation search hint restores focus inside modal when hiding and preserves external focus', () => {
+  const harness = setupDistrictMapHarness();
+  try {
+    const { map, byId } = harness;
+    map.open();
+
+    const elevationBar = byId.get('map-elevation-bar');
+    const allLevelsBtn = elevationBar.querySelector('[data-elevation-tier="all"]');
+    const summitBtn = elevationBar.querySelector('[data-elevation-tier="summit"]');
+    const mapStage = byId.get('district-map-stage');
+    const searchInput = byId.get('map-search');
+    const hintBox = byId.get('map-elevation-search-hint');
+    const showAllBtn = byId.get('map-elevation-show-all');
+
+    const parlorSpot = spots.find((s) => s.id === 'casa-w5-parlor');
+    const parlorName = localizeSpot(parlorSpot).name;
+
+    // 1. Trigger cross-tier search hint on Summit tier, focus #map-elevation-show-all, and activate it
+    elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
+    searchInput.value = parlorName;
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(hintBox.hidden, false);
+
+    showAllBtn.focus();
+    assert.equal(document.activeElement, showAllBtn);
+
+    showAllBtn.dispatchEvent({ type: 'click', target: showAllBtn });
+    assert.equal(map.getElevationTier(), 'all');
+    assert.equal(hintBox.hidden, true);
+    assert.equal(allLevelsBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(
+      document.activeElement,
+      allLevelsBtn,
+      'activating #map-elevation-show-all must move focus to [data-elevation-tier="all"] instead of document.body',
+    );
+    assert.notEqual(document.activeElement, document.body);
+
+    // 2. Clearing #map-search while focus is on #map-search hides the hint without stealing focus
+    elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
+    assert.equal(hintBox.hidden, false);
+
+    searchInput.focus();
+    assert.equal(document.activeElement, searchInput);
+
+    searchInput.value = '';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(hintBox.hidden, true);
+    assert.equal(
+      document.activeElement,
+      searchInput,
+      'hiding the hint while #map-search has focus must not steal focus from #map-search',
+    );
+
+    // 3. When [data-elevation-tier="all"] is not focusable, fallback moves focus to mapStage
+    searchInput.value = parlorName;
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(hintBox.hidden, false);
+
+    allLevelsBtn.hidden = true;
+    showAllBtn.focus();
+    showAllBtn.dispatchEvent({ type: 'click', target: showAllBtn });
+    assert.equal(hintBox.hidden, true);
+    assert.equal(
+      document.activeElement,
+      mapStage,
+      'when All levels chip is unavailable, focus must fall back to #district-map-stage',
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
 test('District Map keeps selected off-tier resident and alebrije pins dimmed while unmounting unselected off-tier pins', () => {
   const harness = setupDistrictMapHarness();
   try {
