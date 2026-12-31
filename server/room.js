@@ -6,10 +6,13 @@ import { WebSocket, WebSocketServer } from 'ws';
 import {
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_ROOM_MAX_BYTES,
+  getChatAttachmentKind,
   isAllowedChatImageMime,
   isValidChatAssetId,
   normalizeChatAttachmentAlt,
   normalizeChatImageDimension,
+  resolveChatAttachmentMime,
+  sanitizeChatAttachmentFilename,
 } from '../shared/chat-attachments.js';
 import { extractFirstExternalUrl, normalizeLinkPreview } from '../shared/chat-link-preview.js';
 import {
@@ -364,6 +367,116 @@ function decodeValidatedImageUpload(
     return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
   }
   return { ok: true, buffer, mimeType: detectedMime };
+}
+
+const OOXML_MIMES = new Set([
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+
+const TEXT_DOCUMENT_MIMES = new Set([
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'application/json',
+]);
+
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function hasPdfMagicBytes(buffer) {
+  return (
+    buffer.length >= 5 &&
+    buffer[0] === 0x25 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x44 &&
+    buffer[3] === 0x46 &&
+    buffer[4] === 0x2d
+  );
+}
+
+function hasZipMagicBytes(buffer) {
+  return (
+    buffer.length >= 4 &&
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    buffer[2] === 0x03 &&
+    buffer[3] === 0x04
+  );
+}
+
+function decodeValidatedChatAssetUpload(input, { maxBytes, invalidError, tooLargeError }) {
+  const rawDeclaredMime = typeof input.mimeType === 'string' ? input.mimeType.trim() : '';
+  const rawFilename = typeof input.filename === 'string' ? input.filename.trim() : '';
+  const resolvedMime = resolveChatAttachmentMime(rawDeclaredMime, rawFilename);
+  if (rawDeclaredMime && !resolvedMime) {
+    return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+  }
+  if (typeof input.data !== 'string' || !input.data.trim()) {
+    return { ok: false, response: { status: 400, error: invalidError } };
+  }
+  const rawData = input.data.trim();
+  const commaIdx = rawData.indexOf(',');
+  const base64Payload =
+    rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
+  const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
+  if (estimatedBytes > maxBytes + 16) {
+    return { ok: false, response: { status: 413, error: tooLargeError } };
+  }
+  const buffer = Buffer.from(base64Payload, 'base64');
+  if (buffer.length === 0) {
+    return { ok: false, response: { status: 400, error: invalidError } };
+  }
+  if (buffer.length > maxBytes) {
+    return { ok: false, response: { status: 413, error: tooLargeError } };
+  }
+
+  if (!resolvedMime || isAllowedChatImageMime(resolvedMime)) {
+    const detectedImageMime = detectImageMimeFromMagicBytes(buffer);
+    if (detectedImageMime && (!resolvedMime || resolvedMime === detectedImageMime)) {
+      return { ok: true, buffer, mimeType: detectedImageMime, kind: 'image' };
+    }
+    if (!resolvedMime && hasPdfMagicBytes(buffer)) {
+      return { ok: true, buffer, mimeType: 'application/pdf', kind: 'file' };
+    }
+    return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+  }
+
+  if (resolvedMime === 'application/pdf') {
+    if (!hasPdfMagicBytes(buffer)) {
+      return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+    }
+    return { ok: true, buffer, mimeType: resolvedMime, kind: 'file' };
+  }
+
+  if (OOXML_MIMES.has(resolvedMime)) {
+    if (!hasZipMagicBytes(buffer)) {
+      return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+    }
+    return { ok: true, buffer, mimeType: resolvedMime, kind: 'file' };
+  }
+
+  if (TEXT_DOCUMENT_MIMES.has(resolvedMime)) {
+    if (buffer.includes(0)) {
+      return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+    }
+    let decodedText = '';
+    try {
+      decodedText = UTF8_FATAL_DECODER.decode(buffer);
+    } catch {
+      return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+    }
+    if (resolvedMime === 'application/json') {
+      try {
+        JSON.parse(decodedText);
+      } catch {
+        return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+      }
+    }
+    return { ok: true, buffer, mimeType: resolvedMime, kind: 'file' };
+  }
+
+  return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
 }
 
 export function createTokenBucket(burst, interval, updatedAt, tokens = burst) {
@@ -1520,10 +1633,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
         parentRecord.scope === 'room'
           ? parentRecord.entry?.text ||
             parentRecord.entry?.attachment?.alt ||
-            (parentRecord.entry?.attachment ? '[Image]' : '')
+            (parentRecord.entry?.attachment?.kind === 'file'
+              ? parentRecord.entry.attachment.filename || '[File]'
+              : parentRecord.entry?.attachment
+                ? '[Image]'
+                : '')
           : parentRecord.text ||
             parentRecord.attachmentAlt ||
-            (parentRecord.attachmentAssetId ? '[Image]' : '');
+            (parentRecord.attachmentKind === 'file'
+              ? parentRecord.attachmentFilename || '[File]'
+              : parentRecord.attachmentAssetId
+                ? '[Image]'
+                : '');
       return {
         ok: true,
         replyTo: {
@@ -6137,8 +6258,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!body || typeof body !== 'object') {
         return { status: 400, error: 'image_invalid' };
       }
-      const decoded = decodeValidatedImageUpload(body, {
-        isAllowedMime: isAllowedChatImageMime,
+      const decoded = decodeValidatedChatAssetUpload(body, {
         maxBytes: CHAT_IMAGE_MAX_BYTES,
         invalidError: 'image_invalid',
         tooLargeError: 'image_too_large',
@@ -6146,10 +6266,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!decoded.ok) {
         return decoded.response;
       }
-      const { buffer, mimeType: detectedMime } = decoded;
-      const width = normalizeChatImageDimension(body.width);
-      const height = normalizeChatImageDimension(body.height);
+      const { buffer, mimeType: detectedMime, kind } = decoded;
+      const isImage = kind === 'image';
+      const width = isImage ? normalizeChatImageDimension(body.width) : null;
+      const height = isImage ? normalizeChatImageDimension(body.height) : null;
       const alt = normalizeChatAttachmentAlt(body.alt ?? '');
+      const filename = sanitizeChatAttachmentFilename(body.filename ?? '', detectedMime);
       if (!evictChatAssetsForBytes(buffer.length, peer.player.id)) {
         return { status: 507, error: 'chat_storage_full' };
       }
@@ -6161,6 +6283,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         url,
         buffer,
         mimeType: detectedMime,
+        kind: getChatAttachmentKind(detectedMime) ?? kind,
+        filename,
         bytes: buffer.length,
         width,
         height,
@@ -6180,6 +6304,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
           assetId,
           url,
           mimeType: detectedMime,
+          kind: record.kind,
+          filename,
+          bytes: buffer.length,
           ...(width !== null ? { width } : {}),
           ...(height !== null ? { height } : {}),
           alt,
@@ -8149,6 +8276,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
             assetId: pendingAsset.assetId,
             url: pendingAsset.url,
             mimeType: pendingAsset.mimeType,
+            kind: pendingAsset.kind,
+            filename: pendingAsset.filename,
+            bytes: pendingAsset.bytes,
             ...(pendingAsset.width !== null ? { width: pendingAsset.width } : {}),
             ...(pendingAsset.height !== null ? { height: pendingAsset.height } : {}),
             alt: pendingAsset.alt,
@@ -8204,7 +8334,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
             audienceIds: dmAudienceIds,
             reactions: new Map(),
             ...(attachmentMeta
-              ? { attachmentAssetId: attachmentMeta.assetId, attachmentAlt: attachmentMeta.alt }
+              ? {
+                  attachmentAssetId: attachmentMeta.assetId,
+                  attachmentAlt: attachmentMeta.alt,
+                  attachmentFilename: attachmentMeta.filename,
+                  attachmentKind: attachmentMeta.kind,
+                }
               : {}),
           };
           rememberScopedChat(messageId, dmRecord);
@@ -8287,7 +8422,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
             audienceIds,
             reactions: new Map(),
             ...(attachmentMeta
-              ? { attachmentAssetId: attachmentMeta.assetId, attachmentAlt: attachmentMeta.alt }
+              ? {
+                  attachmentAssetId: attachmentMeta.assetId,
+                  attachmentAlt: attachmentMeta.alt,
+                  attachmentFilename: attachmentMeta.filename,
+                  attachmentKind: attachmentMeta.kind,
+                }
               : {}),
           };
           rememberScopedChat(messageId, nearbyRecord);
@@ -8614,7 +8754,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           text: truncateChatSnippet(
             record.entry.text ||
               record.entry.attachment?.alt ||
-              (record.entry.attachment ? '[Image]' : ''),
+              (record.entry.attachment?.kind === 'file'
+                ? record.entry.attachment.filename || '[File]'
+                : record.entry.attachment
+                  ? '[Image]'
+                  : ''),
             CHAT_SNIPPET_MAX_LENGTH,
           ),
           ts: record.ts,

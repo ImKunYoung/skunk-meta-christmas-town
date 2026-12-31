@@ -2,6 +2,10 @@ import { createServer } from 'node:http';
 import { isIPv4 } from 'node:net';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
+import {
+  formatContentDispositionAttachment,
+  isAllowedChatImageMime,
+} from '../shared/chat-attachments.js';
 import { listenerAuthorities } from './addresses.js';
 import {
   attachRoom,
@@ -264,6 +268,12 @@ export function createCityServer(publicOrigin = null, options = {}) {
       return;
     }
     res.setHeader('Content-Type', result.asset.mimeType);
+    if (!isAllowedChatImageMime(result.asset.mimeType)) {
+      res.setHeader(
+        'Content-Disposition',
+        formatContentDispositionAttachment(result.asset.filename, result.asset.mimeType),
+      );
+    }
     res.setHeader('Cache-Control', 'private, max-age=3600, immutable');
     res.send(result.asset.buffer);
   });
