@@ -310,9 +310,6 @@
 }
 
 @media (max-width: 720px), (pointer: coarse) {
-  .quick-jump-group-list {
-    gap: 8px;
-  }
   .quick-jump-row {
     flex-direction: column;
     align-items: stretch;
