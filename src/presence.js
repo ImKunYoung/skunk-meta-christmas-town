@@ -11,6 +11,7 @@ import {
 import { normalizeVisitorProfile } from '../shared/profile.js';
 
 export const PRESENCE_ANNOUNCE_DEDUPE_KEY = 'presence-status';
+export const PRESENCE_MIC_PROMPT_TOAST_KEY = 'presence-mic-prompt';
 
 export function syncPresenceBadge(badge, effective, label, badgeAria) {
   if (!badge) return;
@@ -282,6 +283,47 @@ export function resolvePresenceAutoMute({
     muteOpenMic: openMicActive,
     reason: openMicActive ? (becameAway ? 'away' : 'afk') : null,
   };
+}
+
+export function resolveAfkReturnMicPrompt({
+  nextAfk = false,
+  autoMutedByAfk = false,
+  status = 'active',
+  micState = 'off',
+  quietMode = false,
+  micsLocked = false,
+} = {}) {
+  if (nextAfk || !autoMutedByAfk) {
+    return { showPrompt: false, clearAutoMuted: false, promptKind: null };
+  }
+  if (quietMode || micsLocked || micState === 'on' || micState === 'pending') {
+    return { showPrompt: false, clearAutoMuted: true, promptKind: null };
+  }
+  const normalizedStatus = normalizePresenceStatus(status);
+  return {
+    showPrompt: true,
+    clearAutoMuted: false,
+    promptKind: normalizedStatus === 'away' ? 'away-join' : 'afk-return',
+  };
+}
+
+export function resolveJoinMicAction({
+  savedJoinMuted = true,
+  status = 'active',
+  quietMode = false,
+  micsLocked = false,
+} = {}) {
+  if (savedJoinMuted) {
+    return { action: 'none' };
+  }
+  const normalizedStatus = normalizePresenceStatus(status);
+  if (normalizedStatus === 'away') {
+    if (quietMode || micsLocked) {
+      return { action: 'none' };
+    }
+    return { action: 'prompt-away' };
+  }
+  return { action: 'unmute' };
 }
 
 function computeNextRemainingChangeMs(remainingMs) {

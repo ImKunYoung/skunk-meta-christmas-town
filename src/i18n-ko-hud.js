@@ -83,6 +83,15 @@ export const MESSAGES_KO_HUD = {
   'presence.autoMuteAfkTitle': '부재중으로 마이크 꺼짐',
   'presence.autoMuteAfkDetail':
     '마이크가 자동으로 음소거되었습니다. 돌아오면 직접 마이크를 다시 켜 주세요.',
+  'presence.afkReturnMicTitle': '돌아오셨군요 — 마이크가 음소거되어 있습니다',
+  'presence.afkReturnMicDetail': '부재중일 때 마이크가 자동으로 음소거되었습니다.',
+  'presence.afkReturnUnmuteAction': '음소거 해제',
+  'presence.afkReturnUnmuteAria': '마이크 음소거 해제',
+  'presence.awayJoinMicTitle': '자리 비움 상태로 마이크가 꺼져 있습니다',
+  'presence.awayJoinMicDetail':
+    '현재 자리 비움 상태이므로 입장 시 마이크가 꺼진 채 유지되었습니다.',
+  'presence.awayJoinUnmuteAction': '활동 중으로 전환 및 음소거 해제',
+  'presence.awayJoinUnmuteAria': '상태를 활동 중으로 전환하고 마이크 음소거 해제',
   'hud.desktopAlerts': '데스크톱 알림',
   'hud.desktopAlertsOnTitle': '데스크톱 알림 켜짐',
   'hud.desktopAlertsOffTitle': '데스크톱 알림 꺼짐',

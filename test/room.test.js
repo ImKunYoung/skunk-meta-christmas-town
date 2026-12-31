@@ -6416,9 +6416,15 @@ test('server clears mic and speaking on AFK or Away and suppresses voice frames 
     speaking: false,
   });
 
-  // Even if a client sends mic: true while AFK, relayVoice and handleVoiceCaption suppress output
+  // Even if a client sends mic: true while AFK, server rejects it with mic: false and suppresses relay
   speaker.send({ type: 'mic', enabled: true });
-  await listener.nextPacket('voice');
+  const afkRejectedVoice = await listener.nextPacket('voice');
+  assert.deepEqual(afkRejectedVoice, {
+    type: 'voice',
+    id: speaker.welcome.self.id,
+    mic: false,
+    speaking: false,
+  });
   const heardWhileAfk = [];
   const onBinary = (data, isBinary) => {
     if (isBinary) heardWhileAfk.push(data);
@@ -6435,8 +6441,6 @@ test('server clears mic and speaking on AFK or Away and suppresses voice frames 
   );
 
   // Returning from AFK keeps mic muted until explicit unmute; re-enabling while Active restores relay
-  speaker.send({ type: 'mic', enabled: false });
-  await listener.nextPacket('voice');
   speaker.send({ type: 'status', afk: false });
   const activeAgain = await listener.nextPacket('status');
   assert.equal(activeAgain.afk, false);

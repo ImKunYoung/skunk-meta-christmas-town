@@ -112,8 +112,8 @@ test('src/main.js lazily initializes voice on drawer toggle, stops loopback on c
 
   assert.match(
     hudSrc,
-    /if \(!savedJoinMuted\)\s*\{\s*requestMicToggle\(\);/,
-    'handleWelcome must start live capture when visitor chose to join unmuted',
+    /const joinMicAction = resolveJoinMicAction\(\{[\s\S]*?savedJoinMuted[\s\S]*?if \(joinMicAction\.action === 'prompt-away'\)[\s\S]*?else if \(joinMicAction\.action === 'unmute'\)\s*\{\s*requestMicToggle\(\);/,
+    'handleWelcome must guard Away joins and start live capture when visitor chose to join unmuted',
   );
   assert.match(
     hudSrc,

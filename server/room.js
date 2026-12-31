@@ -7379,6 +7379,30 @@ export function attachRoom(http, publicOrigin, options = {}) {
           }
           return;
         }
+        if (nextMic && (peer.player.afk || peer.player.status === 'away')) {
+          const wasActive = Boolean(peer.player.mic || peer.player.speaking);
+          peer.player.mic = false;
+          peer.player.speaking = false;
+          const allowed = consumeToken(peer.rateLimits.mic);
+          if (wasActive || allowed) {
+            broadcast({
+              type: 'voice',
+              id: peer.player.id,
+              mic: false,
+              speaking: false,
+            });
+          }
+          if (allowed) {
+            send(
+              socket,
+              JSON.stringify({
+                type: 'mic_rejected',
+                reason: peer.player.status === 'away' ? 'away' : 'afk',
+              }),
+            );
+          }
+          return;
+        }
         const nextSpeaking = nextMic ? peer.player.speaking : false;
         if (peer.player.mic !== nextMic || peer.player.speaking !== nextSpeaking) {
           if (consumeToken(peer.rateLimits.mic)) {
@@ -7402,7 +7426,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'speaking' && typeof message.speaking === 'boolean') {
         const nextSpeaking =
-          peer.player.mic && !(micsLocked && !isRoomModerator(peer)) && message.speaking;
+          peer.player.mic &&
+          !peer.player.afk &&
+          peer.player.status !== 'away' &&
+          !(micsLocked && !isRoomModerator(peer)) &&
+          message.speaking;
         if (peer.player.speaking !== nextSpeaking && consumeToken(peer.rateLimits.speaking)) {
           peer.player.speaking = nextSpeaking;
           broadcast({
