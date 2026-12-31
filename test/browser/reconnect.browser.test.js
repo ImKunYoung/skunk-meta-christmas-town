@@ -69,25 +69,50 @@ async function throttleAnimationFrames(page, { controllable = false } = {}) {
     const origRAF = window.requestAnimationFrame.bind(window);
     let paused = false;
     let stepBudget = 0;
+    let lastDeliveredTs = 0;
     const pending = [];
+    const stepWaiters = [];
     const flush = () => {
       while (pending.length > 0 && (!paused || stepBudget > 0)) {
-        const cb = pending.shift();
-        if (paused) stepBudget -= 1;
+        const isStepped = paused;
+        if (isStepped) stepBudget -= 1;
+        const batch = pending.splice(0, pending.length);
+        const waiter = isStepped ? stepWaiters.shift() : null;
         origRAF((ts) => {
-          cb(ts);
+          const minTs = isStepped ? lastDeliveredTs + 160 : lastDeliveredTs;
+          const deliveredTs = Math.max(ts, minTs);
+          lastDeliveredTs = deliveredTs;
+          try {
+            for (const cb of batch) {
+              cb(deliveredTs);
+            }
+          } finally {
+            waiter?.();
+          }
         });
       }
     };
     if (enableControl) {
       window.__setRafPaused = (next) => {
         paused = Boolean(next);
-        if (!paused) flush();
+        if (!paused) {
+          stepBudget = 0;
+          flush();
+          while (stepWaiters.length > 0) {
+            stepWaiters.shift()();
+          }
+        }
       };
-      window.__stepOneRaf = () => {
-        stepBudget += 1;
-        flush();
-      };
+      window.__stepOneRaf = () =>
+        new Promise((resolve) => {
+          if (!paused) {
+            origRAF(() => resolve());
+            return;
+          }
+          stepBudget += 1;
+          stepWaiters.push(resolve);
+          flush();
+        });
     }
     window.requestAnimationFrame = (cb) => {
       if (paused) {
@@ -107,7 +132,9 @@ async function throttleAnimationFrames(page, { controllable = false } = {}) {
             flush();
             return;
           }
-          cb(ts);
+          const deliveredTs = Math.max(ts, lastDeliveredTs);
+          lastDeliveredTs = deliveredTs;
+          cb(deliveredTs);
         });
       }, 350);
     };
@@ -385,7 +412,7 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
 });
 
 test('reconnect restores transit ETA visibility when ETA text matches pre-disconnect value', {
-  timeout: 90_000,
+  timeout: 120_000,
 }, async (t) => {
   let server = await startCityServer();
   t.after(() => server.stop());
@@ -395,6 +422,7 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
 
   const context = await browser.newContext({
     viewport: { width: 1280, height: 760 },
+    deviceScaleFactor: 0.25,
   });
   const page = await context.newPage();
   const errors = [];
@@ -434,11 +462,38 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
 
       const transitEta = page.locator('#transit-eta');
       await transitEta.waitFor({ state: 'visible', timeout: 30_000 });
-      // Freeze simulation frames atomically with reading the ETA so the trolley cannot dock or
-      // tick into a different 1-second bucket while the server stops and restarts.
-      const etaBefore = await page.evaluate(() => {
+      // Freeze simulation frames and step until #transit-eta decrements into a fresh >=2s bucket.
+      // Because checkInteractions() runs before world.frame() (clamped to MAX_FRAME_STEP_SECONDS =
+      // 0.21s), pausing immediately after a decrement leaves at least 0.58s before the next second
+      // boundary so stepping one frame after reconnect always renders the exact pre-disconnect ETA.
+      const etaBefore = await page.evaluate(async () => {
+        const readEta = () => {
+          const el = document.querySelector('#transit-eta');
+          if (!el || el.hidden) return { text: '', seconds: null };
+          const text = el.textContent?.trim() ?? '';
+          const match = text.match(/(\d+)s\b/);
+          return { text, seconds: match ? Number(match[1]) : null };
+        };
+
         window.__setRafPaused(true);
-        return document.querySelector('#transit-eta')?.textContent?.trim() ?? '';
+        let prevSeconds = readEta().seconds;
+        const maxSteps = 200;
+        for (let step = 0; step < maxSteps; step += 1) {
+          await window.__stepOneRaf();
+          const current = readEta();
+          if (
+            current.seconds !== null &&
+            prevSeconds !== null &&
+            current.seconds < prevSeconds &&
+            current.seconds >= 2
+          ) {
+            return current.text;
+          }
+          prevSeconds = current.seconds;
+        }
+        throw new Error(
+          `Transit ETA did not enter a fresh >=2s bucket within ${maxSteps} stepped frames (last: ${JSON.stringify(readEta())})`,
+        );
       });
       assert.ok(etaBefore.length > 0, 'Expected non-empty transit ETA before disconnect');
 
