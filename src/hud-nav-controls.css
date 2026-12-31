@@ -378,6 +378,9 @@
   }
 }
 @media (pointer: coarse) and (max-width: 420px) {
+  #ghost-toggle {
+    display: none;
+  }
   .touch-controls {
     grid-row: 4;
     grid-column: 1;
