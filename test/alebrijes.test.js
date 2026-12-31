@@ -185,6 +185,9 @@ test('shared alebrije materials attach deterministic folk-art PBR and selective 
     8,
     'expected 8 distinct procedural DataTextures (4 body + 4 wing/tail)',
   );
+  for (const tex of allTextures) {
+    assert.equal(tex.anisotropy, 1, 'default anisotropy must stay 1 when no option is provided');
+  }
 
   // Determinism check across independent flock instances
   const sceneB = new THREE.Scene();
@@ -234,6 +237,82 @@ test('shared alebrije materials attach deterministic folk-art PBR and selective 
   }
   assert.doesNotThrow(() => alebrijesA.dispose(), 'repeated dispose() must not throw');
   alebrijesB.dispose();
+});
+
+test('createSoaringAlebrijes applies initial anisotropy clamping and supports live setAnisotropy preset updates', () => {
+  const collectTextures = (scene) => {
+    const mats = [...new Set(collectBatches(scene).instancedMeshes.map((m) => m.material))];
+    return mats.flatMap((m) => [m.map, m.roughnessMap, m.bumpMap, m.emissiveMap]);
+  };
+
+  // Initial option clamping against maxAnisotropy and invalid values
+  const sceneClamped = new THREE.Scene();
+  const flockClamped = createSoaringAlebrijes(sceneClamped, undefined, {
+    anisotropy: 8,
+    maxAnisotropy: 4,
+  });
+  const clampedTextures = collectTextures(sceneClamped);
+  assert.equal(clampedTextures.length, 8);
+  for (const tex of clampedTextures) {
+    assert.equal(tex.anisotropy, 4, 'initial anisotropy must clamp to maxAnisotropy');
+  }
+  flockClamped.dispose();
+
+  const sceneInvalid = new THREE.Scene();
+  const flockInvalid = createSoaringAlebrijes(sceneInvalid, undefined, {
+    anisotropy: 0,
+  });
+  for (const tex of collectTextures(sceneInvalid)) {
+    assert.equal(tex.anisotropy, 1, 'non-positive initial anisotropy must clamp to 1');
+  }
+  flockInvalid.dispose();
+
+  // Live updates across Low (2x), Medium (4x), High (8x), software cap (1x), and no-op stability
+  const scene = new THREE.Scene();
+  const flock = createSoaringAlebrijes(scene);
+  const textures = collectTextures(scene);
+  assert.equal(textures.length, 8);
+
+  for (const tex of textures) {
+    assert.equal(tex.anisotropy, 1);
+  }
+
+  for (const tier of [2, 4, 8]) {
+    const versionsBefore = textures.map((tex) => tex.version);
+    assert.equal(flock.setAnisotropy(tier, 8), 8, `expected all 8 maps updated for ${tier}x`);
+    textures.forEach((tex, idx) => {
+      assert.equal(tex.anisotropy, tier, `expected anisotropy ${tier}x`);
+      assert.equal(tex.version, versionsBefore[idx] + 1, 'expected tex.version bump on change');
+      assert.equal(tex.generateMipmaps, true);
+      assert.equal(tex.minFilter, THREE.LinearMipmapLinearFilter);
+      assert.equal(tex.magFilter, THREE.LinearFilter);
+    });
+
+    // No-op when anisotropy is unchanged must leave tex.version stable
+    const stableVersions = textures.map((tex) => tex.version);
+    assert.equal(flock.setAnisotropy(tier, 8), 0, `expected no-op for unchanged ${tier}x`);
+    textures.forEach((tex, idx) => {
+      assert.equal(tex.anisotropy, tier);
+      assert.equal(
+        tex.version,
+        stableVersions[idx],
+        'unchanged anisotropy must not increment tex.version',
+      );
+    });
+  }
+
+  // Software renderer clamp (maxAnisotropy = 1)
+  assert.equal(flock.setAnisotropy(8, 1), 8, 'expected clamp to 1 to update all 8 textures');
+  for (const tex of textures) {
+    assert.equal(tex.anisotropy, 1);
+  }
+  const versionsAtOne = textures.map((tex) => tex.version);
+  assert.equal(flock.setAnisotropy(Number.NaN, 1), 0, 'invalid anisotropy at 1 must be a no-op');
+  textures.forEach((tex, idx) => {
+    assert.equal(tex.version, versionsAtOne[idx]);
+  });
+
+  flock.dispose();
 });
 
 test('shared alebrije materials inject per-instance emissive color hook and cache key', () => {

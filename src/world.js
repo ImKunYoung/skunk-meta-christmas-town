@@ -1432,7 +1432,10 @@ export function createWorld(canvas, names, initialGraphics) {
     if (disposed || !createAlebrijesFlock) return null;
     if (alebrijes?.syncDefinitions(defs)) return alebrijes;
     alebrijes?.dispose();
-    alebrijes = createAlebrijesFlock(scene, defs?.length ? defs : undefined);
+    alebrijes = createAlebrijesFlock(scene, defs?.length ? defs : undefined, {
+      anisotropy: effectiveAnisotropy,
+      maxAnisotropy: effectiveMaxAnisotropy,
+    });
     alebrijes.setScale(getPointScale());
     alebrijes.setDensity(graphics.particleDensity);
     return alebrijes;
@@ -1679,6 +1682,7 @@ export function createWorld(canvas, names, initialGraphics) {
   function applyTextureFiltering() {
     effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, effectiveMaxAnisotropy);
     screens.setAnisotropy(effectiveAnisotropy);
+    alebrijes?.setAnisotropy?.(effectiveAnisotropy, effectiveMaxAnisotropy);
     for (const target of surfaceTextureTargets) {
       applyObjectTextureFiltering(target, effectiveAnisotropy, effectiveMaxAnisotropy);
     }

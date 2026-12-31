@@ -10,6 +10,7 @@ import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { scaleParticleCount } from './graphics.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
+import { applySurfaceTextureFiltering } from './texture-filtering.js';
 
 export const ARCHETYPE_PROFILES = Object.freeze({
   eagle: Object.freeze({
@@ -410,6 +411,16 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     wingTextures.bumpMap,
     wingTextures.emissiveMap,
   ];
+  function setAnisotropy(nextAnisotropy, maxAnisotropy) {
+    let updated = 0;
+    for (const tex of ownedTextures) {
+      if (applySurfaceTextureFiltering(tex, nextAnisotropy, maxAnisotropy)) {
+        updated += 1;
+      }
+    }
+    return updated;
+  }
+  setAnisotropy(options?.anisotropy, options?.maxAnisotropy);
 
   const matA = createAlebrijeMaterial(1.25, bodyTextures);
   const matB = createAlebrijeMaterial(1.4, wingTextures);
@@ -1089,6 +1100,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     dispose,
     setDensity: (density) => stardust.setDensity(density),
     setScale: (scale) => stardust.setScale(scale),
+    setAnisotropy,
     getDefinitions: () => specs.slice(),
     getPositions,
     getPositionById,
