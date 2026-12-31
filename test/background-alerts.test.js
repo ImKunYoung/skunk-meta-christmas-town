@@ -557,3 +557,87 @@ test('recordBackgroundChat dispatches localized group mention desktop notificati
   }
   assert.equal(h.notifications.length, 3);
 });
+
+test('recordBackgroundChat filters muted channels and DMs while preserving direct @mention bypass under active global alerts', () => {
+  setLocale('en');
+  const h = createHarness({ permission: 'granted', initialSaved: 'on', hidden: true });
+
+  // Routine muted channel message does not increment tab count or dispatch desktop alert
+  const routineRes = h.controller.recordBackgroundChat({
+    id: 'peer-1',
+    name: 'Elena',
+    text: 'Routine chatter',
+    dm: false,
+    hasSelfMention: false,
+    hasGroupMention: false,
+    chatAlertsEnabled: true,
+    isMuted: true,
+  });
+  assert.equal(routineRes, false);
+  assert.equal(h.doc.title, 'Coco · Land of the Dead');
+  assert.equal(h.notifications.length, 0);
+
+  // Muted DM and muted group mention also stay silenced
+  assert.equal(
+    h.controller.recordBackgroundChat({
+      id: 'peer-1',
+      name: 'Elena',
+      text: 'Muted DM ping',
+      dm: true,
+      hasSelfMention: false,
+      chatAlertsEnabled: true,
+      isMuted: true,
+    }),
+    false,
+  );
+  assert.equal(
+    h.controller.recordBackgroundChat({
+      id: 'peer-2',
+      name: 'Mateo',
+      text: '@everyone in muted room',
+      dm: false,
+      hasSelfMention: false,
+      hasGroupMention: true,
+      groupMentionKind: 'everyone',
+      chatAlertsEnabled: true,
+      isMuted: true,
+    }),
+    false,
+  );
+  assert.equal(h.doc.title, 'Coco · Land of the Dead');
+  assert.equal(h.notifications.length, 0);
+
+  // Direct @mention bypasses channel mute when global chatAlertsEnabled is true and not DND
+  const mentionRes = h.controller.recordBackgroundChat({
+    id: 'peer-2',
+    name: 'Mateo',
+    text: 'Hey @Luna check this',
+    dm: false,
+    hasSelfMention: true,
+    chatAlertsEnabled: true,
+    isMuted: true,
+  });
+  assert.equal(mentionRes, true);
+  assert.equal(h.doc.title, '(1) Coco · Land of the Dead');
+  assert.equal(h.notifications.length, 1);
+  assert.equal(h.notifications[0].title, 'Mateo mentioned you');
+
+  // Top-level overrides (global chatAlertsEnabled=false, quietMode, busy) silence even @mentions on muted channels
+  for (const override of [{ chatAlertsEnabled: false }, { quietMode: true }, { status: 'busy' }]) {
+    assert.equal(
+      h.controller.recordBackgroundChat({
+        id: 'peer-3',
+        name: 'Sofia',
+        text: 'Urgent @Luna',
+        dm: false,
+        hasSelfMention: true,
+        chatAlertsEnabled: true,
+        isMuted: true,
+        ...override,
+      }),
+      false,
+    );
+  }
+  assert.equal(h.doc.title, '(1) Coco · Land of the Dead');
+  assert.equal(h.notifications.length, 1);
+});

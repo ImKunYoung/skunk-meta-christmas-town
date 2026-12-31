@@ -12,9 +12,46 @@ import { createTablistController } from './focus.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 
 export const CHAT_CHANNEL_TABS = Object.freeze(['all', 'room', 'nearby', 'dm']);
+export const CHAT_MUTE_CHANNELS = Object.freeze(['room', 'nearby', 'dm']);
 export const CHAT_CHANNEL_BUFFER_LIMIT = CHAT_REACTION_RETENTION_LIMIT;
 
 const VALID_TABS = new Set(CHAT_CHANNEL_TABS);
+const VALID_MUTE_CHANNELS = new Set(CHAT_MUTE_CHANNELS);
+
+export function parseSavedChatChannelMutes(raw) {
+  const base = { room: false, nearby: false, dm: false, dmPartners: [] };
+  if (!raw) return base;
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return base;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object') return base;
+  const partners = [];
+  if (Array.isArray(parsed.dmPartners)) {
+    const seen = new Set();
+    for (const id of parsed.dmPartners) {
+      if (typeof id === 'string' && id && !seen.has(id)) {
+        seen.add(id);
+        partners.push(id);
+      }
+    }
+  }
+  return {
+    room: Boolean(parsed.room),
+    nearby: Boolean(parsed.nearby),
+    dm: Boolean(parsed.dm),
+    dmPartners: partners,
+  };
+}
+
+export function serializeChatChannelMutes(state) {
+  const normalized = parseSavedChatChannelMutes(state);
+  return JSON.stringify(normalized);
+}
 
 export function normalizeClientLinkPreview(p) {
   if (!p || typeof p !== 'object' || typeof p.url !== 'string' || !/^https?:\/\//i.test(p.url)) {
@@ -92,7 +129,10 @@ function reactionsMapsEqual(a, b) {
   return true;
 }
 
-export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {}) {
+export function createChatChannelStore({
+  limit = CHAT_CHANNEL_BUFFER_LIMIT,
+  initialMutes = null,
+} = {}) {
   const maxItems = Number.isInteger(limit) && limit > 0 ? limit : CHAT_CHANNEL_BUFFER_LIMIT;
   const buffers = {
     room: [],
@@ -104,6 +144,13 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     nearby: 0,
     dm: 0,
   };
+  const initialMuteState = parseSavedChatChannelMutes(initialMutes);
+  const mutedChannels = {
+    room: initialMuteState.room,
+    nearby: initialMuteState.nearby,
+    dm: initialMuteState.dm,
+  };
+  const mutedDmPartners = new Set(initialMuteState.dmPartners);
   const dmUnreadByPartner = new Map();
   let dmUnreadFallback = 0;
   const entriesById = new Map();
@@ -212,6 +259,74 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
 
   function getTotalUnread() {
     return unread.room + unread.nearby + unread.dm;
+  }
+
+  function getMuteState() {
+    return {
+      room: mutedChannels.room,
+      nearby: mutedChannels.nearby,
+      dm: mutedChannels.dm,
+      dmPartners: [...mutedDmPartners],
+    };
+  }
+
+  function setChannelMuted(channel, muted) {
+    if (typeof channel !== 'string' || !VALID_MUTE_CHANNELS.has(channel)) {
+      return { changed: false, muted: false, state: getMuteState() };
+    }
+    const next = Boolean(muted);
+    const changed = mutedChannels[channel] !== next;
+    mutedChannels[channel] = next;
+    return { changed, muted: next, state: getMuteState() };
+  }
+
+  function isChannelMuted(channel) {
+    return typeof channel === 'string' && Boolean(mutedChannels[channel]);
+  }
+
+  function setDmPartnerMuted(partnerId, muted) {
+    if (typeof partnerId !== 'string' || !partnerId) {
+      return { changed: false, muted: false, partnerId: null, state: getMuteState() };
+    }
+    const next = Boolean(muted);
+    const had = mutedDmPartners.has(partnerId);
+    if (next) mutedDmPartners.add(partnerId);
+    else mutedDmPartners.delete(partnerId);
+    return { changed: had !== next, muted: next, partnerId, state: getMuteState() };
+  }
+
+  function isDmPartnerMuted(partnerId) {
+    return typeof partnerId === 'string' && partnerId.length > 0 && mutedDmPartners.has(partnerId);
+  }
+
+  function hasAnyMuted() {
+    return (
+      mutedChannels.room || mutedChannels.nearby || mutedChannels.dm || mutedDmPartners.size > 0
+    );
+  }
+
+  function isMessageMuted(entry, { selfId = null } = {}) {
+    if (!entry || typeof entry !== 'object') return false;
+    const channel = entry.channel ?? resolveMessageChannel(entry);
+    if (channel === 'dm') {
+      if (mutedChannels.dm) return true;
+      const partnerId = entry.partnerId ?? resolveDmPartner(entry, selfId)?.id ?? null;
+      return Boolean(partnerId && mutedDmPartners.has(partnerId));
+    }
+    return Boolean(mutedChannels[channel]);
+  }
+
+  function getUnmutedUnreadTotal() {
+    let total = 0;
+    if (!mutedChannels.room) total += unread.room;
+    if (!mutedChannels.nearby) total += unread.nearby;
+    if (!mutedChannels.dm) {
+      total += dmUnreadFallback;
+      for (const [partnerId, count] of dmUnreadByPartner.entries()) {
+        if (!mutedDmPartners.has(partnerId)) total += count;
+      }
+    }
+    return total;
   }
 
   function isChannelVisible(channel, tab = activeTab) {
@@ -560,6 +675,8 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
       lastTimestamp,
       messageCount,
       unreadCount: dmUnreadByPartner.get(id) ?? 0,
+      muted: mutedChannels.dm || mutedDmPartners.has(id),
+      partnerMuted: mutedDmPartners.has(id),
     }));
   }
 
@@ -683,6 +800,14 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     clearAllUnread,
     getUnreadCounts,
     getTotalUnread,
+    getUnmutedUnreadTotal,
+    setChannelMuted,
+    isChannelMuted,
+    setDmPartnerMuted,
+    isDmPartnerMuted,
+    getMuteState,
+    hasAnyMuted,
+    isMessageMuted,
     getBufferCounts,
     reset,
   };
@@ -726,13 +851,29 @@ export function createChatTabsController({
     return next;
   }
 
-  function syncBadges(unreadCounts = {}, { getTabLabel = null, formatUnreadAria = null } = {}) {
+  function syncBadges(
+    unreadCounts = {},
+    {
+      getTabLabel = null,
+      formatUnreadAria = null,
+      mutedChannels = null,
+      formatMutedAria = null,
+      formatMutedUnreadAria = null,
+    } = {},
+  ) {
     const activeId = controller.getActiveTab();
     for (const entry of entries) {
       const isSelected = entry.id === activeId;
+      const isMuted = entry.id !== 'all' && Boolean(mutedChannels?.[entry.id]);
       const rawCount = entry.id === 'all' ? 0 : Number(unreadCounts[entry.id] ?? 0);
       const count = !isSelected && Number.isFinite(rawCount) && rawCount > 0 ? rawCount : 0;
+      entry.button.classList?.toggle?.('is-muted', isMuted);
+      if (isMuted) entry.button.setAttribute?.('data-muted', 'true');
+      else entry.button.removeAttribute?.('data-muted');
       if (entry.badge) {
+        entry.badge.classList?.toggle?.('is-muted', isMuted);
+        if (isMuted) entry.badge.setAttribute?.('data-muted', 'true');
+        else entry.badge.removeAttribute?.('data-muted');
         if (count > 0) {
           entry.badge.textContent = formatUnreadBadgeCount(count);
           entry.badge.hidden = false;
@@ -743,8 +884,12 @@ export function createChatTabsController({
       }
       if (getTabLabel) {
         const label = getTabLabel(entry.id);
-        if (count > 0 && formatUnreadAria) {
+        if (count > 0 && isMuted && formatMutedUnreadAria) {
+          entry.button.setAttribute('aria-label', formatMutedUnreadAria(label, count));
+        } else if (count > 0 && formatUnreadAria) {
           entry.button.setAttribute('aria-label', formatUnreadAria(label, count));
+        } else if (isMuted && formatMutedAria) {
+          entry.button.setAttribute('aria-label', formatMutedAria(label));
         } else {
           entry.button.removeAttribute?.('aria-label');
         }
