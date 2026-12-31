@@ -121,6 +121,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'expansion-overlays',
       'npcs',
       'transit',
+      'particles',
+      'arrival-media-check',
       'presentation-screens',
       'city-batching',
     ]) {
@@ -281,6 +283,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'shared/webcam.js',
       'src/webcam-runtime.js',
       'src/arrival-camera-preview.js',
+      'src/arrival-media-check.js',
+      'src/particles.js',
+      'src/audio-check-ui.js',
+      'src/audio-output.js',
     ]) {
       assert.equal(
         entryModuleIds.has(deferredModule),
@@ -433,6 +439,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'gothic-castle-modules-',
       'npcs-',
       'transit-',
+      'particles-',
+      'arrival-media-check-',
       'calavera-',
       'pathfinding-',
       'presentation-screens-',
@@ -538,10 +546,15 @@ test('production build emits a pruned district JSON asset and excludes district.
       'npc-dialogue-ko chunk must contain Korean NPC dialogue lines',
     );
 
-    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, webcam capture/preview, gothic-colliders, and deferred features; includes 20 feature-scoped locale dynamic import stubs in i18n-core.js and shared chunk preload manifest entries).
+    // Main JS entry must stay under the post-split byte budget with >= 10% free headroom (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, ambient particles, pre-join media check, webcam capture/preview, gothic-colliders, and deferred features; includes 20 feature-scoped locale dynamic import stubs in i18n-core.js and shared chunk preload manifest entries).
+    const indexBytes = Buffer.byteLength(indexJs, 'utf8');
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 142_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 142,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, webcam, or deferred modules may have merged back in`,
+      indexBytes < 142_000,
+      `index bundle (${indexBytes} bytes) exceeds 142,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, particles, arrival-media-check, webcam, or deferred modules may have merged back in`,
+    );
+    assert.ok(
+      indexBytes <= Math.floor(142_000 * 0.9),
+      `index bundle (${indexBytes} bytes) must keep at least 10% free headroom below 142,000 B`,
     );
     // Main render-blocking CSS must exclude lazy webcam bubble/preview styles and stay under 34,000 B.
     for (const deferredCssSelector of [

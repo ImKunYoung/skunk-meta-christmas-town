@@ -811,8 +811,14 @@ test('src/main.js guards voice init races, pendingMapOpen close cancellation, an
     lazyAudioBlock.includes('return ensureEngine.peek() ?? Promise.resolve(engine);'),
     'whenPendingLoad must observe in-flight audio load via ensureEngine.peek()',
   );
+  const arrivalMediaCheckJs = await readFile(
+    path.join(rootDir, 'src/arrival-media-check.js'),
+    'utf8',
+  );
   assert.ok(
-    mainJs.includes('const played = await cocoAudio.playTestTone();\n  if (!played)'),
+    arrivalMediaCheckJs.includes(
+      'const played = await cocoAudio.playTestTone();\n    if (!played)',
+    ),
     'speakerTestButton must immediately clear playing state when lazy audio load fails',
   );
 });

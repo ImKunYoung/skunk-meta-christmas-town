@@ -1,17 +1,9 @@
 import * as THREE from 'three';
 import { fountains as fountainDefs } from '../shared/navigation.js';
+import { ADDITIVE_FOG_FRAGMENT_GLSL } from './atmospheric-fog.js';
 import { scaleParticleCount } from './graphics.js';
 
-export const ADDITIVE_FOG_FRAGMENT_GLSL = /* glsl */ `
-#ifdef USE_FOG
-#ifdef FOG_EXP2
-float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-#else
-float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
-#endif
-col *= (1.0 - fogFactor);
-#endif
-`;
+export { ADDITIVE_FOG_FRAGMENT_GLSL };
 
 const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
 uniform float uOpacity;
