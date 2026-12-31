@@ -2467,3 +2467,117 @@ test('opt-in clock tower entryWidth, crenellated-parapet southParapet, and candl
   const hallSpandrelsBuilt = buildSingleModuleWithFar(hallSpandrels);
   assert.equal(hallSpandrelsBuilt.parts.length, hallDefaultBuilt.parts.length + 2);
 });
+
+test('far-LOD Gothic builders ground Clock Tower spire, openArcade gallery roofs, and Candlelit Hall piers with zero vertical gaps', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const gothicModules = district.gothicModules ?? [];
+
+  // 1. gothic-clock-tower: 4 iron observatory columns + iron ring beam bridge deckFloor to spireBaseY
+  const clockDef = gothicModules.find((m) => m.id === 'gothic-clock-tower');
+  assert.ok(clockDef, 'expected gothic-clock-tower in shared/district.json');
+  const clockBuilt = buildSingleModuleWithFar(clockDef);
+  assert.ok(
+    clockBuilt.farParts.length < clockBuilt.parts.length,
+    `clock tower farParts (${clockBuilt.farParts.length}) must stay below near parts (${clockBuilt.parts.length})`,
+  );
+  const deckFloor = clockDef.floor + (clockDef.shaftHeight ?? 14.0);
+  const domeBaseY = deckFloor + 3.4;
+  const spireBaseY = domeBaseY + 0.24;
+  const farClockIron = clockBuilt.farParts.filter(
+    (p) => p.geoKey === 'unit-box' && p.matKey === 'wrought-iron',
+  );
+  const farClockCols = farClockIron.filter(
+    (p) => Math.abs(p.box.min.y - deckFloor) < 0.02 && Math.abs(p.box.max.y - domeBaseY) < 0.02,
+  );
+  assert.equal(farClockCols.length, 4, 'expected 4 far-LOD observatory columns on Clock Tower');
+  const farRingBeam = farClockIron.find(
+    (p) => Math.abs(p.box.min.y - domeBaseY) < 0.02 && Math.abs(p.box.max.y - spireBaseY) < 0.02,
+  );
+  assert.ok(farRingBeam, 'expected far-LOD ring beam bridging domeBaseY to spireBaseY');
+  const farSpire = clockBuilt.farParts.find((p) => p.geoKey === 'conical-spire');
+  assert.ok(farSpire, 'expected far-LOD conical spire on Clock Tower');
+  assert.ok(
+    farSpire.box.min.y <= farRingBeam.box.max.y + 0.02,
+    `Clock Tower far spire bottom (${farSpire.box.min.y}) must rest on ring beam top (${farRingBeam.box.max.y})`,
+  );
+
+  // 2. gothic-gallery-west and gothic-gallery-east (openArcade): vertical bay columns bridge floor to springY
+  for (const galleryId of ['gothic-gallery-west', 'gothic-gallery-east']) {
+    const def = gothicModules.find((m) => m.id === galleryId);
+    assert.ok(def?.openArcade, `expected openArcade gallery ${galleryId}`);
+    const built = buildSingleModuleWithFar(def);
+    assert.ok(
+      built.farParts.length < built.parts.length,
+      `${galleryId}: farParts (${built.farParts.length}) must stay below near parts (${built.parts.length})`,
+    );
+    const springY = def.floor + def.height * 0.65;
+    const bayCount = Math.max(2, Math.min(8, Math.round(def.length / 3.6)));
+    const farBayCols = built.farParts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'weathered-stone' &&
+        Math.abs(p.box.min.y - def.floor) < 0.02 &&
+        Math.abs(p.box.max.y - springY) < 0.02,
+    );
+    assert.equal(
+      farBayCols.length,
+      (bayCount + 1) * 2,
+      `${galleryId}: expected ${(bayCount + 1) * 2} far-LOD bay columns bridging floor to springY`,
+    );
+    const farRoofs = built.farParts.filter((p) => p.matKey === 'dark-slate');
+    assert.equal(farRoofs.length, 2, `${galleryId}: expected 2 far-LOD pitched roof planes`);
+    for (const roof of farRoofs) {
+      assert.ok(
+        roof.box.min.y <= springY + 0.02,
+        `${galleryId}: far roof bottom (${roof.box.min.y}) must meet column tops at springY (${springY})`,
+      );
+    }
+  }
+
+  // Non-openArcade ribbed-corridor already has full-height walls and omits extra bay columns in farInstances
+  const closedCorridor = buildSingleModuleWithFar({
+    id: 'test-closed-corridor',
+    kind: 'ribbed-corridor',
+    x: 0,
+    north: 100,
+    floor: 0,
+    length: 12,
+    height: 4.8,
+    openArcade: false,
+  });
+  assert.equal(
+    closedCorridor.farParts.length,
+    4,
+    'closed ribbed-corridor should emit only 2 walls + 2 roof planes in farInstances',
+  );
+
+  // 3. gothic-candlelit-hall: 4 undercroft piers reach pierBase and meet hall volume with zero gap
+  const hallDef = gothicModules.find((m) => m.id === 'gothic-candlelit-hall');
+  assert.ok(hallDef, 'expected gothic-candlelit-hall in shared/district.json');
+  const hallBuilt = buildSingleModuleWithFar(hallDef);
+  assert.ok(
+    hallBuilt.farParts.length < hallBuilt.parts.length,
+    `candlelit hall farParts (${hallBuilt.farParts.length}) must stay below near parts (${hallBuilt.parts.length})`,
+  );
+  const farStoneParts = hallBuilt.farParts.filter(
+    (p) => p.geoKey === 'unit-box' && p.matKey === 'weathered-stone',
+  );
+  const farPiers = farStoneParts.filter((p) => Math.abs(p.box.min.y - hallDef.pierBase) < 0.02);
+  assert.equal(
+    farPiers.length,
+    4,
+    `expected 4 far-LOD undercroft piers reaching pierBase=${hallDef.pierBase}`,
+  );
+  const farHallBody = farStoneParts.find(
+    (p) => p.box.max.y >= hallDef.floor + hallDef.height - 0.1,
+  );
+  assert.ok(farHallBody, 'expected far-LOD hall massing box');
+  for (const pier of farPiers) {
+    assert.ok(
+      pier.box.max.y >= farHallBody.box.min.y - 0.02,
+      `Candlelit Hall far pier top (${pier.box.max.y}) must meet hall bottom (${farHallBody.box.min.y})`,
+    );
+  }
+});

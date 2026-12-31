@@ -194,8 +194,8 @@ test('buildExpansionOverlays pools lantern-pavilion and plaza-kiosk instances wi
       stats.drawCalls >= 3 && stats.drawCalls <= expectedMaxDrawCalls,
       `expected 3..${expectedMaxDrawCalls} spatially chunked BatchedMesh draw calls for ${pairs} pavilions + ${pairs} kiosks, got ${stats.drawCalls}`,
     );
-    // Near: pavilion (4*3 + 8*2 = 28) + kiosk (6) = 34; Far: pavilion (8) + kiosk (2) = 10 -> 44 per pair
-    assert.equal(stats.totalInstances, pairs * (4 * 3 + 8 * 2 + 6 + 8 + 2));
+    // Near: pavilion (4*3 + 8*2 = 28) + kiosk (6) = 34; Far: pavilion (8) + kiosk (6) = 14 -> 48 per pair
+    assert.equal(stats.totalInstances, pairs * (4 * 3 + 8 * 2 + 6 + 8 + 6));
     assert.equal(built.group.children.length, stats.chunks);
 
     built.dispose();
@@ -240,8 +240,8 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
 
   assert.equal(built.getStats().overlays, 2);
   assert.equal(built.getStats().drawCalls, 2);
-  // 2 kiosks x (6 near + 2 far) = 16 total instances; 2 near + 1 far = 3 chunks
-  assert.equal(built.getStats().totalInstances, 16);
+  // 2 kiosks x (6 near + 6 far) = 24 total instances; 2 near + 1 far = 3 chunks
+  assert.equal(built.getStats().totalInstances, 24);
   assert.equal(built.group.children.length, 3);
   for (const oldMesh of initialMeshes) {
     assert.equal(
@@ -717,8 +717,8 @@ test('all seven overlay builders produce exact transform matrices, instance coun
         accent: '#ff5e8a',
       },
     ]);
-    // 6 near + 2 far = 8 total instances
-    assert.equal(built.getStats().totalInstances, 8);
+    // 6 near + 6 far = 12 total instances
+    assert.equal(built.getStats().totalInstances, 12);
     const [baseBucket, roofBucket] = readBucketInstances(built);
     assert.equal(baseBucket.hasColor, false);
     assert.equal(baseBucket.count, 5); // 1 counter base + 4 corner columns
@@ -1523,8 +1523,8 @@ test('buildExpansionOverlays merges sparse neighboring cells into coarse cells w
     cappedStats.chunks > 0 && cappedStats.chunks <= 10,
     `expected coarse cell merging to bound chunk count <= 10, got ${cappedStats.chunks}`,
   );
-  // 16 kiosks x (6 near + 2 far) = 128 total instances
-  assert.equal(cappedStats.totalInstances, 16 * (6 + 2));
+  // 16 kiosks x (6 near + 6 far) = 192 total instances
+  assert.equal(cappedStats.totalInstances, 16 * (6 + 6));
   capped.dispose();
 });
 
@@ -3297,4 +3297,181 @@ test('all trolley-infill-station elevated landings have grounded piers, capped t
     totalElevatedLandings >= 25,
     `expected all elevated landings verified, got ${totalElevatedLandings}`,
   );
+});
+
+test('far-LOD builders emit grounded structural support proxies for plaza-kiosk, station-stair landings, and trolley-infill-station flights and tower pillars', () => {
+  const registry = createExpansionOverlayRegistry();
+  const geoPool = new Map();
+  const geometries = {
+    get(key, factory) {
+      if (!geoPool.has(key)) geoPool.set(key, factory());
+      return geoPool.get(key);
+    },
+  };
+  const matPool = new Map();
+  const materials = {
+    get(key) {
+      if (!matPool.has(key)) matPool.set(key, { key });
+      return matPool.get(key);
+    },
+  };
+
+  const toBox = (inst) => {
+    const posAttr = inst.geometry.attributes.position;
+    const box = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < posAttr.count; i++) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(inst.matrix);
+      box.expandByPoint(v);
+    }
+    return box;
+  };
+
+  try {
+    // 1. estacion-plaza-kiosk: 4 corner post-prism columns bridge baseTop to roofBottom with zero gap
+    const kioskDef = overlays.find((o) => o.id === 'estacion-plaza-kiosk');
+    assert.ok(kioskDef, 'expected estacion-plaza-kiosk in shared/district.json');
+    const kioskBuilt = registry.get('plaza-kiosk')(kioskDef, { geometries, materials });
+    const postGeo = geoPool.get('post-prism');
+    const kioskBaseGeo = geoPool.get('kiosk-base');
+    const kioskRoofGeo = geoPool.get('kiosk-roof');
+    const kioskFarCols = kioskBuilt.farInstances.filter(
+      (i) => i.geometry === postGeo && i.material.key === 'stone',
+    );
+    assert.equal(kioskFarCols.length, 4, 'expected 4 far-LOD corner columns on plaza-kiosk');
+    const kioskBaseBox = toBox(kioskBuilt.farInstances.find((i) => i.geometry === kioskBaseGeo));
+    const kioskRoofBox = toBox(kioskBuilt.farInstances.find((i) => i.geometry === kioskRoofGeo));
+    for (const col of kioskFarCols) {
+      const colBox = toBox(col);
+      assert.ok(
+        colBox.min.y <= kioskBaseBox.max.y + 1e-4,
+        `plaza-kiosk far column bottom ${colBox.min.y} must meet base top ${kioskBaseBox.max.y}`,
+      );
+      assert.ok(
+        colBox.max.y >= kioskRoofBox.min.y - 1e-4,
+        `plaza-kiosk far column top ${colBox.max.y} must meet roof bottom ${kioskRoofBox.min.y}`,
+      );
+    }
+
+    // 2. station-stair: all 6 landings across district have 4 grounded far-LOD iron post-prism piers each
+    const stairDefs = overlays.filter((o) => o.kind === 'station-stair');
+    let checkedStairLandings = 0;
+    for (const def of stairDefs) {
+      if (!Array.isArray(def.landings) || def.landings.length === 0) continue;
+      const built = registry.get('station-stair')(def, { geometries, materials });
+      const farPiers = built.farInstances.filter(
+        (i) => i.geometry === postGeo && i.material.key === 'iron',
+      );
+      assert.equal(
+        farPiers.length,
+        def.landings.length * 4,
+        `${def.id}: expected ${def.landings.length * 4} far-LOD landing piers, got ${farPiers.length}`,
+      );
+      const z0 = Number.isFinite(def.z0) ? def.z0 : 0;
+      const z1 = Number.isFinite(def.z1) ? def.z1 : z0 + 4.0;
+      for (const land of def.landings) {
+        checkedStairLandings += 1;
+        const lz = Number.isFinite(land.floor) ? land.floor : z1;
+        const slabThick = 0.24;
+        const pierBottom = Number.isFinite(land.groundFloor)
+          ? land.groundFloor
+          : Number.isFinite(def.groundFloor)
+            ? def.groundFloor
+            : lz > z0 + 0.3
+              ? z0
+              : lz - 0.8;
+        const pierTop = lz - slabThick + 0.04;
+        const pierH = Math.max(0.4, pierTop - pierBottom);
+        const expectedMinY = pierTop - pierH;
+        const minLx = Math.min(land.x0, land.x1);
+        const maxLx = Math.max(land.x0, land.x1);
+        const minLn = Math.min(land.n0, land.n1);
+        const maxLn = Math.max(land.n0, land.n1);
+        const matchingPiers = farPiers.filter((p) => {
+          const box = toBox(p);
+          const cx = (box.min.x + box.max.x) * 0.5;
+          const cn = -((box.min.z + box.max.z) * 0.5);
+          return (
+            cx >= minLx - 0.05 &&
+            cx <= maxLx + 0.05 &&
+            cn >= minLn - 0.05 &&
+            cn <= maxLn + 0.05 &&
+            Math.abs(box.min.y - expectedMinY) < 0.02 &&
+            box.max.y >= lz - slabThick - 1e-4
+          );
+        });
+        assert.equal(
+          matchingPiers.length,
+          4,
+          `${def.id}: expected 4 grounded far-LOD piers under landing at y=${lz}`,
+        );
+      }
+    }
+    assert.equal(checkedStairLandings, 6, 'expected all 6 station stair landings verified');
+
+    // 3. trolley-infill-station: all 27 flight ramps and all 16 towerBounds corner pillars in farInstances
+    const trolleyDefs = overlays.filter((o) => o.kind === 'trolley-infill-station');
+    assert.equal(
+      trolleyDefs.length,
+      6,
+      'expected 6 trolley infill stations in shared/district.json',
+    );
+    const barXGeo = geoPool.get('bar-prism-x');
+    const barZGeo = geoPool.get('bar-prism-z');
+    let totalFarRamps = 0;
+    let totalFarTowerPillars = 0;
+    for (const def of trolleyDefs) {
+      const built = registry.get('trolley-infill-station')(def, { geometries, materials });
+      const farRamps = built.farInstances.filter(
+        (i) => i.material.key === 'stone' && (i.geometry === barXGeo || i.geometry === barZGeo),
+      );
+      assert.equal(
+        farRamps.length,
+        (def.flights ?? []).length,
+        `${def.id}: expected ${(def.flights ?? []).length} far-LOD flight ramps, got ${farRamps.length}`,
+      );
+      totalFarRamps += farRamps.length;
+
+      const farPosts = built.farInstances.filter(
+        (i) => i.material.key === 'stone' && i.geometry === postGeo,
+      );
+      const expectedPosts = 4 + (def.towerBounds ? 4 : 0);
+      assert.equal(
+        farPosts.length,
+        expectedPosts,
+        `${def.id}: expected ${expectedPosts} far-LOD stone post-prism columns (4 deck + ${def.towerBounds ? 4 : 0} tower), got ${farPosts.length}`,
+      );
+      if (def.towerBounds) {
+        const [tx0, tx1, tn0, tn1] = def.towerBounds;
+        const inset = TROLLEY_INFILL_STATION_SPEC.towerCornerInset;
+        const floor = Number.isFinite(def.floor) ? def.floor : 0;
+        const groundFloor = Number.isFinite(def.groundFloor) ? def.groundFloor : floor - 6;
+        const pierFloor = Number.isFinite(def.pierFloor) ? def.pierFloor : groundFloor;
+        const pillarTopY = floor + TROLLEY_INFILL_STATION_SPEC.towerPillarTopOffset;
+        for (const tx of [tx0 + inset, tx1 - inset]) {
+          for (const tn of [tn0 + inset, tn1 - inset]) {
+            const match = farPosts.find((p) => {
+              const box = toBox(p);
+              const cx = (box.min.x + box.max.x) * 0.5;
+              const cn = -((box.min.z + box.max.z) * 0.5);
+              return (
+                Math.hypot(cx - tx, cn - tn) < 0.05 &&
+                Math.abs(box.min.y - pierFloor) < 0.05 &&
+                Math.abs(box.max.y - pillarTopY) < 0.05
+              );
+            });
+            assert.ok(
+              match,
+              `${def.id}: missing far-LOD towerBounds corner pillar at (${tx.toFixed(2)}, ${tn.toFixed(2)}) spanning [${pierFloor}, ${pillarTopY}]`,
+            );
+            totalFarTowerPillars += 1;
+          }
+        }
+      }
+    }
+    assert.equal(totalFarRamps, 27, 'expected all 27 far-LOD stair flight ramps');
+    assert.equal(totalFarTowerPillars, 16, 'expected all 16 far-LOD towerBounds corner pillars');
+  } finally {
+    for (const geo of geoPool.values()) geo.dispose();
+  }
 });
