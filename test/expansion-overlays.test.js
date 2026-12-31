@@ -2018,7 +2018,15 @@ test('all seven runtime overlay builders have grounded supports with zero vertic
 
   // 5. station-stair: all 6 landings have 4 vertical piers contacting underside + open-edge guardrails
   let checkedStairLandings = 0;
+  let checkedUpperStairPiers = 0;
   for (const def of overlays.filter((o) => o.kind === 'station-stair' && o.landings?.length)) {
+    if (def.id === 'station-stair-west-upper' || def.id === 'station-stair-east-upper') {
+      assert.equal(
+        def.groundFloor,
+        2.7,
+        `${def.id} must specify groundFloor = 2.7 so landing piers descend to the concourse floor`,
+      );
+    }
     const pools = makePools();
     const res = registry.get('station-stair')(def, pools);
     const ironBoxes = res.instances.filter((i) => i.material.key === 'iron').map(getWorldBox);
@@ -2050,12 +2058,22 @@ test('all seven runtime overlay builders have grounded supports with zero vertic
         4,
         `${def.id} landing at floor ${lz} must have 4 supporting vertical piers`,
       );
-      if (lz > def.z0 + 0.3) {
+      const expectedPierBottom = Number.isFinite(land.groundFloor)
+        ? land.groundFloor
+        : Number.isFinite(def.groundFloor)
+          ? def.groundFloor
+          : lz > def.z0 + 0.3
+            ? def.z0
+            : null;
+      if (expectedPierBottom !== null) {
         for (const p of piers) {
           assert.ok(
-            p.min.y <= def.z0 + 1e-3,
-            `${def.id} pier bottom (${p.min.y}) must descend to z0 (${def.z0})`,
+            Math.abs(p.min.y - expectedPierBottom) <= 1e-3,
+            `${def.id} pier bottom (${p.min.y}) must descend flush to ${expectedPierBottom}`,
           );
+          if (def.id === 'station-stair-west-upper' || def.id === 'station-stair-east-upper') {
+            checkedUpperStairPiers += 1;
+          }
         }
       }
       const guardRails = trimBoxes.filter((b) => {
@@ -2075,6 +2093,7 @@ test('all seven runtime overlay builders have grounded supports with zero vertic
     }
   }
   assert.equal(checkedStairLandings, 6, 'expected all 6 station-stair landings verified');
+  assert.equal(checkedUpperStairPiers, 16, 'expected all 16 upper station-stair piers grounded');
 
   // 6. terrace-bridge: all 33 bridges have underside girders, cross-bracing, end abutments, and intermediate piers
   const bridgeDefs = overlays.filter((o) => o.kind === 'terrace-bridge');
@@ -2082,7 +2101,10 @@ test('all seven runtime overlay builders have grounded supports with zero vertic
   for (const def of bridgeDefs) {
     const pools = makePools();
     const res = registry.get('terrace-bridge')(def, pools);
-    const ironBoxes = res.instances.filter((i) => i.material.key === 'iron').map(getWorldBox);
+    const ironInstances = res.instances
+      .filter((i) => i.material.key === 'iron')
+      .map((inst) => ({ inst, box: getWorldBox(inst) }));
+    const ironBoxes = ironInstances.map((entry) => entry.box);
     const deckUnderside = def.floor - 0.28;
     const span = Math.max(Math.abs(def.x1 - def.x0), Math.abs(def.n1 - def.n0));
 
@@ -2097,11 +2119,18 @@ test('all seven runtime overlay builders have grounded supports with zero vertic
     });
     assert.equal(girders.length, 2, `${def.id} must have 2 underside longitudinal girders`);
 
-    const subDeckSupports = ironBoxes.filter((b) => b.min.y < def.floor - 1.2);
+    const subDeckSupports = ironInstances.filter(({ box }) => box.min.y < def.floor - 1.2);
     assert.ok(
       subDeckSupports.length >= 3,
       `${def.id} (span ${span.toFixed(1)}m) must have end abutment corbels and intermediate piers`,
     );
+    for (const { inst } of subDeckSupports) {
+      assert.equal(
+        pools.geometries.keys.get(inst.geometry),
+        'unit-box',
+        `${def.id} exposed underside corbels and intermediate bents must use closed unit-box geometry`,
+      );
+    }
   }
   // Explicit groundFloor extends bridge piers all the way to groundFloor
   {

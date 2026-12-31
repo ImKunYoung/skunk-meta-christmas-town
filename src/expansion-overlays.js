@@ -924,13 +924,9 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
     // Bounded end abutment corbels (staying clear of lower terrace walkways 5.4m below)
     for (const coord of [spanStart, spanEnd]) {
       if (alongX) {
-        collector.push(postGeo, ironMat, [coord, floor - 1.18, cz], {
-          scale: [0.9, 1.25, crossSpan + 0.24],
-        });
+        collector.pushBox([coord, floor - 1.18, cz], [0.9, 1.25, crossSpan + 0.24], ironMat);
       } else {
-        collector.push(postGeo, ironMat, [cx, floor - 1.18, -coord], {
-          scale: [crossSpan + 0.24, 1.25, 0.9],
-        });
+        collector.pushBox([cx, floor - 1.18, -coord], [crossSpan + 0.24, 1.25, 0.9], ironMat);
       }
     }
 
@@ -941,13 +937,9 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
         const t = i / pierBays;
         const coord = spanStart + t * Math.max(0.1, spanEnd - spanStart);
         if (alongX) {
-          collector.push(postGeo, ironMat, [coord, floor - 1.175, cz], {
-            scale: [0.28, 1.25, crossSpan + 0.08],
-          });
+          collector.pushBox([coord, floor - 1.175, cz], [0.28, 1.25, crossSpan + 0.08], ironMat);
         } else {
-          collector.push(postGeo, ironMat, [cx, floor - 1.175, -coord], {
-            scale: [crossSpan + 0.08, 1.25, 0.28],
-          });
+          collector.pushBox([cx, floor - 1.175, -coord], [crossSpan + 0.08, 1.25, 0.28], ironMat);
         }
       }
     }
