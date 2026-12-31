@@ -63,7 +63,13 @@ import {
   validatePollDraft,
   validateTextSlideDeck,
 } from '../shared/meeting.js';
-import { MAX_CREDIT, SIT_MOVE_TOLERANCE } from '../shared/movement-constants.js';
+import {
+  FLOOR_EPSILON,
+  MAX_CREDIT,
+  SIT_MOVE_TOLERANCE,
+  SWEEP_RISE,
+  SWEEP_SPACING,
+} from '../shared/movement-constants.js';
 import {
   allTransitPlatforms,
   canStand,
@@ -71,6 +77,7 @@ import {
   floorAt,
   moveFloor,
   RUN_SPEED,
+  resolveSlidingStep,
   spawns,
   spots,
 } from '../shared/navigation.js';
@@ -701,6 +708,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
     options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER
   ).toLowerCase();
   const resolveMoveFloor = options.moveFloor ?? moveFloor;
+  const resolveFloorAt = options.floorAt ?? floorAt;
+  const checkCanStand = options.canStand ?? canStand;
+  const resolveSlideStep = options.resolveSlidingStep ?? resolveSlidingStep;
+  const useCustomMoveFloorForSlide = Boolean(options.moveFloor && !options.resolveSlidingStep);
   const checkVehicleRoute = options.isPositionOnVehicleRoute ?? isPositionOnVehicleRoute;
   const resolvePrivateZone = options.resolvePrivateVoiceZone ?? resolvePrivateVoiceZone;
   const resolveSpotlightZone = options.resolveSpotlightVoiceZone ?? resolveSpotlightVoiceZone;
@@ -4580,6 +4591,110 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    const SERVER_SLIDE_MAX_STEPS = 6;
+    const SERVER_SLIDE_SUBSTEP = 0.09;
+    const SERVER_SLIDE_CORNER_OFFSETS = [0.08, -0.08, 0.16, -0.16];
+
+    function validateSlideMove(startX, startN, startFloor, targetX, targetN, heading, credit) {
+      const dx = targetX - startX;
+      const dn = targetN - startN;
+      const straightDist = Math.hypot(dx, dn);
+      if (straightDist <= 1e-9 || straightDist > credit + 1e-9) return null;
+
+      // Confirm reported endpoint is standable before attempting any slide fallback.
+      const maxFloorDelta = Math.ceil(credit / SWEEP_SPACING) * SWEEP_RISE + FLOOR_EPSILON;
+      const targetFloor = resolveFloorAt(targetX, targetN, startFloor);
+      if (
+        targetFloor === undefined ||
+        Math.abs(targetFloor - startFloor) > maxFloorDelta ||
+        !checkCanStand(targetX, targetN, targetFloor)
+      ) {
+        return null;
+      }
+
+      // Bounded guided slide walk using shared resolveSlidingStep toward (targetX, targetN).
+      let curX = startX;
+      let curN = startN;
+      let curFloor = startFloor;
+      let traversed = 0;
+      for (let stepIdx = 0; stepIdx < SERVER_SLIDE_MAX_STEPS; stepIdx++) {
+        const rx = targetX - curX;
+        const rn = targetN - curN;
+        const remDist = Math.hypot(rx, rn);
+        if (remDist <= 1e-6) {
+          return { floor: curFloor, distance: Math.min(credit, traversed) };
+        }
+        if (stepIdx > 0 && traversed + remDist <= credit + 1e-9) {
+          const finalFloor = resolveMoveFloor(curX, curN, targetX, targetN, curFloor);
+          if (finalFloor !== undefined) {
+            return { floor: finalFloor, distance: Math.min(credit, traversed + remDist) };
+          }
+        }
+        const stepBudget = Math.min(remDist, SERVER_SLIDE_SUBSTEP);
+        const stepAngle = Math.atan2(rx, rn);
+        const stepped = useCustomMoveFloorForSlide
+          ? resolveSlideStep(curX, curN, curFloor, stepAngle, stepBudget, resolveMoveFloor)
+          : resolveSlideStep(curX, curN, curFloor, stepAngle, stepBudget);
+        if (!stepped || stepped.moved <= 1e-5) break;
+        const segDist = Math.hypot(stepped.x - curX, stepped.north - curN);
+        traversed += segDist;
+        if (traversed > credit + 1e-9) break;
+        curX = stepped.x;
+        curN = stepped.north;
+        curFloor = stepped.floor;
+      }
+
+      const finalRemDist = Math.hypot(targetX - curX, targetN - curN);
+      if (finalRemDist <= 1e-6 && traversed <= credit + 1e-9) {
+        return { floor: curFloor, distance: Math.min(credit, traversed) };
+      }
+      if (traversed > 0 && traversed + finalRemDist <= credit + 1e-9) {
+        const finalFloor = resolveMoveFloor(curX, curN, targetX, targetN, curFloor);
+        if (finalFloor !== undefined) {
+          return { floor: finalFloor, distance: Math.min(credit, traversed + finalRemDist) };
+        }
+      }
+
+      // Bounded two-segment corner sweep for tight corner turns within credit.
+      const tryCornerMidpoint = (mx, mn) => {
+        const d1 = Math.hypot(mx - startX, mn - startN);
+        const d2 = Math.hypot(targetX - mx, targetN - mn);
+        if (d1 <= 1e-6 || d2 <= 1e-6 || d1 + d2 > credit + 1e-9) return null;
+        const midFloor = resolveMoveFloor(startX, startN, mx, mn, startFloor);
+        if (midFloor === undefined) return null;
+        const endFloor = resolveMoveFloor(mx, mn, targetX, targetN, midFloor);
+        if (endFloor === undefined) return null;
+        return { floor: endFloor, distance: Math.min(credit, d1 + d2) };
+      };
+
+      const midX = (startX + targetX) * 0.5;
+      const midN = (startN + targetN) * 0.5;
+      const perpX = -dn / straightDist;
+      const perpN = dx / straightDist;
+      for (const offset of SERVER_SLIDE_CORNER_OFFSETS) {
+        const corner = tryCornerMidpoint(midX + perpX * offset, midN + perpN * offset);
+        if (corner) return corner;
+      }
+
+      const axisCorner1 = tryCornerMidpoint(targetX, startN);
+      if (axisCorner1) return axisCorner1;
+      const axisCorner2 = tryCornerMidpoint(startX, targetN);
+      if (axisCorner2) return axisCorner2;
+
+      const sinH = Math.sin(heading);
+      const cosH = Math.cos(heading);
+      const headingProj = sinH * dx + cosH * dn;
+      if (headingProj > 1e-4) {
+        const headingCorner = tryCornerMidpoint(
+          startX + sinH * headingProj * 0.5,
+          startN + cosH * headingProj * 0.5,
+        );
+        if (headingCorner) return headingCorner;
+      }
+
+      return null;
+    }
+
     function move(socket, peer, { x, north, angle, sitting }) {
       if (peer.riding) return;
       if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(angle)) return;
@@ -4600,14 +4715,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
       if (!hasToken(peer.rateLimits.correction, now)) return;
-      const floor = resolveMoveFloor(player.x, player.north, x, north, player.floor);
+      let floor = resolveMoveFloor(player.x, player.north, x, north, player.floor);
+      let pathDistance = distance;
       if (floor === undefined) {
-        takeToken(peer.rateLimits.correction);
-        sendPosition(socket, player);
-        return;
+        const slide = validateSlideMove(
+          player.x,
+          player.north,
+          player.floor,
+          x,
+          north,
+          nextAngle,
+          peer.credit,
+        );
+        if (!slide) {
+          takeToken(peer.rateLimits.correction);
+          sendPosition(socket, player);
+          return;
+        }
+        floor = slide.floor;
+        pathDistance = slide.distance;
       }
       takeToken(peer.rateLimits.move);
-      peer.credit -= distance;
+      peer.credit -= pathDistance;
       commitPlayerPose(socket, peer, {
         x,
         north,

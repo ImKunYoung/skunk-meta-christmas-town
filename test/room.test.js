@@ -13,6 +13,7 @@ import {
   floorAt,
   moveFloor,
   RUN_SPEED,
+  resolveSlidingStep,
   spawns,
   spots,
 } from '../shared/navigation.js';
@@ -6562,4 +6563,315 @@ test('analytically slid trajectories along rotated OBBs pass server resolveMoveF
     0,
     `expected zero server position corrections on slid trajectory, got ${corrections.length}`,
   );
+});
+
+test('60Hz-to-55ms quantized wall slides on rotated OBBs, angled quads, and spawn walks accept without position corrections', async (t) => {
+  let fakeNow = 90_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const [spawnX, spawnN] = spawns[0];
+  const spawnFloor = floorAt(spawnX, spawnN, 0) ?? 0;
+
+  // 1. 60Hz-to-55ms quantized wall slide along a rotated OBB
+  {
+    const c = Math.SQRT1_2;
+    const s = Math.SQRT1_2;
+    const nx = -s;
+    const nn = c;
+    const tx = c;
+    const tn = s;
+    const obbCenterX = spawnX - nx * (0.5 + 0.33 + 0.01);
+    const obbCenterN = spawnN - nn * (0.5 + 0.33 + 0.01);
+    const nav = createNavigation({
+      walks: [['SlideArena', spawnX - 20, spawnX + 20, spawnN - 20, spawnN + 20, spawnFloor]],
+      quads: [],
+      obbs: [[obbCenterX, obbCenterN, 6, 0.5, c, s, spawnFloor - 1, spawnFloor + 3]],
+    });
+
+    const { origin } = await startRoomServer(t, {
+      moveFlushIntervalMs: 5,
+      moveFloor: nav.moveFloor,
+      floorAt: nav.floorAt,
+      canStand: nav.canStand,
+      resolveSlidingStep: nav.resolveSlidingStep,
+    });
+    const slider = await joinRoomClient(t, origin, 'QuantObbSlider');
+    const observer = await joinRoomClient(t, origin, 'QuantObbObserver');
+    await slider.nextPacket('join');
+
+    let { x, north, floor } = slider.welcome.self;
+    const dx = (-nx + tx) * Math.SQRT1_2;
+    const dn = (-nn + tn) * Math.SQRT1_2;
+    const angle = Math.atan2(dx, dn);
+    const dt = 1 / 60;
+    let accum = 0;
+    let sent = 0;
+    for (let frame = 0; frame < 45; frame++) {
+      const res = nav.resolveSlidingStep(x, north, floor, angle, RUN_SPEED * dt);
+      assert.ok(res, `60Hz OBB frame ${frame} must not stall`);
+      x = res.x;
+      north = res.north;
+      floor = res.floor;
+      accum += dt;
+      if (accum >= 0.055) {
+        accum -= 0.055;
+        fakeNow += 55;
+        const qx = quantizeMoveCoord(x);
+        const qn = quantizeMoveCoord(north);
+        slider.send({ type: 'move', x: qx, north: qn, angle: quantizeMoveCoord(angle) });
+        const received = await takeMove(observer, slider.welcome.self.id);
+        assert.ok(Math.abs(received.x - qx) < 1e-6);
+        assert.ok(Math.abs(received.north - qn) < 1e-6);
+        sent += 1;
+      }
+    }
+    assert.ok(sent >= 10, `expected >=10 quantized OBB slide packets, sent ${sent}`);
+    assert.equal(
+      slider.inbox.filter((m) => m.type === 'position').length,
+      0,
+      'quantized 60Hz/55ms rotated OBB slide must trigger zero position corrections',
+    );
+  }
+
+  // 2. 60Hz-to-55ms quantized wall slide along an angled quad edge
+  {
+    const c = Math.SQRT1_2;
+    const s = Math.SQRT1_2;
+    const hw = 5;
+    const hl = 10;
+    // Rotate a 10x20 quad by 45 degrees centered near spawn[0] so spawn[0] is near one angled edge
+    const edgeNx = -s;
+    const edgeNn = c;
+    const edgeTx = c;
+    const edgeTn = s;
+    const centerX = spawnX + edgeNx * (hw - 0.36);
+    const centerN = spawnN + edgeNn * (hw - 0.36);
+    const pt = (u, v) => [centerX + edgeTx * u + edgeNx * v, centerN + edgeTn * u + edgeNn * v];
+    const [ax, ay] = pt(-hl, -hw);
+    const [bx, by] = pt(hl, -hw);
+    const [cx, cy] = pt(hl, hw);
+    const [dxQ, dyQ] = pt(-hl, hw);
+    const nav = createNavigation({
+      walks: [],
+      quads: [['AngledPlaza', ax, ay, bx, by, cx, cy, dxQ, dyQ, spawnFloor]],
+      obbs: [],
+    });
+
+    const { origin } = await startRoomServer(t, {
+      moveFlushIntervalMs: 5,
+      moveFloor: nav.moveFloor,
+      floorAt: nav.floorAt,
+      canStand: nav.canStand,
+      resolveSlidingStep: nav.resolveSlidingStep,
+    });
+    const slider = await joinRoomClient(t, origin, 'QuantQuadSlider');
+    const observer = await joinRoomClient(t, origin, 'QuantQuadObserver');
+    await slider.nextPacket('join');
+
+    let { x, north, floor } = slider.welcome.self;
+    const dx = (-edgeNx + edgeTx) * Math.SQRT1_2;
+    const dn = (-edgeNn + edgeTn) * Math.SQRT1_2;
+    const angle = Math.atan2(dx, dn);
+    const dt = 1 / 60;
+    let accum = 0;
+    let sent = 0;
+    for (let frame = 0; frame < 45; frame++) {
+      const res = nav.resolveSlidingStep(x, north, floor, angle, RUN_SPEED * dt);
+      assert.ok(res, `60Hz angled quad frame ${frame} must not stall`);
+      x = res.x;
+      north = res.north;
+      floor = res.floor;
+      accum += dt;
+      if (accum >= 0.055) {
+        accum -= 0.055;
+        fakeNow += 55;
+        const qx = quantizeMoveCoord(x);
+        const qn = quantizeMoveCoord(north);
+        slider.send({ type: 'move', x: qx, north: qn, angle: quantizeMoveCoord(angle) });
+        const received = await takeMove(observer, slider.welcome.self.id);
+        assert.ok(Math.abs(received.x - qx) < 1e-6);
+        assert.ok(Math.abs(received.north - qn) < 1e-6);
+        sent += 1;
+      }
+    }
+    assert.ok(sent >= 10, `expected >=10 quantized quad slide packets, sent ${sent}`);
+    assert.equal(
+      slider.inbox.filter((m) => m.type === 'position').length,
+      0,
+      'quantized 60Hz/55ms angled quad slide must trigger zero position corrections',
+    );
+  }
+
+  // 3. Normal 60Hz/55ms quantized spawn walk on production district.json
+  {
+    const { origin } = await startRoomServer(t, { moveFlushIntervalMs: 5 });
+    const walker = await joinRoomClient(t, origin, 'SpawnWalker');
+    const observer = await joinRoomClient(t, origin, 'SpawnObserver');
+    await walker.nextPacket('join');
+
+    let { x, north, floor } = walker.welcome.self;
+    const angle = 0.4;
+    const dt = 1 / 60;
+    let accum = 0;
+    let sent = 0;
+    for (let frame = 0; frame < 60; frame++) {
+      const res = resolveSlidingStep(x, north, floor, angle, RUN_SPEED * dt);
+      if (!res) break;
+      x = res.x;
+      north = res.north;
+      floor = res.floor;
+      accum += dt;
+      if (accum >= 0.055) {
+        accum -= 0.055;
+        fakeNow += 55;
+        const qx = quantizeMoveCoord(x);
+        const qn = quantizeMoveCoord(north);
+        walker.send({ type: 'move', x: qx, north: qn, angle: quantizeMoveCoord(angle) });
+        const received = await takeMove(observer, walker.welcome.self.id);
+        assert.ok(Math.abs(received.x - qx) < 1e-6);
+        assert.ok(Math.abs(received.north - qn) < 1e-6);
+        sent += 1;
+      }
+    }
+    assert.ok(sent >= 15, `expected >=15 spawn walk packets, sent ${sent}`);
+    assert.equal(
+      walker.inbox.filter((m) => m.type === 'position').length,
+      0,
+      'normal quantized 60Hz/55ms spawn walk must trigger zero position corrections',
+    );
+  }
+});
+
+test('server slide-chord fallback accepts tight corner turns, deducts real path length, and rejects wall clips, void jumps, credit overruns, and flood bypasses', async (t) => {
+  let fakeNow = 120_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const [spawnX, spawnN] = spawns[0];
+  const spawnFloor = floorAt(spawnX, spawnN, 0) ?? 0;
+
+  // Build an arena with a solid pillar box corner near spawn[0] and a void gap to the south.
+  // Box [spawnX + 0.38, spawnX + 1.8, spawnN + 0.05, spawnN + 0.40] expanded by PLAYER_RADIUS (0.33)
+  // occupies x in [spawnX + 0.05, spawnX + 2.13], north in [spawnN - 0.28, spawnN + 0.73].
+  // Spawn (spawnX, spawnN) is standable immediately west of the box.
+  const nav = createNavigation({
+    walks: [
+      ['MainPad', spawnX - 5, spawnX + 5, spawnN - 1, spawnN + 5, spawnFloor],
+      ['FarPad', spawnX - 5, spawnX + 5, spawnN - 4, spawnN - 2.2, spawnFloor],
+    ],
+    quads: [],
+    boxes: [
+      [spawnX + 0.38, spawnX + 1.8, spawnN + 0.05, spawnN + 0.4, spawnFloor - 1, spawnFloor + 3],
+    ],
+    obbs: [],
+  });
+
+  let fallbackCalls = 0;
+  const { origin } = await startRoomServer(t, {
+    moveFlushIntervalMs: 5,
+    moveFloor: nav.moveFloor,
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    resolveSlidingStep: (...args) => {
+      fallbackCalls += 1;
+      return nav.resolveSlidingStep(...args);
+    },
+  });
+
+  const actor = await joinRoomClient(t, origin, 'CornerActor');
+  const observer = await joinRoomClient(t, origin, 'CornerObserver');
+  await actor.nextPacket('join');
+
+  // Corner target around the box at (spawnX + 0.30, spawnN + 0.78):
+  // Straight chord (~0.836m) clips the box corner, while the corner path around
+  // (spawnX, spawnN + 0.78) -> (spawnX + 0.30, spawnN + 0.78) is 1.08m (<= MAX_CREDIT 1.15m).
+  const cornerX = quantizeMoveCoord(spawnX + 0.3);
+  const cornerN = quantizeMoveCoord(spawnN + 0.78);
+  assert.equal(
+    nav.moveFloor(spawnX, spawnN, cornerX, cornerN, spawnFloor),
+    undefined,
+    'direct straight chord must clip the corner box',
+  );
+  assert.equal(nav.canStand(cornerX, cornerN, spawnFloor), true, 'corner target must be standable');
+
+  fakeNow += 55;
+  actor.send({ type: 'move', x: cornerX, north: cornerN, angle: 0.4 });
+  const moved = await takeMove(observer, actor.welcome.self.id);
+  assert.ok(Math.abs(moved.x - cornerX) < 1e-6);
+  assert.ok(Math.abs(moved.north - cornerN) < 1e-6);
+  assert.equal(
+    actor.inbox.filter((m) => m.type === 'position').length,
+    0,
+    'valid corner-rounding slide within MAX_CREDIT must be accepted',
+  );
+
+  // Immediately after spending ~1.08m of MAX_CREDIT (1.15m) on the real corner path,
+  // a 0.20m follow-up move at the same timestamp must fail credit check (proving real path length
+  // was deducted, not just the 0.836m straight chord which would have left 0.314m credit).
+  const overCreditX = quantizeMoveCoord(cornerX + 0.2);
+  fallbackCalls = 0;
+  actor.inbox.length = 0;
+  actor.send({ type: 'move', x: overCreditX, north: cornerN, angle: 0.4 });
+  const creditCorrection = await actor.nextPacket('position');
+  assert.ok(Math.abs(creditCorrection.x - cornerX) < 1e-6);
+  assert.equal(
+    fallbackCalls,
+    0,
+    'credit-exceeding move must reject before invoking fallback slide validation',
+  );
+
+  // Refill credit and test anti-cheat rejections:
+  // 1. Direct move attempting to clip through the solid box to a standable point on the far side
+  //    (straight distance 1.10m <= MAX_CREDIT 1.15m, but no connected path within credit)
+  fakeNow += 500;
+  const midWallX = quantizeMoveCoord(spawnX + 0.9);
+  const midWallN = quantizeMoveCoord(spawnN + 0.78);
+  actor.send({ type: 'move', x: midWallX, north: midWallN, angle: 0 });
+  await takeMove(observer, actor.welcome.self.id);
+
+  fakeNow += 500;
+  actor.inbox.length = 0;
+  const farSideN = quantizeMoveCoord(spawnN - 0.32);
+  assert.ok(
+    Math.hypot(0, farSideN - midWallN) <= 1.15,
+    'straight clip distance across box is within MAX_CREDIT',
+  );
+  assert.equal(nav.canStand(midWallX, farSideN, spawnFloor), true, 'far side of box is standable');
+  assert.equal(
+    nav.moveFloor(midWallX, midWallN, midWallX, farSideN, spawnFloor),
+    undefined,
+    'direct move through box must be blocked',
+  );
+  actor.send({ type: 'move', x: midWallX, north: farSideN, angle: Math.PI });
+  const wallCorrection = await actor.nextPacket('position');
+  assert.ok(Math.abs(wallCorrection.x - midWallX) < 1e-6);
+  assert.ok(Math.abs(wallCorrection.north - midWallN) < 1e-6);
+
+  // 2. Direct move attempting to jump across a void gap must trigger position correction
+  fakeNow += 500;
+  const edgeX = quantizeMoveCoord(spawnX);
+  const edgeN = quantizeMoveCoord(spawnN + 0.78);
+  actor.send({ type: 'move', x: edgeX, north: edgeN, angle: 0 });
+  await takeMove(observer, actor.welcome.self.id);
+  fakeNow += 500;
+  actor.send({ type: 'move', x: edgeX, north: quantizeMoveCoord(spawnN), angle: Math.PI });
+  await takeMove(observer, actor.welcome.self.id);
+  fakeNow += 500;
+  const southEdgeN = quantizeMoveCoord(spawnN - 0.65);
+  actor.send({ type: 'move', x: edgeX, north: southEdgeN, angle: Math.PI });
+  await takeMove(observer, actor.welcome.self.id);
+
+  fakeNow += 500;
+  actor.inbox.length = 0;
+  // Void lies between spawnN - 1.0 and spawnN - 2.2; jump attempt to spawnN - 1.5 (inside void)
+  actor.send({ type: 'move', x: edgeX, north: quantizeMoveCoord(spawnN - 1.5), angle: Math.PI });
+  const voidCorrection = await actor.nextPacket('position');
+  assert.ok(Math.abs(voidCorrection.north - southEdgeN) < 1e-6);
+
+  // 3. Duplicate pose must never invoke fallback slide validation
+  fakeNow += 500;
+  fallbackCalls = 0;
+  actor.send({ type: 'move', x: edgeX, north: southEdgeN, angle: Math.PI });
+  actor.send({ type: 'chat', text: 'dup-check-barrier' });
+  await observer.nextPacket('chat');
+  assert.equal(fallbackCalls, 0, 'duplicate poses must not invoke fallback slide validation');
 });

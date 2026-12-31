@@ -10,7 +10,7 @@ import {
   SWEEP_SPACING,
   WALK_SPEED,
 } from './movement-constants.js';
-import { collectTransitPlatforms } from './navigation-shared.js';
+import { collectTransitPlatforms, quantizeMoveCoord } from './navigation-shared.js';
 import { deriveRuntimeColliders } from './overlay-colliders.js';
 import { deriveWizardingColliders } from './wizarding-colliders.js';
 
@@ -1260,6 +1260,109 @@ export function createNavigation(initialDistrict = null, options = null) {
     return false;
   }
 
+  function standableFloorAt(x, north, refFloor, maxRise = SWEEP_RISE) {
+    const id = findNearestSurface(x, north, refFloor, maxRise);
+    if (id < 0) return undefined;
+    const h = foundHeight;
+    return hasFooting(x, north, h, surfaceDescs[id], foundActiveCell) ? h : undefined;
+  }
+
+  function finalizeQuantizedStep(
+    startX,
+    startN,
+    startFloor,
+    targetX,
+    targetN,
+    targetFloor,
+    maxDist,
+    nx = 0,
+    nn = 0,
+  ) {
+    const qx = quantizeMoveCoord(targetX);
+    const qn = quantizeMoveCoord(targetN);
+    if (standableFloorAt(qx, qn, targetFloor) !== undefined) {
+      const moved = Math.hypot(targetX - startX, targetN - startN);
+      return {
+        x: targetX,
+        north: targetN,
+        floor: targetFloor,
+        moved: Math.min(maxDist, moved),
+      };
+    }
+
+    if (nx !== 0 || nn !== 0) {
+      const nudgeX = targetX + nx * CONTACT_STANDOFF;
+      const nudgeN = targetN + nn * CONTACT_STANDOFF;
+      const nudgeDist = Math.hypot(nudgeX - startX, nudgeN - startN);
+      if (nudgeDist <= maxDist + 1e-9) {
+        const nudgeFloor = moveFloor(startX, startN, nudgeX, nudgeN, startFloor);
+        if (
+          nudgeFloor !== undefined &&
+          standableFloorAt(quantizeMoveCoord(nudgeX), quantizeMoveCoord(nudgeN), nudgeFloor) !==
+            undefined
+        ) {
+          return {
+            x: nudgeX,
+            north: nudgeN,
+            floor: nudgeFloor,
+            moved: Math.min(maxDist, nudgeDist),
+          };
+        }
+      }
+    }
+
+    let bestX = 0;
+    let bestN = 0;
+    let bestFloor;
+    let bestErrSq = Infinity;
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dn = -2; dn <= 2; dn++) {
+        if (dx === 0 && dn === 0) continue;
+        const cx = quantizeMoveCoord(qx + dx * 0.001);
+        const cn = quantizeMoveCoord(qn + dn * 0.001);
+        const errSq = (cx - targetX) * (cx - targetX) + (cn - targetN) * (cn - targetN);
+        if (errSq >= bestErrSq) continue;
+        const stepDist = Math.hypot(cx - startX, cn - startN);
+        if (stepDist > maxDist + 1e-9) continue;
+        const candFloor = moveFloor(startX, startN, cx, cn, startFloor);
+        if (candFloor !== undefined) {
+          bestErrSq = errSq;
+          bestX = cx;
+          bestN = cn;
+          bestFloor = candFloor;
+        }
+      }
+    }
+    if (bestFloor !== undefined) {
+      return {
+        x: bestX,
+        north: bestN,
+        floor: bestFloor,
+        moved: Math.min(maxDist, Math.hypot(bestX - startX, bestN - startN)),
+      };
+    }
+
+    const dx = targetX - startX;
+    const dn = targetN - startN;
+    for (const frac of [0.95, 0.9, 0.75, 0.5]) {
+      const cx = quantizeMoveCoord(startX + dx * frac);
+      const cn = quantizeMoveCoord(startN + dn * frac);
+      if (cx === startX && cn === startN) continue;
+      const stepDist = Math.hypot(cx - startX, cn - startN);
+      if (stepDist > maxDist + 1e-9) continue;
+      const candFloor = moveFloor(startX, startN, cx, cn, startFloor);
+      if (candFloor !== undefined) {
+        return {
+          x: cx,
+          north: cn,
+          floor: candFloor,
+          moved: Math.min(maxDist, stepDist),
+        };
+      }
+    }
+    return null;
+  }
+
   function clampContact(x, north, dx, dn, floor, dist) {
     let lo = 0;
     let hi = 1;
@@ -1278,6 +1381,17 @@ export function createNavigation(initialDistrict = null, options = null) {
         bestFloor = nextFloor;
       } else {
         hi = mid;
+      }
+    }
+    if (bestT > 0 && dist > 1e-9) {
+      const standoffT = Math.max(0, bestT - CONTACT_STANDOFF / dist);
+      const standoffFloor =
+        standoffT > 0
+          ? moveFloor(x, north, x + dx * standoffT, north + dn * standoffT, floor)
+          : floor;
+      if (standoffFloor !== undefined) {
+        bestT = standoffT;
+        bestFloor = standoffFloor;
       }
     }
     clampBestT = bestT;
@@ -1306,6 +1420,17 @@ export function createNavigation(initialDistrict = null, options = null) {
         hi = mid;
       }
     }
+    if (bestT > 0 && dist > 1e-9) {
+      const standoffT = Math.max(0, bestT - CONTACT_STANDOFF / dist);
+      const standoffFloor =
+        standoffT > 0
+          ? moveFloor(startX, startN, baseX + tx * standoffT, baseN + tn * standoffT, startFloor)
+          : moveFloor(startX, startN, baseX, baseN, startFloor);
+      if (standoffFloor !== undefined) {
+        bestT = standoffT;
+        bestFloor = standoffFloor;
+      }
+    }
     clampBestT = bestT;
     clampBestFloor = bestFloor;
   }
@@ -1323,12 +1448,7 @@ export function createNavigation(initialDistrict = null, options = null) {
     const fullN = north + fullDn;
     const fullFloor = moveFloor(x, north, fullX, fullN, floor);
     if (fullFloor !== undefined) {
-      return {
-        x: fullX,
-        north: fullN,
-        floor: fullFloor,
-        moved: distance,
-      };
+      return finalizeQuantizedStep(x, north, floor, fullX, fullN, fullFloor, distance);
     }
 
     // Clamp to contact point along desired direction
@@ -1341,6 +1461,8 @@ export function createNavigation(initialDistrict = null, options = null) {
     const remScale = 1 - contactT;
     const remDx = fullDx * remScale;
     const remDn = fullDn * remScale;
+    let slideNx = 0;
+    let slideNn = 0;
 
     if (remScale > 1e-9) {
       const failX = x + fullDx * failT;
@@ -1355,6 +1477,8 @@ export function createNavigation(initialDistrict = null, options = null) {
       if (hasNormal) {
         const nx1 = blockNormalX;
         const nn1 = blockNormalN;
+        slideNx = nx1;
+        slideNn = nn1;
         const dot1 = remDx * nx1 + remDn * nn1;
         if (dot1 < 0) {
           const tx = remDx - dot1 * nx1;
@@ -1367,12 +1491,18 @@ export function createNavigation(initialDistrict = null, options = null) {
             if (candDist <= distance + 1e-9) {
               const slideFloor = moveFloor(x, north, candX, candN, floor);
               if (slideFloor !== undefined) {
-                return {
-                  x: candX,
-                  north: candN,
-                  floor: slideFloor,
-                  moved: Math.min(distance, candDist),
-                };
+                const finalized = finalizeQuantizedStep(
+                  x,
+                  north,
+                  floor,
+                  candX,
+                  candN,
+                  slideFloor,
+                  distance,
+                  nx1,
+                  nn1,
+                );
+                if (finalized) return finalized;
               }
             }
 
@@ -1393,30 +1523,42 @@ export function createNavigation(initialDistrict = null, options = null) {
                     if (candDist2 <= distance + 1e-9) {
                       const f2 = moveFloor(x, north, candX2, candN2, floor);
                       if (f2 !== undefined) {
-                        return {
-                          x: candX2,
-                          north: candN2,
-                          floor: f2,
-                          moved: Math.min(distance, candDist2),
-                        };
+                        const finalized = finalizeQuantizedStep(
+                          x,
+                          north,
+                          floor,
+                          candX2,
+                          candN2,
+                          f2,
+                          distance,
+                          nx2,
+                          nn2,
+                        );
+                        if (finalized) return finalized;
                       }
                     }
                   }
                 }
               } else {
-                // Same constraint grazed due to quantization/FP drift: nudge outward by 1e-3m
-                const nudgeX = curX + tx + nx1 * 1e-3;
-                const nudgeN = curN + tn + nn1 * 1e-3;
+                // Same constraint grazed due to quantization/FP drift: nudge outward by CONTACT_STANDOFF
+                const nudgeX = curX + tx + nx1 * CONTACT_STANDOFF;
+                const nudgeN = curN + tn + nn1 * CONTACT_STANDOFF;
                 const nudgeDist = Math.hypot(nudgeX - x, nudgeN - north);
                 if (nudgeDist <= distance + 1e-9) {
                   const fNudge = moveFloor(x, north, nudgeX, nudgeN, floor);
                   if (fNudge !== undefined) {
-                    return {
-                      x: nudgeX,
-                      north: nudgeN,
-                      floor: fNudge,
-                      moved: Math.min(distance, nudgeDist),
-                    };
+                    const finalized = finalizeQuantizedStep(
+                      x,
+                      north,
+                      floor,
+                      nudgeX,
+                      nudgeN,
+                      fNudge,
+                      distance,
+                      nx1,
+                      nn1,
+                    );
+                    if (finalized) return finalized;
                   }
                 }
               }
@@ -1429,12 +1571,18 @@ export function createNavigation(initialDistrict = null, options = null) {
               const retryN = curN + tn * clampBestT;
               const retryDist = Math.hypot(retryX - x, retryN - north);
               if (retryDist <= distance + 1e-9) {
-                return {
-                  x: retryX,
-                  north: retryN,
-                  floor: clampBestFloor,
-                  moved: Math.min(distance, retryDist),
-                };
+                const finalized = finalizeQuantizedStep(
+                  x,
+                  north,
+                  floor,
+                  retryX,
+                  retryN,
+                  clampBestFloor,
+                  distance,
+                  nx1,
+                  nn1,
+                );
+                if (finalized) return finalized;
               }
             }
           }
@@ -1445,36 +1593,49 @@ export function createNavigation(initialDistrict = null, options = null) {
         if (xFloor !== undefined) {
           const moved = Math.hypot(curX + remDx - x, curN - north);
           if (moved <= distance + 1e-9) {
-            return {
-              x: curX + remDx,
-              north: curN,
-              floor: xFloor,
-              moved: Math.min(distance, moved),
-            };
+            const finalized = finalizeQuantizedStep(
+              x,
+              north,
+              floor,
+              curX + remDx,
+              curN,
+              xFloor,
+              distance,
+            );
+            if (finalized) return finalized;
           }
         }
         const nFloor = moveFloor(x, north, curX, curN + remDn, floor);
         if (nFloor !== undefined) {
           const moved = Math.hypot(curX - x, curN + remDn - north);
           if (moved <= distance + 1e-9) {
-            return {
-              x: curX,
-              north: curN + remDn,
-              floor: nFloor,
-              moved: Math.min(distance, moved),
-            };
+            const finalized = finalizeQuantizedStep(
+              x,
+              north,
+              floor,
+              curX,
+              curN + remDn,
+              nFloor,
+              distance,
+            );
+            if (finalized) return finalized;
           }
         }
       }
     }
 
     if (contactT > 0) {
-      return {
-        x: curX,
-        north: curN,
-        floor: contactFloor,
-        moved: distance * contactT,
-      };
+      return finalizeQuantizedStep(
+        x,
+        north,
+        floor,
+        curX,
+        curN,
+        contactFloor,
+        distance,
+        slideNx,
+        slideNn,
+      );
     }
     return null;
   }
@@ -1779,6 +1940,7 @@ export function createNavigation(initialDistrict = null, options = null) {
 const MAX_SLIDE_SUBSTEP = 0.04;
 const MAX_SLIDE_SUBSTEPS = 32;
 const CONTACT_CLAMP_ITERS = 6;
+const CONTACT_STANDOFF = 0.0018;
 const AXIS_EPSILON = 1e-12;
 
 function clampSlideContact(x, north, dx, dn, floor, moveFloor) {
