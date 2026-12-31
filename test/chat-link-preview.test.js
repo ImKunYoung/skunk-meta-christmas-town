@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
+import { Resolver } from 'node:dns/promises';
 import http from 'node:http';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -966,4 +968,284 @@ test('client: chatChannels store and populateChatLine render safe compact text-o
   });
   store.deleteMessage('m1');
   assert.equal(store.getMessageById('m1').linkPreview, undefined);
+});
+
+async function startBlackholeDnsServer(t) {
+  const socket = dgram.createSocket('udp4');
+  await new Promise((resolve) => socket.bind(0, '127.0.0.1', resolve));
+  const { port } = socket.address();
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        try {
+          socket.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      }),
+  );
+  return { socket, port };
+}
+
+test('createLinkPreviewService aborts slow custom lookup at timeoutMs and releases inFlightCount', async (t) => {
+  let lookupInvocations = 0;
+  const service = createLinkPreviewService({
+    lookup: () => {
+      lookupInvocations += 1;
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          resolve([{ address: '93.184.216.34', family: 4 }]);
+        }, 2_000);
+        t.after(() => clearTimeout(timer));
+      });
+    },
+    timeoutMs: 120,
+    httpRequest: () => {
+      throw new Error('httpRequest must not run after lookup timeout');
+    },
+  });
+  t.after(() => service.close());
+
+  const start = performance.now();
+  const pending = service.resolve('http://slow-lookup.example.test/page');
+  assert.equal(service.inFlightCount, 1);
+
+  const result = await pending;
+  const elapsedMs = performance.now() - start;
+
+  assert.equal(result, null);
+  assert.equal(lookupInvocations, 1);
+  assert.equal(service.inFlightCount, 0);
+  assert.ok(
+    elapsedMs >= 90,
+    `expected timeout to wait ~120ms, settled in ${elapsedMs.toFixed(1)}ms`,
+  );
+  assert.ok(elapsedMs < 800, `expected timeout to settle promptly, took ${elapsedMs.toFixed(1)}ms`);
+});
+
+test('createLinkPreviewService cancels c-ares Resolver queries on timeout and service.close()', async (t) => {
+  const { port: dnsPort } = await startBlackholeDnsServer(t);
+  const createBlackholeResolver = () => {
+    const resolver = new Resolver();
+    resolver.setServers([`127.0.0.1:${dnsPort}`]);
+    return resolver;
+  };
+
+  // 1. Timeout cancels pending resolve4/resolve6 and drops inFlightCount back to 0.
+  const timeoutService = createLinkPreviewService({
+    createResolver: createBlackholeResolver,
+    timeoutMs: 150,
+    httpRequest: () => {
+      throw new Error('httpRequest must not run when DNS times out');
+    },
+  });
+  t.after(() => timeoutService.close());
+
+  const t0 = performance.now();
+  const pTimeout = timeoutService.resolve('http://hung-dns.example.test/page');
+  assert.equal(timeoutService.inFlightCount, 1);
+  const timeoutResult = await pTimeout;
+  const timeoutElapsed = performance.now() - t0;
+
+  assert.equal(timeoutResult, null);
+  assert.equal(timeoutService.inFlightCount, 0);
+  assert.ok(
+    timeoutElapsed < 1_000,
+    `expected hung c-ares lookup to cancel near 150ms, took ${timeoutElapsed.toFixed(1)}ms`,
+  );
+
+  // 2. service.close() cancels active c-ares queries immediately.
+  const closeService = createLinkPreviewService({
+    createResolver: createBlackholeResolver,
+    timeoutMs: 10_000,
+    httpRequest: () => {
+      throw new Error('httpRequest must not run after close()');
+    },
+  });
+
+  const t1 = performance.now();
+  const pClose = closeService.resolve('http://close-dns.example.test/page');
+  assert.equal(closeService.inFlightCount, 1);
+  await delay(25);
+  closeService.close();
+  const closeResult = await pClose;
+  const closeElapsed = performance.now() - t1;
+
+  assert.equal(closeResult, null);
+  assert.equal(closeService.inFlightCount, 0);
+  assert.ok(
+    closeElapsed < 1_000,
+    `expected service.close() to cancel hung c-ares lookup immediately, took ${closeElapsed.toFixed(1)}ms`,
+  );
+});
+
+test('createLinkPreviewService caches validated public hosts with clamped TTL, LRU eviction, and no caching of failures or literals', async (t) => {
+  const { port } = await startMockMetadataServer(t, (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<html><head><title>Page ${req.url}</title></head><body></body></html>`);
+  });
+
+  let clock = 50_000;
+  const resolveCounts = new Map();
+  const ttlByHost = new Map([
+    ['long-ttl.example.test', { v4: [{ address: '93.184.216.34', ttl: 300 }] }],
+    ['short-ttl.example.test', { v4: [{ address: '93.184.216.34', ttl: 5 }] }],
+    ['zero-ttl.example.test', { v4: [{ address: '93.184.216.34', ttl: 0 }] }],
+    ['lru-a.example.test', { v4: [{ address: '93.184.216.34', ttl: 120 }] }],
+    ['lru-b.example.test', { v4: [{ address: '93.184.216.34', ttl: 120 }] }],
+    ['lru-c.example.test', { v4: [{ address: '93.184.216.34', ttl: 120 }] }],
+  ]);
+
+  const service = createLinkPreviewService({
+    createResolver: () => ({
+      async resolve4(host) {
+        resolveCounts.set(host, (resolveCounts.get(host) ?? 0) + 1);
+        const entry = ttlByHost.get(host);
+        if (!entry?.v4) {
+          const err = new Error('ENODATA');
+          err.code = 'ENODATA';
+          throw err;
+        }
+        return entry.v4;
+      },
+      async resolve6() {
+        const err = new Error('ENODATA');
+        err.code = 'ENODATA';
+        throw err;
+      },
+      cancel() {},
+    }),
+    httpRequest: createRoutedHttpRequest(port),
+    maxHostCacheEntries: 2,
+    now: () => clock,
+  });
+  t.after(() => service.close());
+
+  // Two distinct URLs on the same host share one DNS resolution while fresh.
+  const first = await service.resolve('http://long-ttl.example.test/one');
+  assert.equal(first?.title, 'Page /one');
+  assert.equal(resolveCounts.get('long-ttl.example.test'), 1);
+
+  const second = await service.resolve('http://long-ttl.example.test/two');
+  assert.equal(second?.title, 'Page /two');
+  assert.equal(resolveCounts.get('long-ttl.example.test'), 1);
+
+  // Record TTL of 300s is clamped to 60_000ms.
+  clock += 59_999;
+  const third = await service.resolve('http://long-ttl.example.test/three');
+  assert.equal(third?.title, 'Page /three');
+  assert.equal(resolveCounts.get('long-ttl.example.test'), 1);
+
+  clock += 2;
+  const fourth = await service.resolve('http://long-ttl.example.test/four');
+  assert.equal(fourth?.title, 'Page /four');
+  assert.equal(resolveCounts.get('long-ttl.example.test'), 2);
+
+  // Shorter record TTL (5s) expires at 5_000ms.
+  await service.resolve('http://short-ttl.example.test/a');
+  assert.equal(resolveCounts.get('short-ttl.example.test'), 1);
+  clock += 4_999;
+  await service.resolve('http://short-ttl.example.test/b');
+  assert.equal(resolveCounts.get('short-ttl.example.test'), 1);
+  clock += 2;
+  await service.resolve('http://short-ttl.example.test/c');
+  assert.equal(resolveCounts.get('short-ttl.example.test'), 2);
+
+  // Zero-TTL records are not cached.
+  await service.resolve('http://zero-ttl.example.test/a');
+  await service.resolve('http://zero-ttl.example.test/b');
+  assert.equal(resolveCounts.get('zero-ttl.example.test'), 2);
+
+  // Failed DNS lookups are not cached.
+  assert.equal(await service.resolve('http://missing.example.test/a'), null);
+  assert.equal(await service.resolve('http://missing.example.test/b'), null);
+  assert.equal(resolveCounts.get('missing.example.test'), 2);
+
+  // Literal IP addresses skip DNS resolution and are not placed in the host cache.
+  const literalRes = await service.resolve('http://93.184.216.34/lit');
+  assert.equal(literalRes?.title, 'Page /lit');
+  assert.equal(resolveCounts.get('93.184.216.34'), undefined);
+
+  // LRU eviction at maxHostCacheEntries = 2 evicts least-recently-used host.
+  await service.resolve('http://lru-a.example.test/1');
+  await service.resolve('http://lru-b.example.test/1');
+  // Touch lru-a so lru-b becomes least recently used.
+  await service.resolve('http://lru-a.example.test/2');
+  assert.equal(resolveCounts.get('lru-a.example.test'), 1);
+  // Insert lru-c -> evicts lru-b, keeps lru-a.
+  await service.resolve('http://lru-c.example.test/1');
+  await service.resolve('http://lru-a.example.test/3');
+  assert.equal(resolveCounts.get('lru-a.example.test'), 1);
+  await service.resolve('http://lru-b.example.test/2');
+  assert.equal(resolveCounts.get('lru-b.example.test'), 2);
+});
+
+test('createLinkPreviewService handles single-stack ENODATA/ENOTFOUND and rejects dual-stack hosts with any blocked IP', async (t) => {
+  const { port } = await startMockMetadataServer(t, (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<html><head><title>OK ${req.url}</title></head><body></body></html>`);
+  });
+
+  const makeDnsError = (code) => {
+    const err = new Error(code);
+    err.code = code;
+    return err;
+  };
+
+  let outboundCalls = 0;
+  const routed = createRoutedHttpRequest(port);
+  const trackingHttpRequest = (options, cb) => {
+    outboundCalls += 1;
+    return routed(options, cb);
+  };
+
+  const dnsTable = {
+    'v4-only-nodata.example.test': {
+      v4: [{ address: '93.184.216.34', ttl: 60 }],
+      v6Error: 'ENODATA',
+    },
+    'v6-only-notfound.example.test': {
+      v4Error: 'ENOTFOUND',
+      v6: [{ address: '2606:2800:220:1::1', ttl: 60 }],
+    },
+    'dual-mixed-v6-blocked.example.test': {
+      v4: [{ address: '93.184.216.34', ttl: 60 }],
+      v6: [{ address: '::1', ttl: 60 }],
+    },
+    'dual-mixed-v4-blocked.example.test': {
+      v4: [{ address: '127.0.0.1', ttl: 60 }],
+      v6: [{ address: '2606:2800:220:1::1', ttl: 60 }],
+    },
+  };
+
+  const service = createLinkPreviewService({
+    createResolver: () => ({
+      async resolve4(host) {
+        const entry = dnsTable[host];
+        if (entry?.v4) return entry.v4;
+        throw makeDnsError(entry?.v4Error ?? 'ENOTFOUND');
+      },
+      async resolve6(host) {
+        const entry = dnsTable[host];
+        if (entry?.v6) return entry.v6;
+        throw makeDnsError(entry?.v6Error ?? 'ENODATA');
+      },
+      cancel() {},
+    }),
+    httpRequest: trackingHttpRequest,
+    httpsRequest: trackingHttpRequest,
+  });
+  t.after(() => service.close());
+
+  // Dual-stack hosts with one public IP and one blocked IP are rejected before any HTTP request.
+  assert.equal(await service.resolve('http://dual-mixed-v6-blocked.example.test/page'), null);
+  assert.equal(await service.resolve('https://dual-mixed-v4-blocked.example.test/page'), null);
+  assert.equal(outboundCalls, 0);
+
+  // Single-stack public hosts succeed when the other family returns ENODATA or ENOTFOUND.
+  const v4Only = await service.resolve('http://v4-only-nodata.example.test/v4');
+  assert.equal(v4Only?.title, 'OK /v4');
+  const v6Only = await service.resolve('http://v6-only-notfound.example.test/v6');
+  assert.equal(v6Only?.title, 'OK /v6');
+  assert.equal(outboundCalls, 2);
 });

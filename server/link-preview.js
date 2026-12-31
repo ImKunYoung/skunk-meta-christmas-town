@@ -1,4 +1,4 @@
-import { lookup as dnsLookup } from 'node:dns/promises';
+import { Resolver } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP, isIPv4, isIPv6 } from 'node:net';
@@ -13,6 +13,9 @@ export const LINK_PREVIEW_TIMEOUT_MS = 3_000;
 export const LINK_PREVIEW_MAX_BODY_BYTES = 64 * 1024;
 export const LINK_PREVIEW_CACHE_MAX_ENTRIES = 256;
 export const LINK_PREVIEW_CACHE_TTL_MS = 15 * 60 * 1000;
+export const LINK_PREVIEW_HOST_CACHE_MAX_ENTRIES = 256;
+export const LINK_PREVIEW_HOST_CACHE_MAX_TTL_MS = 60_000;
+export const LINK_PREVIEW_HOST_CACHE_FALLBACK_TTL_MS = 30_000;
 export const LINK_PREVIEW_MAX_CONCURRENT = 16;
 
 const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
@@ -273,13 +276,46 @@ function isHtmlContentType(headerValue) {
   return mediaType === 'text/html' || mediaType === 'application/xhtml+xml';
 }
 
+function raceWithAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      promise.catch(() => {});
+      resolve(null);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+function isNoRecordDnsError(err) {
+  return err?.code === 'ENODATA' || err?.code === 'ENOTFOUND';
+}
+
 export function createLinkPreviewService({
-  lookup = dnsLookup,
+  lookup = null,
+  createResolver = () => new Resolver(),
   maxRedirects = LINK_PREVIEW_MAX_REDIRECTS,
   timeoutMs = LINK_PREVIEW_TIMEOUT_MS,
   maxBodyBytes = LINK_PREVIEW_MAX_BODY_BYTES,
   maxCacheEntries = LINK_PREVIEW_CACHE_MAX_ENTRIES,
   cacheTtlMs = LINK_PREVIEW_CACHE_TTL_MS,
+  maxHostCacheEntries = LINK_PREVIEW_HOST_CACHE_MAX_ENTRIES,
+  hostCacheMaxTtlMs = LINK_PREVIEW_HOST_CACHE_MAX_TTL_MS,
+  hostCacheFallbackTtlMs = LINK_PREVIEW_HOST_CACHE_FALLBACK_TTL_MS,
   maxConcurrent = LINK_PREVIEW_MAX_CONCURRENT,
   now = () => Date.now(),
   httpRequest = http.request,
@@ -289,6 +325,7 @@ export function createLinkPreviewService({
     ? Math.max(1, Math.floor(maxConcurrent))
     : LINK_PREVIEW_MAX_CONCURRENT;
   const cache = new Map();
+  const hostCache = new Map();
   const inFlight = new Map();
   const activeControllers = new Set();
   let closed = false;
@@ -318,6 +355,127 @@ export function createLinkPreviewService({
     cache.set(url, { value, expiresAt: now() + cacheTtlMs });
   }
 
+  function getCachedHost(hostKey) {
+    const entry = hostCache.get(hostKey);
+    if (!entry) return null;
+    if (entry.expiresAt <= now()) {
+      hostCache.delete(hostKey);
+      return null;
+    }
+    hostCache.delete(hostKey);
+    hostCache.set(hostKey, entry);
+    return entry.target;
+  }
+
+  function setCachedHost(hostKey, target, ttlMs) {
+    if (closed || maxHostCacheEntries <= 0 || ttlMs <= 0) return;
+    if (hostCache.has(hostKey)) {
+      hostCache.delete(hostKey);
+    }
+    while (hostCache.size >= maxHostCacheEntries) {
+      const oldestKey = hostCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      hostCache.delete(oldestKey);
+    }
+    hostCache.set(hostKey, { target, expiresAt: now() + ttlMs });
+  }
+
+  function computeHostCacheTtlMs(records) {
+    let minRecordTtlMs = Infinity;
+    let sawNumericTtl = false;
+    for (const record of records) {
+      if (typeof record?.ttl === 'number' && Number.isFinite(record.ttl)) {
+        sawNumericTtl = true;
+        const ttlMs = record.ttl * 1000;
+        if (ttlMs < minRecordTtlMs) {
+          minRecordTtlMs = ttlMs;
+        }
+      }
+    }
+    const maxTtl = Math.max(0, hostCacheMaxTtlMs);
+    if (!sawNumericTtl) {
+      return Math.min(Math.max(0, hostCacheFallbackTtlMs), maxTtl);
+    }
+    if (minRecordTtlMs <= 0) {
+      return 0;
+    }
+    return Math.min(minRecordTtlMs, maxTtl);
+  }
+
+  async function resolveHostRecordsWithResolver(host, signal) {
+    if (signal?.aborted) return null;
+    let resolver;
+    try {
+      resolver = createResolver();
+    } catch {
+      return null;
+    }
+
+    const onAbort = () => {
+      try {
+        resolver.cancel();
+      } catch {
+        // Ignore cancel errors if resolver is already idle or closed.
+      }
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    try {
+      const [v4Result, v6Result] = await Promise.allSettled([
+        raceWithAbort(
+          Promise.resolve().then(() => resolver.resolve4(host, { ttl: true })),
+          signal,
+        ),
+        raceWithAbort(
+          Promise.resolve().then(() => resolver.resolve6(host, { ttl: true })),
+          signal,
+        ),
+      ]);
+      if (signal?.aborted) return null;
+
+      const records = [];
+      for (const [result, family] of [
+        [v4Result, 4],
+        [v6Result, 6],
+      ]) {
+        if (result.status === 'rejected') {
+          if (!isNoRecordDnsError(result.reason)) {
+            return null;
+          }
+          continue;
+        }
+        if (!Array.isArray(result.value)) continue;
+        for (const item of result.value) {
+          if (typeof item === 'string') {
+            records.push({ address: item, family });
+          } else if (item && typeof item === 'object') {
+            records.push({ address: item.address, family, ttl: item.ttl });
+          }
+        }
+      }
+      return records;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async function resolveHostRecordsWithLookup(host, signal) {
+    if (signal?.aborted) return null;
+    let addresses;
+    try {
+      const pending = Promise.resolve().then(() => lookup(host, { all: true, verbatim: true }));
+      addresses = await raceWithAbort(pending, signal);
+    } catch {
+      return null;
+    }
+    if (signal?.aborted || !Array.isArray(addresses)) return null;
+    return addresses.map((addr) => ({
+      address: addr?.address,
+      family: addr?.family === 6 || isIPv6(addr?.address ?? '') ? 6 : 4,
+      ttl: addr?.ttl,
+    }));
+  }
+
   async function resolveSafeTarget(urlObj, signal) {
     const rawHost = urlObj.hostname;
     const host = rawHost.replace(/^\[|\]$/g, '');
@@ -326,23 +484,29 @@ export function createLinkPreviewService({
       return { address: host, family: isIPv6(host) ? 6 : 4 };
     }
     if (signal?.aborted) return null;
-    let addresses;
-    try {
-      addresses = await lookup(host, { all: true, verbatim: true });
-    } catch {
-      return null;
-    }
-    if (signal?.aborted || !Array.isArray(addresses) || addresses.length === 0) return null;
-    for (const addr of addresses) {
+
+    const hostKey = host.toLowerCase().replace(/\.$/, '');
+    const cachedTarget = getCachedHost(hostKey);
+    if (cachedTarget) return cachedTarget;
+
+    const records =
+      typeof lookup === 'function'
+        ? await resolveHostRecordsWithLookup(host, signal)
+        : await resolveHostRecordsWithResolver(host, signal);
+
+    if (signal?.aborted || !Array.isArray(records) || records.length === 0) return null;
+    for (const addr of records) {
       if (!addr?.address || isBlockedIp(addr.address)) {
         return null;
       }
     }
-    const first = addresses[0];
-    return {
+    const first = records[0];
+    const target = {
       address: first.address,
       family: first.family === 6 || isIPv6(first.address) ? 6 : 4,
     };
+    setCachedHost(hostKey, target, computeHostCacheTtlMs(records));
+    return target;
   }
 
   function requestSingleHop(urlObj, resolvedTarget, deadlineMs, signal) {
@@ -587,6 +751,7 @@ export function createLinkPreviewService({
     activeControllers.clear();
     inFlight.clear();
     cache.clear();
+    hostCache.clear();
   }
 
   return {
