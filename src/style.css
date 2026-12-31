@@ -14,6 +14,7 @@
   --track-border: #9a84a8;
   --state-selected-border: #d4c6b8;
   --meeting-stage-border: #318f86;
+  --chat-pinned-hover-bg: #2a1d42;
   --glass: #1c132be8;
   --target-min: 24px;
   --target-gap: 4px;
@@ -1972,7 +1973,15 @@ html[data-motion="paused"] .avatar-name[data-speaking="true"]::after {
   }
 }
 
-[aria-busy="true"] {
+@supports (color: color-mix(in srgb, #ffffff 20%, #000000)) {
+  #chat-log strong,
+  .chat-author-btn,
+  .chat-pinned-item-author {
+    --chat-author-color: color-mix(in srgb, var(--avatar-color, #ffda9e) 80%, #ffffff);
+  }
+}
+
+[aria-busy="true"]:not([aria-live]):not([role="log"]):not([role="status"]):not([role="alert"]) {
   cursor: progress;
   opacity: 0.78;
 }
