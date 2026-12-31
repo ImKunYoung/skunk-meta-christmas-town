@@ -280,8 +280,6 @@ def make_materials():
         roughness = spec[2] if len(spec) > 2 else 0.80
         metallic = spec[3] if len(spec) > 3 else 0.0
         mat = bpy.data.materials.get('Coco | ' + name) or bpy.data.materials.new('Coco | ' + name)
-        if hasattr(mat, 'use_nodes') and not mat.use_nodes:
-            mat.use_nodes = True
         col = rgb(hex_color)
         mat.diffuse_color = col
         shader = next(node for node in mat.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
