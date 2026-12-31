@@ -107,8 +107,6 @@ export const MESSAGES_EN_MAP = {
   'map.setWaypoint': 'Set Waypoint',
   'map.clearWaypoint': 'Clear Waypoint',
   'map.legendAria': 'Map legend',
-  'map.legendWalkways': 'Walkways',
-  'map.legendSkyways': 'Skyways',
   'map.legendTierStreet': 'Street (≤2.7m)',
   'map.legendTierMid': 'Mid Terraces (2.7–10m)',
   'map.legendTierUpper': 'Upper Terraces (10–20m)',
