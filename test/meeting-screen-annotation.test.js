@@ -22,6 +22,7 @@ import {
   clientPointToVideoNormalized,
   computeVideoContentRect,
   createScreenAnnotationStore,
+  renderScreenAnnotationCanvas,
   renderScreenPointersLayer,
 } from '../src/meeting-screen-annotation.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
@@ -1997,6 +1998,738 @@ test('createPrivateMeetingRuntime supports keyboard laser pointer navigation, th
     Object.defineProperty(globalThis, 'RTCPeerConnection', {
       configurable: true,
       value: origRTCPeerConnection,
+    });
+  }
+});
+
+test('createScreenAnnotationStore.prune returns single-pass hasFadingStrokes, nextExpiryMs, pointers, strokes, and strokeVersion', () => {
+  const now = 1_000;
+  const store = createScreenAnnotationStore({ nowFn: () => now });
+
+  const emptyRes = store.prune(now);
+  assert.equal(emptyRes.changed, false);
+  assert.equal(emptyRes.hasActive, false);
+  assert.equal(emptyRes.hasFadingStrokes, false);
+  assert.equal(emptyRes.nextExpiryMs, null);
+  assert.deepEqual(emptyRes.pointers, []);
+  assert.deepEqual(emptyRes.strokes, []);
+  const initialVersion = emptyRes.strokeVersion;
+
+  // Pointer only: active, not fading, expires in 2000ms
+  store.setPointer({ authorId: 'p1', authorName: 'Alex', x: 0.3, y: 0.4, now });
+  const ptrRes = store.prune(now + 250);
+  assert.equal(ptrRes.hasActive, true);
+  assert.equal(ptrRes.hasFadingStrokes, false);
+  assert.equal(ptrRes.nextExpiryMs, MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS - 250);
+  assert.equal(ptrRes.pointers.length, 1);
+  assert.equal(ptrRes.strokes.length, 0);
+  assert.equal(ptrRes.strokeVersion, initialVersion);
+
+  // Add non-fading stroke: still not fading, strokeVersion bumps, earliest expiry still pointer
+  store.addStrokeSegment({
+    id: 's1',
+    authorId: 'p2',
+    authorName: 'Maya',
+    stroke: { color: '#3ce8c9', width: 2.5, points: [[0.1, 0.2]] },
+    final: false,
+    now: now + 250,
+  });
+  const staticStrokeRes = store.prune(now + 500);
+  assert.equal(staticStrokeRes.hasActive, true);
+  assert.equal(staticStrokeRes.hasFadingStrokes, false);
+  assert.equal(staticStrokeRes.nextExpiryMs, MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS - 500);
+  assert.equal(staticStrokeRes.strokes.length, 1);
+  assert.ok(staticStrokeRes.strokeVersion > initialVersion);
+
+  // Finalize stroke -> hasFadingStrokes becomes true
+  const afterStaticVersion = staticStrokeRes.strokeVersion;
+  store.addStrokeSegment({
+    id: 's1',
+    authorId: 'p2',
+    authorName: 'Maya',
+    stroke: { color: '#3ce8c9', width: 2.5, points: [[0.2, 0.3]] },
+    final: true,
+    now: now + 500,
+  });
+  const fadingRes = store.prune(now + 600);
+  assert.equal(fadingRes.hasActive, true);
+  assert.equal(fadingRes.hasFadingStrokes, true);
+  assert.equal(fadingRes.nextExpiryMs, MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS - 600);
+  assert.ok(fadingRes.strokeVersion > afterStaticVersion);
+
+  // After pointer expires, nextExpiryMs tracks remaining fade duration of the stroke
+  const afterPointerExpiry = store.prune(now + MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS);
+  assert.equal(afterPointerExpiry.changed, true);
+  assert.equal(afterPointerExpiry.pointers.length, 0);
+  assert.equal(afterPointerExpiry.strokes.length, 1);
+  assert.equal(afterPointerExpiry.hasFadingStrokes, true);
+  assert.equal(
+    afterPointerExpiry.nextExpiryMs,
+    now +
+      500 +
+      MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS -
+      (now + MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS),
+  );
+});
+
+test('renderScreenAnnotationCanvas skips redundant clearRect and stroke calls for empty and static strokes, and repaints on change or DPR/geometry update', () => {
+  let clearCount = 0;
+  let strokeCount = 0;
+  const ctx = {
+    setTransform() {},
+    clearRect() {
+      clearCount += 1;
+    },
+    save() {},
+    scale() {},
+    restore() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    closePath() {},
+    stroke() {
+      strokeCount += 1;
+    },
+    fill() {},
+    fillText() {},
+    measureText: (label) => ({ width: label.length * 7 }),
+  };
+  const canvas = {
+    width: 0,
+    height: 0,
+    style: { left: '', top: '', width: '', height: '' },
+    getContext: () => ctx,
+  };
+  const rect = { left: 0, top: 0, width: 800, height: 450 };
+
+  // Empty canvas clears once, then skips subsequent empty frames
+  renderScreenAnnotationCanvas(canvas, [], rect, 1_000, { dpr: 2 });
+  assert.equal(clearCount, 1);
+  assert.equal(strokeCount, 0);
+  for (let i = 0; i < 10; i += 1) {
+    renderScreenAnnotationCanvas(canvas, [], rect, 1_000 + i * 16, { dpr: 2 });
+  }
+  assert.equal(clearCount, 1, 'Repeated empty frames must not call clearRect');
+
+  // 20 static non-fading strokes draw once, then skip subsequent frames
+  const staticStrokes = Array.from({ length: 20 }, (_, i) => ({
+    id: `s-${i}`,
+    authorId: 'p1',
+    authorName: 'Alex',
+    color: '#3ce8c9',
+    width: 2.5,
+    points: [
+      [0.1, 0.04 * i + 0.05],
+      [0.8, 0.04 * i + 0.05],
+    ],
+    createdAt: 1_000,
+    updatedAt: 1_000,
+    completedAt: null,
+  }));
+  renderScreenAnnotationCanvas(canvas, staticStrokes, rect, 1_200, { dpr: 2 });
+  assert.equal(clearCount, 2);
+  assert.equal(strokeCount, 20);
+  for (let i = 0; i < 10; i += 1) {
+    renderScreenAnnotationCanvas(canvas, staticStrokes, rect, 1_200 + i * 16, { dpr: 2 });
+  }
+  assert.equal(clearCount, 2, 'Unchanged static strokes must skip clearRect');
+  assert.equal(strokeCount, 20, 'Unchanged static strokes must skip stroke()');
+
+  // Changing DPR invalidates cache and repaints immediately
+  renderScreenAnnotationCanvas(canvas, staticStrokes, rect, 1_500, { dpr: 1 });
+  assert.equal(clearCount, 3);
+  assert.equal(strokeCount, 40);
+  assert.equal(canvas.width, 800);
+  assert.equal(canvas.height, 450);
+
+  // Changing geometry invalidates cache and repaints immediately
+  const resizedRect = { left: 20, top: 10, width: 1000, height: 500 };
+  renderScreenAnnotationCanvas(canvas, staticStrokes, resizedRect, 1_600, { dpr: 1 });
+  assert.equal(clearCount, 4);
+  assert.equal(strokeCount, 60);
+
+  // Fading stroke repaints on every frame
+  const fadingStroke = [{ ...staticStrokes[0], completedAt: 1_600 }];
+  renderScreenAnnotationCanvas(canvas, fadingStroke, resizedRect, 1_616, { dpr: 1 });
+  renderScreenAnnotationCanvas(canvas, fadingStroke, resizedRect, 1_632, { dpr: 1 });
+  assert.equal(clearCount, 6);
+  assert.equal(strokeCount, 62);
+
+  // Clearing back to empty runs clearRect once, then skips again
+  renderScreenAnnotationCanvas(canvas, [], resizedRect, 6_000, { dpr: 1 });
+  assert.equal(clearCount, 7);
+  renderScreenAnnotationCanvas(canvas, [], resizedRect, 6_016, { dpr: 1 });
+  assert.equal(clearCount, 7);
+});
+
+test('renderScreenPointersLayer batches offsetWidth reads, caches label widths in WeakMap, and avoids forced reflow transitions', () => {
+  const ops = [];
+  let querySelectorCalls = 0;
+  let offsetWidthReads = 0;
+  let setPropertyCalls = 0;
+
+  function makeTrackedNode(tagName) {
+    const children = [];
+    const props = new Map();
+    let transformVal = '';
+    let textVal = '';
+    let hiddenVal = false;
+    let labelSideVal = '';
+    const node = {
+      tagName,
+      className: '',
+      children,
+      dataset: {
+        get labelSide() {
+          return labelSideVal;
+        },
+        set labelSide(v) {
+          ops.push('write');
+          labelSideVal = v;
+        },
+      },
+      get textContent() {
+        return textVal;
+      },
+      set textContent(v) {
+        ops.push('write');
+        textVal = v;
+      },
+      get hidden() {
+        return hiddenVal;
+      },
+      set hidden(v) {
+        ops.push('write');
+        hiddenVal = v;
+      },
+      get offsetWidth() {
+        offsetWidthReads += 1;
+        ops.push('read');
+        return textVal ? textVal.length * 8 + 12 : 0;
+      },
+      style: {
+        left: '',
+        top: '',
+        width: '',
+        height: '',
+        get transform() {
+          return transformVal;
+        },
+        set transform(v) {
+          ops.push('write');
+          transformVal = v;
+        },
+        setProperty(k, v) {
+          setPropertyCalls += 1;
+          ops.push('write');
+          props.set(k, v);
+        },
+        getPropertyValue(k) {
+          return props.get(k) ?? '';
+        },
+      },
+      appendChild(child) {
+        children.push(child);
+        return child;
+      },
+      remove() {
+        const idx = layerEl.children.indexOf(node);
+        if (idx >= 0) layerEl.children.splice(idx, 1);
+      },
+      querySelector() {
+        querySelectorCalls += 1;
+        return null;
+      },
+    };
+    return node;
+  }
+
+  const fakeDoc = {
+    createElement(tag) {
+      return makeTrackedNode(tag);
+    },
+  };
+  const layerEl = makeTrackedNode('div');
+  const contentRect = { left: 0, top: 0, width: 1000, height: 600 };
+
+  const pointers = Array.from({ length: 6 }, (_, i) => ({
+    authorId: `p${i}`,
+    authorName: `User ${i}`,
+    x: 0.1 + i * 0.15,
+    y: 0.3 + i * 0.08,
+    color: '#fabc45',
+  }));
+
+  // Initial mount of 6 pointers: all offsetWidth reads must occur in one contiguous block (0 interleaved write->read transitions between reads)
+  renderScreenPointersLayer(layerEl, pointers, contentRect, { doc: fakeDoc });
+  assert.equal(layerEl.children.length, 6);
+  assert.equal(querySelectorCalls, 0, 'Cached labelEl must eliminate querySelector calls');
+  assert.equal(offsetWidthReads, 6, 'Each newly mounted pointer label is measured once');
+  assert.equal(setPropertyCalls, 24, 'Initial mount writes 4 CSS vars per pointer');
+
+  // Verify no write occurred between the first and last read
+  const firstReadIdx = ops.indexOf('read');
+  const lastReadIdx = ops.lastIndexOf('read');
+  assert.ok(firstReadIdx >= 0 && lastReadIdx >= firstReadIdx);
+  for (let i = firstReadIdx; i <= lastReadIdx; i += 1) {
+    assert.equal(ops[i], 'read', 'Reads must be strictly batched with zero interleaved writes');
+  }
+
+  // Steady-state moves over 10 frames: 0 offsetWidth reads, 0 querySelector calls, 0 setProperty calls
+  ops.length = 0;
+  offsetWidthReads = 0;
+  setPropertyCalls = 0;
+  for (let frame = 0; frame < 10; frame += 1) {
+    const moved = pointers.map((p) => ({
+      ...p,
+      x: Math.min(0.95, p.x + frame * 0.005),
+      y: p.y,
+    }));
+    renderScreenPointersLayer(layerEl, moved, contentRect, { doc: fakeDoc });
+  }
+  assert.equal(
+    offsetWidthReads,
+    0,
+    'Steady-state pointer updates must perform 0 offsetWidth reads',
+  );
+  assert.equal(querySelectorCalls, 0);
+  assert.equal(
+    setPropertyCalls,
+    0,
+    'Unchanged pointer color must not rewrite CSS custom properties',
+  );
+  assert.equal(ops.includes('read'), false);
+
+  // Changing 1 pointer's authorName and color triggers exactly 1 offsetWidth read and 4 setProperty writes
+  const updated = pointers.map((p, idx) =>
+    idx === 2 ? { ...p, authorName: 'Renamed Presenter', color: '#3ce8c9' } : p,
+  );
+  renderScreenPointersLayer(layerEl, updated, contentRect, { doc: fakeDoc });
+  assert.equal(offsetWidthReads, 1);
+  assert.equal(setPropertyCalls, 4);
+});
+
+test('createPrivateMeetingRuntime deduplicates rAF chains, uses expiry-only timers for non-fading annotations, and caches stage dimensions via ResizeObserver', async () => {
+  const docListeners = new Map();
+  const fakeDoc = {
+    fullscreenElement: null,
+    activeElement: null,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of docListeners.get(event.type) ?? []) fn(event);
+    },
+    createElement(tag) {
+      const node = makeMockEl(tag);
+      node.className = '';
+      node.remove = () => {
+        const idx = pointersLayerEl.children.indexOf(node);
+        if (idx >= 0) pointersLayerEl.children.splice(idx, 1);
+      };
+      return node;
+    },
+  };
+
+  function makeMockEl(id) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const props = new Map();
+    return {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      value: '',
+      dataset: {},
+      children,
+      ownerDocument: fakeDoc,
+      style: {
+        left: '',
+        top: '',
+        width: '',
+        height: '',
+        transform: '',
+        setProperty(k, v) {
+          props.set(k, v);
+        },
+      },
+      setAttribute(name, val) {
+        attrs.set(name, String(val));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatchEvent(event) {
+        for (const fn of listeners.get(event.type) ?? []) fn(event);
+      },
+      click() {
+        this.dispatchEvent({ type: 'click' });
+      },
+      appendChild(child) {
+        children.push(child);
+        return child;
+      },
+      querySelector(sel) {
+        const cls = sel.startsWith('.') ? sel.slice(1) : sel;
+        for (const child of children) {
+          if (child.className === cls) return child;
+        }
+        return null;
+      },
+    };
+  }
+
+  const elements = new Map();
+  for (const id of [
+    'hud',
+    'meeting-slide-reader',
+    'meeting-screen-toggle',
+    'meeting-screen-summary',
+    'meeting-screen-body',
+    'meeting-screen-live-pill',
+    'meeting-screen-live-label',
+    'meeting-screen-telemetry',
+    'meeting-screen-stage',
+    'meeting-screen-video',
+    'meeting-screen-annotation-canvas',
+    'meeting-screen-pointers-layer',
+    'meeting-screen-overlay',
+    'meeting-screen-overlay-title',
+    'meeting-screen-overlay-detail',
+    'meeting-screen-share-btn',
+    'meeting-screen-stop-btn',
+    'meeting-screen-annotate-off',
+    'meeting-screen-annotate-pointer',
+    'meeting-screen-annotate-draw',
+    'meeting-screen-annotate-hint',
+    'meeting-screen-fs-toolbar',
+    'meeting-screen-fs-annotate-off',
+    'meeting-screen-fs-annotate-pointer',
+    'meeting-screen-fs-annotate-draw',
+    'meeting-screen-fs-lock-divider',
+    'meeting-screen-fs-lock-badge',
+    'meeting-screen-fs-lock-text',
+    'meeting-screen-fs-exit-btn',
+    'meeting-screen-fullscreen-btn',
+  ]) {
+    elements.set(id, makeMockEl(id));
+  }
+
+  let rectReads = 0;
+  let stageRect = { left: 0, top: 0, width: 1000, height: 500 };
+  const stageEl = elements.get('meeting-screen-stage');
+  stageEl.getBoundingClientRect = () => {
+    rectReads += 1;
+    return stageRect;
+  };
+  stageEl.requestFullscreen = () => Promise.resolve();
+
+  const videoEl = elements.get('meeting-screen-video');
+  videoEl.videoWidth = 1000;
+  videoEl.videoHeight = 500;
+  videoEl.play = () => Promise.resolve();
+
+  let canvasClears = 0;
+  let canvasStrokes = 0;
+  const canvasEl = elements.get('meeting-screen-annotation-canvas');
+  canvasEl.getContext = () => ({
+    setTransform() {},
+    clearRect() {
+      canvasClears += 1;
+    },
+    save() {},
+    scale() {},
+    restore() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    closePath() {},
+    stroke() {
+      canvasStrokes += 1;
+    },
+    fill() {},
+    fillText() {},
+    measureText: (label) => ({ width: label.length * 7 }),
+  });
+  const pointersLayerEl = elements.get('meeting-screen-pointers-layer');
+
+  // Track ResizeObserver, rAF, and setTimeout handles
+  let stageResizeCb = null;
+  class MockResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+    }
+    observe(target) {
+      if (target === stageEl) stageResizeCb = this.cb;
+    }
+    disconnect() {}
+  }
+
+  let nextRafId = 1;
+  const pendingRafs = new Map();
+  let maxConcurrentRafs = 0;
+  let totalRafScheduled = 0;
+
+  let nextTimerId = 1;
+  const pendingTimers = new Map();
+
+  const origWindow = globalThis.window;
+  const origNavigator = globalThis.navigator;
+  const origRTCPeerConnection = globalThis.RTCPeerConnection;
+  const origResizeObserver = globalThis.ResizeObserver;
+
+  class MinimalMockPC {
+    close() {}
+  }
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { isSecureContext: true, location: { hostname: 'localhost' }, devicePixelRatio: 2 },
+  });
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getDisplayMedia: async () => {
+          const track = {
+            id: 'vt-perf',
+            kind: 'video',
+            readyState: 'live',
+            onended: null,
+            stop() {
+              this.readyState = 'ended';
+            },
+            getSettings() {
+              return { frameRate: 30 };
+            },
+          };
+          return {
+            getVideoTracks: () => [track],
+            getAudioTracks: () => [],
+            getTracks: () => [track],
+          };
+        },
+      },
+    },
+  });
+  Object.defineProperty(globalThis, 'RTCPeerConnection', {
+    configurable: true,
+    value: MinimalMockPC,
+  });
+  Object.defineProperty(globalThis, 'ResizeObserver', {
+    configurable: true,
+    value: MockResizeObserver,
+  });
+
+  let now = 20_000;
+  try {
+    const runtime = createPrivateMeetingRuntime({
+      getElementById: (id) => elements.get(id) ?? null,
+      getActiveZone: () => CONSEJO,
+      getSelf: () => ({ id: 'self-1', name: 'Alex' }),
+      getSocket: () => ({ readyState: 1, send() {} }),
+      nowFn: () => now,
+      requestAnimationFrameFn: (cb) => {
+        const id = nextRafId++;
+        totalRafScheduled += 1;
+        pendingRafs.set(id, cb);
+        if (pendingRafs.size > maxConcurrentRafs) maxConcurrentRafs = pendingRafs.size;
+        return id;
+      },
+      cancelAnimationFrameFn: (id) => {
+        pendingRafs.delete(id);
+      },
+      setIntervalFn: () => 1,
+      clearIntervalFn: () => {},
+      setTimeoutFn: (cb, ms) => {
+        const id = nextTimerId++;
+        pendingTimers.set(id, { cb, ms });
+        return id;
+      },
+      clearTimeoutFn: (id) => {
+        pendingTimers.delete(id);
+      },
+    });
+
+    runtime.setActiveZone(CONSEJO);
+    elements.get('meeting-screen-share-btn').click();
+    await new Promise((r) => setTimeout(r, 20));
+    runtime.applyPacket({
+      type: 'meeting_screen',
+      action: 'start',
+      spotId: CONSEJO.id,
+      screen: {
+        sessionId: 'sess-perf-1',
+        presenterId: 'self-1',
+        presenterName: 'Alex',
+        startedAt: now,
+      },
+    });
+
+    // Seed ResizeObserver cache with 1000x500
+    assert.ok(stageResizeCb, 'ResizeObserver must observe screenStageEl');
+    stageResizeCb([{ borderBoxSize: [{ inlineSize: 1000, blockSize: 500 }] }]);
+    rectReads = 0;
+    canvasClears = 0;
+    canvasStrokes = 0;
+    totalRafScheduled = 0;
+
+    // 1. 20 remote moving pointer packets over 1 second -> 0 rAF, 1 expiry timer, 0 getBoundingClientRect reads, 0 canvas clears
+    for (let i = 0; i < 20; i += 1) {
+      now += 50;
+      runtime.applyPacket(
+        {
+          type: 'meeting_screen_annotation',
+          spotId: CONSEJO.id,
+          sessionId: 'sess-perf-1',
+          authorId: 'peer-1',
+          authorName: 'Maya',
+          action: 'pointer',
+          x: 0.1 + i * 0.03,
+          y: 0.5,
+          color: '#fabc45',
+        },
+        { receivedAt: now },
+      );
+    }
+    assert.equal(totalRafScheduled, 0, 'Pointer-only annotations must not schedule rAF');
+    assert.equal(pendingRafs.size, 0);
+    assert.equal(pendingTimers.size, 1, 'Exactly one expiry timer should be pending');
+    assert.equal([...pendingTimers.values()][0].ms, MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS);
+    assert.equal(
+      rectReads,
+      0,
+      'Cached stage dimensions must avoid per-frame getBoundingClientRect',
+    );
+    assert.equal(canvasClears, 0, 'Empty canvas must not clearRect on pointer-only updates');
+
+    // Firing the expiry timer after 2000ms prunes the pointer and leaves 0 timers / 0 rAF
+    now += MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS;
+    const [[expiryId, expiryEntry]] = [...pendingTimers.entries()];
+    pendingTimers.delete(expiryId);
+    expiryEntry.cb();
+    assert.equal(pointersLayerEl.children.length, 0);
+    assert.equal(pendingTimers.size, 0);
+    assert.equal(pendingRafs.size, 0);
+
+    // 2. Non-fading stroke (final: false) schedules expiry timer only, 0 rAF, and draws once
+    now += 100;
+    runtime.applyPacket(
+      {
+        type: 'meeting_screen_annotation',
+        spotId: CONSEJO.id,
+        sessionId: 'sess-perf-1',
+        authorId: 'peer-1',
+        authorName: 'Maya',
+        action: 'stroke',
+        strokeId: 'st-1',
+        final: false,
+        stroke: {
+          tool: 'pen',
+          color: '#3ce8c9',
+          width: 2.5,
+          points: [
+            [0.1, 0.2],
+            [0.4, 0.5],
+          ],
+        },
+      },
+      { receivedAt: now },
+    );
+    assert.equal(totalRafScheduled, 0, 'Non-fading stroke must not schedule rAF');
+    assert.equal(pendingTimers.size, 1);
+    assert.equal(canvasStrokes, 1);
+
+    // Moving pointer while static stroke is present must NOT redraw the canvas
+    now += 50;
+    runtime.applyPacket(
+      {
+        type: 'meeting_screen_annotation',
+        spotId: CONSEJO.id,
+        sessionId: 'sess-perf-1',
+        authorId: 'peer-1',
+        authorName: 'Maya',
+        action: 'pointer',
+        x: 0.6,
+        y: 0.4,
+        color: '#fabc45',
+      },
+      { receivedAt: now },
+    );
+    assert.equal(canvasStrokes, 1, 'Pointer move must not redraw unchanged static stroke');
+
+    // 3. Finalizing stroke starts a single rAF chain; 20 synchronous pointer packets during fade must never leak duplicate rAF handles
+    now += 50;
+    runtime.applyPacket(
+      {
+        type: 'meeting_screen_annotation',
+        spotId: CONSEJO.id,
+        sessionId: 'sess-perf-1',
+        authorId: 'peer-1',
+        authorName: 'Maya',
+        action: 'stroke',
+        strokeId: 'st-1',
+        final: true,
+        stroke: {
+          tool: 'pen',
+          color: '#3ce8c9',
+          width: 2.5,
+          points: [[0.5, 0.6]],
+        },
+      },
+      { receivedAt: now },
+    );
+    assert.equal(pendingRafs.size, 1, 'Fading stroke must schedule exactly one rAF');
+    assert.equal(pendingTimers.size, 0, 'Expiry timer must be cancelled when switching to rAF');
+
+    for (let i = 0; i < 20; i += 1) {
+      now += 16;
+      runtime.applyPacket(
+        {
+          type: 'meeting_screen_annotation',
+          spotId: CONSEJO.id,
+          sessionId: 'sess-perf-1',
+          authorId: 'peer-1',
+          authorName: 'Maya',
+          action: 'pointer',
+          x: 0.2 + i * 0.02,
+          y: 0.5,
+          color: '#fabc45',
+        },
+        { receivedAt: now },
+      );
+      assert.equal(pendingRafs.size, 1, 'Concurrent rAF chains must never exceed 1');
+    }
+    assert.equal(maxConcurrentRafs, 1, 'Max concurrent rAF chains must stay at 1');
+
+    // 4. Fullscreen change invalidates cached stage dimensions and realigns immediately
+    stageRect = { left: 0, top: 0, width: 1920, height: 1080 };
+    fakeDoc.fullscreenElement = stageEl;
+    fakeDoc.dispatchEvent({ type: 'fullscreenchange' });
+    assert.equal(rectReads, 1, 'fullscreenchange must refresh stage size once');
+    assert.equal(canvasEl.style.width, '1920px');
+    assert.equal(canvasEl.style.height, '960px');
+  } finally {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNavigator });
+    Object.defineProperty(globalThis, 'RTCPeerConnection', {
+      configurable: true,
+      value: origRTCPeerConnection,
+    });
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      configurable: true,
+      value: origResizeObserver,
     });
   }
 });

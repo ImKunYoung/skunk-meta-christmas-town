@@ -9054,6 +9054,9 @@ export function createPrivateMeetingRuntime({
   let screenPointerSurface = null;
   let screenAnnotationRafId = null;
   let screenAnnotationTimerId = null;
+  let cachedScreenStageSize = null;
+  let screenAnnotationCanvasDirty = true;
+  let lastScreenAnnotationStrokeVersion = -1;
   let lastScreenPointerSentAt = -Infinity;
   let localScreenPointerVisible = false;
   let activeScreenPointer = null;
@@ -9084,14 +9087,58 @@ export function createPrivateMeetingRuntime({
     return { spotId: activeZone.id, sessionId: state.sessionId, state };
   }
 
-  function getScreenVideoContentRect() {
+  function invalidateScreenStageSizeCache() {
+    cachedScreenStageSize = null;
+    screenAnnotationCanvasDirty = true;
+  }
+
+  function refreshScreenStageSizeCache(entryRect = null) {
+    const entryWidth = Number(entryRect?.width);
+    const entryHeight = Number(entryRect?.height);
+    if (
+      Number.isFinite(entryWidth) &&
+      entryWidth > 0 &&
+      Number.isFinite(entryHeight) &&
+      entryHeight > 0
+    ) {
+      if (
+        !cachedScreenStageSize ||
+        cachedScreenStageSize.width !== entryWidth ||
+        cachedScreenStageSize.height !== entryHeight
+      ) {
+        cachedScreenStageSize = { width: entryWidth, height: entryHeight };
+        screenAnnotationCanvasDirty = true;
+      }
+      return cachedScreenStageSize;
+    }
     const rect = screenStageEl?.getBoundingClientRect?.() ?? null;
-    if (!rect || rect.width <= 0 || rect.height <= 0) {
+    if (rect && rect.width > 0 && rect.height > 0) {
+      if (
+        !cachedScreenStageSize ||
+        cachedScreenStageSize.width !== rect.width ||
+        cachedScreenStageSize.height !== rect.height
+      ) {
+        cachedScreenStageSize = { width: rect.width, height: rect.height };
+        screenAnnotationCanvasDirty = true;
+      }
+      return cachedScreenStageSize;
+    }
+    if (cachedScreenStageSize !== null) {
+      cachedScreenStageSize = null;
+      screenAnnotationCanvasDirty = true;
+    }
+    return null;
+  }
+
+  function getScreenVideoContentRect({ refresh = false } = {}) {
+    const size =
+      refresh || !cachedScreenStageSize ? refreshScreenStageSizeCache() : cachedScreenStageSize;
+    if (!size || size.width <= 0 || size.height <= 0) {
       return { left: 0, top: 0, width: 0, height: 0 };
     }
     return computeVideoContentRect(
-      rect.width,
-      rect.height,
+      size.width,
+      size.height,
       screenVideoEl?.videoWidth ?? 0,
       screenVideoEl?.videoHeight ?? 0,
     );
@@ -9109,37 +9156,48 @@ export function createPrivateMeetingRuntime({
   }
 
   function renderScreenAnnotationsFrame(now = nowFn()) {
-    screenAnnotationRafId = null;
-    screenAnnotationTimerId = null;
-    const { hasActive } = screenAnnotationStore.prune(now);
+    cancelScreenAnnotationFrame();
+    const { hasActive, hasFadingStrokes, nextExpiryMs, pointers, strokes, strokeVersion } =
+      screenAnnotationStore.prune(now);
     const contentRect = getScreenVideoContentRect();
-    renderScreenAnnotationCanvas(
-      screenAnnotationCanvasEl,
-      screenAnnotationStore.getStrokes(now),
-      contentRect,
-      now,
-      { fadeMs: MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS },
-    );
-    renderScreenPointersLayer(
-      screenPointersLayerEl,
-      screenAnnotationStore.getPointers(now),
-      contentRect,
-    );
+    const canvasDirty =
+      screenAnnotationCanvasDirty ||
+      hasFadingStrokes ||
+      strokeVersion !== lastScreenAnnotationStrokeVersion;
+    renderScreenAnnotationCanvas(screenAnnotationCanvasEl, strokes, contentRect, now, {
+      fadeMs: MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS,
+      dirty: canvasDirty,
+      strokeVersion,
+    });
+    screenAnnotationCanvasDirty = false;
+    lastScreenAnnotationStrokeVersion = strokeVersion;
+    renderScreenPointersLayer(screenPointersLayerEl, pointers, contentRect);
     if (hasActive) {
-      scheduleScreenAnnotationFrame();
+      scheduleScreenAnnotationFrame({ hasFadingStrokes, nextExpiryMs });
     }
   }
 
-  function scheduleScreenAnnotationFrame() {
+  function scheduleScreenAnnotationFrame({ hasFadingStrokes = false, nextExpiryMs = null } = {}) {
     if (screenAnnotationRafId !== null || screenAnnotationTimerId !== null) return;
-    if (typeof requestAnimationFrameFn === 'function') {
-      screenAnnotationRafId = requestAnimationFrameFn(() => {
-        renderScreenAnnotationsFrame(nowFn());
-      });
-    } else if (typeof setTimeoutFn === 'function') {
+    if (hasFadingStrokes) {
+      if (typeof requestAnimationFrameFn === 'function') {
+        screenAnnotationRafId = requestAnimationFrameFn(() => {
+          screenAnnotationRafId = null;
+          renderScreenAnnotationsFrame(nowFn());
+        });
+      } else if (typeof setTimeoutFn === 'function') {
+        screenAnnotationTimerId = setTimeoutFn(() => {
+          screenAnnotationTimerId = null;
+          renderScreenAnnotationsFrame(nowFn());
+        }, 32);
+      }
+      return;
+    }
+    if (typeof setTimeoutFn === 'function' && Number.isFinite(nextExpiryMs) && nextExpiryMs > 0) {
       screenAnnotationTimerId = setTimeoutFn(() => {
+        screenAnnotationTimerId = null;
         renderScreenAnnotationsFrame(nowFn());
-      }, 32);
+      }, nextExpiryMs);
     }
   }
 
@@ -10777,17 +10835,29 @@ export function createPrivateMeetingRuntime({
       }
     });
     screenStageEl?.ownerDocument?.addEventListener?.('fullscreenchange', () => {
+      invalidateScreenStageSizeCache();
       controller.syncScreen();
       renderScreenAnnotationsFrame(nowFn());
     });
     screenVideoEl?.addEventListener?.('loadedmetadata', () => {
+      invalidateScreenStageSizeCache();
       renderScreenAnnotationsFrame(nowFn());
     });
     screenVideoEl?.addEventListener?.('resize', () => {
+      invalidateScreenStageSizeCache();
       renderScreenAnnotationsFrame(nowFn());
     });
     if (typeof ResizeObserver === 'function' && screenStageEl) {
-      const observer = new ResizeObserver(() => {
+      const observer = new ResizeObserver((entries) => {
+        const entry = Array.isArray(entries) ? entries[entries.length - 1] : null;
+        const boxSize = Array.isArray(entry?.borderBoxSize)
+          ? entry.borderBoxSize[0]
+          : entry?.borderBoxSize;
+        const rect =
+          boxSize && Number.isFinite(boxSize.inlineSize) && Number.isFinite(boxSize.blockSize)
+            ? { width: boxSize.inlineSize, height: boxSize.blockSize }
+            : (entry?.contentRect ?? null);
+        refreshScreenStageSizeCache(rect);
         renderScreenAnnotationsFrame(nowFn());
       });
       observer.observe(screenStageEl);
@@ -11001,7 +11071,6 @@ export function createPrivateMeetingRuntime({
         setScreenAnnotationMode('off', { emitHide: false });
         return;
       }
-      const stageRect = screenStageEl?.getBoundingClientRect?.();
       if (screenAnnotationMode === 'pointer') {
         if (
           activeScreenPointer &&
@@ -11022,6 +11091,7 @@ export function createPrivateMeetingRuntime({
         ) {
           return;
         }
+        const stageRect = screenStageEl?.getBoundingClientRect?.();
         const coords = clientPointToVideoNormalized(
           event.clientX,
           event.clientY,
@@ -13879,6 +13949,7 @@ export function createPrivateMeetingRuntime({
     cancelBoardCameraFrame();
     cancelPendingViewportSync();
     clearScreenAnnotations({ resetMode: true, emitHide: false });
+    invalidateScreenStageSizeCache();
     screenShare.reset();
     clearBoardPanState();
     clearActiveBoardStroke();
