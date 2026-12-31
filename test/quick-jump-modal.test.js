@@ -21,7 +21,7 @@ import {
   QUICK_JUMP_MODAL_HTML,
 } from '../src/quick-jump-modal.js';
 
-function createMockNode(tagName, { id = '' } = {}) {
+function createMockNode(tagName, { id = '', doc = null } = {}) {
   const listeners = new Map();
   const attributes = new Map();
   const classes = new Set();
@@ -29,6 +29,7 @@ function createMockNode(tagName, { id = '' } = {}) {
   const node = {
     tagName: tagName.toUpperCase(),
     id,
+    ownerDocument: doc,
     hidden: false,
     disabled: false,
     inert: false,
@@ -100,6 +101,9 @@ function createMockNode(tagName, { id = '' } = {}) {
     },
     focus() {
       node.focusCalls += 1;
+      if (node.ownerDocument) {
+        node.ownerDocument.activeElement = node;
+      }
     },
     select() {
       node.selectCalls += 1;
@@ -145,19 +149,25 @@ function createMockNode(tagName, { id = '' } = {}) {
 
 function createHarness(options = {}) {
   const byId = new Map();
-  const container = createMockNode('div', { id: 'hud' });
-  const sibling = createMockNode('div', { id: 'hud-sibling' });
+  const doc = {
+    activeElement: null,
+    getElementById: (id) => byId.get(id) ?? null,
+    createElement: (tag) => createMockNode(tag, { doc }),
+  };
+
+  const container = createMockNode('div', { id: 'hud', doc });
+  const sibling = createMockNode('div', { id: 'hud-sibling', doc });
   container.append(sibling);
 
-  const modal = createMockNode('div', { id: 'quick-jump-modal' });
+  const modal = createMockNode('div', { id: 'quick-jump-modal', doc });
   modal.hidden = true;
-  const backdrop = createMockNode('div', { id: 'quick-jump-backdrop' });
-  const closeBtn = createMockNode('button', { id: 'quick-jump-close' });
-  const searchInput = createMockNode('input', { id: 'quick-jump-search' });
-  const clearBtn = createMockNode('button', { id: 'quick-jump-search-clear' });
+  const backdrop = createMockNode('div', { id: 'quick-jump-backdrop', doc });
+  const closeBtn = createMockNode('button', { id: 'quick-jump-close', doc });
+  const searchInput = createMockNode('input', { id: 'quick-jump-search', doc });
+  const clearBtn = createMockNode('button', { id: 'quick-jump-search-clear', doc });
   clearBtn.hidden = true;
-  const resultsEl = createMockNode('div', { id: 'quick-jump-results' });
-  const emptyEl = createMockNode('p', { id: 'quick-jump-empty' });
+  const resultsEl = createMockNode('div', { id: 'quick-jump-results', doc });
+  const emptyEl = createMockNode('p', { id: 'quick-jump-empty', doc });
   emptyEl.hidden = true;
   modal.append(backdrop, closeBtn, searchInput, clearBtn, resultsEl, emptyEl);
   container.append(modal);
@@ -165,11 +175,6 @@ function createHarness(options = {}) {
   for (const el of [modal, backdrop, closeBtn, searchInput, clearBtn, resultsEl, emptyEl]) {
     byId.set(el.id, el);
   }
-
-  const doc = {
-    getElementById: (id) => byId.get(id) ?? null,
-    createElement: (tag) => createMockNode(tag),
-  };
 
   const closedReasons = [];
   const focusTrapCalls = [];
@@ -197,6 +202,7 @@ function createHarness(options = {}) {
 
   return {
     ctrl,
+    doc,
     container,
     sibling,
     modal,
@@ -1209,6 +1215,150 @@ test('quick-jump applies roving tabindex, syncs active row on button focus, and 
   const searchEnterEvent = h.modal.dispatch('keydown', { key: 'Enter', target: h.searchInput });
   assert.equal(searchEnterEvent.defaultPrevented, true);
   assert.deepEqual(warped, ['spot-2']);
+});
+
+test('quick-jump moves DOM focus with keyboard roving from primary and secondary buttons while keeping searchInput combobox focus intact', () => {
+  const warped = [];
+  const waypoints = [];
+  const switchedRooms = [];
+  const h = createHarness({
+    getSpots: () => [
+      { id: 'spot-1', name: 'First Spot', district: 'Central Plaza', x: 0, north: 0, floor: 0 },
+      { id: 'spot-2', name: 'Second Spot', district: 'Central Plaza', x: 1, north: 1, floor: 0 },
+    ],
+    getRooms: () => [
+      { id: 'studio', name: 'Studio Room', players: 2, capacity: 24, isCurrent: false },
+      { id: 'main', name: 'Main Plaza', players: 1, capacity: 24, isCurrent: true },
+    ],
+    onWarpSpot: (spot) => warped.push(spot.id),
+    onSetSpotWaypoint: (spot) => waypoints.push(spot.id),
+    onSelectRoom: (room) => switchedRooms.push(room.id),
+  });
+
+  h.open();
+  const rows = h.resultsEl.findByClass('quick-jump-row');
+  const primaryBtns = h.resultsEl.findByClass('quick-jump-primary-btn');
+  const secondaryBtns = h.resultsEl.findByClass('quick-jump-secondary-btn');
+  assert.equal(rows.length, 4);
+  assert.equal(primaryBtns.length, 4);
+  assert.equal(secondaryBtns.length, 2);
+
+  // Initially searchInput holds focus; ArrowDown/ArrowUp/End/Home keep focus on searchInput
+  assert.equal(h.doc.activeElement, h.searchInput);
+  h.modal.dispatch('keydown', { key: 'ArrowDown', target: h.searchInput });
+  assert.equal(h.ctrl.getActiveIndex(), 1);
+  assert.equal(h.doc.activeElement, h.searchInput);
+  h.modal.dispatch('keydown', { key: 'End', target: h.searchInput });
+  assert.equal(h.ctrl.getActiveIndex(), 3);
+  assert.equal(h.doc.activeElement, h.searchInput);
+  h.modal.dispatch('keydown', { key: 'Home', target: h.searchInput });
+  assert.equal(h.ctrl.getActiveIndex(), 0);
+  assert.equal(h.doc.activeElement, h.searchInput);
+
+  // Focus row 0 primary button; ArrowDown, End, ArrowUp, Home move DOM focus to the active row's primary button
+  primaryBtns[0].focus();
+  primaryBtns[0].dispatch('focus');
+  assert.equal(h.doc.activeElement, primaryBtns[0]);
+
+  h.modal.dispatch('keydown', { key: 'ArrowDown', target: primaryBtns[0] });
+  assert.equal(h.ctrl.getActiveIndex(), 1);
+  assert.equal(h.doc.activeElement, primaryBtns[1]);
+  assert.equal(primaryBtns[1].getAttribute('tabindex'), '0');
+  assert.equal(primaryBtns[0].getAttribute('tabindex'), '-1');
+
+  // Pressing Enter on the newly focused button lets native button click run on row 1 (not row 0)
+  const enterOnRow1 = h.modal.dispatch('keydown', { key: 'Enter', target: h.doc.activeElement });
+  assert.equal(enterOnRow1.defaultPrevented, false);
+  h.doc.activeElement.dispatch('click');
+  assert.deepEqual(warped, ['spot-2']);
+
+  // ArrowDown to row 2 (enabled room primary button) moves focus to primaryBtns[2]
+  h.modal.dispatch('keydown', { key: 'ArrowDown', target: primaryBtns[1] });
+  assert.equal(h.ctrl.getActiveIndex(), 2);
+  assert.equal(h.doc.activeElement, primaryBtns[2]);
+
+  // ArrowUp returns focus to row 1 primary button
+  h.modal.dispatch('keydown', { key: 'ArrowUp', target: primaryBtns[2] });
+  assert.equal(h.ctrl.getActiveIndex(), 1);
+  assert.equal(h.doc.activeElement, primaryBtns[1]);
+
+  // Home moves focus to row 0 primary button
+  h.modal.dispatch('keydown', { key: 'Home', target: primaryBtns[1] });
+  assert.equal(h.ctrl.getActiveIndex(), 0);
+  assert.equal(h.doc.activeElement, primaryBtns[0]);
+
+  // Pointer hover must NOT steal focus from row 0 primary button
+  rows[2].dispatch('pointerenter');
+  assert.equal(h.ctrl.getActiveIndex(), 2);
+  assert.equal(h.doc.activeElement, primaryBtns[0]);
+
+  // Re-sync to row 0 secondary button; ArrowDown preserves secondary column on row 1
+  secondaryBtns[0].focus();
+  secondaryBtns[0].dispatch('focus');
+  assert.equal(h.ctrl.getActiveIndex(), 0);
+  assert.equal(h.doc.activeElement, secondaryBtns[0]);
+
+  h.modal.dispatch('keydown', { key: 'ArrowDown', target: secondaryBtns[0] });
+  assert.equal(h.ctrl.getActiveIndex(), 1);
+  assert.equal(h.doc.activeElement, secondaryBtns[1]);
+
+  // Pressing Enter on focused secondary button activates row 1 waypoint natively
+  const enterOnSec1 = h.modal.dispatch('keydown', { key: 'Enter', target: h.doc.activeElement });
+  assert.equal(enterOnSec1.defaultPrevented, false);
+  h.doc.activeElement.dispatch('click');
+  assert.deepEqual(waypoints, ['spot-2']);
+
+  // ArrowDown from secondaryBtn on row 1 to row 2 (room with no secondaryBtn) falls back to row 2's enabled primaryBtn
+  h.modal.dispatch('keydown', { key: 'ArrowDown', target: secondaryBtns[1] });
+  assert.equal(h.ctrl.getActiveIndex(), 2);
+  assert.equal(h.doc.activeElement, primaryBtns[2]);
+  h.doc.activeElement.dispatch('click');
+  assert.deepEqual(switchedRooms, ['studio']);
+
+  // End to row 3 (current room with disabled primaryBtn and no secondaryBtn) falls back to searchInput
+  h.modal.dispatch('keydown', { key: 'End', target: primaryBtns[2] });
+  assert.equal(h.ctrl.getActiveIndex(), 3);
+  assert.equal(primaryBtns[3].disabled, true);
+  assert.equal(h.doc.activeElement, h.searchInput);
+});
+
+test('quick-jump roving focus falls back across disabled primary and secondary buttons appropriately', () => {
+  const h = createHarness({
+    isOnline: () => false,
+    getSpots: () => [
+      { id: 'spot-1', name: 'First Spot', district: 'Central Plaza', x: 0, north: 0, floor: 0 },
+    ],
+    getRooms: () => [
+      { id: 'studio', name: 'Studio Room', players: 2, capacity: 24, isCurrent: false },
+      { id: 'main', name: 'Main Plaza', players: 1, capacity: 24, isCurrent: true },
+    ],
+    onSetSpotWaypoint: () => {},
+  });
+
+  h.open();
+  const primaryBtns = h.resultsEl.findByClass('quick-jump-primary-btn');
+  const secondaryBtns = h.resultsEl.findByClass('quick-jump-secondary-btn');
+  // Row 0: offline landmark (primary disabled, secondary enabled)
+  // Row 1: Studio Room (primary enabled, no secondary)
+  // Row 2: Main Plaza (primary disabled, no secondary)
+  assert.equal(primaryBtns[0].disabled, true);
+  assert.equal(secondaryBtns[0].disabled, false);
+  assert.equal(primaryBtns[1].disabled, false);
+  assert.equal(primaryBtns[2].disabled, true);
+
+  // Focus row 1 primary button, then ArrowUp to row 0 (disabled primary, enabled secondary) -> focuses secondaryBtn[0]
+  primaryBtns[1].focus();
+  primaryBtns[1].dispatch('focus');
+  assert.equal(h.doc.activeElement, primaryBtns[1]);
+
+  h.modal.dispatch('keydown', { key: 'ArrowUp', target: primaryBtns[1] });
+  assert.equal(h.ctrl.getActiveIndex(), 0);
+  assert.equal(h.doc.activeElement, secondaryBtns[0]);
+
+  // ArrowUp wraps to row 2 (all buttons disabled) -> falls back to searchInput
+  h.modal.dispatch('keydown', { key: 'ArrowUp', target: secondaryBtns[0] });
+  assert.equal(h.ctrl.getActiveIndex(), 2);
+  assert.equal(h.doc.activeElement, h.searchInput);
 });
 
 test('quick-jump announces debounced search status, clears on Escape/button, and cancels pending timers on close', () => {
