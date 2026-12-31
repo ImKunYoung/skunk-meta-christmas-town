@@ -1446,3 +1446,557 @@ test('createPrivateMeetingRuntime handles touch pointerdown/pointerup/pointercan
     });
   }
 });
+
+test('createPrivateZoneHudController toggles #meeting-screen-annotation-canvas ARIA/tabindex and recovers focus on lock or share end', () => {
+  const fakeDoc = { fullscreenElement: null, activeElement: null };
+
+  function makeEl(id) {
+    const attrs = new Map();
+    const el = {
+      id,
+      disabled: false,
+      hidden: false,
+      textContent: '',
+      dataset: {},
+      ownerDocument: fakeDoc,
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      focus() {
+        fakeDoc.activeElement = el;
+      },
+    };
+    return el;
+  }
+
+  let screenState = {
+    role: 'viewer',
+    status: 'live',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-aria',
+    stream: { id: 'mock-stream' },
+    hasAudio: false,
+    viewerCount: 2,
+    fps: 30,
+    isSupported: true,
+    supportReason: 'ok',
+  };
+  let mode = 'off';
+  let presenterLock = null;
+
+  const stageEl = makeEl('meeting-screen-stage');
+  stageEl.dataset = { state: 'live', annotationMode: 'off' };
+  stageEl.requestFullscreen = () => {};
+  const videoEl = { muted: true, srcObject: null, play: () => Promise.resolve() };
+  const canvasEl = makeEl('meeting-screen-annotation-canvas');
+  canvasEl.setAttribute('aria-hidden', 'true');
+  const offBtn = makeEl('meeting-screen-annotate-off');
+  const pointerBtn = makeEl('meeting-screen-annotate-pointer');
+  const drawBtn = makeEl('meeting-screen-annotate-draw');
+  const hintEl = makeEl('meeting-screen-annotate-hint');
+  const fsToolbarEl = makeEl('meeting-screen-fs-toolbar');
+  fsToolbarEl.hidden = true;
+  const fsOffBtn = makeEl('meeting-screen-fs-annotate-off');
+  const fsPointerBtn = makeEl('meeting-screen-fs-annotate-pointer');
+  const fsDrawBtn = makeEl('meeting-screen-fs-annotate-draw');
+  const fsHintEl = makeEl('meeting-screen-fs-annotate-hint');
+  const fsExitBtn = makeEl('meeting-screen-fs-exit-btn');
+  const fullscreenBtn = makeEl('meeting-screen-fullscreen-btn');
+  const shareBtn = makeEl('meeting-screen-share-btn');
+  const toggleBtn = makeEl('meeting-screen-toggle');
+
+  const ctrl = createPrivateZoneHudController({
+    screenToggleEl: toggleBtn,
+    screenStageEl: stageEl,
+    screenVideoEl: videoEl,
+    screenAnnotationCanvasEl: canvasEl,
+    screenShareBtnEl: shareBtn,
+    screenAnnotateOffEl: offBtn,
+    screenAnnotatePointerEl: pointerBtn,
+    screenAnnotateDrawEl: drawBtn,
+    screenAnnotateHintEl: hintEl,
+    screenFsToolbarEl: fsToolbarEl,
+    screenFsAnnotateOffEl: fsOffBtn,
+    screenFsAnnotatePointerEl: fsPointerBtn,
+    screenFsAnnotateDrawEl: fsDrawBtn,
+    screenFsAnnotateHintEl: fsHintEl,
+    screenFsExitBtnEl: fsExitBtn,
+    screenFullscreenBtnEl: fullscreenBtn,
+    getSelfId: () => 'viewer-1',
+    getPresenter: () => presenterLock,
+    getScreenState: () => screenState,
+    getScreenAnnotationMode: () => mode,
+    onResetScreenAnnotationMode: () => {
+      mode = 'off';
+    },
+    onScreenSessionChange: () => {
+      mode = 'off';
+    },
+  });
+
+  // Off mode: canvas stays aria-hidden="true" with no tabindex
+  ctrl.setActiveZone(CONSEJO);
+  assert.equal(canvasEl.getAttribute('aria-hidden'), 'true');
+  assert.equal(canvasEl.getAttribute('tabindex'), null);
+  assert.equal(canvasEl.getAttribute('role'), null);
+
+  // Pointer mode (inline): canvas exposed with tabindex="0", role="img", aria-label, inline hint
+  mode = 'pointer';
+  ctrl.syncScreen(CONSEJO.id);
+  assert.equal(canvasEl.getAttribute('tabindex'), '0');
+  assert.equal(canvasEl.getAttribute('aria-hidden'), 'false');
+  assert.equal(canvasEl.getAttribute('role'), 'img');
+  assert.ok(canvasEl.getAttribute('aria-label'));
+  assert.equal(canvasEl.getAttribute('aria-describedby'), 'meeting-screen-annotate-hint');
+  assert.ok(hintEl.textContent.includes('Arrows'));
+
+  // Fullscreen Pointer mode: aria-describedby switches to fullscreen hint
+  fakeDoc.fullscreenElement = stageEl;
+  ctrl.syncScreen(CONSEJO.id);
+  assert.equal(canvasEl.getAttribute('aria-describedby'), 'meeting-screen-fs-annotate-hint');
+  assert.ok(fsHintEl.textContent.includes('Arrows'));
+
+  // Draw mode: canvas reverts to aria-hidden="true" and removes tabindex
+  mode = 'draw';
+  ctrl.syncScreen(CONSEJO.id);
+  assert.equal(canvasEl.getAttribute('aria-hidden'), 'true');
+  assert.equal(canvasEl.getAttribute('tabindex'), null);
+  assert.equal(canvasEl.getAttribute('role'), null);
+  assert.equal(hintEl.textContent, 'Fades in 4s');
+
+  // Presenter lock while canvas is focused in fullscreen moves focus safely to Exit fullscreen
+  mode = 'pointer';
+  ctrl.syncScreen(CONSEJO.id);
+  canvasEl.focus();
+  assert.equal(fakeDoc.activeElement, canvasEl);
+  presenterLock = { presenterId: 'presenter-1', presenterName: 'Alex' };
+  ctrl.syncScreen(CONSEJO.id);
+  assert.equal(mode, 'off');
+  assert.equal(canvasEl.getAttribute('aria-hidden'), 'true');
+  assert.equal(canvasEl.getAttribute('tabindex'), null);
+  assert.equal(fakeDoc.activeElement, fsExitBtn);
+
+  // Unlock and return inline; screen share end while canvas is focused moves focus to Share button
+  presenterLock = null;
+  fakeDoc.fullscreenElement = null;
+  mode = 'pointer';
+  ctrl.syncScreen(CONSEJO.id);
+  canvasEl.focus();
+  assert.equal(fakeDoc.activeElement, canvasEl);
+  screenState = {
+    ...screenState,
+    role: 'idle',
+    status: 'idle',
+    sessionId: null,
+    stream: null,
+  };
+  ctrl.syncScreen(CONSEJO.id);
+  assert.equal(mode, 'off');
+  assert.equal(canvasEl.getAttribute('aria-hidden'), 'true');
+  assert.equal(canvasEl.getAttribute('tabindex'), null);
+  assert.equal(fakeDoc.activeElement, shareBtn);
+});
+
+test('createPrivateMeetingRuntime supports keyboard laser pointer navigation, throttling, mouse sync, blur hide, lock reset, and Escape exit', async () => {
+  const emittedAnnotations = [];
+  const politeAnnouncements = [];
+  const capturedPointers = new Set();
+
+  const docListeners = new Map();
+  const fakeDoc = {
+    fullscreenElement: null,
+    activeElement: null,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of docListeners.get(event.type) ?? []) fn(event);
+    },
+    createElement(tag) {
+      const node = makeMockEl(tag);
+      node.className = '';
+      node.remove = () => {
+        const idx = pointersLayerEl.children.indexOf(node);
+        if (idx >= 0) pointersLayerEl.children.splice(idx, 1);
+      };
+      return node;
+    },
+  };
+
+  function makeMockEl(id) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const props = new Map();
+    const el = {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      value: '',
+      dataset: {},
+      children,
+      ownerDocument: fakeDoc,
+      style: {
+        left: '',
+        top: '',
+        width: '',
+        height: '',
+        transform: '',
+        setProperty(k, v) {
+          props.set(k, v);
+        },
+      },
+      setAttribute(name, val) {
+        attrs.set(name, String(val));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatchEvent(event) {
+        for (const fn of listeners.get(event.type) ?? []) fn(event);
+      },
+      click() {
+        this.dispatchEvent({ type: 'click' });
+      },
+      focus() {
+        const prev = fakeDoc.activeElement;
+        if (prev && prev !== el) {
+          fakeDoc.activeElement = el;
+          prev.dispatchEvent({ type: 'blur' });
+        } else {
+          fakeDoc.activeElement = el;
+        }
+        el.dispatchEvent({ type: 'focus' });
+      },
+      blur() {
+        if (fakeDoc.activeElement === el) {
+          fakeDoc.activeElement = null;
+        }
+        el.dispatchEvent({ type: 'blur' });
+      },
+      appendChild(child) {
+        children.push(child);
+        return child;
+      },
+      querySelector(sel) {
+        const cls = sel.startsWith('.') ? sel.slice(1) : sel;
+        for (const child of children) {
+          if (child.className === cls) return child;
+        }
+        return null;
+      },
+      setPointerCapture(pointerId) {
+        capturedPointers.add(pointerId);
+      },
+      releasePointerCapture(pointerId) {
+        capturedPointers.delete(pointerId);
+      },
+    };
+    return el;
+  }
+
+  const elements = new Map();
+  for (const id of [
+    'hud',
+    'meeting-slide-reader',
+    'meeting-screen-toggle',
+    'meeting-screen-summary',
+    'meeting-screen-body',
+    'meeting-screen-live-pill',
+    'meeting-screen-live-label',
+    'meeting-screen-telemetry',
+    'meeting-screen-stage',
+    'meeting-screen-video',
+    'meeting-screen-annotation-canvas',
+    'meeting-screen-pointers-layer',
+    'meeting-screen-overlay',
+    'meeting-screen-overlay-title',
+    'meeting-screen-overlay-detail',
+    'meeting-screen-share-btn',
+    'meeting-screen-stop-btn',
+    'meeting-screen-annotate-off',
+    'meeting-screen-annotate-pointer',
+    'meeting-screen-annotate-draw',
+    'meeting-screen-annotate-hint',
+    'meeting-screen-fs-toolbar',
+    'meeting-screen-fs-annotate-off',
+    'meeting-screen-fs-annotate-pointer',
+    'meeting-screen-fs-annotate-draw',
+    'meeting-screen-fs-annotate-hint',
+    'meeting-screen-fs-lock-divider',
+    'meeting-screen-fs-lock-badge',
+    'meeting-screen-fs-lock-text',
+    'meeting-screen-fs-exit-btn',
+    'meeting-screen-fullscreen-btn',
+  ]) {
+    elements.set(id, makeMockEl(id));
+  }
+
+  const stageEl = elements.get('meeting-screen-stage');
+  stageEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 });
+  stageEl.requestFullscreen = () => Promise.resolve();
+
+  const videoEl = elements.get('meeting-screen-video');
+  videoEl.videoWidth = 1000;
+  videoEl.videoHeight = 500;
+  videoEl.play = () => Promise.resolve();
+
+  const canvasEl = elements.get('meeting-screen-annotation-canvas');
+  canvasEl.setAttribute('aria-hidden', 'true');
+  canvasEl.getContext = () => ({
+    setTransform() {},
+    clearRect() {},
+    save() {},
+    scale() {},
+    restore() {},
+  });
+  const pointersLayerEl = elements.get('meeting-screen-pointers-layer');
+  const pointerBtnEl = elements.get('meeting-screen-annotate-pointer');
+  const fsPointerBtnEl = elements.get('meeting-screen-fs-annotate-pointer');
+
+  const origWindow = globalThis.window;
+  const origNavigator = globalThis.navigator;
+  const origRTCPeerConnection = globalThis.RTCPeerConnection;
+  class MinimalMockPC {
+    close() {}
+  }
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { isSecureContext: true, location: { hostname: 'localhost' } },
+  });
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getDisplayMedia: async () => {
+          const track = {
+            id: 'vt-kbd',
+            kind: 'video',
+            readyState: 'live',
+            onended: null,
+            stop() {
+              this.readyState = 'ended';
+            },
+            getSettings() {
+              return { frameRate: 30 };
+            },
+          };
+          return {
+            getVideoTracks: () => [track],
+            getAudioTracks: () => [],
+            getTracks: () => [track],
+          };
+        },
+      },
+    },
+  });
+  Object.defineProperty(globalThis, 'RTCPeerConnection', {
+    configurable: true,
+    value: MinimalMockPC,
+  });
+
+  function dispatchKey(key, extra = {}) {
+    let defaultPrevented = false;
+    let propagationStopped = false;
+    canvasEl.dispatchEvent({
+      type: 'keydown',
+      key,
+      shiftKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      preventDefault() {
+        defaultPrevented = true;
+      },
+      stopPropagation() {
+        propagationStopped = true;
+      },
+      ...extra,
+    });
+    return { defaultPrevented, propagationStopped };
+  }
+
+  let now = 10_000;
+  try {
+    const runtime = createPrivateMeetingRuntime({
+      getElementById: (id) => elements.get(id) ?? null,
+      getActiveZone: () => CONSEJO,
+      getSelf: () => ({ id: 'self-1', name: 'Alex' }),
+      getSocket: () => ({ readyState: 1, send() {} }),
+      announcer: {
+        announcePolite(message) {
+          politeAnnouncements.push(message);
+        },
+        announceAssertive() {},
+        resetKey() {},
+      },
+      triggerMeetingScreenAnnotation: (spotId, payload) => {
+        emittedAnnotations.push({ spotId, ...payload });
+        return true;
+      },
+      nowFn: () => now,
+      requestAnimationFrameFn: () => 1,
+      cancelAnimationFrameFn: () => {},
+      setIntervalFn: () => 1,
+      clearIntervalFn: () => {},
+      setTimeoutFn: () => 1,
+      clearTimeoutFn: () => {},
+    });
+
+    runtime.setActiveZone(CONSEJO);
+    elements.get('meeting-screen-share-btn').click();
+    await new Promise((r) => setTimeout(r, 20));
+    runtime.applyPacket({
+      type: 'meeting_screen',
+      action: 'start',
+      spotId: CONSEJO.id,
+      screen: {
+        sessionId: 'sess-kbd-1',
+        presenterId: 'self-1',
+        presenterName: 'Alex',
+        startedAt: now,
+      },
+    });
+
+    // Activate Pointer mode via inline Pointer button -> polite announcement + canvas exposed
+    pointerBtnEl.click();
+    assert.equal(stageEl.dataset.annotationMode, 'pointer');
+    assert.equal(canvasEl.getAttribute('tabindex'), '0');
+    assert.equal(canvasEl.getAttribute('aria-hidden'), 'false');
+    assert.equal(canvasEl.getAttribute('role'), 'img');
+    assert.ok(politeAnnouncements.at(-1)?.includes('Arrow keys'));
+
+    // Focusing the canvas shows the local laser pointer at center (0.5, 0.5)
+    canvasEl.focus();
+    assert.equal(pointersLayerEl.children.length, 1);
+    assert.equal(emittedAnnotations.at(-1)?.action, 'pointer');
+    assert.equal(emittedAnnotations.at(-1)?.x, 0.5);
+    assert.equal(emittedAnnotations.at(-1)?.y, 0.5);
+
+    // Coarse ArrowRight (+0.05) after throttle window
+    now += 60;
+    const arrowRight = dispatchKey('ArrowRight');
+    assert.equal(arrowRight.defaultPrevented, true);
+    assert.equal(emittedAnnotations.at(-1)?.x, 0.55);
+    assert.equal(emittedAnnotations.at(-1)?.y, 0.5);
+
+    // Fine Shift+ArrowUp (-0.01) after throttle window
+    now += 60;
+    dispatchKey('ArrowUp', { shiftKey: true });
+    assert.equal(emittedAnnotations.at(-1)?.x, 0.55);
+    assert.equal(emittedAnnotations.at(-1)?.y, 0.49);
+
+    // Throttling: immediate second move within 50ms updates local DOM without extra WS broadcast
+    const countBeforeBurst = emittedAnnotations.length;
+    now += 10;
+    dispatchKey('ArrowDown');
+    assert.equal(emittedAnnotations.length, countBeforeBurst);
+    assert.equal(pointersLayerEl.children.length, 1);
+    assert.ok(pointersLayerEl.children[0].style.transform.includes('550px, 270px'));
+
+    // Home resets to center (0.5, 0.5)
+    now += 60;
+    dispatchKey('Home');
+    assert.equal(emittedAnnotations.at(-1)?.x, 0.5);
+    assert.equal(emittedAnnotations.at(-1)?.y, 0.5);
+
+    // Tab is never intercepted (WCAG 2.2 SC 2.1.2)
+    const tabRes = dispatchKey('Tab');
+    assert.equal(tabRes.defaultPrevented, false);
+    assert.equal(tabRes.propagationStopped, false);
+
+    // Mouse pointermove syncs back into the keyboard controller
+    now += 60;
+    canvasEl.dispatchEvent({
+      type: 'pointermove',
+      pointerType: 'mouse',
+      clientX: 200,
+      clientY: 100,
+    });
+    assert.equal(emittedAnnotations.at(-1)?.x, 0.2);
+    assert.equal(emittedAnnotations.at(-1)?.y, 0.2);
+    now += 60;
+    dispatchKey('ArrowRight');
+    assert.equal(emittedAnnotations.at(-1)?.x, 0.25);
+    assert.equal(emittedAnnotations.at(-1)?.y, 0.2);
+
+    // Blur hides pointer and emits pointer_hide when no touch capture is active
+    now += 60;
+    canvasEl.blur();
+    assert.equal(pointersLayerEl.children.length, 0);
+    assert.equal(emittedAnnotations.at(-1)?.action, 'pointer_hide');
+
+    // Blur does NOT hide pointer while touch pointer capture is active
+    now += 60;
+    canvasEl.dispatchEvent({
+      type: 'pointerdown',
+      pointerType: 'touch',
+      pointerId: 12,
+      button: 0,
+      clientX: 300,
+      clientY: 250,
+      preventDefault() {},
+    });
+    assert.equal(pointersLayerEl.children.length, 1);
+    canvasEl.blur();
+    assert.equal(pointersLayerEl.children.length, 1);
+    canvasEl.dispatchEvent({
+      type: 'pointerup',
+      pointerType: 'touch',
+      pointerId: 12,
+    });
+    assert.equal(pointersLayerEl.children.length, 0);
+
+    // Escape in inline mode exits Pointer mode, emits pointer_hide, announces exit, and focuses inline Pointer button
+    now += 60;
+    canvasEl.focus();
+    assert.equal(pointersLayerEl.children.length, 1);
+    const escInline = dispatchKey('Escape');
+    assert.equal(escInline.defaultPrevented, true);
+    assert.equal(stageEl.dataset.annotationMode, 'off');
+    assert.equal(canvasEl.getAttribute('aria-hidden'), 'true');
+    assert.equal(canvasEl.getAttribute('tabindex'), null);
+    assert.equal(emittedAnnotations.at(-1)?.action, 'pointer_hide');
+    assert.equal(politeAnnouncements.at(-1), 'Screen pointer disabled.');
+    assert.equal(fakeDoc.activeElement, pointerBtnEl);
+
+    // Escape in fullscreen mode returns focus to fullscreen Pointer button, and fullscreen exit falls back to inline Pointer button
+    fakeDoc.fullscreenElement = stageEl;
+    fsPointerBtnEl.click();
+    assert.equal(stageEl.dataset.annotationMode, 'pointer');
+    now += 60;
+    canvasEl.focus();
+    dispatchKey('Escape');
+    assert.equal(stageEl.dataset.annotationMode, 'off');
+    assert.equal(fakeDoc.activeElement, fsPointerBtnEl);
+
+    // Simulated user-agent fullscreen exit moves focus from hidden fsPointerBtnEl to inline pointerBtnEl
+    const fsToolbarEl = elements.get('meeting-screen-fs-toolbar');
+    fsToolbarEl.contains = (node) => node === fsPointerBtnEl;
+    fakeDoc.fullscreenElement = null;
+    fakeDoc.dispatchEvent({ type: 'fullscreenchange' });
+    assert.equal(fakeDoc.activeElement, pointerBtnEl);
+  } finally {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNavigator });
+    Object.defineProperty(globalThis, 'RTCPeerConnection', {
+      configurable: true,
+      value: origRTCPeerConnection,
+    });
+  }
+});
