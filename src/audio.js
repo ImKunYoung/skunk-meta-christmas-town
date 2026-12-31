@@ -6,6 +6,7 @@ import {
   spots as spotDefs,
 } from '../shared/navigation.js';
 import { isEnclosedLocation, isGothicHallRegion } from '../shared/navigation-shared.js';
+import { resolveDistrictAmbientTheme } from './atmosphere-presets.js';
 import { safeDisconnect } from './audio-node.js';
 import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
 
@@ -831,119 +832,7 @@ export function resolveEventTheme(effect) {
   return Object.hasOwn(EVENT_EFFECT_THEME, effect) ? EVENT_EFFECT_THEME[effect] : 'plaza_fiesta';
 }
 
-export function resolveDistrictAmbientTheme(regionName = '', floor = 0) {
-  const name = typeof regionName === 'string' ? regionName.trim().toLowerCase() : '';
-  if (name) {
-    if (isGothicHallRegion(name)) {
-      return 'gothic_cathedral';
-    }
-    if (
-      name.includes('café') ||
-      name.includes('cafe') ||
-      name.includes('chocolatería') ||
-      name.includes('chocolateria') ||
-      name.includes('panadería') ||
-      name.includes('panaderia') ||
-      name.includes('abuelita') ||
-      name.includes('artista')
-    ) {
-      return 'cafe_bolero';
-    }
-    if (
-      name.includes('marigold bridge') ||
-      name.includes('puente de flores') ||
-      name.includes('arrival') ||
-      name.includes('gate stair')
-    ) {
-      return 'bridge_overture';
-    }
-    if (
-      name.includes('cenote') ||
-      name.includes('cave') ||
-      name.includes('túnel') ||
-      name.includes('tunel') ||
-      name.includes('tunnel') ||
-      name.includes('alebrije') ||
-      name.includes('cristal')
-    ) {
-      return 'cenote_mystic';
-    }
-    if (
-      name.includes('estación') ||
-      name.includes('estacion') ||
-      name.includes('station') ||
-      name.includes('teleférico') ||
-      name.includes('teleferico') ||
-      name.includes('consejo') ||
-      name.includes('sala mirador')
-    ) {
-      return 'station_promenade';
-    }
-    if (
-      name.includes('panteón') ||
-      name.includes('panteon') ||
-      name.includes('mausoleo') ||
-      name.includes('velas') ||
-      name.includes('mirador de las estrellas')
-    ) {
-      return 'panteon_serenade';
-    }
-    if (
-      name.includes('supermercado') ||
-      name.includes('mercado') ||
-      name.includes('guitarra') ||
-      name.includes('comercio') ||
-      name.includes('música') ||
-      name.includes('musica') ||
-      name.includes('lower city') ||
-      name.includes('ciudad baja')
-    ) {
-      return 'carnival_mercado';
-    }
-    if (
-      name.includes('lantern quarter') ||
-      name.includes('lantern balcony') ||
-      name.includes('crown') ||
-      name.includes('sky stair') ||
-      name.includes('terrace') ||
-      name.includes('east hills') ||
-      name.includes('west hills') ||
-      name.includes('reloj') ||
-      name.includes('linterna') ||
-      name.includes('arco') ||
-      name.includes('ocaso') ||
-      name.includes('mirador') ||
-      name.includes('gallery') ||
-      name.includes('rest lounge') ||
-      name.includes('sueños') ||
-      name.includes('suenos') ||
-      name.includes('farol')
-    ) {
-      return 'sky_carousel';
-    }
-    if (
-      name.includes('plaza') ||
-      name.includes('lantern street') ||
-      name.includes('belfry') ||
-      name.includes('palacio') ||
-      name.includes('gimnasio') ||
-      name.includes('gym') ||
-      name.includes('passage') ||
-      name.includes('lookout') ||
-      name.includes('east stair') ||
-      name.includes('west stair') ||
-      name.includes('flores')
-    ) {
-      return 'plaza_fiesta';
-    }
-  }
-
-  const z = Number.isFinite(floor) ? floor : 0;
-  if (z < 0) return 'carnival_mercado';
-  if (z >= 15) return 'panteon_serenade';
-  if (z >= 5) return 'sky_carousel';
-  return 'plaza_fiesta';
-}
+export { resolveDistrictAmbientTheme };
 
 export function mergeDistrictSpeakers(
   explicitSpeakers = [],

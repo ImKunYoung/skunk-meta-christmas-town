@@ -63,6 +63,7 @@ import {
   SILENT_METRES,
 } from '../shared/voice.js';
 import { formatToastAnnouncement } from './announcer.js';
+import { createZonePresetHysteresis, resolveZoneAtmospherePreset } from './atmosphere-presets.js';
 import { syncToggleButton } from './audio-check-ui.js';
 import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import {
@@ -1426,6 +1427,7 @@ export function createHudSession(bridge) {
   const spottedAlebrijes = new Set();
   const eventCooldowns = new Map();
   let lastAlebrijeSpotCheckAt = -Infinity;
+  const zoneMoodHysteresis = createZonePresetHysteresis();
 
   function persistJournalProgress() {
     saveProgress(discoveredSpots, triggeredEvents, undefined, {
@@ -4333,6 +4335,18 @@ export function createHudSession(bridge) {
       const pose = world.transit.getRiderPose(riding);
       checkLandmarkDiscovery(pose.nearStation);
       checkAlebrijeSighting();
+      const transitRegionName =
+        (typeof regionAt === 'function' ? regionAt(x, north, floor)?.[0] : null) ??
+        pose.nearStation?.name ??
+        (typeof place === 'string' ? place : '');
+      const rawTransitMood =
+        typeof resolveZoneAtmospherePreset === 'function'
+          ? resolveZoneAtmospherePreset({ regionName: transitRegionName, floor })
+          : 'outdoor';
+      const transitMood =
+        typeof zoneMoodHysteresis !== 'undefined' && zoneMoodHysteresis
+          ? zoneMoodHysteresis.update({ preset: rawTransitMood, x, north, floor, nowMs })
+          : rawTransitMood;
       if (motion.paused) {
         const ridingCandidates = [];
         const nearAction = pose.nearStation
@@ -4375,7 +4389,7 @@ export function createHudSession(bridge) {
         }
         actionCandidates = resolved.candidates;
         setPrompt(resolved.active, resolved.index, resolved.candidates.length);
-        world.setMood('outdoor');
+        world.setMood(transitMood, { enclosed: false });
         return;
       }
       actionCandidates = [];
@@ -4392,7 +4406,7 @@ export function createHudSession(bridge) {
           : t('prompt.requestStop', { station: nextName });
       }
       setPrompt({ id: 'disembark', type: 'disembark', label }, 0, 1);
-      world.setMood('outdoor');
+      world.setMood(transitMood, { enclosed: false });
       return;
     }
 
@@ -4460,27 +4474,23 @@ export function createHudSession(bridge) {
     // 3. Collect all in-range Landmark Spots (and trigger first-time discovery for nearest)
     const { nearSpots, nearestSpot } = checkLandmarkDiscovery();
 
-    // 3b. Atmospheric mood for Cave, Tunnel, Gothic Halls & enclosed interiors (computed before sky sighting gate)
+    // 3b. Data-driven zone atmosphere preset (9 district themes + cave, tunnel, gothic_hall) before sky sighting gate
     const regionName = regionAt(x, north, floor)?.[0] ?? place ?? '';
     const spotKind = typeof nearestSpot?.kind === 'string' ? nearestSpot.kind.toLowerCase() : '';
-    const baseMood =
-      spotKind === 'cave' || regionName === 'Cenote Crystal Cave'
-        ? 'cave'
-        : spotKind === 'tunnel' || regionName === 'Marigold Vault Tunnel'
-          ? 'tunnel'
-          : /^(?:(?:gothic|great|castle)[_-]hall|(?:gothic[_-])?cathedral)$/.test(spotKind) ||
-              /(?:gothic(?:[\s_-]+(?:hall|cathedral|corridor|turret|clock[\s_-]*tower|chapel|nave|sanctuary|cloister))?|great[\s_-]+hall|castle[\s_-]+hall|banquet[\s_-]+hall|ribbed[\s_-]+corridor|cathedral|catedral|gran[\s_-]+sal[oó]n|sal[oó]n[\s_-]+g[oó]tico|chapel|capilla|cloister|sanctuary|\bnave\b|\bcastle\b|\bcastillo\b)/i.test(
-                regionName,
-              )
-            ? 'gothic_hall'
-            : 'outdoor';
+    const rawMood =
+      typeof resolveZoneAtmospherePreset === 'function'
+        ? resolveZoneAtmospherePreset({ regionName, spotKind, floor })
+        : 'outdoor';
     const enclosed = isEnclosedLocation({
       regionName,
-      mood: baseMood,
+      mood: rawMood,
       spotKind: nearestSpot?.kind,
     });
-    const mood = baseMood === 'outdoor' && enclosed ? 'interior' : baseMood;
-    world.setMood(mood);
+    const mood =
+      typeof zoneMoodHysteresis !== 'undefined' && zoneMoodHysteresis
+        ? zoneMoodHysteresis.update({ preset: rawMood, x, north, floor, nowMs })
+        : rawMood;
+    world.setMood(mood, { enclosed });
 
     // 3c. Throttled sky sighting check for soaring alebrijes (gated indoors and underground)
     if (!enclosed) {
@@ -9566,6 +9576,7 @@ export function createHudSession(bridge) {
     lastGroundClick = null;
     wayfinding?.reset();
     world.clear(preserveCameraMode ? { preserveCameraMode: true } : undefined);
+    zoneMoodHysteresis.reset();
     riding = null;
     sitting = false;
     activeBenchSeat = null;
@@ -10294,6 +10305,7 @@ export function createHudSession(bridge) {
     chatScope = 'room';
     resetChatAndRosterState({ stopTypingBeforeClearTarget: true });
     districtMap?.syncVisitors();
+    zoneMoodHysteresis.reset();
     world.clear();
     updateCameraUI();
     updatePhotoUI();
