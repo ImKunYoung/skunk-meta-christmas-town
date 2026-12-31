@@ -2,7 +2,7 @@
 // definition validation. Shared by client and server navigation
 // (shared/navigation-core.js) with zero Three.js dependency.
 
-const AXIS_ALIGN_EPS = 1e-4;
+import { AXIS_ALIGN_EPS, pushRotatedBox } from './overlay-colliders.js';
 
 export const GOTHIC_CLEARANCE = Object.freeze({
   MIN_ARCH_WIDTH: 2.2,
@@ -27,17 +27,6 @@ function positiveOr(value, fallback) {
 
 function toWorldXN(cx, cn, cosY, sinY, lx, ln) {
   return [cx + lx * cosY - ln * sinY, cn + lx * sinY + ln * cosY];
-}
-
-function pushRotatedBox(boxes, obbs, cx, cn, halfW, halfD, c, s, bottom, top) {
-  if (!(halfW > 0 && halfD > 0 && top > bottom)) return;
-  if (Math.abs(s) < AXIS_ALIGN_EPS) {
-    boxes.push([cx - halfW, cx + halfW, cn - halfD, cn + halfD, bottom, top]);
-  } else if (Math.abs(c) < AXIS_ALIGN_EPS) {
-    boxes.push([cx - halfD, cx + halfD, cn - halfW, cn + halfW, bottom, top]);
-  } else {
-    obbs.push([cx, cn, halfW, halfD, c, s, bottom, top]);
-  }
 }
 
 function pushLocalBox(boxes, obbs, cx, cn, cosY, sinY, lx, ln, halfW, halfD, bottom, top) {
@@ -113,6 +102,110 @@ function regionNameFor(def, fallback) {
   return typeof def.region === 'string' && def.region ? def.region : (def.id ?? fallback);
 }
 
+function pushTowerDeckAndParapets(
+  out,
+  region,
+  x,
+  north,
+  cosY,
+  sinY,
+  entrySide,
+  outerHalf,
+  innerHalf,
+  wallOffset,
+  parapetHalfSpan,
+  wallT,
+  deckFloor,
+  parapetH,
+) {
+  const walkLx0 = entrySide === 'west' ? -outerHalf : -innerHalf;
+  const walkLx1 = entrySide === 'east' ? outerHalf : innerHalf;
+  const walkLn0 = entrySide === 'south' ? -outerHalf : -innerHalf;
+  const walkLn1 = entrySide === 'north' ? outerHalf : innerHalf;
+
+  pushLocalWalkSurface(
+    out.walks,
+    out.quads,
+    region,
+    x,
+    north,
+    cosY,
+    sinY,
+    walkLx0,
+    walkLx1,
+    walkLn0,
+    walkLn1,
+    deckFloor,
+  );
+
+  const halfWallT = wallT * 0.5;
+  const parapetTop = deckFloor + parapetH;
+  if (entrySide !== 'north') {
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      0,
+      wallOffset,
+      parapetHalfSpan,
+      halfWallT,
+      deckFloor,
+      parapetTop,
+    );
+  }
+  if (entrySide !== 'south') {
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      0,
+      -wallOffset,
+      parapetHalfSpan,
+      halfWallT,
+      deckFloor,
+      parapetTop,
+    );
+  }
+  if (entrySide !== 'east') {
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      wallOffset,
+      0,
+      halfWallT,
+      parapetHalfSpan,
+      deckFloor,
+      parapetTop,
+    );
+  }
+  if (entrySide !== 'west') {
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      -wallOffset,
+      0,
+      halfWallT,
+      parapetHalfSpan,
+      deckFloor,
+      parapetTop,
+    );
+  }
+}
+
 function deriveConicalTurret(def, out) {
   const x = finiteOr(def.x, 0);
   const north = finiteOr(def.north, 0);
@@ -138,90 +231,22 @@ function deriveConicalTurret(def, out) {
     const parapetHalfSpan = wallOffset + wallT * 0.5;
     const entrySide = def.entrySide ?? 'south';
 
-    const walkLx0 = entrySide === 'west' ? -radius : -innerHalf;
-    const walkLx1 = entrySide === 'east' ? radius : innerHalf;
-    const walkLn0 = entrySide === 'south' ? -radius : -innerHalf;
-    const walkLn1 = entrySide === 'north' ? radius : innerHalf;
-
-    pushLocalWalkSurface(
-      out.walks,
-      out.quads,
+    pushTowerDeckAndParapets(
+      out,
       region,
       x,
       north,
       cosY,
       sinY,
-      walkLx0,
-      walkLx1,
-      walkLn0,
-      walkLn1,
+      entrySide,
+      radius,
+      innerHalf,
+      wallOffset,
+      parapetHalfSpan,
+      wallT,
       deckFloor,
+      parapetH,
     );
-
-    if (entrySide !== 'north') {
-      pushLocalBox(
-        out.boxes,
-        out.obbs,
-        x,
-        north,
-        cosY,
-        sinY,
-        0,
-        wallOffset,
-        parapetHalfSpan,
-        wallT * 0.5,
-        deckFloor,
-        deckFloor + parapetH,
-      );
-    }
-    if (entrySide !== 'south') {
-      pushLocalBox(
-        out.boxes,
-        out.obbs,
-        x,
-        north,
-        cosY,
-        sinY,
-        0,
-        -wallOffset,
-        parapetHalfSpan,
-        wallT * 0.5,
-        deckFloor,
-        deckFloor + parapetH,
-      );
-    }
-    if (entrySide !== 'east') {
-      pushLocalBox(
-        out.boxes,
-        out.obbs,
-        x,
-        north,
-        cosY,
-        sinY,
-        wallOffset,
-        0,
-        wallT * 0.5,
-        parapetHalfSpan,
-        deckFloor,
-        deckFloor + parapetH,
-      );
-    }
-    if (entrySide !== 'west') {
-      pushLocalBox(
-        out.boxes,
-        out.obbs,
-        x,
-        north,
-        cosY,
-        sinY,
-        -wallOffset,
-        0,
-        wallT * 0.5,
-        parapetHalfSpan,
-        deckFloor,
-        deckFloor + parapetH,
-      );
-    }
 
     // Four iron canopy corner posts matching buildConicalTurret visual posts.
     const postCoord = radius * 0.86 * 0.7;
@@ -453,94 +478,26 @@ function deriveClockAstronomyTower(def, out) {
   // Solid lower tower body from ground floor up to deckFloor.
   pushLocalBox(out.boxes, out.obbs, x, north, cosY, sinY, 0, 0, halfW, halfW, floor, deckFloor);
 
-  // Elevated walkable astronomy observatory deck at deckFloor, extending flush to
-  // the outer face on entrySide while staying bounded between flanking parapets.
+  // Elevated walkable astronomy observatory deck + perimeter parapet railings
+  // (extending flush to the outer face on entrySide while leaving entrySide open).
   const entrySide = def.entrySide ?? 'south';
-  const walkLx0 = entrySide === 'west' ? -halfW : -innerHalf;
-  const walkLx1 = entrySide === 'east' ? halfW : innerHalf;
-  const walkLn0 = entrySide === 'south' ? -halfW : -innerHalf;
-  const walkLn1 = entrySide === 'north' ? halfW : innerHalf;
-  pushLocalWalkSurface(
-    out.walks,
-    out.quads,
+  const railOffset = innerHalf + wallT * 0.5;
+  pushTowerDeckAndParapets(
+    out,
     region,
     x,
     north,
     cosY,
     sinY,
-    walkLx0,
-    walkLx1,
-    walkLn0,
-    walkLn1,
+    entrySide,
+    halfW,
+    innerHalf,
+    railOffset,
+    halfW,
+    wallT,
     deckFloor,
+    parapetH,
   );
-
-  // Perimeter parapet railings around the astronomy deck (leaving optional entrySide open).
-  const railOffset = innerHalf + wallT * 0.5;
-  if (entrySide !== 'north') {
-    pushLocalBox(
-      out.boxes,
-      out.obbs,
-      x,
-      north,
-      cosY,
-      sinY,
-      0,
-      railOffset,
-      halfW,
-      wallT * 0.5,
-      deckFloor,
-      deckFloor + parapetH,
-    );
-  }
-  if (entrySide !== 'south') {
-    pushLocalBox(
-      out.boxes,
-      out.obbs,
-      x,
-      north,
-      cosY,
-      sinY,
-      0,
-      -railOffset,
-      halfW,
-      wallT * 0.5,
-      deckFloor,
-      deckFloor + parapetH,
-    );
-  }
-  if (entrySide !== 'east') {
-    pushLocalBox(
-      out.boxes,
-      out.obbs,
-      x,
-      north,
-      cosY,
-      sinY,
-      railOffset,
-      0,
-      wallT * 0.5,
-      halfW,
-      deckFloor,
-      deckFloor + parapetH,
-    );
-  }
-  if (entrySide !== 'west') {
-    pushLocalBox(
-      out.boxes,
-      out.obbs,
-      x,
-      north,
-      cosY,
-      sinY,
-      -railOffset,
-      0,
-      wallT * 0.5,
-      halfW,
-      deckFloor,
-      deckFloor + parapetH,
-    );
-  }
 }
 
 function deriveGothicStaircase(def, out) {

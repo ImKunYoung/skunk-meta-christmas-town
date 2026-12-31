@@ -4,8 +4,10 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import district from '../shared/district.json' with { type: 'json' };
 import {
+  AXIS_ALIGN_EPS,
   deriveOverlayColliders,
   deriveRuntimeBenchColliders,
+  pushRotatedBox,
 } from '../shared/overlay-colliders.js';
 import {
   CASA_HEARTH_SPEC,
@@ -77,6 +79,37 @@ function colliderToObbRecord(derived) {
   const [cx, cn, hw, hd, c, s, bottom, top] = derived.obbs[0];
   return { cx, cn, hw, hd, c, s, bottom, top };
 }
+
+test('pushRotatedBox ignores non-positive dimensions and emits axis-aligned boxes or OBBs for valid boxes', () => {
+  assert.equal(AXIS_ALIGN_EPS, 1e-4);
+
+  const boxes = [];
+  const obbs = [];
+  const diag = Math.SQRT1_2;
+
+  // Non-positive halfW, halfD, or top <= bottom (including NaN) must be ignored.
+  pushRotatedBox(boxes, obbs, 1, 2, 0, 1, 1, 0, 0, 2);
+  pushRotatedBox(boxes, obbs, 1, 2, -0.5, 1, 1, 0, 0, 2);
+  pushRotatedBox(boxes, obbs, 1, 2, 1, 0, 0, 1, 0, 2);
+  pushRotatedBox(boxes, obbs, 1, 2, 1, -0.5, diag, diag, 0, 2);
+  pushRotatedBox(boxes, obbs, 1, 2, 1, 1, 1, 0, 2, 2);
+  pushRotatedBox(boxes, obbs, 1, 2, 1, 1, diag, diag, 3, 2);
+  pushRotatedBox(boxes, obbs, 1, 2, Number.NaN, 1, 1, 0, 0, 2);
+  pushRotatedBox(boxes, obbs, 1, 2, 1, Number.NaN, 1, 0, 0, 2);
+  pushRotatedBox(boxes, obbs, 1, 2, 1, 1, 1, 0, 0, Number.NaN);
+  assert.deepEqual(boxes, []);
+  assert.deepEqual(obbs, []);
+
+  // Valid axis-aligned (0 deg), 90 deg, and diagonal boxes emit expected records.
+  pushRotatedBox(boxes, obbs, 10, 20, 2, 3, 1, 0, 1, 4);
+  pushRotatedBox(boxes, obbs, 10, 20, 2, 3, 0, 1, 1, 4);
+  pushRotatedBox(boxes, obbs, 10, 20, 2, 3, diag, diag, 1, 4);
+  assert.deepEqual(boxes, [
+    [8, 12, 17, 23, 1, 4],
+    [7, 13, 18, 22, 1, 4],
+  ]);
+  assert.deepEqual(obbs, [[10, 20, 2, 3, diag, diag, 1, 4]]);
+});
 
 test('shared/overlay-specs.js and shared/overlay-colliders.js have zero Three.js dependency', () => {
   for (const rel of ['../shared/overlay-specs.js', '../shared/overlay-colliders.js']) {
