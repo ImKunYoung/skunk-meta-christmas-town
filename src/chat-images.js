@@ -1,9 +1,14 @@
 import {
+  CHAT_ATTACHMENT_ACCEPT,
   CHAT_IMAGE_ALT_MAX_LENGTH,
   CHAT_IMAGE_MAX_BYTES,
   formatChatFileSize,
+  getChatAttachmentBadgeLabel,
+  getChatAttachmentKind,
   isAllowedChatImageMime,
   normalizeChatAttachmentAlt,
+  resolveChatAttachmentMime,
+  sanitizeChatAttachmentFilename,
 } from '../shared/chat-attachments.js';
 import {
   createModalDialogShell,
@@ -46,6 +51,7 @@ export function createChatImageController({
   const chatForm = doc.getElementById('chat-form');
   const chatInput = doc.getElementById('chat-input');
   const chatImageInput = doc.getElementById('chat-image-input');
+  if (chatImageInput) chatImageInput.accept = CHAT_ATTACHMENT_ACCEPT;
   const chatAttachBtn = doc.getElementById('chat-attach-btn');
   const blobCacheLimit =
     Number.isInteger(maxBlobCacheEntries) && maxBlobCacheEntries > 0
@@ -76,12 +82,14 @@ export function createChatImageController({
     stagedEl.setAttribute('aria-label', t('chat.stagedPreviewAria'));
     stagedEl.dataset.i18nAriaLabel = 'chat.stagedPreviewAria';
     stagedEl.hidden = true;
-    stagedEl.innerHTML = `<div class="chat-staged-top"><div class="chat-staged-info"><img id="chat-staged-thumb" class="chat-staged-thumb" alt="" /><span id="chat-staged-meta" class="chat-staged-meta"></span></div><button type="button" id="chat-staged-remove" class="chat-staged-remove target-min" aria-label="${t('chat.stagedRemoveAria')}" data-i18n-aria-label="chat.stagedRemoveAria" title="${t('chat.stagedRemoveAria')}" data-i18n-title="chat.stagedRemoveAria"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg></button></div><div class="chat-staged-alt-row"><label for="chat-staged-alt" class="chat-staged-alt-label" data-i18n="chat.stagedAltLabel">${t('chat.stagedAltLabel')}</label><input id="chat-staged-alt" class="chat-staged-alt-input" type="text" maxlength="${CHAT_IMAGE_ALT_MAX_LENGTH}" autocomplete="off" placeholder="${t('chat.stagedAltPlaceholder')}" data-i18n-placeholder="chat.stagedAltPlaceholder" /></div>`;
+    stagedEl.innerHTML = `<div class="chat-staged-top"><div class="chat-staged-info"><img id="chat-staged-thumb" class="chat-staged-thumb" alt="" /><span id="chat-staged-file-icon" class="chat-staged-file-icon" aria-hidden="true" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span><span id="chat-staged-meta" class="chat-staged-meta"></span></div><button type="button" id="chat-staged-remove" class="chat-staged-remove target-min" aria-label="${t('chat.stagedRemoveAria')}" data-i18n-aria-label="chat.stagedRemoveAria" title="${t('chat.stagedRemoveAria')}" data-i18n-title="chat.stagedRemoveAria"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg></button></div><div id="chat-staged-alt-row" class="chat-staged-alt-row"><label for="chat-staged-alt" class="chat-staged-alt-label" data-i18n="chat.stagedAltLabel">${t('chat.stagedAltLabel')}</label><input id="chat-staged-alt" class="chat-staged-alt-input" type="text" maxlength="${CHAT_IMAGE_ALT_MAX_LENGTH}" autocomplete="off" placeholder="${t('chat.stagedAltPlaceholder')}" data-i18n-placeholder="chat.stagedAltPlaceholder" /></div>`;
     chatBody.insertBefore(stagedEl, chatForm);
   }
   const stagedThumb = doc.getElementById('chat-staged-thumb');
+  const stagedFileIcon = doc.getElementById('chat-staged-file-icon');
   const stagedMeta = doc.getElementById('chat-staged-meta');
   const stagedRemove = doc.getElementById('chat-staged-remove');
+  const stagedAltRow = doc.getElementById('chat-staged-alt-row');
   const stagedAltInput = doc.getElementById('chat-staged-alt');
 
   // Mount lightbox modal dynamically inside #hud
@@ -592,13 +600,22 @@ export function createChatImageController({
     if (stagedThumb) {
       stagedThumb.removeAttribute('src');
       stagedThumb.alt = '';
+      stagedThumb.hidden = false;
+    }
+    if (stagedFileIcon) {
+      stagedFileIcon.hidden = true;
+      if (stagedFileIcon.dataset) delete stagedFileIcon.dataset.badge;
     }
     if (stagedMeta) stagedMeta.textContent = '';
+    if (stagedAltRow) stagedAltRow.hidden = false;
     if (stagedAltInput) {
       stagedAltInput.value = '';
       stagedAltInput.disabled = false;
     }
-    if (stagedEl) stagedEl.hidden = true;
+    if (stagedEl) {
+      stagedEl.hidden = true;
+      if (stagedEl.dataset) delete stagedEl.dataset.kind;
+    }
     if (chatAttachBtn) delete chatAttachBtn.dataset.staged;
     if (announce) {
       clearChatStatus?.();
@@ -617,7 +634,8 @@ export function createChatImageController({
       announcer?.announcePolite(prompt, { dedupeKey: 'chat-dm-prompt', forceRepeat: true });
       return false;
     }
-    if (!isAllowedChatImageMime(file.type)) {
+    const resolvedMime = resolveChatAttachmentMime(file.type, file.name);
+    if (!resolvedMime) {
       const notice = t('chat.imageUnsupportedType');
       showChatStatus?.(notice);
       announcer?.announcePolite(notice, { dedupeKey: 'chat-image-unsupported', forceRepeat: true });
@@ -632,47 +650,86 @@ export function createChatImageController({
       return false;
     }
     clearStaged({ announce: false });
-    const ext = file.type === 'image/jpeg' ? 'jpg' : file.type === 'image/webp' ? 'webp' : 'png';
+    const kind = getChatAttachmentKind(resolvedMime) ?? 'file';
+    const isImage = kind === 'image';
+    const ext =
+      resolvedMime === 'image/jpeg' ? 'jpg' : resolvedMime === 'image/webp' ? 'webp' : 'png';
     const rawName =
-      typeof file.name === 'string' && file.name.trim() ? file.name.trim() : `screenshot.${ext}`;
-    const filename = normalizeChatAttachmentAlt(rawName) || `screenshot.${ext}`;
-    const previewUrl = URL.createObjectURL(file);
+      typeof file.name === 'string' && file.name.trim()
+        ? file.name.trim()
+        : isImage
+          ? `screenshot.${ext}`
+          : '';
+    const filename = sanitizeChatAttachmentFilename(rawName, resolvedMime);
+    const previewUrl = isImage ? URL.createObjectURL(file) : '';
     const sizeLabel = formatChatFileSize(file.size);
     const staged = {
       file,
+      kind,
       previewUrl,
       filename,
       alt: '',
       size: file.size,
-      mimeType: file.type,
+      mimeType: resolvedMime,
       width: null,
       height: null,
     };
     stagedChatImage = staged;
-    if (stagedThumb) {
-      stagedThumb.onload = () => {
-        if (stagedChatImage === staged) {
-          staged.width = stagedThumb.naturalWidth || null;
-          staged.height = stagedThumb.naturalHeight || null;
+    if (isImage) {
+      if (stagedThumb) {
+        stagedThumb.hidden = false;
+        stagedThumb.onload = () => {
+          if (stagedChatImage === staged) {
+            staged.width = stagedThumb.naturalWidth || null;
+            staged.height = stagedThumb.naturalHeight || null;
+          }
+        };
+        stagedThumb.src = previewUrl;
+        stagedThumb.alt = '';
+      }
+      if (stagedFileIcon) stagedFileIcon.hidden = true;
+      if (stagedAltRow) stagedAltRow.hidden = false;
+      if (stagedAltInput) {
+        stagedAltInput.value = '';
+        stagedAltInput.disabled = false;
+      }
+    } else {
+      if (stagedThumb) {
+        stagedThumb.removeAttribute('src');
+        stagedThumb.alt = '';
+        stagedThumb.hidden = true;
+      }
+      if (stagedFileIcon) {
+        stagedFileIcon.hidden = false;
+        if (stagedFileIcon.dataset) {
+          stagedFileIcon.dataset.badge = getChatAttachmentBadgeLabel(resolvedMime, filename);
         }
-      };
-      stagedThumb.src = previewUrl;
-      stagedThumb.alt = '';
+      }
+      if (stagedAltRow) stagedAltRow.hidden = true;
+      if (stagedAltInput) {
+        stagedAltInput.value = '';
+        stagedAltInput.disabled = false;
+      }
     }
     if (stagedMeta) {
       stagedMeta.textContent = `${filename} (${sizeLabel})`;
     }
-    if (stagedAltInput) {
-      stagedAltInput.value = '';
-      stagedAltInput.disabled = false;
+    if (stagedEl) {
+      if (stagedEl.dataset) stagedEl.dataset.kind = kind;
+      stagedEl.hidden = false;
     }
-    if (stagedEl) stagedEl.hidden = false;
     if (chatAttachBtn) chatAttachBtn.dataset.staged = 'true';
     clearChatStatus?.();
-    announcer?.announcePolite(t('chat.stagedAnnounce', { name: filename, size: sizeLabel }), {
-      dedupeKey: 'chat-staged-added',
-      forceRepeat: true,
-    });
+    announcer?.announcePolite(
+      t(isImage ? 'chat.stagedAnnounce' : 'chat.stagedFileAnnounce', {
+        name: filename,
+        size: sizeLabel,
+      }),
+      {
+        dedupeKey: 'chat-staged-added',
+        forceRepeat: true,
+      },
+    );
     return true;
   }
 
@@ -694,10 +751,12 @@ export function createChatImageController({
       return { ok: false, errorKey: 'chat.imageUploadFailed' };
     }
     try {
-      const altSource =
-        stagedAltInput && typeof stagedAltInput.value === 'string'
+      const isImage = staged.kind === 'image';
+      const altSource = isImage
+        ? stagedAltInput && typeof stagedAltInput.value === 'string'
           ? stagedAltInput.value
-          : staged.alt;
+          : staged.alt
+        : '';
       const response = await fetchFn(`/api/rooms/${encodeURIComponent(roomId)}/chat-assets`, {
         method: 'POST',
         headers: {
@@ -707,8 +766,9 @@ export function createChatImageController({
         body: JSON.stringify({
           data: dataUrl,
           mimeType: staged.mimeType,
-          width: staged.width,
-          height: staged.height,
+          filename: staged.filename,
+          width: isImage ? staged.width : null,
+          height: isImage ? staged.height : null,
           alt: normalizeChatAttachmentAlt(altSource),
         }),
       });
@@ -916,6 +976,76 @@ export function createChatImageController({
     onSent?.({ target, scope });
   }
 
+  async function downloadFileAttachment(attachment, downloadBtn, labelEl, targetDoc = doc) {
+    const assetUrl = attachment?.url;
+    if (typeof assetUrl !== 'string' || !assetUrl) return false;
+    const filename = sanitizeChatAttachmentFilename(
+      attachment.filename ?? attachment.alt ?? '',
+      attachment.mimeType,
+    );
+    const token = getSessionToken?.();
+    if (!token || !fetchFn) {
+      const errMsg = t('chat.fileDownloadFailed', { name: filename });
+      showChatStatus?.(errMsg);
+      announcer?.announcePolite?.(errMsg, {
+        dedupeKey: 'chat-file-download-error',
+        forceRepeat: true,
+      });
+      return false;
+    }
+    if (downloadBtn) {
+      if (downloadBtn.disabled) return false;
+      downloadBtn.disabled = true;
+      if (downloadBtn.dataset) downloadBtn.dataset.downloading = 'true';
+    }
+    if (labelEl) {
+      labelEl.textContent = t('chat.fileDownloading');
+    }
+    try {
+      const res = await fetchFn(assetUrl, {
+        headers: {
+          'X-Coco-Session-Token': token,
+        },
+      });
+      if (!res?.ok) throw new Error('file_download_failed');
+      const blob = await res.blob();
+      if (!blob) throw new Error('file_download_empty');
+      const blobUrl = URL.createObjectURL(blob);
+      const link = targetDoc.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      link.rel = 'noopener';
+      if (link.style) link.style.display = 'none';
+      targetDoc.body?.append?.(link);
+      link.click?.();
+      link.remove?.();
+      setTimeout(() => {
+        URL.revokeObjectURL(blobUrl);
+      }, 1000);
+      announcer?.announcePolite?.(t('chat.fileDownloadedAnnounce', { name: filename }), {
+        dedupeKey: 'chat-file-downloaded',
+        forceRepeat: true,
+      });
+      return true;
+    } catch {
+      const errMsg = t('chat.fileDownloadFailed', { name: filename });
+      showChatStatus?.(errMsg);
+      announcer?.announcePolite?.(errMsg, {
+        dedupeKey: 'chat-file-download-error',
+        forceRepeat: true,
+      });
+      return false;
+    } finally {
+      if (downloadBtn) {
+        downloadBtn.disabled = false;
+        if (downloadBtn.dataset) delete downloadBtn.dataset.downloading;
+      }
+      if (labelEl) {
+        labelEl.textContent = t('chat.fileDownload');
+      }
+    }
+  }
+
   function renderAttachment(container, payload, targetDoc = doc) {
     const attachment = payload?.attachment;
     if (!container || !attachment?.url) return;
@@ -923,6 +1053,104 @@ export function createChatImageController({
     const mediaWrap = isSlot ? container : targetDoc.createElement('div');
     if (!isSlot) mediaWrap.className = 'chat-attachment';
     mediaWrap.textContent = '';
+
+    const isImage = attachment.kind
+      ? attachment.kind === 'image'
+      : !attachment.mimeType || isAllowedChatImageMime(attachment.mimeType);
+
+    if (!isImage) {
+      if (mediaWrap.dataset) mediaWrap.dataset.kind = 'file';
+      const filename = sanitizeChatAttachmentFilename(
+        attachment.filename ?? attachment.alt ?? '',
+        attachment.mimeType,
+      );
+      const sizeLabel =
+        typeof attachment.bytes === 'number' && Number.isFinite(attachment.bytes)
+          ? formatChatFileSize(attachment.bytes)
+          : '';
+      const badgeLabel = getChatAttachmentBadgeLabel(attachment.mimeType, filename);
+
+      const card = targetDoc.createElement('div');
+      card.className = 'chat-file-card';
+      card.setAttribute('role', 'group');
+      card.setAttribute(
+        'aria-label',
+        t('chat.fileCardAria', { name: filename, size: sizeLabel || badgeLabel }),
+      );
+
+      const badgeEl = targetDoc.createElement('span');
+      badgeEl.className = 'chat-file-badge';
+      badgeEl.setAttribute('aria-hidden', 'true');
+      badgeEl.textContent = badgeLabel;
+
+      const infoEl = targetDoc.createElement('div');
+      infoEl.className = 'chat-file-info';
+
+      const nameEl = targetDoc.createElement('span');
+      nameEl.className = 'chat-file-name';
+      nameEl.textContent = filename;
+      nameEl.title = filename;
+
+      infoEl.append(nameEl);
+      if (sizeLabel) {
+        const sizeEl = targetDoc.createElement('span');
+        sizeEl.className = 'chat-file-size';
+        sizeEl.textContent = sizeLabel;
+        infoEl.append(sizeEl);
+      }
+
+      const ns = 'http://www.w3.org/2000/svg';
+      const mkSvg = (tag) =>
+        targetDoc.createElementNS
+          ? targetDoc.createElementNS(ns, tag)
+          : targetDoc.createElement(tag);
+      const dlIcon = mkSvg('svg');
+      dlIcon.setAttribute('class', 'chat-file-download-icon');
+      dlIcon.setAttribute('viewBox', '0 0 24 24');
+      dlIcon.setAttribute('fill', 'none');
+      dlIcon.setAttribute('stroke', 'currentColor');
+      dlIcon.setAttribute('stroke-width', '2');
+      dlIcon.setAttribute('stroke-linecap', 'round');
+      dlIcon.setAttribute('stroke-linejoin', 'round');
+      dlIcon.setAttribute('aria-hidden', 'true');
+      const dlPath = mkSvg('path');
+      dlPath.setAttribute('d', 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4');
+      const dlPoly = mkSvg('polyline');
+      dlPoly.setAttribute('points', '7 10 12 15 17 10');
+      const dlLine = mkSvg('line');
+      dlLine.setAttribute('x1', '12');
+      dlLine.setAttribute('y1', '15');
+      dlLine.setAttribute('x2', '12');
+      dlLine.setAttribute('y2', '3');
+      dlIcon.append(dlPath, dlPoly, dlLine);
+
+      const dlLabel = targetDoc.createElement('span');
+      dlLabel.className = 'chat-file-download-label';
+      dlLabel.dataset.i18n = 'chat.fileDownload';
+      dlLabel.textContent = t('chat.fileDownload');
+
+      const downloadBtn = targetDoc.createElement('button');
+      downloadBtn.type = 'button';
+      downloadBtn.className = 'chat-file-download target-min';
+      downloadBtn.dataset.assetId = attachment.assetId ?? '';
+      downloadBtn.dataset.assetUrl = attachment.url;
+      downloadBtn.setAttribute(
+        'aria-label',
+        t('chat.fileDownloadAria', { name: filename, size: sizeLabel || badgeLabel }),
+      );
+      downloadBtn.append(dlIcon, dlLabel);
+      downloadBtn.addEventListener('click', (event) => {
+        event?.stopPropagation?.();
+        void downloadFileAttachment(attachment, downloadBtn, dlLabel, targetDoc);
+      });
+
+      card.append(badgeEl, infoEl, downloadBtn);
+      mediaWrap.append(card);
+      if (!isSlot) container.append(mediaWrap);
+      return;
+    }
+
+    if (mediaWrap.dataset) mediaWrap.dataset.kind = 'image';
 
     const thumbBtn = targetDoc.createElement('button');
     thumbBtn.type = 'button';

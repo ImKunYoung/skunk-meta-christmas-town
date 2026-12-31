@@ -11342,13 +11342,11 @@ export function createHudSession(bridge) {
   });
   chatInput.addEventListener('paste', (event) => {
     const cd = event.clipboardData;
-    const item =
-      cd && [...(cd.items || [])].find((i) => i.kind === 'file' && i.type?.startsWith('image/'));
-    const imageFile =
-      item?.getAsFile() || [...(cd?.files || [])].find((f) => f.type?.startsWith('image/'));
-    if (imageFile) {
+    const item = cd && [...(cd.items || [])].find((i) => i.kind === 'file');
+    const pastedFile = item?.getAsFile() || [...(cd?.files || [])][0] || null;
+    if (pastedFile) {
       event.preventDefault();
-      void ensureChatImageController().then((ctrl) => ctrl?.stageFile(imageFile));
+      void ensureChatImageController().then((ctrl) => ctrl?.stageFile(pastedFile));
     }
   });
   function completeSentChatMessage({ target, scope }) {
