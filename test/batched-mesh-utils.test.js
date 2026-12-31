@@ -2,10 +2,122 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import {
+  applyBatchedEmissiveColorShader,
   buildStaticBatchedMesh,
+  createInstanceCollector,
+  createResourcePool,
   geometryAttributeSignature,
+  geometryTriangleCount,
+  parseHexColor,
   unionInstanceBoundingBox,
 } from '../src/batched-mesh-utils.js';
+
+test('parseHexColor parses numeric and hex string colors with fallback', () => {
+  assert.equal(parseHexColor(0x12ab34, 0x000000), 0x12ab34);
+  assert.equal(parseHexColor(0x12ab34 + 0.9, 0x000000), 0x12ab34);
+  assert.equal(parseHexColor('#ff8800', 0x000000), 0xff8800);
+  assert.equal(parseHexColor('  0x00CcFf  ', 0x000000), 0x00ccff);
+  assert.equal(parseHexColor('#fff', 0xabcdef), 0xabcdef);
+  assert.equal(parseHexColor(-1, 0xabcdef), 0xabcdef);
+  assert.equal(parseHexColor(0x1000000, 0xabcdef), 0xabcdef);
+  assert.equal(parseHexColor(null, 0xabcdef), 0xabcdef);
+});
+
+test('createResourcePool caches by key, reports size, and disposes pooled values', () => {
+  let created = 0;
+  let disposed = 0;
+  const pool = createResourcePool((arg, key) => {
+    created += 1;
+    return {
+      key,
+      arg,
+      dispose() {
+        disposed += 1;
+      },
+    };
+  });
+
+  const a1 = pool.get('a', 1);
+  const a2 = pool.get('a', 2);
+  const b1 = pool.get('b', 3);
+  assert.equal(a1, a2);
+  assert.equal(a1.arg, 1);
+  assert.equal(b1.key, 'b');
+  assert.equal(pool.size(), 2);
+  assert.equal(created, 2);
+
+  pool.dispose();
+  assert.equal(disposed, 2);
+  assert.equal(pool.size(), 0);
+});
+
+test('geometryTriangleCount handles indexed, non-indexed, empty, and null geometries', () => {
+  assert.equal(geometryTriangleCount(null), 0);
+  assert.equal(geometryTriangleCount(undefined), 0);
+  assert.equal(geometryTriangleCount(new THREE.BufferGeometry()), 0);
+
+  const indexedBox = new THREE.BoxGeometry(1, 1, 1);
+  assert.equal(geometryTriangleCount(indexedBox), 12);
+
+  const nonIndexedBox = indexedBox.toNonIndexed();
+  assert.equal(geometryTriangleCount(nonIndexedBox), 12);
+
+  indexedBox.dispose();
+  nonIndexedBox.dispose();
+});
+
+test('createInstanceCollector builds instance matrices with optional Euler order and color', () => {
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const mat = new THREE.MeshStandardMaterial();
+  const collector = createInstanceCollector(boxGeo);
+
+  collector.pushBox([1, 2, 3], [2, 3, 4], mat, {
+    rotation: [0.2, 0.5, -0.3],
+    order: 'YXZ',
+    color: 0xff00aa,
+  });
+  collector.push(boxGeo, mat, [4, 5, 6]);
+
+  assert.equal(collector.instances.length, 2);
+  assert.equal(collector.instances[0].color, 0xff00aa);
+  assert.equal('color' in collector.instances[1], false);
+
+  const expectedObj = new THREE.Object3D();
+  expectedObj.position.set(1, 2, 3);
+  expectedObj.rotation.order = 'YXZ';
+  expectedObj.rotation.set(0.2, 0.5, -0.3);
+  expectedObj.scale.set(2, 3, 4);
+  expectedObj.updateMatrix();
+  assert.deepEqual(collector.instances[0].matrix.elements, expectedObj.matrix.elements);
+
+  boxGeo.dispose();
+  mat.dispose();
+});
+
+test('applyBatchedEmissiveColorShader sets cache key, patches fragment shader, and is idempotent', () => {
+  const mat = new THREE.MeshStandardMaterial();
+  applyBatchedEmissiveColorShader(mat, {
+    cacheKey: 'custom-emissive-key',
+    userDataFlag: 'customEmissiveApplied',
+  });
+  assert.equal(mat.customProgramCacheKey(), 'custom-emissive-key');
+  assert.equal(mat.userData.customEmissiveApplied, true);
+
+  const shader = { fragmentShader: '#include <emissivemap_fragment>\nvoid main() {}' };
+  mat.onBeforeCompile(shader);
+  assert.ok(shader.fragmentShader.includes('totalEmissiveRadiance *= vColor.rgb;'));
+
+  // Second call with same flag is a no-op
+  const prevCompile = mat.onBeforeCompile;
+  applyBatchedEmissiveColorShader(mat, {
+    cacheKey: 'other-key',
+    userDataFlag: 'customEmissiveApplied',
+  });
+  assert.equal(mat.customProgramCacheKey(), 'custom-emissive-key');
+  assert.equal(mat.onBeforeCompile, prevCompile);
+
+  mat.dispose();
+});
 
 test('geometryAttributeSignature distinguishes indexed/non-indexed layouts and rejects empty geometries', () => {
   const emptyGeo = new THREE.BufferGeometry();

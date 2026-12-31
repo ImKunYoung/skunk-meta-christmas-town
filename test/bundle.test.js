@@ -280,6 +280,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'src/presentation-screens.js',
       'src/city-batching.js',
       'src/batched-mesh-utils.js',
+      'src/spatial-batched-runtime.js',
       'src/webcam.js',
       'shared/webcam.js',
       'src/webcam-runtime.js',
@@ -448,6 +449,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'presentation-screens-',
       'city-batching-',
       'batched-mesh-utils-',
+      'spatial-batched-runtime-',
     ]) {
       assert.equal(
         indexHtml.includes(prefix),

@@ -1,5 +1,94 @@
 import * as THREE from 'three';
 
+export function parseHexColor(value, fallback) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 0xffffff) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const match = trimmed.match(/^(?:#|0x)([0-9a-f]{6})$/i);
+    if (match) return Number.parseInt(match[1], 16);
+  }
+  return fallback;
+}
+
+export function createResourcePool(createValue) {
+  const pool = new Map();
+  return {
+    get(key, arg) {
+      let value = pool.get(key);
+      if (!value) {
+        value = createValue(arg, key);
+        pool.set(key, value);
+      }
+      return value;
+    },
+    size() {
+      return pool.size;
+    },
+    dispose() {
+      for (const value of pool.values()) {
+        value.dispose();
+      }
+      pool.clear();
+    },
+  };
+}
+
+export function geometryTriangleCount(geometry) {
+  if (!geometry) return 0;
+  const index = geometry.getIndex();
+  if (index) return index.count / 3;
+  const pos = geometry.getAttribute('position');
+  return pos ? pos.count / 3 : 0;
+}
+
+export function createInstanceCollector(boxGeo = null) {
+  const helper = new THREE.Object3D();
+  const instances = [];
+
+  const push = (
+    geometry,
+    material,
+    position,
+    { rotation = [0, 0, 0], scale = [1, 1, 1], color, order = 'XYZ' } = {},
+  ) => {
+    helper.position.set(position[0], position[1], position[2]);
+    helper.rotation.order = order;
+    helper.rotation.set(rotation[0], rotation[1], rotation[2]);
+    helper.scale.set(scale[0], scale[1], scale[2]);
+    helper.updateMatrix();
+    const inst = { geometry, material, matrix: helper.matrix.clone() };
+    if (color !== undefined && color !== null) inst.color = color;
+    instances.push(inst);
+  };
+
+  const pushBox = (position, scale, material, options) => {
+    push(boxGeo, material, position, { ...options, scale });
+  };
+
+  return { instances, push, pushBox };
+}
+
+export function applyBatchedEmissiveColorShader(
+  material,
+  {
+    cacheKey = 'overlay-batched-emissive-vcolor',
+    userDataFlag = 'overlayBatchedEmissiveApplied',
+  } = {},
+) {
+  if (material.userData?.[userDataFlag]) return material;
+  material.customProgramCacheKey = () => cacheKey;
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n#if defined( USE_BATCHING_COLOR ) || defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR )\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
+    );
+  };
+  material.userData = { ...material.userData, [userDataFlag]: true };
+  return material;
+}
+
 export function geometryAttributeSignature(geometry) {
   const pos = geometry.getAttribute('position');
   if (!pos || pos.count === 0) return null;
