@@ -79,6 +79,7 @@ export function createWebcamRuntime({
   let bubblesHud = null;
   let activeRangeByPeer = null;
   let activeSelfZone;
+  let lastBlurGateMode = null;
   const settingsPreviewSubscribers = new Set();
 
   function hideRecovery() {
@@ -116,9 +117,24 @@ export function createWebcamRuntime({
     const isPreparingPreflight = rtc.blurState === 'preparing' && !rtc.enabled;
     const isPausedFallback = rtc.blurState === 'blur_failed_paused';
     const visible = isPreparingPreflight || isPausedFallback;
+    const nextMode = isPausedFallback ? 'paused' : isPreparingPreflight ? 'preparing' : null;
+    const prevMode = lastBlurGateMode;
+    lastBlurGateMode = nextMode;
+
+    if (prevMode === 'preparing' && nextMode !== 'preparing') {
+      announcer?.resetKey?.('webcam-blur-gate-preparing');
+    }
 
     if (!visible) {
-      blurGate.root.hidden = true;
+      setElementHidden(blurGate.root, true, {
+        doc,
+        candidates: cameraButton ? [cameraButton] : [],
+        fallback: onRestoreFocus,
+      });
+      if (blurGate.progressEl) {
+        blurGate.progressEl.hidden = true;
+        blurGate.progressEl.removeAttribute?.('aria-valuetext');
+      }
       if (blurGate.videoEl) {
         blurGate.videoEl.srcObject = null;
       }
@@ -126,7 +142,7 @@ export function createWebcamRuntime({
     }
 
     blurGate.root.hidden = false;
-    blurGate.root.dataset.mode = isPausedFallback ? 'paused' : 'preparing';
+    blurGate.root.dataset.mode = nextMode;
 
     if (blurGate.titleEl) {
       blurGate.titleEl.textContent = t(
@@ -144,17 +160,24 @@ export function createWebcamRuntime({
     if (blurGate.progressEl) {
       blurGate.progressEl.hidden = !isPreparingPreflight;
       if (isPreparingPreflight) {
+        blurGate.progressEl.setAttribute?.('aria-valuetext', t('webcam.blurPreparing'));
         blurGate.progressEl.style?.setProperty?.(
           '--blur-init-timeout',
           `${WEBCAM_BLUR_INIT_TIMEOUT_MS}ms`,
         );
+      } else {
+        blurGate.progressEl.removeAttribute?.('aria-valuetext');
       }
     }
     if (blurGate.keepOffBtn) {
       blurGate.keepOffBtn.textContent = t('webcam.blurGateKeepOff');
     }
     if (blurGate.streamRawBtn) {
-      blurGate.streamRawBtn.hidden = !isPausedFallback;
+      setElementHidden(blurGate.streamRawBtn, !isPausedFallback, {
+        doc,
+        candidates: [blurGate.keepOffBtn, cameraButton],
+        fallback: onRestoreFocus,
+      });
       blurGate.streamRawBtn.textContent = t('webcam.blurGateStreamWithoutBlur');
     }
     if (blurGate.closeBtn) {
@@ -163,6 +186,12 @@ export function createWebcamRuntime({
     if (blurGate.videoEl) {
       blurGate.videoEl.classList?.toggle?.('is-mirrored', rtc.mirrored !== false);
       attachVideoStream(blurGate.videoEl, rtc.rawStream);
+    }
+    if (nextMode === 'preparing' && prevMode !== 'preparing') {
+      announcer?.announcePolite?.(t('webcam.blurGatePreparingBody'), {
+        dedupeKey: 'webcam-blur-gate-preparing',
+        forceRepeat: true,
+      });
     }
   }
 
