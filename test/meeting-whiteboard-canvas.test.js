@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
-  MEETING_WHITEBOARD_COLORS,
   MEETING_WHITEBOARD_DEFAULT_CAMERA,
   MEETING_WHITEBOARD_INTERACTION_TOOLS,
   MEETING_WHITEBOARD_MAX_ITEMS,
@@ -28,295 +27,8 @@ import {
   worldToScreen,
 } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
-import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
-
-async function teleportToSpot(client, spotId) {
-  client.send({ type: 'teleport', targetType: 'spot', spotId });
-  return client.nextPacket('teleport');
-}
-
-function createFakeCtx() {
-  const calls = [];
-  return {
-    calls,
-    lineCap: '',
-    lineJoin: '',
-    lineWidth: 1,
-    font: '',
-    textAlign: '',
-    textBaseline: '',
-    globalCompositeOperation: 'source-over',
-    strokeStyle: '',
-    fillStyle: '',
-    save() {
-      calls.push(['save']);
-    },
-    restore() {
-      calls.push(['restore']);
-    },
-    clearRect(x, y, w, h) {
-      calls.push(['clearRect', x, y, w, h]);
-    },
-    fillRect(x, y, w, h) {
-      calls.push(['fillRect', x, y, w, h]);
-    },
-    strokeRect(x, y, w, h) {
-      calls.push(['strokeRect', x, y, w, h]);
-    },
-    beginPath() {
-      calls.push(['beginPath']);
-    },
-    closePath() {
-      calls.push(['closePath']);
-    },
-    moveTo(x, y) {
-      calls.push(['moveTo', x, y]);
-    },
-    lineTo(x, y) {
-      calls.push(['lineTo', x, y]);
-    },
-    quadraticCurveTo(cpx, cpy, x, y) {
-      calls.push(['quadraticCurveTo', cpx, cpy, x, y]);
-    },
-    arc(x, y, r) {
-      calls.push(['arc', x, y, r]);
-    },
-    ellipse(x, y, rx, ry) {
-      calls.push(['ellipse', x, y, rx, ry]);
-    },
-    stroke() {
-      calls.push(['stroke', this.strokeStyle, this.lineWidth]);
-    },
-    fill() {
-      calls.push(['fill', this.fillStyle]);
-    },
-    fillText(text, x, y) {
-      calls.push(['fillText', text, x, y]);
-    },
-    measureText(text) {
-      return { width: String(text).length * 8 };
-    },
-    drawImage() {
-      calls.push(['drawImage']);
-    },
-  };
-}
-
-function createFakeEl(id = '', tag = 'div') {
-  const attrs = new Map();
-  const listeners = new Map();
-  const children = [];
-  const ctx = tag === 'canvas' ? createFakeCtx() : null;
-  const el = {
-    id,
-    tagName: tag.toUpperCase(),
-    hidden: false,
-    disabled: false,
-    textContent: '',
-    value: '',
-    className: '',
-    dataset: {},
-    style: {},
-    width: 0,
-    height: 0,
-    children,
-    ownerDocument: null,
-    focused: false,
-    _ctx: ctx,
-    _rect: { left: 0, top: 0, width: 480, height: 270 },
-    setAttribute(name, value) {
-      attrs.set(name, String(value));
-    },
-    getAttribute(name) {
-      return attrs.get(name) ?? null;
-    },
-    removeAttribute(name) {
-      attrs.delete(name);
-    },
-    appendChild(child) {
-      children.push(child);
-      return child;
-    },
-    replaceChildren(...nodes) {
-      children.splice(0, children.length, ...nodes);
-    },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    removeEventListener(type, fn) {
-      const list = listeners.get(type);
-      if (!list) return;
-      const idx = list.indexOf(fn);
-      if (idx !== -1) list.splice(idx, 1);
-    },
-    dispatchEvent(event) {
-      const list = [...(listeners.get(event.type) ?? [])];
-      for (const fn of list) fn(event);
-    },
-    dispatch(type, event = {}) {
-      const evt = {
-        type,
-        target: el,
-        currentTarget: el,
-        preventDefault() {
-          this.defaultPrevented = true;
-        },
-        stopPropagation() {},
-        ...event,
-      };
-      el.dispatchEvent(evt);
-      return evt;
-    },
-    getBoundingClientRect() {
-      return el._rect;
-    },
-    getContext() {
-      return ctx;
-    },
-    toDataURL(type) {
-      return `data:${type || 'image/png'};base64,FAKE`;
-    },
-    setPointerCapture() {},
-    releasePointerCapture() {},
-    focus() {
-      el.focused = true;
-    },
-    select() {},
-    click() {
-      el.dispatch('click');
-    },
-    closest(selector) {
-      if (selector === '[data-item-id]' && el.dataset?.itemId) return el;
-      return null;
-    },
-    querySelectorAll() {
-      return [];
-    },
-  };
-  return el;
-}
-
-function createFakeBoardDom() {
-  const byId = new Map();
-  const createdCanvases = [];
-  const winListeners = new Map();
-  const docListeners = new Map();
-  const fakeWin = {
-    devicePixelRatio: 1,
-    addEventListener(type, fn) {
-      if (!winListeners.has(type)) winListeners.set(type, []);
-      winListeners.get(type).push(fn);
-    },
-    removeEventListener(type, fn) {
-      const list = winListeners.get(type);
-      if (!list) return;
-      const idx = list.indexOf(fn);
-      if (idx !== -1) list.splice(idx, 1);
-    },
-    dispatchEvent(event) {
-      const list = [...(winListeners.get(event.type) ?? [])];
-      for (const fn of list) fn(event);
-    },
-    requestAnimationFrame(cb) {
-      return setTimeout(() => cb(Date.now()), 0);
-    },
-    cancelAnimationFrame(id) {
-      clearTimeout(id);
-    },
-  };
-  const doc = {
-    defaultView: fakeWin,
-    activeElement: null,
-    createdCanvases,
-    addEventListener(type, fn) {
-      if (!docListeners.has(type)) docListeners.set(type, []);
-      docListeners.get(type).push(fn);
-    },
-    removeEventListener(type, fn) {
-      const list = docListeners.get(type);
-      if (!list) return;
-      const idx = list.indexOf(fn);
-      if (idx !== -1) list.splice(idx, 1);
-    },
-    dispatchEvent(event) {
-      const list = [...(docListeners.get(event.type) ?? [])];
-      for (const fn of list) fn(event);
-    },
-    createElement(tag) {
-      const el = createFakeEl('', tag);
-      el.ownerDocument = doc;
-      if (tag === 'canvas') createdCanvases.push(el);
-      return el;
-    },
-    createElementNS(_ns, tag) {
-      const el = createFakeEl('', tag);
-      el.ownerDocument = doc;
-      return el;
-    },
-    getElementById(id) {
-      return byId.get(id) ?? null;
-    },
-  };
-  const register = (id, tag = 'div') => {
-    const el = createFakeEl(id, tag);
-    el.ownerDocument = doc;
-    byId.set(id, el);
-    return el;
-  };
-  const ids = [
-    'meeting-slide-reader',
-    'meeting-board-toggle',
-    'meeting-board-body',
-    'meeting-board-summary',
-    'meeting-board-lock-notice',
-    'meeting-board-stage',
-    'meeting-board-tool-select',
-    'meeting-board-tool-hand',
-    'meeting-board-tool-pen',
-    'meeting-board-tool-eraser',
-    'meeting-board-tool-sticky',
-    'meeting-board-tool-text',
-    'meeting-board-tool-rect',
-    'meeting-board-tool-circle',
-    'meeting-board-tool-arrow',
-    'meeting-board-add-center',
-    'meeting-board-undo',
-    'meeting-board-redo',
-    'meeting-board-clear',
-    'meeting-board-export',
-    'meeting-board-items-layer',
-    'meeting-board-pages-tabs',
-    'meeting-board-pages-count',
-    'meeting-board-status',
-    'meeting-board-viewport-controls',
-    'meeting-board-zoom-out',
-    'meeting-board-zoom-label',
-    'meeting-board-zoom-in',
-    'meeting-board-fit',
-    'meeting-board-follow',
-    'meeting-board-minimap',
-    'meeting-board-hint',
-  ];
-  for (const id of ids) register(id);
-  register('meeting-board-canvas', 'canvas');
-  const miniCanvas = register('meeting-board-minimap-canvas', 'canvas');
-  miniCanvas._rect = { left: 340, top: 170, width: 132, height: 82 };
-
-  const swatches = MEETING_WHITEBOARD_COLORS.map((color) => {
-    const btn = createFakeEl('', 'button');
-    btn.ownerDocument = doc;
-    btn.dataset.boardColor = color;
-    return btn;
-  });
-  byId.get('meeting-board-body').querySelectorAll = (selector) =>
-    selector === '[data-board-color]' ? swatches : [];
-
-  byId.get('meeting-slide-reader').hidden = true;
-  byId.get('meeting-board-body').hidden = true;
-
-  return { doc, win: fakeWin, byId, swatches, getElementById: (id) => byId.get(id) ?? null };
-}
+import { createFakeMeetingDom, createFakeMeetingElement } from './helpers/meeting-dom-harness.js';
+import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
 test('shared/meeting.js exports infinite world constants, hand tool, and validates world-space coordinates and viewport', () => {
   assert.equal(MEETING_WHITEBOARD_WORLD_MIN, -4);
@@ -440,7 +152,7 @@ test('content bounds, Fit camera, minimap rendering, and bounding-box PNG export
   assert.ok(fitCam.zoom >= 0.25 && fitCam.zoom < 1);
 
   // Minimap renders background, items, strokes, and viewport rectangle
-  const miniCanvas = createFakeEl('mini', 'canvas');
+  const miniCanvas = createFakeMeetingElement('mini', 'canvas');
   renderWhiteboardMinimap(miniCanvas, board.strokes, board.items, fitCam);
   assert.ok(miniCanvas._ctx.calls.some((c) => c[0] === 'fillRect'));
   assert.ok(miniCanvas._ctx.calls.some((c) => c[0] === 'strokeRect'));
@@ -449,7 +161,7 @@ test('content bounds, Fit camera, minimap rendering, and bounding-box PNG export
   let lastCreatedCanvas = null;
   const fakeDoc = {
     createElement(tag) {
-      const c = createFakeEl('', tag);
+      const c = createFakeMeetingElement('', tag);
       lastCreatedCanvas = c;
       return c;
     },
@@ -664,7 +376,7 @@ test('client runtime supports Hand pan, Spacebar pan, wheel zoom, Fit, minimap d
 
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
-  const { byId, getElementById } = createFakeBoardDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-canvas' });
 
   const sent = [];
   const runtime = createPrivateMeetingRuntime({
@@ -964,7 +676,7 @@ test('presenter follow syncs active page, breaks out on page click, clears on pr
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
-  const { byId, getElementById } = createFakeBoardDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-canvas' });
   const sent = [];
   const announced = [];
   const runtime = createPrivateMeetingRuntime({
@@ -1085,7 +797,7 @@ test('stage wheel pans on vertical/diagonal scroll, zooms only on Ctrl/Cmd+scrol
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
-  const { byId, getElementById } = createFakeBoardDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-canvas' });
   const runtime = createPrivateMeetingRuntime({
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
