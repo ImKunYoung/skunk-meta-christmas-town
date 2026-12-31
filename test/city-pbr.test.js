@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
 import { disposeBatchedCity, optimizeInstancingAsync } from '../src/city-batching.js';
@@ -10,10 +8,12 @@ import {
   applyPbrMacroVariationShader,
   applyPbrWorldSpaceShader,
   CITY_PBR_SETS,
+  CITY_PBR_TEXTURE_SIZE,
   clampTextureAnisotropy,
   configurePbrTexture,
   createCityPbrManager,
   resolveMaterialPbrSet,
+  synthesizeCityPbrSet,
 } from '../src/city-pbr.js';
 import { isSoftwareWebglRenderer } from '../src/diagnostics.js';
 import { getGraphicsPreset } from '../src/graphics.js';
@@ -22,36 +22,26 @@ import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
 
 const rootDir = new URL('../', import.meta.url);
 
-test('public/assets/textures contains valid WebP PBR texture sets within compact transfer budget', () => {
-  let totalBytes = 0;
-  const setNames = Object.keys(CITY_PBR_SETS);
-  assert.ok(setNames.length >= 6, `expected at least 6 PBR texture sets, got ${setNames.length}`);
-
-  for (const setName of setNames) {
-    for (const channel of ['albedo', 'normal', 'orm']) {
-      const relPath = `assets/textures/${setName}/${channel}.webp`;
-      const fileUrl = new URL(`public/${relPath}`, rootDir);
-      const stat = statSync(fileUrl);
-      assert.ok(stat.size > 100, `expected non-empty WebP texture for ${setName}/${channel}`);
-      totalBytes += stat.size;
-
-      const header = readFileSync(fileUrl).subarray(0, 12);
-      assert.equal(
-        header.subarray(0, 4).toString('ascii'),
-        'RIFF',
-        `${relPath} must start with RIFF container header`,
-      );
-      assert.equal(
-        header.subarray(8, 12).toString('ascii'),
-        'WEBP',
-        `${relPath} must be a valid WebP image`,
-      );
-    }
-  }
-
+test('public/assets/textures is removed and src/city-pbr.js synthesizes procedural DataTextures without TextureLoader', () => {
+  assert.equal(
+    existsSync(new URL('public/assets/textures', rootDir)),
+    false,
+    'public/assets/textures must not exist now that city PBR maps are synthesized at runtime',
+  );
+  const source = readFileSync(new URL('src/city-pbr.js', rootDir), 'utf8');
+  assert.doesNotMatch(
+    source,
+    /TextureLoader/,
+    'src/city-pbr.js must not use THREE.TextureLoader for network fetches',
+  );
+  assert.doesNotMatch(
+    source,
+    /\.webp/,
+    'src/city-pbr.js must not reference static .webp texture files',
+  );
   assert.ok(
-    totalBytes < 250_000,
-    `expected combined shared PBR WebP texture sets < 250 KB, got ${totalBytes} B`,
+    Object.keys(CITY_PBR_SETS).length >= 6,
+    `expected at least 6 PBR texture sets, got ${Object.keys(CITY_PBR_SETS).length}`,
   );
 });
 
@@ -85,18 +75,10 @@ test('configurePbrTexture sets sRGB vs NoColorSpace, trilinear mipmaps, repeat w
   assert.equal(clampTextureAnisotropy(getGraphicsPreset('high').anisotropy, cap2Renderer), 2);
 });
 
-test('createCityPbrManager applies shared PBR texture sets, updates anisotropy across presets, and disposes textures', async () => {
-  const loadedUrls = [];
-  const createdTextures = [];
+test('createCityPbrManager applies shared procedural DataTexture sets, updates anisotropy across presets, and disposes textures', async () => {
   const manager = createCityPbrManager({
     renderer: { capabilities: { getMaxAnisotropy: () => 8 } },
     maxAnisotropy: 4,
-    loadTexture(url) {
-      loadedUrls.push(url);
-      const tex = new THREE.Texture();
-      createdTextures.push(tex);
-      return tex;
-    },
   });
 
   const scene = new THREE.Group();
@@ -131,7 +113,12 @@ test('createCityPbrManager applies shared PBR texture sets, updates anisotropy a
   const stats = await manager.applyToScene(scene);
   assert.equal(stats.materialsBound, 2);
   assert.equal(stats.setsLoaded, 2);
-  assert.equal(loadedUrls.length, 6);
+
+  const loadedTextures = manager.getLoadedTextures();
+  assert.equal(loadedTextures.length, 6);
+  for (const tex of loadedTextures) {
+    assert.ok(tex.isDataTexture, `expected ${tex.name} to be a runtime THREE.DataTexture`);
+  }
 
   assert.equal(stoneMat.map.colorSpace, THREE.SRGBColorSpace);
   assert.equal(stoneMat.normalMap.colorSpace, THREE.NoColorSpace);
@@ -153,7 +140,7 @@ test('createCityPbrManager applies shared PBR texture sets, updates anisotropy a
   assert.equal(stoneMat.map.anisotropy, 8);
 
   let disposedCount = 0;
-  for (const tex of createdTextures) {
+  for (const tex of loadedTextures) {
     const origDispose = tex.dispose.bind(tex);
     tex.dispose = () => {
       disposedCount += 1;
@@ -161,7 +148,8 @@ test('createCityPbrManager applies shared PBR texture sets, updates anisotropy a
     };
   }
   manager.dispose();
-  assert.equal(disposedCount, 6, 'expected all 6 loaded PBR textures to be disposed');
+  assert.equal(disposedCount, 6, 'expected all 6 synthesized PBR DataTextures to be disposed');
+  assert.equal(manager.getLoadedTextures().length, 0);
 });
 
 test('applyPbrMacroVariationShader injects world-space box-projected UVs, analytic tangent basis, and macro modulation', () => {
@@ -259,16 +247,11 @@ test('isSoftwareWebglRenderer detects software rasterizers without matching hard
   assert.equal(isSoftwareWebglRenderer(null), false);
 });
 
-test('createCityPbrManager softwareRenderer mode loads albedo-only with 1x anisotropy and tolerates load failures', async () => {
-  const loadedUrls = [];
+test('createCityPbrManager softwareRenderer mode synthesizes albedo-only with 1x anisotropy and tolerates synthesis failures', async () => {
   const manager = createCityPbrManager({
     renderer: { capabilities: { getMaxAnisotropy: () => 16 } },
     maxAnisotropy: 8,
     softwareRenderer: true,
-    loadTexture(url) {
-      loadedUrls.push(url);
-      return new THREE.Texture();
-    },
   });
 
   const scene = new THREE.Group();
@@ -284,7 +267,12 @@ test('createCityPbrManager softwareRenderer mode loads albedo-only with 1x aniso
   const stats = await manager.applyToScene(scene);
   assert.equal(stats.setsLoaded, 1);
   assert.equal(stats.materialsBound, 1);
-  assert.deepEqual(loadedUrls, ['/assets/textures/masonry/albedo.webp']);
+  assert.equal(
+    manager.getLoadedTextures().length,
+    1,
+    'expected albedo-only texture in softwareRenderer mode',
+  );
+  assert.ok(stoneMat.map.isDataTexture);
   assert.equal(stoneMat.map.colorSpace, THREE.SRGBColorSpace);
   assert.equal(stoneMat.map.anisotropy, 1);
   assert.equal(stoneMat.normalMap, null);
@@ -339,7 +327,7 @@ test('createCityPbrManager softwareRenderer mode loads albedo-only with 1x aniso
   directSwMat.dispose();
 
   const failingManager = createCityPbrManager({
-    loadTexture: () => Promise.reject(new Error('network error')),
+    synthesizeSet: () => Promise.reject(new Error('synthesis error')),
   });
   const failScene = new THREE.Group();
   const failMat = new THREE.MeshStandardMaterial({ name: 'Coco | bronze' });
@@ -355,278 +343,161 @@ function srgbByteToLinear(byte) {
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
 
-function parsePpmRgb(buf, filePath) {
-  let offset = 0;
-  const tokens = [];
-  while (tokens.length < 4 && offset < buf.length) {
-    while (offset < buf.length && (buf[offset] <= 32 || buf[offset] === 35)) {
-      if (buf[offset] === 35) {
-        while (offset < buf.length && buf[offset] !== 10) offset += 1;
-      } else {
-        offset += 1;
-      }
-    }
-    const start = offset;
-    while (offset < buf.length && buf[offset] > 32 && buf[offset] !== 35) offset += 1;
-    if (offset > start) tokens.push(buf.subarray(start, offset).toString('ascii'));
-  }
-  assert.equal(tokens[0], 'P6', `expected binary P6 PPM output for ${filePath}`);
-  const width = Number.parseInt(tokens[1], 10);
-  const height = Number.parseInt(tokens[2], 10);
-  assert.equal(Number.parseInt(tokens[3], 10), 255, `expected 8-bit PPM output for ${filePath}`);
-  if (offset < buf.length && buf[offset] <= 32) offset += 1;
-  const rgb = buf.subarray(offset, offset + width * height * 3);
-  assert.equal(rgb.length, width * height * 3, `expected full RGB payload for ${filePath}`);
-  return { width, height, rgb };
-}
-
-function decodeWebpViaCli(filePaths) {
-  const cliDecoders = [
-    (filePath) =>
-      parsePpmRgb(
-        execFileSync('dwebp', ['-quiet', '-ppm', '-o', '-', filePath], {
-          maxBuffer: 4 * 1024 * 1024,
-        }),
-        filePath,
-      ),
-    (filePath) =>
-      parsePpmRgb(
-        execFileSync('magick', [filePath, '-depth', '8', 'ppm:-'], {
-          maxBuffer: 4 * 1024 * 1024,
-        }),
-        filePath,
-      ),
-    (filePath) =>
-      parsePpmRgb(
-        execFileSync('convert', [filePath, '-depth', '8', 'ppm:-'], {
-          maxBuffer: 4 * 1024 * 1024,
-        }),
-        filePath,
-      ),
-    (filePath) => {
-      const rgb = execFileSync(
-        'ffmpeg',
-        ['-v', 'error', '-i', filePath, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
-        { maxBuffer: 4 * 1024 * 1024 },
-      );
-      const side = Math.round(Math.sqrt(rgb.length / 3));
-      assert.equal(side * side * 3, rgb.length, `expected square RGB buffer for ${filePath}`);
-      return { width: side, height: side, rgb };
-    },
-  ];
-
-  let lastError;
-  for (const decodeFile of cliDecoders) {
-    try {
-      const result = new Map();
-      for (const filePath of filePaths) {
-        result.set(filePath, decodeFile(filePath));
-      }
-      return result;
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  throw lastError;
-}
-
-function decodeWebpBatch(filePaths) {
-  const pythonBin = process.env.PYTHON || 'python3';
-  const pythonArgs = process.env.PYTHON_ARGS
-    ? process.env.PYTHON_ARGS.split(/\s+/).filter(Boolean)
-    : [];
-  try {
-    const script = [
-      'import base64, ctypes, ctypes.util, json, sys',
-      'def load_libwebp():',
-      '    names = [ctypes.util.find_library("webp"), "libwebp.so.7", "libwebp.so.6", "libwebp.so", "libwebp.dylib", "libwebp.dll"]',
-      '    for name in names:',
-      '        if not name:',
-      '            continue',
-      '        try:',
-      '            lib = ctypes.CDLL(name)',
-      '            lib.WebPGetInfo.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]',
-      '            lib.WebPGetInfo.restype = ctypes.c_int',
-      '            lib.WebPDecodeRGBInto.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]',
-      '            lib.WebPDecodeRGBInto.restype = ctypes.c_void_p',
-      '            return lib',
-      '        except OSError:',
-      '            continue',
-      '    raise RuntimeError("libwebp not available")',
-      'out = {}',
-      'try:',
-      '    from PIL import Image',
-      '    for p in sys.argv[1:]:',
-      '        im = Image.open(p).convert("RGB")',
-      '        out[p] = [im.width, im.height, base64.b64encode(im.tobytes()).decode("ascii")]',
-      'except ImportError:',
-      '    lib = load_libwebp()',
-      '    for p in sys.argv[1:]:',
-      '        with open(p, "rb") as f:',
-      '            data = f.read()',
-      '        w, h = ctypes.c_int(), ctypes.c_int()',
-      '        if not lib.WebPGetInfo(data, len(data), ctypes.byref(w), ctypes.byref(h)):',
-      '            raise RuntimeError(f"WebPGetInfo failed for {p}")',
-      '        size = w.value * h.value * 3',
-      '        buf = ctypes.create_string_buffer(size)',
-      '        if not lib.WebPDecodeRGBInto(data, len(data), buf, size, w.value * 3):',
-      '            raise RuntimeError(f"WebPDecodeRGBInto failed for {p}")',
-      '        out[p] = [w.value, h.value, base64.b64encode(buf.raw).decode("ascii")]',
-      'print(json.dumps(out))',
-    ].join('\n');
-    const stdout = execFileSync(pythonBin, [...pythonArgs, '-c', script, ...filePaths], {
-      encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024,
-    });
-    const parsed = JSON.parse(stdout);
-    const result = new Map();
-    for (const [filePath, [width, height, b64]] of Object.entries(parsed)) {
-      result.set(filePath, { width, height, rgb: Buffer.from(b64, 'base64') });
-    }
-    return result;
-  } catch {
-    return decodeWebpViaCli(filePaths);
-  }
-}
-
-test('generated PBR WebP maps have upright OpenGL normals, neutral linear albedos, and high-key ORM multipliers', () => {
+test('synthesized runtime PBR DataTextures have upright OpenGL normals, neutral linear albedos, and high-key ORM multipliers', () => {
   const setNames = Object.keys(CITY_PBR_SETS);
-  const paths = [];
-  const pathFor = (setName, channel) =>
-    fileURLToPath(new URL(`public/assets/textures/${setName}/${channel}.webp`, rootDir));
-
-  for (const setName of setNames) {
-    for (const channel of ['albedo', 'normal', 'orm']) {
-      paths.push(pathFor(setName, channel));
-    }
-  }
-  const decoded = decodeWebpBatch(paths);
+  const synthesizedBySet = new Map();
   const ormStatsBySet = {};
 
-  for (const setName of setNames) {
-    const spec = CITY_PBR_SETS[setName];
-    const albedo = decoded.get(pathFor(setName, 'albedo'));
-    const normal = decoded.get(pathFor(setName, 'normal'));
-    const orm = decoded.get(pathFor(setName, 'orm'));
-    const pixelCount = albedo.width * albedo.height;
+  try {
+    for (const setName of setNames) {
+      const spec = CITY_PBR_SETS[setName];
+      const set = synthesizeCityPbrSet(setName);
+      assert.ok(set, `expected synthesizeCityPbrSet(${setName}) to return texture bundle`);
+      synthesizedBySet.set(setName, set);
 
-    // 1. Albedo linear luminance mean must be in [0.95, 1.00]
-    let linLumSum = 0;
-    for (let i = 0; i < albedo.rgb.length; i += 3) {
-      const r = srgbByteToLinear(albedo.rgb[i]);
-      const g = srgbByteToLinear(albedo.rgb[i + 1]);
-      const b = srgbByteToLinear(albedo.rgb[i + 2]);
-      linLumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    }
-    const linLumMean = linLumSum / pixelCount;
-    assert.ok(
-      linLumMean >= 0.95 && linLumMean <= 1.0,
-      `expected ${setName} linear albedo luminance mean in [0.95, 1.00], got ${linLumMean.toFixed(4)}`,
-    );
+      const { albedo, normal, orm } = set;
+      for (const [label, tex] of [
+        ['albedo', albedo],
+        ['normal', normal],
+        ['orm', orm],
+      ]) {
+        assert.ok(tex?.isDataTexture, `expected ${setName}/${label} to be a DataTexture`);
+        assert.equal(tex.image.width, CITY_PBR_TEXTURE_SIZE);
+        assert.equal(tex.image.height, CITY_PBR_TEXTURE_SIZE);
+        assert.equal(tex.flipY, true);
+        assert.equal(tex.image.data.length, CITY_PBR_TEXTURE_SIZE * CITY_PBR_TEXTURE_SIZE * 4);
+      }
 
-    // 2. Normal map tangent-space Z must point outward on average
-    let nzSum = 0;
-    for (let i = 0; i < normal.rgb.length; i += 3) {
-      nzSum += (normal.rgb[i + 2] / 255) * 2 - 1;
-    }
-    assert.ok(
-      nzSum / pixelCount > 0.4,
-      `expected ${setName} normal map mean nz > 0.4, got ${(nzSum / pixelCount).toFixed(3)}`,
-    );
+      const pixelCount = CITY_PBR_TEXTURE_SIZE * CITY_PBR_TEXTURE_SIZE;
+      const albedoRgba = albedo.image.data;
+      const normalRgba = normal.image.data;
+      const ormRgba = orm.image.data;
 
-    // 3. ORM roughness (and metalness for metal) must be high-key multipliers peaking near 1.0
-    let roughSum = 0;
-    let roughMin = 1;
-    let roughMax = 0;
-    let metalSum = 0;
-    let metalMin = 1;
-    let metalMax = 0;
-    for (let i = 0; i < orm.rgb.length; i += 3) {
-      const g = orm.rgb[i + 1] / 255;
-      const b = orm.rgb[i + 2] / 255;
-      roughSum += g;
-      if (g < roughMin) roughMin = g;
-      if (g > roughMax) roughMax = g;
-      metalSum += b;
-      if (b < metalMin) metalMin = b;
-      if (b > metalMax) metalMax = b;
-    }
-    const roughMean = roughSum / pixelCount;
-    const metalMean = metalSum / pixelCount;
-    ormStatsBySet[setName] = { roughMin, roughMean, roughMax, metalMin, metalMean, metalMax };
-
-    assert.ok(
-      roughMax >= 0.98,
-      `expected ${setName} ORM roughness to peak near 1.0, got ${roughMax.toFixed(3)}`,
-    );
-    assert.ok(
-      Math.abs(roughMean - spec.roughnessMapMean) < 0.005,
-      `expected ${setName} roughnessMapMean (${spec.roughnessMapMean}) to match decoded mean (${roughMean.toFixed(4)})`,
-    );
-    if (spec.useMetalnessMap) {
+      // 1. Albedo linear luminance mean must be in [0.95, 1.00]
+      let linLumSum = 0;
+      for (let i = 0; i < albedoRgba.length; i += 4) {
+        const r = srgbByteToLinear(albedoRgba[i]);
+        const g = srgbByteToLinear(albedoRgba[i + 1]);
+        const b = srgbByteToLinear(albedoRgba[i + 2]);
+        linLumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      const linLumMean = linLumSum / pixelCount;
       assert.ok(
-        metalMax >= 0.98,
-        `expected ${setName} ORM metalness to peak near 1.0, got ${metalMax.toFixed(3)}`,
+        linLumMean >= 0.95 && linLumMean <= 1.0,
+        `expected ${setName} linear albedo luminance mean in [0.95, 1.00], got ${linLumMean.toFixed(4)}`,
+      );
+
+      // 2. Normal map tangent-space Z must point outward on average
+      let nzSum = 0;
+      for (let i = 0; i < normalRgba.length; i += 4) {
+        nzSum += (normalRgba[i + 2] / 255) * 2 - 1;
+      }
+      assert.ok(
+        nzSum / pixelCount > 0.4,
+        `expected ${setName} normal map mean nz > 0.4, got ${(nzSum / pixelCount).toFixed(3)}`,
+      );
+
+      // 3. ORM roughness (and metalness for metal) must be high-key multipliers peaking near 1.0
+      let roughSum = 0;
+      let roughMin = 1;
+      let roughMax = 0;
+      let metalSum = 0;
+      let metalMin = 1;
+      let metalMax = 0;
+      for (let i = 0; i < ormRgba.length; i += 4) {
+        const g = ormRgba[i + 1] / 255;
+        const b = ormRgba[i + 2] / 255;
+        roughSum += g;
+        if (g < roughMin) roughMin = g;
+        if (g > roughMax) roughMax = g;
+        metalSum += b;
+        if (b < metalMin) metalMin = b;
+        if (b > metalMax) metalMax = b;
+      }
+      const roughMean = roughSum / pixelCount;
+      const metalMean = metalSum / pixelCount;
+      ormStatsBySet[setName] = { roughMin, roughMean, roughMax, metalMin, metalMean, metalMax };
+
+      assert.ok(
+        roughMax >= 0.98,
+        `expected ${setName} ORM roughness to peak near 1.0, got ${roughMax.toFixed(3)}`,
       );
       assert.ok(
-        Math.abs(metalMean - spec.metalnessMapMean) < 0.005,
-        `expected ${setName} metalnessMapMean (${spec.metalnessMapMean}) to match decoded mean (${metalMean.toFixed(4)})`,
+        Math.abs(roughMean - spec.roughnessMapMean) < 0.005,
+        `expected ${setName} roughnessMapMean (${spec.roughnessMapMean}) to match synthesized mean (${roughMean.toFixed(4)})`,
       );
-    } else {
-      assert.equal(spec.metalnessMapMean, 1, `expected ${setName} metalnessMapMean to be 1`);
+      if (spec.useMetalnessMap) {
+        assert.ok(
+          metalMax >= 0.98,
+          `expected ${setName} ORM metalness to peak near 1.0, got ${metalMax.toFixed(3)}`,
+        );
+        assert.ok(
+          Math.abs(metalMean - spec.metalnessMapMean) < 0.005,
+          `expected ${setName} metalnessMapMean (${spec.metalnessMapMean}) to match synthesized mean (${metalMean.toFixed(4)})`,
+        );
+      } else {
+        assert.equal(spec.metalnessMapMean, 1, `expected ${setName} metalnessMapMean to be 1`);
+      }
     }
-  }
 
-  // 4. Upright OpenGL normal polarity: top bevels encode ny > 0, bottom bevels encode ny < 0
-  const bevelChecks = [
-    { setName: 'masonry', x: 32, topY: 2, botY: 30 },
-    { setName: 'paving', x: 21, topY: 3, botY: 39 },
-    { setName: 'wood', x: 128, topY: 1, botY: 41 },
-  ];
-  for (const { setName, x, topY, botY } of bevelChecks) {
-    const normal = decoded.get(pathFor(setName, 'normal'));
-    const nyAt = (px, py) => (normal.rgb[(py * normal.width + px) * 3 + 1] / 255) * 2 - 1;
-    const topNy = nyAt(x, topY);
-    const botNy = nyAt(x, botY);
-    assert.ok(
-      topNy > 0.5,
-      `expected ${setName} top bevel (${x},${topY}) ny > 0.5 for upright OpenGL normals, got ${topNy.toFixed(3)}`,
-    );
-    assert.ok(
-      botNy < -0.5,
-      `expected ${setName} bottom bevel (${x},${botY}) ny < -0.5, got ${botNy.toFixed(3)}`,
-    );
-  }
-
-  // 5. Effective roughness & metalness across all 10 ciudad.glb PBR-bound materials stay calibrated
-  const ciudadMaterials = [
-    { name: 'Coco | bronze', set: 'metal', r: 0.52, m: 0.85 },
-    { name: 'Coco | verdigris', set: 'metal', r: 0.55, m: 0.75 },
-    { name: 'Coco | iron', set: 'metal', r: 0.48, m: 0.85 },
-    { name: 'Coco | gold', set: 'metal', r: 0.42, m: 0.95 },
-    { name: 'Coco | wood-dark', set: 'wood', r: 0.58, m: 0 },
-    { name: 'Coco | wood-floor', set: 'wood', r: 0.62, m: 0 },
-    { name: 'Coco | carpet', set: 'fabric', r: 0.88, m: 0 },
-    { name: 'Coco | VCol_PBR_Front_plaster_r80_m0', set: 'plaster', r: 0.8, m: 0 },
-    { name: 'Coco | VCol_PBR_Front_paving_r80_m0', set: 'paving', r: 0.8, m: 0 },
-    { name: 'Coco | VCol_PBR_Front_masonry_r80_m0', set: 'masonry', r: 0.8, m: 0 },
-  ];
-  for (const item of ciudadMaterials) {
-    const spec = CITY_PBR_SETS[item.set];
-    const stats = ormStatsBySet[item.set];
-    const compR = Math.min(1, item.r / spec.roughnessMapMean);
-    const effRoughMean = compR * stats.roughMean;
-    assert.ok(
-      Math.abs(effRoughMean - item.r) < 0.01,
-      `expected ${item.name} effective roughness mean (~${item.r}), got ${effRoughMean.toFixed(4)}`,
-    );
-    if (spec.useMetalnessMap) {
-      const compM = Math.min(1, item.m / spec.metalnessMapMean);
-      const effMetalMean = compM * stats.metalMean;
+    // 4. Upright OpenGL normal polarity: top bevels encode ny > 0, bottom bevels encode ny < 0
+    const bevelChecks = [
+      { setName: 'masonry', x: 32, topY: 2, botY: 30 },
+      { setName: 'paving', x: 21, topY: 3, botY: 39 },
+      { setName: 'wood', x: 128, topY: 1, botY: 41 },
+    ];
+    for (const { setName, x, topY, botY } of bevelChecks) {
+      const normal = synthesizedBySet.get(setName).normal;
+      const nyAt = (px, py) =>
+        (normal.image.data[(py * normal.image.width + px) * 4 + 1] / 255) * 2 - 1;
+      const topNy = nyAt(x, topY);
+      const botNy = nyAt(x, botY);
       assert.ok(
-        Math.abs(effMetalMean - item.m) < 0.02,
-        `expected ${item.name} effective metalness mean (~${item.m}), got ${effMetalMean.toFixed(4)}`,
+        topNy > 0.5,
+        `expected ${setName} top bevel (${x},${topY}) ny > 0.5 for upright OpenGL normals, got ${topNy.toFixed(3)}`,
       );
+      assert.ok(
+        botNy < -0.5,
+        `expected ${setName} bottom bevel (${x},${botY}) ny < -0.5, got ${botNy.toFixed(3)}`,
+      );
+    }
+
+    // 5. Effective roughness & metalness across all 10 ciudad.glb PBR-bound materials stay calibrated
+    const ciudadMaterials = [
+      { name: 'Coco | bronze', set: 'metal', r: 0.52, m: 0.85 },
+      { name: 'Coco | verdigris', set: 'metal', r: 0.55, m: 0.75 },
+      { name: 'Coco | iron', set: 'metal', r: 0.48, m: 0.85 },
+      { name: 'Coco | gold', set: 'metal', r: 0.42, m: 0.95 },
+      { name: 'Coco | wood-dark', set: 'wood', r: 0.58, m: 0 },
+      { name: 'Coco | wood-floor', set: 'wood', r: 0.62, m: 0 },
+      { name: 'Coco | carpet', set: 'fabric', r: 0.88, m: 0 },
+      { name: 'Coco | VCol_PBR_Front_plaster_r80_m0', set: 'plaster', r: 0.8, m: 0 },
+      { name: 'Coco | VCol_PBR_Front_paving_r80_m0', set: 'paving', r: 0.8, m: 0 },
+      { name: 'Coco | VCol_PBR_Front_masonry_r80_m0', set: 'masonry', r: 0.8, m: 0 },
+    ];
+    for (const item of ciudadMaterials) {
+      const spec = CITY_PBR_SETS[item.set];
+      const stats = ormStatsBySet[item.set];
+      const compR = Math.min(1, item.r / spec.roughnessMapMean);
+      const effRoughMean = compR * stats.roughMean;
+      assert.ok(
+        Math.abs(effRoughMean - item.r) < 0.01,
+        `expected ${item.name} effective roughness mean (~${item.r}), got ${effRoughMean.toFixed(4)}`,
+      );
+      if (spec.useMetalnessMap) {
+        const compM = Math.min(1, item.m / spec.metalnessMapMean);
+        const effMetalMean = compM * stats.metalMean;
+        assert.ok(
+          Math.abs(effMetalMean - item.m) < 0.02,
+          `expected ${item.name} effective metalness mean (~${item.m}), got ${effMetalMean.toFixed(4)}`,
+        );
+      }
+    }
+  } finally {
+    for (const set of synthesizedBySet.values()) {
+      set.albedo?.dispose?.();
+      set.normal?.dispose?.();
+      set.orm?.dispose?.();
     }
   }
 });
@@ -634,7 +505,6 @@ test('generated PBR WebP maps have upright OpenGL normals, neutral linear albedo
 test('applyToScene compensates ORM means idempotently, preserves distinct metal values, and leaves softwareRenderer untouched', async () => {
   const manager = createCityPbrManager({
     renderer: { capabilities: { getMaxAnisotropy: () => 8 } },
-    loadTexture: () => new THREE.Texture(),
   });
 
   const geo = new THREE.BoxGeometry(1, 1, 1);
@@ -729,7 +599,6 @@ test('applyToScene compensates ORM means idempotently, preserves distinct metal 
   // softwareRenderer mode does not bind ORM maps and must not rescale scalars
   const swManager = createCityPbrManager({
     softwareRenderer: true,
-    loadTexture: () => new THREE.Texture(),
   });
   const swGold = new THREE.MeshStandardMaterial({
     name: 'Coco | gold',
@@ -751,7 +620,7 @@ test('applyToScene compensates ORM means idempotently, preserves distinct metal 
   swManager.dispose();
 });
 
-test('resolveMaterialPbrSet maps split matte buckets accurately and applyToScene binds all 6 PBR sets on public/assets/ciudad.glb', async () => {
+test('resolveMaterialPbrSet maps split matte buckets accurately and applyToScene binds all 6 procedural PBR DataTexture sets on public/assets/ciudad.glb', async () => {
   for (const [name, expected] of [
     ['Coco | VCol_PBR_Front_plaster_r84_m0', 'plaster'],
     ['Coco | VCol_PBR_Front_paving_r72_m0', 'paving'],
@@ -772,26 +641,21 @@ test('resolveMaterialPbrSet maps split matte buckets accurately and applyToScene
     );
   }
 
-  const loadedSets = new Set();
   const manager = createCityPbrManager({
     renderer: { capabilities: { getMaxAnisotropy: () => 8 } },
     maxAnisotropy: 4,
-    loadTexture(url) {
-      const m = url.match(/\/assets\/textures\/([^/]+)\//);
-      if (m) loadedSets.add(m[1]);
-      return new THREE.Texture();
-    },
   });
 
   const { city } = reconstructCiudadScene();
   const stats = await manager.applyToScene(city);
-  assert.equal(stats.setsLoaded, 6, 'expected all 6 CITY_PBR_SETS to be loaded on ciudad.glb');
-  assert.deepEqual(
-    [...loadedSets].sort(),
-    Object.keys(CITY_PBR_SETS).sort(),
-    'expected plaster, masonry, paving, wood, metal, and fabric sets to bind on ciudad.glb',
+  assert.equal(stats.setsLoaded, 6, 'expected all 6 CITY_PBR_SETS to be synthesized on ciudad.glb');
+  assert.equal(
+    manager.getLoadedTextures().length,
+    18,
+    'expected 18 runtime DataTextures (6 sets x 3 maps)',
   );
 
+  const boundSets = new Set();
   let foundMarble = false;
   let foundUntexturedFoliage = false;
   let foundUntexturedNavy = false;
@@ -799,6 +663,18 @@ test('resolveMaterialPbrSet maps split matte buckets accurately and applyToScene
     if (!obj.isMesh || !obj.material) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const mat of mats) {
+      if (mat.userData?.pbrSet) {
+        boundSets.add(mat.userData.pbrSet);
+        assert.ok(mat.map?.isDataTexture, `expected ${mat.name} map to be a DataTexture`);
+        assert.ok(
+          mat.normalMap?.isDataTexture,
+          `expected ${mat.name} normalMap to be a DataTexture`,
+        );
+        assert.ok(
+          mat.roughnessMap?.isDataTexture,
+          `expected ${mat.name} roughnessMap to be a DataTexture`,
+        );
+      }
       if (mat.name === 'Coco | VCol_PBR_Front_r36_m0') {
         foundMarble = true;
         assert.equal(mat.userData?.pbrSet, undefined, 'marble r36_m0 must remain untextured');
@@ -811,6 +687,11 @@ test('resolveMaterialPbrSet maps split matte buckets accurately and applyToScene
       }
     }
   });
+  assert.deepEqual(
+    [...boundSets].sort(),
+    Object.keys(CITY_PBR_SETS).sort(),
+    'expected plaster, masonry, paving, wood, metal, and fabric sets to bind on ciudad.glb',
+  );
   assert.ok(foundMarble, 'expected marble r36_m0 material in ciudad.glb scene');
   assert.ok(
     foundUntexturedFoliage,

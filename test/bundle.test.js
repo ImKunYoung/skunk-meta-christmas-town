@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -70,6 +70,16 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     const assetsDir = path.join(outDir, 'assets');
     const assetFiles = await readdir(assetsDir);
+    assert.equal(
+      assetFiles.includes('twilight-env.hdr'),
+      false,
+      'production build must not emit static assets/twilight-env.hdr',
+    );
+    assert.equal(
+      assetFiles.includes('textures'),
+      false,
+      'production build must not emit static assets/textures/ directory',
+    );
 
     const indexBundleName = assetFiles.find((name) => /^index-.*\.js$/.test(name));
     assert.ok(indexBundleName, `expected index-*.js in ${assetsDir}`);
@@ -1047,5 +1057,41 @@ test('runtime src/ modules import i18n-core.js instead of the full i18n.js compa
     offenders,
     [],
     `runtime modules must import ./i18n-core.js to keep locale-data lazy-loaded: ${offenders.join(', ')}`,
+  );
+});
+
+const PUBLIC_ASSETS_ALLOWLIST = ['ciudad.glb'];
+const PUBLIC_ASSETS_BYTE_CEILING = 1_720_008;
+
+async function collectFilesRecursive(dir, baseDir = dir) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await collectFilesRecursive(fullPath, baseDir)));
+    } else if (entry.isFile()) {
+      const relPath = path.relative(baseDir, fullPath).replaceAll('\\', '/');
+      const { size } = await stat(fullPath);
+      files.push({ relPath, size });
+    }
+  }
+  return files;
+}
+
+test('public/assets/ stays within strict static asset allowlist and byte ceiling', async () => {
+  const publicAssetsDir = path.join(rootDir, 'public', 'assets');
+  const files = await collectFilesRecursive(publicAssetsDir);
+  const relPaths = files.map((f) => f.relPath).sort();
+  assert.deepEqual(
+    relPaths,
+    [...PUBLIC_ASSETS_ALLOWLIST].sort(),
+    `public/assets/ contains unapproved static files (found: ${relPaths.join(', ')}; allowlist: ${PUBLIC_ASSETS_ALLOWLIST.join(', ')})`,
+  );
+
+  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+  assert.ok(
+    totalBytes <= PUBLIC_ASSETS_BYTE_CEILING,
+    `public/assets/ total size (${totalBytes} B) exceeds strict static asset ceiling (${PUBLIC_ASSETS_BYTE_CEILING} B)`,
   );
 });

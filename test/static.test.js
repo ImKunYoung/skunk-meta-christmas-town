@@ -69,10 +69,6 @@ async function createFixtureServer(t) {
       Buffer.alloc(1024, 0x42),
     ]),
     'assets/ciudad.glb': Buffer.concat([Buffer.from('glTF'), Buffer.alloc(2048, 0x2a)]),
-    'assets/twilight-env.hdr': Buffer.concat([
-      Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 16 +X 32\n'),
-      Buffer.alloc(2048, 0x3b),
-    ]),
     'assets/pdf.worker.min-CIqJB0yW.mjs': Buffer.from(
       `export const worker = "${'pdfjs-worker '.repeat(120)}";\n`,
     ),
@@ -122,7 +118,6 @@ test('compressDist creates .br and .gz sidecars only when smaller than raw files
     'assets/district-client-34900999.json',
     'assets/draco_decoder-Z1_iN-Ht.wasm',
     'assets/ciudad.glb',
-    'assets/twilight-env.hdr',
     'assets/pdf.worker.min-CIqJB0yW.mjs',
     'assets/tasks-vision-a1b2c3d4/vision_wasm_internal.js',
     'assets/tasks-vision-a1b2c3d4/selfie_segmenter_landscape.tflite',
