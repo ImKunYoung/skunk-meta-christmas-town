@@ -539,8 +539,8 @@ function makeInstancedMesh(geometry, material, count) {
 
 export function getGondolaTemplateParts() {
   const parts = [];
-  const addBox = (name, w, h, d, x, y, z, bucket) => {
-    parts.push({ name, kind: 'box', w, h, d, x, y, z, bucket });
+  const addBox = (name, w, h, d, x, y, z, bucket, carriage = false) => {
+    parts.push({ name, kind: 'box', w, h, d, x, y, z, bucket, carriage });
   };
   const addCylinder = (
     name,
@@ -553,6 +553,7 @@ export function getGondolaTemplateParts() {
     z,
     bucket,
     rotateZ = 0,
+    carriage = false,
   ) => {
     parts.push({
       name,
@@ -566,6 +567,7 @@ export function getGondolaTemplateParts() {
       z,
       bucket,
       rotateZ,
+      carriage,
     });
   };
   const addSphere = (name, radius, widthSegments, heightSegments, x, y, z, bucket) => {
@@ -594,8 +596,8 @@ export function getGondolaTemplateParts() {
   const rodBottomY = lanternCenterY + 0.1; // -2.000 (embeds cleanly into lantern sphere)
   const rodHeight = rodTopY - rodBottomY; // 0.180
 
-  // Overhead cable clamp, cylindrical cable sheaves at z = ±0.38, y = 0.05, & suspension hanger arm
-  addBox('cable-clamp', 0.45, 0.32, 1.15, 0, 0.05, 0, 'gold');
+  // Overhead cable clamp & cylindrical cable sheaves at z = ±0.38, y = 0.05 (pitched along 3D cable slope), & plumb suspension hanger arm
+  addBox('cable-clamp', 0.45, 0.32, 1.15, 0, 0.05, 0, 'gold', true);
   for (const sz of [-0.38, 0.38]) {
     addCylinder(
       `cable-sheave-${sz < 0 ? 'rear' : 'front'}`,
@@ -608,6 +610,7 @@ export function getGondolaTemplateParts() {
       sz,
       'iron',
       Math.PI / 2,
+      true,
     );
   }
   addBox('hanger-arm', 0.14, 1.65, 0.14, 0, -0.82, 0, 'iron');
@@ -643,13 +646,22 @@ export function getGondolaTemplateParts() {
 }
 
 export function buildGondolaTemplateGeometries() {
-  return buildTemplateGeometriesFromParts(getGondolaTemplateParts(), [
+  const parts = getGondolaTemplateParts();
+  const cabinParts = parts.filter((p) => !p.carriage);
+  const carriageParts = parts.filter((p) => p.carriage);
+  const cabinGeos = buildTemplateGeometriesFromParts(cabinParts, [
     'iron',
     'gold',
     'accent',
     'cabin',
     'glow',
   ]);
+  const carriageGeos = buildTemplateGeometriesFromParts(carriageParts, ['iron', 'gold']);
+  return {
+    ...cabinGeos,
+    carriageIron: carriageGeos.iron,
+    carriageGold: carriageGeos.gold,
+  };
 }
 
 export const CABLE_TRACK_Y_OFFSET = 0.03;
@@ -714,37 +726,37 @@ function buildSlopedRampBox(x0, north0, y0, x1, north1, y1, width, thickness) {
 
 export function getTerminalRampLayout(lineId, endKey, px, pNorth, deckY, dockedFloorY) {
   if (lineId === 'teleferico-este' && endKey === 'start') {
-    // Crown Hub East-line boarding landing south of cabin, ramp descending east onto Crown Overlook (21.9 deg)
+    // Crown Hub East-line boarding landing south of (-20.5, 157.5) docked cabin, ramp descending ESE onto Crown Overlook clear of SE gantry leg
     return {
-      landingX: px,
-      landingNorth: pNorth - 2.35,
-      landingW: 3.2,
-      landingD: 1.8,
-      rampStart: [px + 1.6, pNorth - 2.35, dockedFloorY],
-      rampEnd: [px + 7.4, pNorth - 2.35, deckY],
-      rampWidth: 1.6,
+      landingX: px + 3.5,
+      landingNorth: pNorth - 2.95,
+      landingW: 2.6,
+      landingD: 1.6,
+      rampStart: [px + 4.8, pNorth - 3.6, dockedFloorY],
+      rampEnd: [px + 10.6, pNorth - 5.4, deckY],
+      rampWidth: 1.4,
       baseY: deckY,
       boardingSide: 'north',
       rampSide: 'east',
       pierOffsets: [
-        [-1.18, 0],
-        [1.18, 0],
+        [-0.9, 0],
+        [0.9, 0],
       ],
     };
   }
   if (lineId === 'teleferico-norte' && endKey === 'start') {
-    // Crown Hub North-line upper boarding landing west of East landing (0.43 m plinth clearance), bridging to 12.60 m Hillside Stair landing
+    // Crown Hub North-line boarding landing west of (-20.5, 157.5) docked cabin, clear of Hillside Stair and East landing, ramp descending west onto Teleferico Corona
     return {
-      landingX: px - 2.85,
-      landingNorth: pNorth - 1.75,
+      landingX: px + 0.5,
+      landingNorth: pNorth - 1.6,
       landingW: 1.8,
-      landingD: 2.2,
-      rampStart: [px - 2.85, pNorth - 0.65, dockedFloorY],
-      rampEnd: [px - 2.85, pNorth + 1.4, Math.max(deckY, dockedFloorY - 0.58)],
+      landingD: 2.0,
+      rampStart: [px - 0.4, pNorth - 1.6, dockedFloorY],
+      rampEnd: [px - 5.2, pNorth - 1.6, deckY],
       rampWidth: 1.5,
       baseY: deckY,
       boardingSide: 'east',
-      rampSide: 'north',
+      rampSide: 'west',
       pierOffsets: [
         [-0.58, 0],
         [0.58, 0],
@@ -1207,6 +1219,7 @@ export function createTransitSystem(scene) {
   const cablecars = [];
   const trolleyInstancedMeshes = [];
   const gondolaSharedInstancedMeshes = [];
+  const gondolaCarriageInstancedMeshes = [];
   const gondolaAccentInstancedMeshes = [];
   const runtimeStaticMeshes = [];
   const ownedGeometries = [];
@@ -1363,7 +1376,14 @@ export function createTransitSystem(scene) {
         makeInstancedMesh(gondolaTemplates.cabin, gondolaSharedMats.cabin, totalCars),
         makeInstancedMesh(gondolaTemplates.glow, gondolaSharedMats.glow, totalCars),
       );
+      gondolaCarriageInstancedMeshes.push(
+        makeInstancedMesh(gondolaTemplates.carriageIron, gondolaSharedMats.iron, totalCars),
+        makeInstancedMesh(gondolaTemplates.carriageGold, gondolaSharedMats.gold, totalCars),
+      );
       for (const im of gondolaSharedInstancedMeshes) {
+        scene.add(im);
+      }
+      for (const im of gondolaCarriageInstancedMeshes) {
         scene.add(im);
       }
 
@@ -1402,6 +1422,8 @@ export function createTransitSystem(scene) {
           const initialLinearU = THREE.MathUtils.clamp((initialRaw - 0.08) / 0.84, 0, 1);
           const initialU = initialLinearU * initialLinearU * (3 - 2 * initialLinearU);
           const mesh = new THREE.Object3D();
+          const carriageMesh = new THREE.Object3D();
+          carriageMesh.rotation.order = 'YXZ';
           cablecars.push({
             id,
             lineId: line.id,
@@ -1410,6 +1432,7 @@ export function createTransitSystem(scene) {
             end: line.end,
             sampler: meta.sampler,
             mesh,
+            carriageMesh,
             sharedIndex: sharedIndex++,
             accentMesh,
             accentIndex,
@@ -1419,10 +1442,12 @@ export function createTransitSystem(scene) {
             cycle: cycleOffset,
             u: initialU,
             yaw: 0,
+            pitch: 0,
             lastPoseU: Number.NaN,
             lastPoseSwayTime: Number.NaN,
             lastUploadedU: Number.NaN,
             lastUploadedSwayTime: Number.NaN,
+            lastUploadedCarriageU: Number.NaN,
             terminalHold: -1,
             pos: new THREE.Vector3(),
           });
@@ -1565,6 +1590,7 @@ export function createTransitSystem(scene) {
 
     // Update all 4 swaying Sky Cable Cars (Teleférico Gondolas)
     let gondolaSharedDirty = false;
+    let gondolaCarriageDirty = false;
     for (const cc of cablecars) {
       const cycle = (((time / CABLE_CYCLE + cc.cycleOffset) % 2) + 2) % 2;
       cc.cycle = cycle;
@@ -1590,7 +1616,12 @@ export function createTransitSystem(scene) {
         tmpTan.set(tmpTanArr[0], tmpTanArr[2], -tmpTanArr[1]);
         cc.pos.copy(tmpPos);
         cc.mesh.position.copy(tmpPos);
+        cc.carriageMesh.position.copy(tmpPos);
         cc.yaw = Math.atan2(tmpTan.x, tmpTan.z);
+        cc.pitch = Math.atan2(tmpTan.y, Math.hypot(tmpTan.x, tmpTan.z));
+        cc.carriageMesh.rotation.set(-cc.pitch, cc.yaw, 0);
+        cc.carriageMesh.updateMatrix();
+        cc.carriageMesh.matrixWorld.copy(cc.carriageMesh.matrix);
       }
       if (uChanged || swayTime !== cc.lastPoseSwayTime) {
         cc.mesh.rotation.set(
@@ -1602,6 +1633,13 @@ export function createTransitSystem(scene) {
         cc.mesh.matrixWorld.copy(cc.mesh.matrix);
         cc.lastPoseU = cc.u;
         cc.lastPoseSwayTime = swayTime;
+      }
+      if (syncInstances && cc.u !== cc.lastUploadedCarriageU) {
+        for (let i = 0; i < gondolaCarriageInstancedMeshes.length; i++) {
+          gondolaCarriageInstancedMeshes[i].setMatrixAt(cc.sharedIndex, cc.carriageMesh.matrix);
+        }
+        cc.lastUploadedCarriageU = cc.u;
+        gondolaCarriageDirty = true;
       }
       if (syncInstances && (cc.u !== cc.lastUploadedU || swayTime !== cc.lastUploadedSwayTime)) {
         for (let i = 0; i < gondolaSharedInstancedMeshes.length; i++) {
@@ -1617,6 +1655,11 @@ export function createTransitSystem(scene) {
     if (gondolaSharedDirty) {
       for (let i = 0; i < gondolaSharedInstancedMeshes.length; i++) {
         gondolaSharedInstancedMeshes[i].instanceMatrix.needsUpdate = true;
+      }
+    }
+    if (gondolaCarriageDirty) {
+      for (let i = 0; i < gondolaCarriageInstancedMeshes.length; i++) {
+        gondolaCarriageInstancedMeshes[i].instanceMatrix.needsUpdate = true;
       }
     }
     for (let i = 0; i < gondolaAccentInstancedMeshes.length; i++) {
@@ -1915,6 +1958,10 @@ export function createTransitSystem(scene) {
       detach(im);
       im.dispose();
     }
+    for (const im of gondolaCarriageInstancedMeshes) {
+      detach(im);
+      im.dispose();
+    }
     for (const im of gondolaAccentInstancedMeshes) {
       detach(im);
       im.dispose();
@@ -1933,6 +1980,7 @@ export function createTransitSystem(scene) {
     }
     trolleyInstancedMeshes.length = 0;
     gondolaSharedInstancedMeshes.length = 0;
+    gondolaCarriageInstancedMeshes.length = 0;
     gondolaAccentInstancedMeshes.length = 0;
     runtimeStaticMeshes.length = 0;
     trolleys.length = 0;

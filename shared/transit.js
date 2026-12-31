@@ -6,9 +6,9 @@ export const CABLE_CYCLE = 52.0; // seconds one-way + dwell
 
 export const TROLLEY_DECK_OFFSET_Y = 0.81;
 export const CABLE_CABIN_OFFSET_Y = -4.07;
-export const CABLE_PASSING_OFFSET = 1.8; // metres peak lateral separation at midpoint (u = 0.5)
+export const CABLE_PASSING_OFFSET = 2.4; // metres peak lateral separation at midpoint (u = 0.5), clearing Mid Canyon Tower shaft
 export const CABLE_ESTE_PASSING_OFFSETS = Object.freeze([-1.4, -5.0]); // biased +north / -x away from East Terrace 6 Casa (Hill_E162L5)
-export const CABLE_NORTE_DEPARTURE_LIFT = 2.75; // metres vertical lift at Crown Hub (u = 0) to clear Hillside Stair above 12.60 m
+export const CABLE_NORTE_DEPARTURE_LIFT = 0; // Crown Hub anchor (-20.5, 157.5) clears Hillside Stair laterally with zero ad-hoc lift
 export const CABLE_NORTE_DEPARTURE_SPAN = 0.04; // u span over which departure lift tapers smoothly to 0
 
 export function getCablePassingOffset(u, carIndex = 0, lineId = null) {

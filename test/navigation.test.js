@@ -4044,17 +4044,23 @@ test('static architectural columns, cablecar portal pylons, stair ramps, quad#67
     }
   }
 
-  // 4. Cablecar portal pylons: 6 twin legs across all 3 terminals with open 5.4 m portal center
-  for (const [px, py, z] of [
-    [-24, 158, 8.1],
-    [0, 464, 18.9],
-    [166, 182, 8.1],
+  // 4. Cablecar portal pylons: 6 twin legs across all 3 terminals oriented clear of travel paths with open portal centers
+  const norteBeamAngle = Math.atan2(76.0, 6.0) - Math.PI / 2;
+  const esteBeamAngle = Math.atan2(8.0, 68.0) + Math.PI / 2;
+  for (const [px, py, z, beamAngle, halfSpan] of [
+    [-20.5, 157.5, 8.1, -Math.PI / 4, 2.9],
+    [0, 464, 18.9, norteBeamAngle, 2.7],
+    [166, 182, 8.1, esteBeamAngle, 2.7],
   ]) {
-    for (const side of [-2.7, 2.7]) {
+    const ca = Math.cos(beamAngle);
+    const sa = Math.sin(beamAngle);
+    for (const side of [-halfSpan, halfSpan]) {
+      const lx = px + side * ca;
+      const ly = py + side * sa;
       assert.equal(
-        canStand(px + side, py, z),
+        canStand(lx, ly, z),
         false,
-        `Cablecar pylon at (${px + side}, ${py}) must block player torso`,
+        `Cablecar pylon at (${lx.toFixed(2)}, ${ly.toFixed(2)}) must block player torso`,
       );
     }
     assert.equal(

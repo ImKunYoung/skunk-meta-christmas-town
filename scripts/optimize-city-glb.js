@@ -1658,7 +1658,7 @@ function separateCoplanarCrossMaterialFaces(
                 bnz * (other.cz - target.cz);
               const qErr =
                 (qSteps[target.ci] + qSteps[other.ci]) *
-                0.75 *
+                1.1 *
                 (Math.abs(bnx) + Math.abs(bny) + Math.abs(bnz));
               const clearance =
                 Math.max(COPLANAR_MIN_BIAS, qErr + COPLANAR_PLANE_TOLERANCE + 0.002) *
