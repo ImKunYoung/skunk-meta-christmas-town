@@ -175,6 +175,11 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <span id="connection-poor-badge" class="connection-poor-badge" aria-hidden="true" hidden></span>
           <svg class="hud-room-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
         </summary>
+        <div id="hud-room-switcher-status" class="hud-popover-status hud-popover-status-room" role="status" aria-live="polite" data-state="loading">
+          <span class="hud-popover-spinner" aria-hidden="true"></span>
+          <span class="hud-popover-status-text" data-i18n="room.loadingPopover">Loading room switcher…</span>
+          <button type="button" id="hud-room-switcher-retry" class="hud-popover-retry target-min" data-i18n="hud.popoverRetry" aria-label="Retry opening room switcher" data-i18n-aria-label="room.retryLoadAria" hidden>Retry</button>
+        </div>
       </details>
       <button id="hud-invite-btn" type="button" class="plaque hud-invite-btn" aria-haspopup="dialog" aria-label="Invite — share link and QR code" data-i18n-aria-label="hud.inviteAria" title="Invite — share link and QR code" data-i18n-title="hud.inviteAria">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
@@ -207,6 +212,11 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
           <span class="audio-settings-label" data-i18n="hud.settings">Settings</span>
         </summary>
+        <div id="audio-settings-status" class="hud-popover-status hud-popover-status-settings" role="status" aria-live="polite" data-state="loading">
+          <span class="hud-popover-spinner" aria-hidden="true"></span>
+          <span class="hud-popover-status-text" data-i18n="settings.loadingPopover">Loading settings…</span>
+          <button type="button" id="audio-settings-retry" class="hud-popover-retry target-min" data-i18n="hud.popoverRetry" aria-label="Retry opening settings" data-i18n-aria-label="settings.retryLoadAria" hidden>Retry</button>
+        </div>
       </details>
       <button id="leave" type="button" class="plaque button-quiet" title="Leave" data-i18n-title="hud.leave"><span data-i18n="hud.leave">Leave</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
     </div>

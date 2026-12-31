@@ -842,6 +842,12 @@ export default defineConfig({
               // that splits navigation-client out of the entry bundle.
               test: /shared[\\/](?:navigation-shared|movement-constants)\.js$/,
             },
+            {
+              name: 'hud-deferred-ui',
+              // Keep popover status/retry placeholders and offline outbox fallback helpers
+              // in a lightweight sibling chunk loaded alongside hud-session.
+              test: /src[\\/]hud-deferred-ui\.js$/,
+            },
           ],
         },
       },
