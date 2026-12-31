@@ -956,11 +956,14 @@ export function createChatImageController({
       showChatStatus?.(t('chat.imageOfflineRejected'));
       return;
     }
+    const isGroupTarget = Boolean(
+      target?.isGroup && Array.isArray(target.ids) && target.ids.length >= 2,
+    );
     const payload = target
       ? {
           type: 'chat',
           text,
-          to: target.id,
+          ...(isGroupTarget ? { toIds: [...target.ids] } : { to: target.id }),
           attachment: uploadedAttachment,
           ...(replyToId ? { replyTo: replyToId } : {}),
         }
