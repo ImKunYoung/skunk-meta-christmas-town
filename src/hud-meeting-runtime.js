@@ -267,17 +267,15 @@ export function computeFitWhiteboardCamera(strokes, items, padding = 0.12) {
   });
 }
 
-export function renderWhiteboardMinimap(
-  canvas,
-  strokes,
-  items,
-  camera = MEETING_WHITEBOARD_DEFAULT_CAMERA,
-) {
-  if (!canvas || typeof canvas.getContext !== 'function') return false;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return false;
-  const width = canvas.width > 0 ? canvas.width : 160;
-  const height = canvas.height > 0 ? canvas.height : 96;
+const whiteboardMinimapCache = new WeakMap();
+
+function invalidateWhiteboardMinimapCache(canvas) {
+  if (canvas) {
+    whiteboardMinimapCache.delete(canvas);
+  }
+}
+
+function drawWhiteboardMinimapStatic(ctx, strokes, items, width, height) {
   const toMiniX = (wx) =>
     ((wx - MEETING_WHITEBOARD_WORLD_MIN) / MEETING_WHITEBOARD_WORLD_SPAN) * width;
   const toMiniY = (wy) =>
@@ -351,8 +349,16 @@ export function renderWhiteboardMinimap(
       }
     }
   }
+  ctx.restore();
+}
 
-  // Active viewport rectangle
+function drawWhiteboardMinimapViewport(ctx, camera, width, height) {
+  const toMiniX = (wx) =>
+    ((wx - MEETING_WHITEBOARD_WORLD_MIN) / MEETING_WHITEBOARD_WORLD_SPAN) * width;
+  const toMiniY = (wy) =>
+    ((wy - MEETING_WHITEBOARD_WORLD_MIN) / MEETING_WHITEBOARD_WORLD_SPAN) * height;
+
+  ctx.save();
   const cam = clampWhiteboardCamera(camera);
   const visW = 1 / cam.zoom;
   const visH = 1 / cam.zoom;
@@ -380,6 +386,88 @@ export function renderWhiteboardMinimap(
     ctx.stroke();
   }
   ctx.restore();
+}
+
+export function renderWhiteboardMinimap(
+  canvas,
+  strokes,
+  items,
+  camera = MEETING_WHITEBOARD_DEFAULT_CAMERA,
+  cacheOptions = null,
+) {
+  if (!canvas || typeof canvas.getContext !== 'function') return false;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+  const width = canvas.width > 0 ? canvas.width : 160;
+  const height = canvas.height > 0 ? canvas.height : 96;
+
+  if (typeof ctx.drawImage === 'function') {
+    let entry = whiteboardMinimapCache.get(canvas);
+    if (!entry) {
+      const targetDoc =
+        cacheOptions?.doc ??
+        canvas.ownerDocument ??
+        (typeof document !== 'undefined' ? document : null);
+      if (targetDoc && typeof targetDoc.createElement === 'function') {
+        const offscreen = targetDoc.createElement('canvas');
+        const offscreenCtx = offscreen?.getContext?.('2d') ?? null;
+        if (offscreenCtx) {
+          entry = {
+            canvas: offscreen,
+            ctx: offscreenCtx,
+            zoneId: undefined,
+            pageId: undefined,
+            revision: undefined,
+            strokes: null,
+            strokeCount: -1,
+            items: null,
+            itemCount: -1,
+            width: 0,
+            height: 0,
+          };
+          whiteboardMinimapCache.set(canvas, entry);
+        }
+      }
+    }
+    if (entry) {
+      const zoneId = cacheOptions?.zoneId ?? null;
+      const pageId = cacheOptions?.pageId ?? null;
+      const revision = cacheOptions?.revision ?? null;
+      const strokeCount = Array.isArray(strokes) ? strokes.length : -1;
+      const itemCount = Array.isArray(items) ? items.length : -1;
+      const stale =
+        entry.zoneId !== zoneId ||
+        entry.pageId !== pageId ||
+        entry.revision !== revision ||
+        entry.strokes !== strokes ||
+        entry.strokeCount !== strokeCount ||
+        entry.items !== items ||
+        entry.itemCount !== itemCount ||
+        entry.width !== width ||
+        entry.height !== height;
+      if (stale) {
+        if (entry.canvas.width !== width) entry.canvas.width = width;
+        if (entry.canvas.height !== height) entry.canvas.height = height;
+        drawWhiteboardMinimapStatic(entry.ctx, strokes, items, width, height);
+        entry.zoneId = zoneId;
+        entry.pageId = pageId;
+        entry.revision = revision;
+        entry.strokes = strokes;
+        entry.strokeCount = strokeCount;
+        entry.items = items;
+        entry.itemCount = itemCount;
+        entry.width = width;
+        entry.height = height;
+      }
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(entry.canvas, 0, 0);
+      drawWhiteboardMinimapViewport(ctx, camera, width, height);
+      return true;
+    }
+  }
+
+  drawWhiteboardMinimapStatic(ctx, strokes, items, width, height);
+  drawWhiteboardMinimapViewport(ctx, camera, width, height);
   return true;
 }
 
@@ -1302,6 +1390,7 @@ export function createPrivateZoneHudController({
   onVoteOption = null,
   onTimerComplete = null,
   onBoardCollapsed = null,
+  onBoardFullSync = null,
   nowFn = () => Date.now(),
   setIntervalFn = (fn, ms) => setInterval(fn, ms),
   clearIntervalFn = (id) => clearInterval(id),
@@ -1376,6 +1465,7 @@ export function createPrivateZoneHudController({
     boardCacheCenterX = null;
     boardCacheCenterY = null;
     boardCacheZoom = null;
+    invalidateWhiteboardMinimapCache(boardMinimapCanvasEl);
   }
   let lastTimerStatusLabel = null;
   let lastTimerStartDisabled = null;
@@ -1424,9 +1514,16 @@ export function createPrivateZoneHudController({
   }
 
   let cachedSlideBodyRect = null;
+  let cachedBoardStageRect = null;
+  let cachedBoardCanvasRect = null;
 
   function invalidateSlideBodyRect() {
     cachedSlideBodyRect = null;
+  }
+
+  function invalidateBoardRects() {
+    cachedBoardStageRect = null;
+    cachedBoardCanvasRect = null;
   }
 
   function getSlideBodyRect({ refresh = false } = {}) {
@@ -1439,6 +1536,32 @@ export function createPrivateZoneHudController({
       return rect;
     }
     cachedSlideBodyRect = null;
+    return null;
+  }
+
+  function getBoardStageRect({ refresh = false } = {}) {
+    if (!refresh && cachedBoardStageRect) {
+      return cachedBoardStageRect;
+    }
+    const rect = boardStageEl?.getBoundingClientRect?.() ?? null;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      cachedBoardStageRect = rect;
+      return rect;
+    }
+    cachedBoardStageRect = null;
+    return null;
+  }
+
+  function getBoardCanvasRect({ refresh = false } = {}) {
+    if (!refresh && cachedBoardCanvasRect) {
+      return cachedBoardCanvasRect;
+    }
+    const rect = boardCanvasEl?.getBoundingClientRect?.() ?? null;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      cachedBoardCanvasRect = rect;
+      return rect;
+    }
+    cachedBoardCanvasRect = null;
     return null;
   }
 
@@ -1647,8 +1770,11 @@ export function createPrivateZoneHudController({
     else if (panel === 'notes') notesExpanded = nextExpanded;
     else if (panel === 'board') boardExpanded = nextExpanded;
 
-    if (panel === 'board' && wasBoardExpanded && !nextExpanded) {
-      onBoardCollapsed?.();
+    if (panel === 'board') {
+      invalidateBoardRects();
+      if (wasBoardExpanded && !nextExpanded) {
+        onBoardCollapsed?.();
+      }
     }
 
     if (nextExpanded) {
@@ -1770,6 +1896,7 @@ export function createPrivateZoneHudController({
   }
 
   function setBoardExpanded(expanded) {
+    invalidateBoardRects();
     const nextExpanded = toggleMeetingAccordionPanel('board', expanded);
     if (nextExpanded) {
       const activeZone = shell.getActiveZone();
@@ -2747,7 +2874,9 @@ export function createPrivateZoneHudController({
     const pendingStrokes = rawPendingStrokes.filter(
       (entry) => !entry.pageId || entry.pageId === page.id,
     );
-    const { targetWidth, targetHeight } = resolveWhiteboardCanvasSize(boardCanvasEl, { rect });
+    const { targetWidth, targetHeight } = resolveWhiteboardCanvasSize(boardCanvasEl, {
+      rect: rect ?? getBoardCanvasRect(),
+    });
     if (boardCanvasEl.width !== targetWidth) boardCanvasEl.width = targetWidth;
     if (boardCanvasEl.height !== targetHeight) boardCanvasEl.height = targetHeight;
     const ctx = boardCanvasEl.getContext('2d');
@@ -2875,7 +3004,10 @@ export function createPrivateZoneHudController({
       panState !== 'none';
 
     if (boardItemsLayerEl.dataset) {
-      boardItemsLayerEl.dataset.passthrough = String(isPassthrough);
+      const nextPassthrough = String(isPassthrough);
+      if (boardItemsLayerEl.dataset.passthrough !== nextPassthrough) {
+        boardItemsLayerEl.dataset.passthrough = nextPassthrough;
+      }
     }
 
     const activeEl = doc.activeElement ?? null;
@@ -3111,7 +3243,7 @@ export function createPrivateZoneHudController({
           ev.stopPropagation?.();
           onSelectBoardItem?.(createdEntry.item.id);
           if (createdEntry.isLockedByOther) return;
-          const stageRect = boardCanvasEl?.getBoundingClientRect?.();
+          const stageRect = getBoardCanvasRect();
           if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) return;
           const dragItem = createdEntry.item;
           const dragZoneId = createdEntry.zoneId;
@@ -3999,7 +4131,120 @@ export function createPrivateZoneHudController({
     }
   }
 
+  function syncBoardStageGrid(camera) {
+    if (!boardStageEl?.style) return;
+    const gridStep = Math.max(8, Math.min(96, WHITEBOARD_GRID_BASE_STEP * camera.zoom));
+    const stageRect = getBoardStageRect();
+    const stageW = stageRect && stageRect.width > 0 ? stageRect.width : 480;
+    const stageH = stageRect && stageRect.height > 0 ? stageRect.height : 270;
+    const offsetX =
+      ((((-camera.centerX * camera.zoom + 0.5) * stageW) % gridStep) + gridStep) % gridStep;
+    const offsetY =
+      ((((-camera.centerY * camera.zoom + 0.5) * stageH) % gridStep) + gridStep) % gridStep;
+    const nextBgSize = `${Math.round(gridStep * 10) / 10}px ${Math.round(gridStep * 10) / 10}px`;
+    const nextBgPos = `${Math.round(offsetX * 10) / 10}px ${Math.round(offsetY * 10) / 10}px`;
+    if (boardStageEl.style.backgroundSize !== nextBgSize) {
+      boardStageEl.style.backgroundSize = nextBgSize;
+    }
+    if (boardStageEl.style.backgroundPosition !== nextBgPos) {
+      boardStageEl.style.backgroundPosition = nextBgPos;
+    }
+  }
+
+  function renderBoardViewport(
+    zone,
+    board,
+    activePage,
+    {
+      strokes,
+      items,
+      camera,
+      isLockedByOther,
+      canHostUnlock,
+      selfId,
+      activeTool,
+      suppressFocusRestore = false,
+    },
+  ) {
+    syncBoardStageGrid(camera);
+    if (boardCanvasEl && boardExpanded) {
+      const previewStroke = getWhiteboardPreview?.(zone.id) ?? null;
+      const keyboardCursor = isLockedByOther
+        ? null
+        : (getWhiteboardKeyboardCursor?.(zone.id) ?? null);
+      renderBoardCanvas(zone.id, board, previewStroke, {
+        rect: getBoardCanvasRect(),
+        activePage,
+        keyboardCursor,
+      });
+    }
+    if (boardItemsLayerEl && boardExpanded) {
+      renderBoardItems(zone, activePage, {
+        isLockedByOther,
+        canHostDelete: canHostUnlock || Boolean(getIsRoomHost?.()),
+        selfId,
+        activeTool,
+        camera,
+        suppressFocusRestore,
+      });
+    }
+    if (boardMinimapCanvasEl && boardExpanded) {
+      renderWhiteboardMinimap(boardMinimapCanvasEl, strokes, items, camera, {
+        zoneId: zone.id,
+        pageId: activePage.id,
+        revision: board?.revision ?? null,
+        doc: resolveDoc(boardMinimapCanvasEl, boardCanvasEl, boardBodyEl),
+      });
+    }
+  }
+
+  function renderBoardCamera(zone, { suppressFocusRestore = false } = {}) {
+    if (!zone) return null;
+    const board = getWhiteboard?.(zone.id) ?? createEmptyMeetingWhiteboard();
+    const { isLockedByOther, canHostUnlock } = getPresenterLockState(zone);
+    const activePageId = getWhiteboardActivePageId?.(zone.id) ?? board.activePageId;
+    const activePage = resolveMeetingWhiteboardPage(board, activePageId);
+    const strokes = Array.isArray(activePage.strokes) ? activePage.strokes : [];
+    const items = Array.isArray(activePage.items) ? activePage.items : [];
+    const camera = clampWhiteboardCamera(getWhiteboardCamera?.(zone.id));
+    const boardDoc = resolveDoc(boardBodyEl, boardCanvasEl, boardToggleEl, slideReaderEl);
+
+    const zoomLabel = `${Math.round(camera.zoom * 100)}%`;
+    if (boardZoomLabelEl && boardZoomLabelEl.textContent !== zoomLabel) {
+      boardZoomLabelEl.textContent = zoomLabel;
+    }
+    const zoomOutDisabled = camera.zoom <= MEETING_WHITEBOARD_MIN_ZOOM + 0.001;
+    if (boardZoomOutEl && Boolean(boardZoomOutEl.disabled) !== zoomOutDisabled) {
+      setElementDisabled(boardZoomOutEl, zoomOutDisabled, {
+        doc: boardDoc,
+        candidates: [boardZoomInEl, boardFitEl, boardToggleEl],
+        fallback: focusWorld,
+      });
+    }
+    const zoomInDisabled = camera.zoom >= MEETING_WHITEBOARD_MAX_ZOOM - 0.001;
+    if (boardZoomInEl && Boolean(boardZoomInEl.disabled) !== zoomInDisabled) {
+      setElementDisabled(boardZoomInEl, zoomInDisabled, {
+        doc: boardDoc,
+        candidates: [boardZoomOutEl, boardFitEl, boardToggleEl],
+        fallback: focusWorld,
+      });
+    }
+
+    renderBoardViewport(zone, board, activePage, {
+      strokes,
+      items,
+      camera,
+      isLockedByOther,
+      canHostUnlock,
+      selfId: getSelfId?.() ?? null,
+      activeTool: getWhiteboardTool?.() ?? 'pen',
+      suppressFocusRestore,
+    });
+    return board;
+  }
+
   function renderBoard(zone, { suppressFocusRestore = false } = {}) {
+    onBoardFullSync?.();
     const boardDoc = resolveDoc(
       boardBodyEl,
       boardCanvasEl,
@@ -4379,45 +4624,16 @@ export function createPrivateZoneHudController({
         fallback: focusWorld,
       });
     }
-    if (boardStageEl?.style) {
-      const gridStep = Math.max(8, Math.min(96, WHITEBOARD_GRID_BASE_STEP * camera.zoom));
-      const stageRect =
-        typeof boardStageEl.getBoundingClientRect === 'function'
-          ? boardStageEl.getBoundingClientRect()
-          : null;
-      const stageW = stageRect && stageRect.width > 0 ? stageRect.width : 480;
-      const stageH = stageRect && stageRect.height > 0 ? stageRect.height : 270;
-      const offsetX =
-        ((((-camera.centerX * camera.zoom + 0.5) * stageW) % gridStep) + gridStep) % gridStep;
-      const offsetY =
-        ((((-camera.centerY * camera.zoom + 0.5) * stageH) % gridStep) + gridStep) % gridStep;
-      boardStageEl.style.backgroundSize = `${Math.round(gridStep * 10) / 10}px ${Math.round(gridStep * 10) / 10}px`;
-      boardStageEl.style.backgroundPosition = `${Math.round(offsetX * 10) / 10}px ${Math.round(offsetY * 10) / 10}px`;
-    }
-
-    if (boardCanvasEl && boardExpanded) {
-      const previewStroke = getWhiteboardPreview?.(zone.id) ?? null;
-      const keyboardCursor = isLockedByOther
-        ? null
-        : (getWhiteboardKeyboardCursor?.(zone.id) ?? null);
-      renderBoardCanvas(zone.id, board, previewStroke, {
-        activePage,
-        keyboardCursor,
-      });
-    }
-    if (boardItemsLayerEl && boardExpanded) {
-      renderBoardItems(zone, activePage, {
-        isLockedByOther,
-        canHostDelete: canHostUnlock || Boolean(getIsRoomHost?.()),
-        selfId,
-        activeTool,
-        camera,
-        suppressFocusRestore,
-      });
-    }
-    if (boardMinimapCanvasEl && boardExpanded) {
-      renderWhiteboardMinimap(boardMinimapCanvasEl, strokes, items, camera);
-    }
+    renderBoardViewport(zone, board, activePage, {
+      strokes,
+      items,
+      camera,
+      isLockedByOther,
+      canHostUnlock,
+      selfId,
+      activeTool,
+      suppressFocusRestore,
+    });
     return board;
   }
 
@@ -5975,6 +6191,13 @@ export function createPrivateZoneHudController({
     return renderBoard(activeZone, options);
   }
 
+  function syncBoardCamera(spotId = shell.getActiveZone()?.id, options = undefined) {
+    const activeZone = shell.getActiveZone();
+    if (!activeZone) return null;
+    if (spotId && spotId !== activeZone.id) return null;
+    return renderBoardCamera(activeZone, options);
+  }
+
   function syncBoardPreview(spotId = shell.getActiveZone()?.id, { rect = null } = {}) {
     const activeZone = shell.getActiveZone();
     if (!activeZone) return false;
@@ -6220,6 +6443,10 @@ export function createPrivateZoneHudController({
     if (elements.boardFitEl !== undefined) boardFitEl = elements.boardFitEl;
     if (elements.boardFollowEl !== undefined) boardFollowEl = elements.boardFollowEl;
     if (elements.boardMinimapCanvasEl !== undefined) {
+      if (elements.boardMinimapCanvasEl !== boardMinimapCanvasEl) {
+        invalidateWhiteboardMinimapCache(boardMinimapCanvasEl);
+        invalidateWhiteboardMinimapCache(elements.boardMinimapCanvasEl);
+      }
       boardMinimapCanvasEl = elements.boardMinimapCanvasEl;
     }
     if (elements.boardStatusEl !== undefined) boardStatusEl = elements.boardStatusEl;
@@ -6334,6 +6561,7 @@ export function createPrivateZoneHudController({
     }
     resetTimerRenderCache();
     invalidateSlideBodyRect();
+    invalidateBoardRects();
     syncDisclosurePanel(slideToggleEl, slideBodyEl, slideExpanded);
     syncDisclosurePanel(screenToggleEl, screenBodyEl, screenExpanded);
     syncDisclosurePanel(timerToggleEl, timerBodyEl, timerExpanded);
@@ -6397,10 +6625,14 @@ export function createPrivateZoneHudController({
     syncTimer,
     syncNotes,
     syncBoard,
+    syncBoardCamera,
     syncBoardPreview,
     syncPointer,
     getSlideBodyRect,
     invalidateSlideBodyRect,
+    getBoardStageRect,
+    getBoardCanvasRect,
+    invalidateBoardRects,
     syncDrawerTabsOverflow,
     refreshLocale: () => {
       shell.refreshLocale();
@@ -6410,6 +6642,7 @@ export function createPrivateZoneHudController({
     reset() {
       clearSlideImageCache();
       invalidateSlideBodyRect();
+      invalidateBoardRects();
       shell.reset();
     },
   };
@@ -7928,6 +8161,9 @@ export function createPrivateMeetingRuntime({
   let pendingViewportSyncTimer = null;
   let pendingViewportSyncSpotId = null;
   let boardPreviewRafId = null;
+  let boardCameraRafId = null;
+  let pendingBoardCameraSpotId = null;
+  let pendingBoardCameraNeedsFullSync = false;
   const pendingBoardStrokes = new Map();
   const boardSyncFeedback = new Map();
   let nextClientStrokeSeq = 0;
@@ -7993,20 +8229,77 @@ export function createPrivateMeetingRuntime({
     }
   }
 
-  function setBoardCamera(spotId, nextCamera, { userInitiated = false, broadcast = true } = {}) {
+  function cancelBoardCameraFrame() {
+    if (boardCameraRafId !== null) {
+      cancelAnimationFrameFn?.(boardCameraRafId);
+      boardCameraRafId = null;
+    }
+    pendingBoardCameraSpotId = null;
+    pendingBoardCameraNeedsFullSync = false;
+  }
+
+  function scheduleBoardCameraRender(spotId, { fullSync = false } = {}) {
+    if (!spotId) return;
+    if (typeof requestAnimationFrameFn !== 'function') {
+      const needsFullSync = fullSync || pendingBoardCameraNeedsFullSync;
+      cancelBoardCameraFrame();
+      if (needsFullSync) {
+        controller.syncBoard(spotId);
+      } else {
+        controller.syncBoardCamera(spotId);
+      }
+      return;
+    }
+    pendingBoardCameraSpotId = spotId;
+    if (fullSync) {
+      pendingBoardCameraNeedsFullSync = true;
+    }
+    if (boardCameraRafId !== null) return;
+    boardCameraRafId = requestAnimationFrameFn(() => {
+      const targetSpotId = pendingBoardCameraSpotId;
+      const needsFullSync = pendingBoardCameraNeedsFullSync;
+      boardCameraRafId = null;
+      pendingBoardCameraSpotId = null;
+      pendingBoardCameraNeedsFullSync = false;
+      if (!targetSpotId) return;
+      if (needsFullSync) {
+        controller.syncBoard(targetSpotId);
+      } else {
+        controller.syncBoardCamera(targetSpotId);
+      }
+    });
+  }
+
+  function setBoardCamera(
+    spotId,
+    nextCamera,
+    { userInitiated = false, broadcast = true, immediate = false } = {},
+  ) {
     if (!spotId) return null;
     const clamped = clampWhiteboardCamera(nextCamera);
     boardCameras.set(spotId, clamped);
+    let followChanged = false;
     if (userInitiated) {
       cancelBoardFollowAnimation();
       if (boardFollowSpots.has(spotId)) {
         boardFollowSpots.delete(spotId);
+        followChanged = true;
       }
       if (broadcast) {
         emitBoardViewportSync(spotId);
       }
     }
-    controller.syncBoard(spotId);
+    if (immediate || typeof requestAnimationFrameFn !== 'function') {
+      const needsFullSync = followChanged || pendingBoardCameraNeedsFullSync;
+      cancelBoardCameraFrame();
+      if (needsFullSync) {
+        controller.syncBoard(spotId);
+      } else {
+        controller.syncBoardCamera(spotId);
+      }
+    } else {
+      scheduleBoardCameraRender(spotId, { fullSync: followChanged });
+    }
     return clamped;
   }
 
@@ -8014,7 +8307,11 @@ export function createPrivateMeetingRuntime({
     if (!spotId || !targetCamera) return;
     const clampedTarget = clampWhiteboardCamera(targetCamera);
     if (typeof requestAnimationFrameFn !== 'function') {
-      setBoardCamera(spotId, clampedTarget, { userInitiated: false, broadcast: false });
+      setBoardCamera(spotId, clampedTarget, {
+        userInitiated: false,
+        broadcast: false,
+        immediate: true,
+      });
       return;
     }
     boardFollowTarget = { spotId, camera: clampedTarget };
@@ -8033,7 +8330,11 @@ export function createPrivateMeetingRuntime({
       const dz = goal.zoom - curr.zoom;
       if (Math.abs(dx) < 0.002 && Math.abs(dy) < 0.002 && Math.abs(dz) < 0.005) {
         boardFollowTarget = null;
-        setBoardCamera(targetSpotId, goal, { userInitiated: false, broadcast: false });
+        setBoardCamera(targetSpotId, goal, {
+          userInitiated: false,
+          broadcast: false,
+          immediate: true,
+        });
         return;
       }
       const alpha = 0.28;
@@ -8044,7 +8345,7 @@ export function createPrivateMeetingRuntime({
           centerY: curr.centerY + dy * alpha,
           zoom: curr.zoom + dz * alpha,
         },
-        { userInitiated: false, broadcast: false },
+        { userInitiated: false, broadcast: false, immediate: true },
       );
       boardFollowRafId = requestAnimationFrameFn(step);
     };
@@ -8079,6 +8380,7 @@ export function createPrivateMeetingRuntime({
   let boardCanvasFocused = false;
   let slidePointerSurface = null;
   let boardKeyboardSurface = null;
+  let boardMinimapKeyboardSurface = null;
 
   function getMeetingPresenter(spotId) {
     return spotId ? (meetingPresenters.get(spotId) ?? null) : null;
@@ -9218,9 +9520,11 @@ export function createPrivateMeetingRuntime({
     },
     onBoardCollapsed: () => {
       renamingBoardPageId = null;
+      cancelBoardCameraFrame();
       clearBoardPanState();
       clearActiveBoardStroke();
     },
+    onBoardFullSync: cancelBoardCameraFrame,
     onTimerComplete: (zone, timer) => {
       const self = getSelf?.() ?? null;
       const isSelfTimer = Boolean(self && timer?.updatedById && timer.updatedById === self.id);
@@ -9644,6 +9948,7 @@ export function createPrivateMeetingRuntime({
         'resize',
         () => {
           controller.invalidateSlideBodyRect();
+          controller.invalidateBoardRects();
           controller.syncDrawerTabsOverflow();
         },
         {
@@ -9656,6 +9961,15 @@ export function createPrivateMeetingRuntime({
         controller.invalidateSlideBodyRect();
       });
       slideBodyResizeObserver.observe(slideBodyEl);
+    }
+    if (typeof ResizeObserver === 'function' && (boardStageEl || boardCanvasEl)) {
+      const boardResizeObserver = new ResizeObserver(() => {
+        controller.invalidateBoardRects();
+      });
+      if (boardStageEl) boardResizeObserver.observe(boardStageEl);
+      if (boardCanvasEl && boardCanvasEl !== boardStageEl) {
+        boardResizeObserver.observe(boardCanvasEl);
+      }
     }
     if (typeof ResizeObserver === 'function' && drawerTabsEl) {
       const drawerTabsResizeObserver = new ResizeObserver(() => {
@@ -9695,16 +10009,42 @@ export function createPrivateMeetingRuntime({
       return true;
     }
 
-    function isInteractiveDescendantTarget(target, container) {
-      if (!target || target === container) return false;
-      const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+    const INTERACTIVE_DESCENDANT_SELECTOR =
+      'button, a, input, select, textarea, [contenteditable="true"], [contenteditable=""], [role="button"], [role="tab"]';
+
+    function isInteractiveNode(node) {
+      if (!node || typeof node !== 'object') return false;
+      const tag = typeof node.tagName === 'string' ? node.tagName.toUpperCase() : '';
+      const role =
+        typeof node.getAttribute === 'function' ? node.getAttribute('role') : (node.role ?? null);
       return (
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
         tag === 'BUTTON' ||
-        Boolean(target.isContentEditable)
+        tag === 'A' ||
+        role === 'button' ||
+        role === 'tab' ||
+        Boolean(node.isContentEditable)
       );
+    }
+
+    function isInteractiveDescendantTarget(target, container) {
+      if (!target || target === container) return false;
+      if (isInteractiveNode(target)) return true;
+      if (typeof target.closest === 'function') {
+        const interactiveAncestor = target.closest(INTERACTIVE_DESCENDANT_SELECTOR);
+        if (interactiveAncestor && interactiveAncestor !== container) {
+          if (!container || typeof container.contains !== 'function') return true;
+          return container.contains(interactiveAncestor);
+        }
+      }
+      let node = target.parentNode ?? target.parentElement ?? null;
+      while (node && node !== container) {
+        if (isInteractiveNode(node)) return true;
+        node = node.parentNode ?? node.parentElement ?? null;
+      }
+      return false;
     }
 
     function emitLocalPointerPosition(event, { immediate = false } = {}) {
@@ -10706,24 +11046,80 @@ export function createPrivateMeetingRuntime({
       );
     });
 
+    function announceBoardPan(camera, { isHome = false } = {}) {
+      if (!announcer?.announcePolite) return;
+      if (isHome) {
+        announcer.announcePolite(translate('meeting.boardKeyboardPanResetAnnounce'), {
+          dedupeKey: MEETING_WHITEBOARD_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+        return;
+      }
+      if (!camera) return;
+      const x = Math.round(
+        ((camera.centerX - MEETING_WHITEBOARD_WORLD_MIN) / MEETING_WHITEBOARD_WORLD_SPAN) * 100,
+      );
+      const y = Math.round(
+        ((camera.centerY - MEETING_WHITEBOARD_WORLD_MIN) / MEETING_WHITEBOARD_WORLD_SPAN) * 100,
+      );
+      announcer.announcePolite(translate('meeting.boardKeyboardPanAnnounce', { x, y }), {
+        dedupeKey: MEETING_WHITEBOARD_ANNOUNCE_KEY,
+        forceRepeat: true,
+      });
+    }
+
     boardKeyboardSurface = createKeyboard2DSurfaceController({
       initialX: 0.5,
       initialY: 0.5,
+      panCoarseStep: 0.15,
+      panFineStep: 0.03,
       isEnabled: () => {
         const activeZone = getActiveZone();
-        return Boolean(activeZone && !isSlideLockedByOther(activeZone.id));
+        if (!activeZone) return false;
+        if (boardTool === 'hand') return true;
+        return !isSlideLockedByOther(activeZone.id);
       },
+      panMode: () => boardTool === 'hand',
       allowActionKey: () => boardTool !== 'select' && boardTool !== 'hand',
       allowEscapeKey: () => Boolean(activeBoardStroke),
+      onPan: ({ dx, dy, isHome }) => {
+        const activeZone = getActiveZone();
+        if (!activeZone) return;
+        boardCanvasFocused = true;
+        if (isHome) {
+          setBoardCamera(activeZone.id, MEETING_WHITEBOARD_DEFAULT_CAMERA, {
+            userInitiated: true,
+            broadcast: true,
+          });
+          announceBoardPan(MEETING_WHITEBOARD_DEFAULT_CAMERA, { isHome: true });
+          return;
+        }
+        const cam = getBoardCamera(activeZone.id);
+        const zoom = Number.isFinite(cam.zoom) && cam.zoom > 0 ? cam.zoom : 1;
+        const nextCamera = setBoardCamera(
+          activeZone.id,
+          {
+            centerX: cam.centerX + dx / zoom,
+            centerY: cam.centerY + dy / zoom,
+            zoom: cam.zoom,
+          },
+          { userInitiated: true, broadcast: true },
+        );
+        if (nextCamera) {
+          announceBoardPan(nextCamera, { isHome: false });
+        }
+      },
       onMove: ({ x, y }) => {
         const activeZone = getActiveZone();
         if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
         boardCanvasFocused = true;
         if (activeBoardStroke && activeBoardStroke.spotId === activeZone.id) {
+          const cam = getBoardCamera(activeZone.id);
+          const [wx, wy] = screenToWorld(x, y, cam, 1, 1);
           const pts = activeBoardStroke.stroke.points;
           const prev = pts[pts.length - 1];
-          if (!prev || prev[0] !== x || prev[1] !== y) {
-            pts.push([x, y]);
+          if (!prev || prev[0] !== wx || prev[1] !== wy) {
+            pts.push([wx, wy]);
             if (pts.length > WHITEBOARD_PREVIEW_MAX_POINTS) {
               activeBoardStroke.stroke.points = compactWhiteboardPreviewPoints(
                 pts,
@@ -10764,6 +11160,8 @@ export function createPrivateMeetingRuntime({
             boardTool === 'eraser'
               ? MEETING_WHITEBOARD_DEFAULT_ERASER_WIDTH
               : MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH;
+          const cam = getBoardCamera(activeZone.id);
+          const [wx, wy] = screenToWorld(x, y, cam, 1, 1);
           activeBoardStroke = {
             spotId: activeZone.id,
             pageId: getActiveBoardPageId(activeZone.id),
@@ -10774,7 +11172,7 @@ export function createPrivateMeetingRuntime({
               tool: boardTool,
               color: boardColor,
               width,
-              points: [[x, y]],
+              points: [[wx, wy]],
             },
           };
           controller.syncBoardPreview(activeZone.id, { rect });
@@ -10785,18 +11183,23 @@ export function createPrivateMeetingRuntime({
           return;
         }
         if (WHITEBOARD_ITEM_TOOL_SET.has(boardTool)) {
+          const cam = getBoardCamera(activeZone.id);
+          const [wx, wy] = screenToWorld(x, y, cam, 1, 1);
           if (boardTool === 'arrow') {
             addBoardItem(activeZone.id, 'arrow', {
-              x,
-              y,
-              x2: Math.min(1, x + MEETING_WHITEBOARD_ITEM_DEFAULTS.arrow.dx),
-              y2: y,
+              x: wx,
+              y: wy,
+              x2: Math.min(
+                MEETING_WHITEBOARD_WORLD_MAX,
+                wx + MEETING_WHITEBOARD_ITEM_DEFAULTS.arrow.dx,
+              ),
+              y2: wy,
             });
           } else {
             const defaults = MEETING_WHITEBOARD_ITEM_DEFAULTS[boardTool];
             addBoardItem(activeZone.id, boardTool, {
-              x: x - defaults.w / 2,
-              y: y - defaults.h / 2,
+              x: wx - defaults.w / 2,
+              y: wy - defaults.h / 2,
             });
           }
         }
@@ -10876,20 +11279,45 @@ export function createPrivateMeetingRuntime({
         releaseSpacePan();
       }
     });
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('keyup', (event) => {
+    const boardWin =
+      resolveDoc(boardCanvasEl, boardBodyEl)?.defaultView ??
+      (typeof window !== 'undefined' ? window : null);
+    if (boardWin && typeof boardWin.addEventListener === 'function') {
+      boardWin.addEventListener('keyup', (event) => {
         if (event.key === ' ' || event.code === 'Space') {
           releaseSpacePan();
         }
       });
-      window.addEventListener('blur', releaseSpacePan);
+      boardWin.addEventListener('blur', releaseSpacePan);
     }
     boardBodyEl?.addEventListener('keydown', (event) => {
       const activeZone = getActiveZone();
       if (!activeZone) return;
-      const tag = event?.target?.tagName?.toUpperCase?.() ?? '';
-      const isTextInput = tag === 'INPUT' || tag === 'TEXTAREA';
-      if (!isTextInput && (event.code === 'Space' || event.key === ' ')) {
+      const isSpaceKey = event.code === 'Space' || event.key === ' ';
+      if (isSpaceKey) {
+        if (isInteractiveDescendantTarget(event.target, boardBodyEl)) {
+          return;
+        }
+        const target = event.target;
+        const isMinimapTarget = Boolean(
+          boardMinimapCanvasEl &&
+            target &&
+            (target === boardMinimapCanvasEl ||
+              (typeof boardMinimapCanvasEl.contains === 'function' &&
+                boardMinimapCanvasEl.contains(target))),
+        );
+        if (isMinimapTarget) {
+          return;
+        }
+        const isCanvasOrStageTarget =
+          !target ||
+          target === boardCanvasEl ||
+          target === boardStageEl ||
+          target === boardBodyEl ||
+          target === boardItemsLayerEl;
+        if (!isCanvasOrStageTarget) {
+          return;
+        }
         if (!boardSpacePanHeld) {
           boardSpacePanHeld = true;
           controller.syncBoard(activeZone.id);
@@ -10918,11 +11346,10 @@ export function createPrivateMeetingRuntime({
     });
     boardBodyEl?.addEventListener('keyup', (event) => {
       if (event.code === 'Space' || event.key === ' ') {
-        if (boardSpacePanHeld) {
-          boardSpacePanHeld = false;
-          const activeZone = getActiveZone();
-          if (activeZone) controller.syncBoard(activeZone.id);
+        if (isInteractiveDescendantTarget(event.target, boardBodyEl)) {
+          return;
         }
+        releaseSpacePan();
       }
     });
 
@@ -10935,7 +11362,7 @@ export function createPrivateMeetingRuntime({
       );
       let nextCenterX = cam.centerX;
       let nextCenterY = cam.centerY;
-      const rect = boardCanvasEl?.getBoundingClientRect?.();
+      const rect = controller.getBoardCanvasRect();
       if (
         rect &&
         rect.width > 0 &&
@@ -11070,6 +11497,42 @@ export function createPrivateMeetingRuntime({
     };
     boardMinimapCanvasEl?.addEventListener('pointerup', finishMinimapDrag);
     boardMinimapCanvasEl?.addEventListener('pointercancel', finishMinimapDrag);
+    boardMinimapKeyboardSurface = createKeyboard2DSurfaceController({
+      panMode: true,
+      panCoarseStep: 0.1,
+      panFineStep: 0.02,
+      isEnabled: () => Boolean(getActiveZone()),
+      allowActionKey: false,
+      allowEscapeKey: false,
+      onPan: ({ dx, dy, isHome }) => {
+        const activeZone = getActiveZone();
+        if (!activeZone) return;
+        if (isHome) {
+          setBoardCamera(activeZone.id, MEETING_WHITEBOARD_DEFAULT_CAMERA, {
+            userInitiated: true,
+            broadcast: true,
+          });
+          announceBoardPan(MEETING_WHITEBOARD_DEFAULT_CAMERA, { isHome: true });
+          return;
+        }
+        const cam = getBoardCamera(activeZone.id);
+        const nextCamera = setBoardCamera(
+          activeZone.id,
+          {
+            centerX: cam.centerX + dx * MEETING_WHITEBOARD_WORLD_SPAN,
+            centerY: cam.centerY + dy * MEETING_WHITEBOARD_WORLD_SPAN,
+            zoom: cam.zoom,
+          },
+          { userInitiated: true, broadcast: true },
+        );
+        if (nextCamera) {
+          announceBoardPan(nextCamera, { isHome: false });
+        }
+      },
+    });
+    boardMinimapCanvasEl?.addEventListener('keydown', (event) => {
+      boardMinimapKeyboardSurface.handleKeyDown(event);
+    });
 
     function isScrollableBoardEditorTarget(target) {
       if (!target) return false;
@@ -11104,7 +11567,7 @@ export function createPrivateMeetingRuntime({
           const zoomFactor = Math.exp(-deltaY * 0.0025);
           zoomBoardBy(activeZone.id, zoomFactor, event.clientX, event.clientY);
         } else {
-          const rect = boardCanvasEl?.getBoundingClientRect?.();
+          const rect = controller.getBoardCanvasRect();
           if (!rect || rect.width <= 0 || rect.height <= 0) return;
           const cam = getBoardCamera(activeZone.id);
           setBoardCamera(
@@ -11239,7 +11702,7 @@ export function createPrivateMeetingRuntime({
           (boardTool === 'hand' || boardSpacePanHeld));
 
       if (isPanAction) {
-        const rawRect = boardCanvasEl?.getBoundingClientRect?.();
+        const rawRect = controller.getBoardCanvasRect();
         if (!rawRect || rawRect.width <= 0 || rawRect.height <= 0) return;
         if (activeBoardStroke?.source === 'keyboard') {
           finishBoardStroke({ submit: false });
@@ -11349,7 +11812,7 @@ export function createPrivateMeetingRuntime({
         activeBoardTouchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
         if (activeBoardTouchPoints.size === 2 && lastBoardPinchState) {
           const activeZone = getActiveZone();
-          const rect = boardCanvasEl?.getBoundingClientRect?.();
+          const rect = controller.getBoardCanvasRect();
           if (activeZone && rect && rect.width > 0 && rect.height > 0) {
             const pts = [...activeBoardTouchPoints.values()];
             const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
@@ -13124,6 +13587,7 @@ export function createPrivateMeetingRuntime({
     cancelPendingPointerRender();
     clearAllPointerStaleTimers();
     cancelBoardFollowAnimation();
+    cancelBoardCameraFrame();
     cancelPendingViewportSync();
     clearScreenAnnotations({ resetMode: true, emitHide: false });
     screenShare.reset();
@@ -13137,6 +13601,7 @@ export function createPrivateMeetingRuntime({
     boardCanvasFocused = false;
     slidePointerSurface?.reset?.();
     boardKeyboardSurface?.reset?.();
+    boardMinimapKeyboardSurface?.reset?.();
     meetingPresenters.clear();
     meetingZoneLocks.clear();
     incomingZoneKnocks.clear();
@@ -13215,6 +13680,7 @@ export function createPrivateMeetingRuntime({
       const nextZoneId = zone?.id ?? null;
       if (prevZoneId !== nextZoneId) {
         renamingBoardPageId = null;
+        cancelBoardCameraFrame();
         clearBoardPanState();
         if (prevZoneId) {
           flushNotesDraftForZone(prevZoneId);
@@ -13245,6 +13711,7 @@ export function createPrivateMeetingRuntime({
     },
     collapsePanels: (options) => {
       renamingBoardPageId = null;
+      cancelBoardCameraFrame();
       clearBoardPanState();
       clearActiveBoardStroke();
       clearScreenAnnotations({ resetMode: true, emitHide: true });

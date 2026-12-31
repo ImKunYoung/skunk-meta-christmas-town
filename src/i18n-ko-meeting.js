@@ -277,11 +277,15 @@ export const MESSAGES_KO_MEETING = {
   'meeting.boardStatusFollowing': '{page}에서 {name} 화면에 동기화됨.',
   'meeting.boardPagePresenterBadge': '발표자',
   'meeting.boardMinimapAria': '화이트보드 미니맵',
+  'meeting.boardMinimapCanvasAria':
+    '화이트보드 미니맵 화면 탐색기. 방향키로 이동, Shift+방향키로 미세 이동, Home으로 중앙 복귀할 수 있습니다.',
   'meeting.boardItemEditAria': '보드 항목 편집',
   'meeting.boardItemDeleteAria': '보드 항목 삭제',
   'meeting.boardItemEditPlaceholder': '메모나 라벨 입력…',
   'meeting.boardKeyboardHint':
-    '방향키로 이동 · Space/Enter로 그리기 · 스크롤 또는 Space + 드래그로 이동 · Ctrl/Cmd + 스크롤로 확대/축소',
+    '방향키로 이동 · Space/Enter로 그리기 · 손 도구 또는 미니맵에서 방향키/Home으로 이동 · 스크롤 또는 Space + 드래그로 이동 · Ctrl/Cmd + 스크롤로 확대/축소',
+  'meeting.boardKeyboardPanAnnounce': '화이트보드 화면을 이동했습니다 ({x}%, {y}%).',
+  'meeting.boardKeyboardPanResetAnnounce': '화이트보드 화면을 중앙으로 복귀했습니다.',
   'meeting.boardKeyboardStrokeStartedAnnounce':
     '그리기를 시작했습니다. 방향키로 그리고 Space 또는 Enter로 완료하거나 Escape로 취소하세요.',
   'meeting.boardKeyboardStrokeCommittedAnnounce': '화이트보드 선 그리기를 완료했습니다.',
