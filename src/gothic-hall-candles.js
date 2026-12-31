@@ -107,6 +107,17 @@ export function deriveGothicHallZones(moduleDefs = []) {
   return zones;
 }
 
+function buildGothicZoneSignature(zones) {
+  if (zones.length === 0) return '';
+  const parts = new Array(zones.length);
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    parts[i] =
+      `${JSON.stringify(z.id)}:${z.x},${z.north},${z.floor},${z.width},${z.length},${z.height},${z.yaw},${z.candleCount},${z.emberCount}`;
+  }
+  return parts.join('|');
+}
+
 /**
  * Zone-scoped floating Gothic hall candles (`InstancedMesh` bodies + HDR flickering flames)
  * paired with frustum-culled warm ember motes (`THREE.Points`).
@@ -163,6 +174,7 @@ export function createGothicHallCandles(initialZones = []) {
   ];
 
   const zoneEntries = [];
+  let lastZoneSignature = null;
   let density = 1;
   let pointScale = 450;
   let lastAnimatedTime = 0;
@@ -415,6 +427,7 @@ export function createGothicHallCandles(initialZones = []) {
       entry.emberGeo.dispose();
     }
     zoneEntries.length = 0;
+    lastZoneSignature = null;
   }
 
   function applyDensityToAll() {
@@ -444,11 +457,22 @@ export function createGothicHallCandles(initialZones = []) {
 
   function syncZones(nextZones = []) {
     if (disposed) return { zones: 0, candles: 0, embers: 0 };
-    clearZones();
     const normalized = deriveGothicHallZones(nextZones);
+    const signature = buildGothicZoneSignature(normalized);
+    if (signature === lastZoneSignature) {
+      let candles = 0;
+      let embers = 0;
+      for (let i = 0; i < zoneEntries.length; i++) {
+        candles += zoneEntries[i].activeCandles;
+        embers += zoneEntries[i].activeEmbers;
+      }
+      return { zones: zoneEntries.length, candles, embers };
+    }
+    clearZones();
     for (let i = 0; i < normalized.length; i++) {
       zoneEntries.push(buildZoneEntry(normalized[i]));
     }
+    lastZoneSignature = signature;
     const counts = applyDensityToAll();
     emberMaterial.uniforms.uScale.value = pointScale;
     return { zones: zoneEntries.length, ...counts };

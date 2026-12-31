@@ -1434,11 +1434,66 @@ export function createWorld(canvas, names, initialGraphics) {
     }),
   );
   let expansionOverlays = null;
+  let pendingExpansionOverlays = null;
   let expansionOverlaysModule = null;
   let runtimeBenches = null;
+  const lastDistrictDefs = { ov: null, gc: null, wv: null };
+  const sameDefList = (a, b) =>
+    a === b ||
+    (Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((v, i) => v === b[i]));
+  const pendingStageCancels = new Set();
+  const nextPaintFrame = () =>
+    disposed
+      ? Promise.resolve()
+      : new Promise((resolve) => {
+          const onFrame = () => {
+            pendingStageCancels.delete(cancel);
+            resolve();
+          };
+          const hasRaf = typeof globalThis.requestAnimationFrame === 'function';
+          const id = hasRaf ? globalThis.requestAnimationFrame(onFrame) : setTimeout(onFrame, 0);
+          const cancel = () => {
+            pendingStageCancels.delete(cancel);
+            if (hasRaf) globalThis.cancelAnimationFrame?.(id);
+            else clearTimeout(id);
+            resolve();
+          };
+          pendingStageCancels.add(cancel);
+        });
+  let districtBuildQueue = Promise.resolve();
+  let hasStagedDistrictBuild = false;
+  const runStagedDistrictBuild = (task) => {
+    const run = async () => {
+      if (disposed) return null;
+      if (hasStagedDistrictBuild) {
+        await nextPaintFrame();
+        if (disposed) return null;
+      }
+      hasStagedDistrictBuild = true;
+      return task();
+    };
+    const next = districtBuildQueue.then(run, run);
+    districtBuildQueue = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  };
   const hasRuntimeBenches = (defs = benchDefs) =>
     Array.isArray(defs) && defs.some((b) => b?.runtime);
   let applyAltitudeFog = null;
+  const wrapAltitudeFogMount = (target, applyFog) => {
+    applyFog(target.group, altitudeFogStrength);
+    const baseMount = target.mount.bind(target);
+    target.mount = (defs) => {
+      const count = baseMount(defs);
+      applyFog(target.group, altitudeFogStrength);
+      return count;
+    };
+  };
   const mountRuntimeBenches = (defs = benchDefs) => {
     if (disposed || !expansionOverlaysModule) return null;
     runtimeBenches?.dispose();
@@ -1448,77 +1503,103 @@ export function createWorld(canvas, names, initialGraphics) {
     }
     return runtimeBenches;
   };
-  const ensureExpansionOverlays = createSingleFlightLoader(() =>
-    Promise.all([import('./expansion-overlays.js'), import('./city-batching.js')]).then(
-      ([m, { applyAltitudeFogToCity }]) => {
-        if (disposed) return null;
-        expansionOverlaysModule = m;
-        applyAltitudeFog = applyAltitudeFogToCity;
-        const overlays = m.buildExpansionOverlays(scene, overlayDefs);
-        applyAltitudeFogToCity(overlays.group, altitudeFogStrength);
-        const mountOverlays = overlays.mount.bind(overlays);
-        overlays.mount = (defs) => {
-          const count = mountOverlays(defs);
-          applyAltitudeFogToCity(overlays.group, altitudeFogStrength);
-          return count;
-        };
-        const disposeOverlays = overlays.dispose.bind(overlays);
-        overlays.dispose = () => {
-          runtimeBenches?.dispose();
-          runtimeBenches = null;
-          disposeOverlays();
-        };
-        expansionOverlays = overlays;
-        expansionOverlays.updateLod?.(camera.position, graphics);
-        mountRuntimeBenches(benchDefs);
-        return expansionOverlays;
-      },
-    ),
-  );
+  const ensureExpansionOverlays = createSingleFlightLoader(() => {
+    const mods = Promise.all([import('./expansion-overlays.js'), import('./city-batching.js')]);
+    return runStagedDistrictBuild(async () => {
+      const [m, { applyAltitudeFogToCity }] = await mods;
+      if (disposed) return null;
+      expansionOverlaysModule = m;
+      applyAltitudeFog = applyAltitudeFogToCity;
+      const initialDefs = Array.isArray(overlayDefs) ? overlayDefs.slice() : [];
+      const overlays = m.buildExpansionOverlays(scene, []);
+      pendingExpansionOverlays = overlays;
+      try {
+        await overlays.mountAsync(initialDefs, {
+          yieldFrame: nextPaintFrame,
+          shouldAbort: () => disposed,
+        });
+      } finally {
+        if (pendingExpansionOverlays === overlays) pendingExpansionOverlays = null;
+      }
+      if (disposed) {
+        overlays.dispose();
+        return null;
+      }
+      wrapAltitudeFogMount(overlays, applyAltitudeFogToCity);
+      const mountAsyncBase = overlays.mountAsync.bind(overlays);
+      overlays.mountAsync = async (defs, opts) => {
+        const count = await mountAsyncBase(defs, opts);
+        if (!disposed) applyAltitudeFogToCity(overlays.group, altitudeFogStrength);
+        return count;
+      };
+      const disposeOverlays = overlays.dispose.bind(overlays);
+      overlays.dispose = () => {
+        runtimeBenches?.dispose();
+        runtimeBenches = null;
+        disposeOverlays();
+      };
+      lastDistrictDefs.ov = initialDefs;
+      expansionOverlays = overlays;
+      expansionOverlays.updateLod?.(camera.position, graphics);
+      mountRuntimeBenches(benchDefs);
+      return expansionOverlays;
+    });
+  });
+  const stageDistrictRuntime = (loadModule, defsRef, key, buildKey, assign) => {
+    const mods = Promise.all([loadModule(), import('./city-batching.js')]);
+    return runStagedDistrictBuild(async () => {
+      const [m, { applyAltitudeFogToCity }] = await mods;
+      if (disposed) return null;
+      applyAltitudeFog = applyAltitudeFogToCity;
+      const initialDefs = Array.isArray(defsRef) ? defsRef.slice() : [];
+      const rt = m[buildKey](scene, initialDefs, {
+        pointScale: getPointScale(),
+        particleDensity: graphics.particleDensity,
+      });
+      assign(rt);
+      lastDistrictDefs[key] = initialDefs;
+      wrapAltitudeFogMount(rt, applyAltitudeFogToCity);
+      rt.updateLod(camera.position, graphics);
+      return rt;
+    });
+  };
   let gothicCastle = null;
   const ensureGothicCastle = createSingleFlightLoader(() =>
-    Promise.all([import('./gothic-castle-modules.js'), import('./city-batching.js')]).then(
-      ([m, { applyAltitudeFogToCity }]) => {
-        if (disposed) return null;
-        applyAltitudeFog = applyAltitudeFogToCity;
-        gothicCastle = m.buildGothicCastleRuntime(scene, gothicModuleDefs, {
-          pointScale: getPointScale(),
-          particleDensity: graphics.particleDensity,
-        });
-        applyAltitudeFogToCity(gothicCastle.group, altitudeFogStrength);
-        const mountCastle = gothicCastle.mount.bind(gothicCastle);
-        gothicCastle.mount = (defs) => {
-          const count = mountCastle(defs);
-          applyAltitudeFogToCity(gothicCastle.group, altitudeFogStrength);
-          return count;
-        };
-        gothicCastle.updateLod(camera.position, graphics);
-        return gothicCastle;
+    stageDistrictRuntime(
+      () => import('./gothic-castle-modules.js'),
+      gothicModuleDefs,
+      'gc',
+      'buildGothicCastleRuntime',
+      (rt) => {
+        gothicCastle = rt;
       },
     ),
   );
   let wizardingVillage = null;
   const ensureWizardingVillage = createSingleFlightLoader(() =>
-    Promise.all([import('./wizarding-village-modules.js'), import('./city-batching.js')]).then(
-      ([m, { applyAltitudeFogToCity }]) => {
-        if (disposed) return null;
-        applyAltitudeFog = applyAltitudeFogToCity;
-        wizardingVillage = m.buildWizardingVillageRuntime(scene, wizardingModuleDefs, {
-          pointScale: getPointScale(),
-          particleDensity: graphics.particleDensity,
-        });
-        applyAltitudeFogToCity(wizardingVillage.group, altitudeFogStrength);
-        const mountVillage = wizardingVillage.mount.bind(wizardingVillage);
-        wizardingVillage.mount = (defs) => {
-          const count = mountVillage(defs);
-          applyAltitudeFogToCity(wizardingVillage.group, altitudeFogStrength);
-          return count;
-        };
-        wizardingVillage.updateLod(camera.position, graphics);
-        return wizardingVillage;
+    stageDistrictRuntime(
+      () => import('./wizarding-village-modules.js'),
+      wizardingModuleDefs,
+      'wv',
+      'buildWizardingVillageRuntime',
+      (rt) => {
+        wizardingVillage = rt;
       },
     ),
   );
+  const syncDistrictRuntime = (current, ensure, defs, key, after) => {
+    const apply = (rt) => {
+      if (!rt || disposed) return null;
+      if (!sameDefList(defs, lastDistrictDefs[key])) {
+        rt.mount(defs);
+        lastDistrictDefs[key] = Array.isArray(defs) ? defs.slice() : [];
+      }
+      rt.updateLod?.(camera.position, graphics);
+      after?.();
+      return rt;
+    };
+    return current ? Promise.resolve(apply(current)) : ensure().then(apply);
+  };
   let lanterns = null;
   let fireworks = null;
   let fireflies = null;
@@ -1936,44 +2017,24 @@ export function createWorld(canvas, names, initialGraphics) {
         : Promise.resolve(null);
     },
     syncExpansionOverlays(defs = overlayDefs) {
-      const apply = (ov) => {
-        ov?.mount(defs);
-        ov?.updateLod?.(camera.position, graphics);
-        if (!runtimeBenches && hasRuntimeBenches()) mountRuntimeBenches();
-        return ov;
-      };
-      return expansionOverlays
-        ? Promise.resolve(apply(expansionOverlays))
-        : defs?.length || hasRuntimeBenches()
-          ? ensureExpansionOverlays().then(apply)
-          : Promise.resolve(null);
+      return expansionOverlays || defs?.length || hasRuntimeBenches()
+        ? syncDistrictRuntime(expansionOverlays, ensureExpansionOverlays, defs, 'ov', () => {
+            if (!runtimeBenches && hasRuntimeBenches()) mountRuntimeBenches();
+          })
+        : Promise.resolve(null);
     },
     syncGothicCastle(defs = gothicModuleDefs) {
-      const apply = (c) => {
-        c?.mount(defs);
-        c?.updateLod(camera.position, graphics);
-        return c;
-      };
-      return gothicCastle
-        ? Promise.resolve(apply(gothicCastle))
-        : defs?.length
-          ? ensureGothicCastle().then(apply)
-          : Promise.resolve(null);
+      return gothicCastle || defs?.length
+        ? syncDistrictRuntime(gothicCastle, ensureGothicCastle, defs, 'gc')
+        : Promise.resolve(null);
     },
     getGothicCastleStats() {
       return gothicCastle?.getStats() ?? null;
     },
     syncWizardingVillage(defs = wizardingModuleDefs) {
-      const apply = (v) => {
-        v?.mount(defs);
-        v?.updateLod(camera.position, graphics);
-        return v;
-      };
-      return wizardingVillage
-        ? Promise.resolve(apply(wizardingVillage))
-        : defs?.length
-          ? ensureWizardingVillage().then(apply)
-          : Promise.resolve(null);
+      return wizardingVillage || defs?.length
+        ? syncDistrictRuntime(wizardingVillage, ensureWizardingVillage, defs, 'wv')
+        : Promise.resolve(null);
     },
     getWizardingVillageStats() {
       return wizardingVillage?.getStats() ?? null;
@@ -2517,6 +2578,8 @@ export function createWorld(canvas, names, initialGraphics) {
     dispose() {
       if (disposed) return;
       disposed = true;
+      for (const cancel of [...pendingStageCancels]) cancel();
+      pendingStageCancels.clear();
       window.removeEventListener('resize', resize);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
@@ -2547,6 +2610,7 @@ export function createWorld(canvas, names, initialGraphics) {
         districtSystems,
         alebrijes,
         expansionOverlays,
+        pendingExpansionOverlays,
         runtimeBenches,
       ]) {
         target?.dispose();
@@ -2562,11 +2626,13 @@ export function createWorld(canvas, names, initialGraphics) {
         alebrijes =
         createAlebrijesFlock =
         expansionOverlays =
+        pendingExpansionOverlays =
         runtimeBenches =
         expansionOverlaysModule =
         gothicCastle =
         wizardingVillage =
           null;
+      lastDistrictDefs.ov = lastDistrictDefs.gc = lastDistrictDefs.wv = null;
       if (voiceRangeHalo) {
         uiScene.remove(voiceRangeHalo.group);
         voiceRangeHalo.dispose();

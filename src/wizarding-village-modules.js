@@ -1095,6 +1095,23 @@ export function deriveWizardingAtmosphereZones(moduleDefs = []) {
   return zones;
 }
 
+function buildWizardingZoneSignature(zones) {
+  if (zones.length === 0) return '';
+  const parts = new Array(zones.length);
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    if (z.kind === 'street') {
+      const pts = z.points.map((p) => `${p[0]},${p[1]}`).join(';');
+      parts[i] =
+        `street:${JSON.stringify(z.id)}:${pts}:${z.floor},${z.width},${z.candleCount},${z.sparkleCount}`;
+    } else {
+      parts[i] =
+        `square:${JSON.stringify(z.id)}:${z.x},${z.north},${z.floor},${z.width},${z.depth},${z.candleCount},${z.sparkleCount}`;
+    }
+  }
+  return parts.join('|');
+}
+
 /**
  * Floating candles (InstancedMesh wax bodies + HDR flames) and ambient sparkle particles
  * (THREE.Points shader) suspended above the wizarding village high street and village square.
@@ -1149,6 +1166,8 @@ export function createWizardingAtmosphere(initialDefs = []) {
 
   let pointScale = 1;
   let density = 1;
+  let lastZoneSignature = null;
+  let disposed = false;
   const dummy = new THREE.Object3D();
   const zoneEntries = [];
 
@@ -1184,6 +1203,7 @@ export function createWizardingAtmosphere(initialDefs = []) {
       }
     }
     zoneEntries.length = 0;
+    lastZoneSignature = null;
   }
 
   function buildZone(zone) {
@@ -1336,11 +1356,17 @@ export function createWizardingAtmosphere(initialDefs = []) {
   }
 
   function syncZones(defs = []) {
-    clearZones();
+    if (disposed) return 0;
     const zones = deriveWizardingAtmosphereZones(defs);
+    const signature = buildWizardingZoneSignature(zones);
+    if (signature === lastZoneSignature) {
+      return zoneEntries.length;
+    }
+    clearZones();
     for (const zone of zones) {
       buildZone(zone);
     }
+    lastZoneSignature = signature;
     applyDensity();
     update(0, { reducedMotion: false });
     return zoneEntries.length;
@@ -1386,6 +1412,8 @@ export function createWizardingAtmosphere(initialDefs = []) {
       };
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       clearZones();
       bodyGeometry.dispose();
       bodyMaterial.dispose();
