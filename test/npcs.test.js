@@ -1923,31 +1923,31 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
 
       if (prop === 'guitar') {
         assert.ok(
-          Math.abs(leftArm.x - 0.95) < 1e-3,
-          `moving guitarist left arm must hold neck (+0.95), got ${leftArm.x}`,
+          Math.abs(leftArm.x - 1.44) < 1e-3 && Math.abs(leftArm.z - 0.12) < 1e-3,
+          `moving guitarist left arm must hold neck (+1.44, rz=+0.12), got rx=${leftArm.x} rz=${leftArm.z}`,
         );
         assert.ok(
-          rightArm.x >= 0.5 && rightArm.x <= 1.0,
-          `moving guitarist right arm must strum (+0.75 +/- 0.22), got ${rightArm.x}`,
+          rightArm.x >= 0.64 && rightArm.x <= 0.96 && Math.abs(rightArm.z - -0.34) < 1e-3,
+          `moving guitarist right arm must strum inward (+0.80 +/- 0.14, rz=-0.34), got rx=${rightArm.x} rz=${rightArm.z}`,
         );
       } else if (prop === 'accordion') {
         assert.ok(
           Math.abs(leftArm.x - 0.82) < 1e-3 && Math.abs(rightArm.x - 0.82) < 1e-3,
           `moving accordionist arms must hold accordion (+0.82), got L=${leftArm.x} R=${rightArm.x}`,
         );
-        const expectedRz = 0.2 + Math.sin(npc.rhythmPhase * 0.5) * 0.12;
+        const expectedRz = -0.04 + Math.sin(npc.rhythmPhase * 0.5) * 0.11;
         assert.ok(
           Math.abs(leftArm.z - -expectedRz) < 1e-3 && Math.abs(rightArm.z - expectedRz) < 1e-3,
-          `moving accordionist armRz must track SLOT_ACCORDION (${expectedRz}), got L=${leftArm.z} R=${rightArm.z}`,
+          `moving accordionist armRz must track SLOT_PROP bellows (${expectedRz}), got L=${leftArm.z} R=${rightArm.z}`,
         );
       } else if (prop === 'violin') {
         assert.ok(
-          Math.abs(leftArm.x - 1.15) < 1e-3,
-          `moving violinist left arm must hold violin neck (+1.15), got ${leftArm.x}`,
+          Math.abs(leftArm.x - 1.72) < 1e-3 && Math.abs(leftArm.z - 0.08) < 1e-3,
+          `moving violinist left arm must hold violin neck (+1.72, rz=+0.08), got rx=${leftArm.x} rz=${leftArm.z}`,
         );
         assert.ok(
-          rightArm.x >= 0.85 && rightArm.x <= 1.65,
-          `moving violinist right arm must bow (+1.25 +/- 0.36), got ${rightArm.x}`,
+          rightArm.x >= 1.5 && rightArm.x <= 1.74 && rightArm.z < 0,
+          `moving violinist right arm must bow inward (+1.62 +/- 0.08, rz<0), got rx=${rightArm.x} rz=${rightArm.z}`,
         );
       }
 
@@ -1958,7 +1958,7 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
       const wavedRightArm = extractSlotEuler(npc, 4, rightArmPos);
       if (prop === 'guitar') {
         assert.ok(
-          wavedRightArm.x >= 0.5 && wavedRightArm.x <= 1.0,
+          wavedRightArm.x >= 0.64 && wavedRightArm.x <= 0.96,
           `non-talk waveTimer > 0 must keep moving guitar strumming right-arm pose, got ${wavedRightArm.x}`,
         );
       } else if (prop === 'accordion') {
@@ -1968,7 +1968,7 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
         );
       } else if (prop === 'violin') {
         assert.ok(
-          wavedRightArm.x >= 0.85 && wavedRightArm.x <= 1.65,
+          wavedRightArm.x >= 1.5 && wavedRightArm.x <= 1.74,
           `non-talk waveTimer > 0 must keep moving violinist bowing right-arm pose, got ${wavedRightArm.x}`,
         );
       }
@@ -2815,7 +2815,7 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
         localMat.decompose(pos, quat, scale);
         if (pos.distanceTo(expectedLocalPos) < 1e-3) {
           euler.setFromRotationMatrix(localMat, 'XYZ');
-          return { euler, scale };
+          return { pos: pos.clone(), euler, scale };
         }
       }
       assert.fail(`could not locate packed slot ${slot} matrix for ${agent.def.id}`);
@@ -2823,7 +2823,17 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
 
     const leftArmPos = new THREE.Vector3(-0.23, 1.22, 0);
     const rightArmPos = new THREE.Vector3(0.23, 1.22, 0);
-    const accordionPos = new THREE.Vector3(0, 1.04, -0.26);
+    const propRestPositions = {
+      guitar: new THREE.Vector3(0.04, 0.88, -0.25),
+      violin: new THREE.Vector3(-0.26, 0.8, -0.08),
+      trumpet: new THREE.Vector3(-0.26, 0.78, -0.1),
+      accordion: new THREE.Vector3(0, 1.04, -0.26),
+    };
+    const propPlayPositions = {
+      guitar: new THREE.Vector3(0.04, 0.9, -0.29),
+      violin: new THREE.Vector3(-0.15, 1.28, -0.24),
+      accordion: new THREE.Vector3(0, 1.04, -0.26),
+    };
 
     for (const prop of ['guitar', 'violin', 'trumpet', 'accordion', 'maracas']) {
       const npc = agents.find((a) => a.def.prop === prop);
@@ -2873,15 +2883,22 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
         Math.abs(talkRight.x - expectedTalkIdleRx) < 1e-3 && Math.abs(talkRight.z - 0.12) < 1e-3,
         `talking ${prop} right arm must relax after waveTimer expires, got rx=${talkRight.x} rz=${talkRight.z}`,
       );
-      if (prop === 'accordion') {
-        const acc = extractSlotTransform(npc, 5, accordionPos);
-        assert.ok(
-          Math.abs(acc.scale.x - 1.0) < 1e-4,
-          `accordion bellows must hold scaleX=1.0 during talkTimer, got ${acc.scale.x}`,
-        );
+      if (propRestPositions[prop]) {
+        const restProp = extractSlotTransform(npc, 5, propRestPositions[prop]);
+        if (prop === 'accordion') {
+          assert.ok(
+            Math.abs(restProp.scale.x - 1.0) < 1e-4,
+            `accordion bellows must hold scaleX=1.0 during talkTimer, got ${restProp.scale.x}`,
+          );
+        } else if (prop === 'trumpet' || prop === 'violin') {
+          assert.ok(
+            restProp.pos.y < 0.85,
+            `${prop} SLOT_PROP must lower out of mid-air during talkTimer, got y=${restProp.pos.y}`,
+          );
+        }
       }
 
-      // Phase C: reduced-motion tick (dt=0) keeps talkTimer and relaxed pose frozen
+      // Phase C: reduced-motion tick (dt=0) keeps talkTimer, relaxed pose, and SLOT_PROP frozen
       const talkTimerBeforeFreeze = npc.talkTimer;
       sys.update(tTalk, 0, camera, 1280, 720);
       assert.equal(npc.talkTimer, talkTimerBeforeFreeze, 'dt=0 must keep talkTimer frozen');
@@ -2890,8 +2907,15 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
         Math.abs(frozenLeft.x - talkLeft.x) < 1e-6,
         `dt=0 must keep talking ${prop} pose frozen`,
       );
+      if (propRestPositions[prop]) {
+        const frozenProp = extractSlotTransform(npc, 5, propRestPositions[prop]);
+        assert.ok(
+          frozenProp.pos.distanceTo(propRestPositions[prop]) < 1e-4,
+          `dt=0 must keep ${prop} SLOT_PROP frozen at rest pose`,
+        );
+      }
 
-      // Phase D: once talkTimer expires, instrument arm poses and accordion bellows resume automatically
+      // Phase D: once talkTimer expires, instrument arm poses and SLOT_PROP playing transforms resume automatically
       npc.talkTimer = 0;
       npc.rhythmPhase = 0.4;
       const tResume = 0.2;
@@ -2902,11 +2926,25 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
         `${prop} must resume instrument pose once talkTimer reaches 0, got left rx=${resumeLeft.x}`,
       );
       if (prop === 'accordion') {
-        const accResumed = extractSlotTransform(npc, 5, accordionPos);
+        const accResumed = extractSlotTransform(npc, 5, propPlayPositions.accordion);
         const expectedScaleX = 1.0 + Math.sin(npc.rhythmPhase * 0.5) * 0.24;
         assert.ok(
           Math.abs(accResumed.scale.x - expectedScaleX) < 1e-3,
           `accordion bellows must resume oscillating after talkTimer expires, got ${accResumed.scale.x} vs ${expectedScaleX}`,
+        );
+      } else if (prop === 'trumpet') {
+        const sway = Math.sin(npc.rhythmPhase * 0.5) * 0.05;
+        const expectedTrumpetPos = new THREE.Vector3(0, 1.35 + sway * 0.22, -0.34);
+        const trResumed = extractSlotTransform(npc, 5, expectedTrumpetPos);
+        assert.ok(
+          trResumed.pos.y > 1.3,
+          `trumpet SLOT_PROP must return to playing height after talkTimer expires, got y=${trResumed.pos.y}`,
+        );
+      } else if (propPlayPositions[prop]) {
+        const resumedProp = extractSlotTransform(npc, 5, propPlayPositions[prop]);
+        assert.ok(
+          resumedProp.pos.distanceTo(propPlayPositions[prop]) < 1e-3,
+          `${prop} SLOT_PROP must restore playing offset after talkTimer expires`,
         );
       }
     }
@@ -5888,8 +5926,9 @@ test('NPC crowns hug the skull ellipsoid, multi-part props reuse existing <=28 i
     const guitarAgent = agents.find((a) => a.def.prop === 'guitar');
     assert.ok(guitarAgent, 'expected guitar NPC');
     assert.ok(
-      guitarAgent.pieces.filter((p) => p.slot === 0).length >= 3 + 6,
-      'expected multi-part guitar assembly (body, soundhole, bridge, neck, headstock, strap) on SLOT_BODY',
+      guitarAgent.pieces.filter((p) => p.slot === 5).length >= 5 &&
+        guitarAgent.pieces.filter((p) => p.slot === 0).length >= 4,
+      'expected multi-part guitar assembly (body, soundhole, bridge, neck, headstock) on SLOT_PROP and strap on SLOT_BODY',
     );
 
     const maracasAgent = agents.find((a) => a.def.prop === 'maracas');
@@ -6095,4 +6134,186 @@ test('every trolley-infill-station has 2 runtime benches, 1 speaker, and 1 event
     [],
     `found unpopulated outer corridors >= 150 m²: ${unpopulated.join(', ')}`,
   );
+});
+
+test('articulated musician hand spheres and violin bow stay within geometric contact distance of SLOT_PROP grip targets across rhythm phases', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+    assert.ok(
+      batches.length > 0 && batches.length <= 28,
+      `expected <= 28 InstancedMeshes, got ${batches.length}`,
+    );
+
+    const agents = sys.getAgents();
+    const articulatedProps = new Set(['guitar', 'violin', 'trumpet', 'accordion']);
+    const articulatedCount = agents.filter((a) => articulatedProps.has(a.def.prop)).length;
+    assert.equal(articulatedCount, 31, 'expected 31 articulated musician NPCs in district');
+
+    const distPointToSeg = (p, a, b) => {
+      const ab = b.clone().sub(a);
+      const t = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / ab.lengthSq()));
+      return p.distanceTo(a.clone().addScaledVector(ab, t));
+    };
+
+    const distSegToSeg = (p1, q1, p2, q2) => {
+      let best = Infinity;
+      const tmp = new THREE.Vector3();
+      for (let i = 0; i <= 20; i++) {
+        tmp.lerpVectors(p1, q1, i / 20);
+        const d = distPointToSeg(tmp, p2, q2);
+        if (d < best) best = d;
+      }
+      return best;
+    };
+
+    const extractBodyLocalSlotMat = (agent, slot, expectedPos = null) => {
+      const piece = agent.pieces.find((p) => p.slot === slot);
+      assert.ok(piece, `expected piece on slot ${slot} for ${agent.def.id}`);
+      const batch = batches[piece.bucketIndex];
+      const invPiece = piece.localMatrix.clone().invert();
+      const moving =
+        agent.def.path.length >= 2 &&
+        agent.def.speed > 0.05 &&
+        agent.talkTimer <= 0 &&
+        agent.greetTimer <= 0 &&
+        agent.dwellTimer <= 0
+          ? 1
+          : 0;
+      const rPhase = agent.isMusical ? agent.rhythmPhase : agent.stride;
+      const bodyY =
+        Math.abs(Math.sin(moving ? agent.stride : rPhase)) *
+          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) +
+        agent.phrasePulse * 0.024;
+      const bodyMat = new THREE.Matrix4().makeRotationY(agent.yaw);
+      bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
+      const invBody = bodyMat.clone().invert();
+
+      const instMat = new THREE.Matrix4();
+      const slotMat = new THREE.Matrix4();
+      const localMat = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+
+      let bestMat = null;
+      let bestDist = Infinity;
+      for (let k = 0; k < batch.count; k++) {
+        batch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invPiece);
+        localMat.multiplyMatrices(invBody, slotMat);
+        pos.setFromMatrixPosition(localMat);
+        if (expectedPos) {
+          const d = pos.distanceTo(expectedPos);
+          if (d < 1e-3) return localMat.clone();
+        } else {
+          const d = pos.length();
+          if (d < 2.0 && d < bestDist) {
+            bestDist = d;
+            bestMat = localMat.clone();
+          }
+        }
+      }
+      assert.ok(bestMat, `could not locate packed slot ${slot} matrix for ${agent.def.id}`);
+      return bestMat;
+    };
+
+    const leftArmOrigin = new THREE.Vector3(-0.23, 1.22, 0);
+    const rightArmOrigin = new THREE.Vector3(0.23, 1.22, 0);
+    const handLocalL = new THREE.Vector3(-0.02, -0.5, 0);
+    const handLocalR = new THREE.Vector3(0.02, -0.5, 0);
+    const phases = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5, Math.PI * 2, Math.PI * 3];
+
+    for (const prop of ['guitar', 'violin', 'trumpet', 'accordion']) {
+      const npc = agents.find((a) => a.def.prop === prop);
+      assert.ok(npc, `expected NPC with prop=${prop}`);
+
+      npc.talkTimer = 0;
+      npc.waveTimer = 0;
+      npc.greetTimer = 0;
+      npc.dwellTimer = 0;
+      npc.greetCooldown = 20;
+
+      const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 1400);
+      camera.position.set(npc.x, npc.floor + 1.5, -npc.north + 4.0);
+      camera.lookAt(npc.x, npc.floor + 1.1, -npc.north);
+      camera.updateMatrixWorld();
+
+      for (const phase of phases) {
+        npc.rhythmPhase = phase;
+        sys.update(0.5, 0, camera, 1280, 720);
+
+        const armLMat = extractBodyLocalSlotMat(npc, 3, leftArmOrigin);
+        const armRMat = extractBodyLocalSlotMat(npc, 4, rightArmOrigin);
+        const propMat = extractBodyLocalSlotMat(npc, 5);
+
+        const handL = handLocalL.clone().applyMatrix4(armLMat);
+        const handR = handLocalR.clone().applyMatrix4(armRMat);
+
+        if (prop === 'guitar') {
+          const neckA = new THREE.Vector3(0, 0.14, 0).applyMatrix4(propMat);
+          const neckB = new THREE.Vector3(0, 0.56, 0).applyMatrix4(propMat);
+          const strumA = new THREE.Vector3(0, -0.1, -0.068).applyMatrix4(propMat);
+          const strumB = new THREE.Vector3(0, 0.12, -0.068).applyMatrix4(propMat);
+          const dL = distPointToSeg(handL, neckA, neckB);
+          const dR = distPointToSeg(handR, strumA, strumB);
+          assert.ok(
+            dL <= 0.06,
+            `guitar left hand must contact neck (<=0.06m) at phase=${phase.toFixed(2)}, got ${dL.toFixed(4)}m`,
+          );
+          assert.ok(
+            dR <= 0.06,
+            `guitar right hand must contact strum zone (<=0.06m) at phase=${phase.toFixed(2)}, got ${dR.toFixed(4)}m`,
+          );
+        } else if (prop === 'violin') {
+          const neckA = new THREE.Vector3(0, 0.12, 0).applyMatrix4(propMat);
+          const neckB = new THREE.Vector3(0, 0.36, 0).applyMatrix4(propMat);
+          const bodyA = new THREE.Vector3(0, -0.14, 0).applyMatrix4(propMat);
+          const bodyB = new THREE.Vector3(0, 0.14, 0).applyMatrix4(propMat);
+          const bowA = new THREE.Vector3(-0.38, -0.46, -0.05).applyMatrix4(armRMat);
+          const bowB = new THREE.Vector3(0.1, -0.46, -0.05).applyMatrix4(armRMat);
+          const dL = distPointToSeg(handL, neckA, neckB);
+          const dBow = distSegToSeg(bowA, bowB, bodyA, bodyB);
+          assert.ok(
+            dL <= 0.06,
+            `violin left hand must contact neck (<=0.06m) at phase=${phase.toFixed(2)}, got ${dL.toFixed(4)}m`,
+          );
+          assert.ok(
+            dBow <= 0.05,
+            `violin bow must align with strings (<=0.05m) at phase=${phase.toFixed(2)}, got ${dBow.toFixed(4)}m`,
+          );
+        } else if (prop === 'trumpet') {
+          const tubeA = new THREE.Vector3(0, -0.19, 0).applyMatrix4(propMat);
+          const tubeB = new THREE.Vector3(0, 0.19, 0).applyMatrix4(propMat);
+          const dL = distPointToSeg(handL, tubeA, tubeB);
+          const dR = distPointToSeg(handR, tubeA, tubeB);
+          assert.ok(
+            dL <= 0.065 && dR <= 0.065,
+            `trumpet hands must contact tube (<=0.065m) at phase=${phase.toFixed(2)}, got L=${dL.toFixed(4)}m R=${dR.toFixed(4)}m`,
+          );
+        } else if (prop === 'accordion') {
+          const scaleX = new THREE.Vector3().setFromMatrixScale(propMat).x;
+          const capL = new THREE.Box3(
+            new THREE.Vector3(-0.23 * scaleX, 1.04 - 0.17, -0.26 - 0.095),
+            new THREE.Vector3(-0.15 * scaleX, 1.04 + 0.17, -0.26 + 0.095),
+          );
+          const capR = new THREE.Box3(
+            new THREE.Vector3(0.15 * scaleX, 1.04 - 0.17, -0.26 - 0.095),
+            new THREE.Vector3(0.23 * scaleX, 1.04 + 0.17, -0.26 + 0.095),
+          );
+          const dL = capL.distanceToPoint(handL);
+          const dR = capR.distanceToPoint(handR);
+          assert.ok(
+            dL <= 0.02 && dR <= 0.02,
+            `accordion hands must track end-caps with zero air gap (<=0.02m) at phase=${phase.toFixed(2)} (scaleX=${scaleX.toFixed(2)}), got L=${dL.toFixed(4)}m R=${dR.toFixed(4)}m`,
+          );
+        }
+      }
+    }
+
+    sys.dispose();
+  });
 });
