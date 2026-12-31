@@ -565,6 +565,27 @@ test('Host gather status links aria-describedby on #hud-room-gather-all and anno
   assert.equal(gatherAnnounces().length, 3);
   assert.equal(gatherAnnounces().at(-1).text, t('room.hostGatherReady'));
 
+  // Silent host control refreshes (announce: false / handleRoomSettingsUpdated) must not emit gather announcements.
+  state = { ...state, selfStatus: 'busy' };
+  controller.render({ announce: false });
+  assert.equal(gatherAllEl.disabled, true);
+  assert.equal(gatherStatusEl.textContent, t('room.hostGatherUnavailable'));
+  assert.equal(
+    gatherAnnounces().length,
+    3,
+    'render({ announce: false }) must not announce gather status transitions',
+  );
+
+  state = { ...state, selfStatus: 'active' };
+  controller.handleRoomSettingsUpdated();
+  assert.equal(gatherAllEl.disabled, false);
+  assert.equal(gatherStatusEl.hidden, true);
+  assert.equal(
+    gatherAnnounces().length,
+    3,
+    'handleRoomSettingsUpdated() must not emit gather announcements',
+  );
+
   setLocale('ko');
   assert.match(t('room.hostGatherReady'), /[가-힣]/);
   setLocale('en');

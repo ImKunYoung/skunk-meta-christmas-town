@@ -154,6 +154,7 @@ export const MESSAGES_EN_HUD = {
   'connection.retryNow': 'Retry now',
   'connection.rejoinIn': 'Rejoin in {time}',
   'connection.rejoinRoom': 'Rejoin room',
+  'connection.tryRejoining': 'Try rejoining',
   'connection.returnArrival': 'Return to arrival',
   'emote.barAria': 'Avatar emotes',
   'emote.waveAria': 'Wave 1',
@@ -759,7 +760,7 @@ export const MESSAGES_EN_HUD = {
   'connection.kickedReady':
     'You were removed from this room by the host. You can try rejoining now or head to Main Plaza.',
   'connection.bannedByHost':
-    'You were banned from this room for this session. You can head to Main Plaza or return to arrival.',
+    'You were banned from this room for this session. If the host unbans you, you can try rejoining or head to Main Plaza.',
   'connection.voiceDegraded': 'Poor connection — some outgoing voice audio is being dropped.',
   'connection.signalBadgeInitialAria': 'Connection quality',
   'connection.signalGood': 'Good',
@@ -1034,6 +1035,7 @@ export const MESSAGES_EN_HUD = {
   'webcam.retry': 'Retry camera',
   'room.hostCamerasLockToggle': 'Lock audience cameras',
   'room.hostMegaphoneToggle': 'Megaphone',
+  'room.hostSpotlightLimitNote': 'Spotlight limit reached ({count}/{max})',
   'moderation.cameraLockedTitle': 'Audience cameras locked',
   'moderation.cameraLockedDetail':
     'The room host locked audience cameras. Only moderators can share video right now.',

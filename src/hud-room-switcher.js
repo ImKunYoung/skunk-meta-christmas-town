@@ -408,6 +408,7 @@ export const HOST_MODERATION_CONTROLS_HTML = `
     <button id="hud-room-cameras-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostCamerasLockToggle">Lock audience cameras</button>
     <button id="hud-room-chat-pause-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostChatPauseToggle">Pause room chat</button>
   </div>
+  <p id="hud-room-spotlight-limit-note" class="hud-room-note" hidden></p>
   <p id="hud-room-gather-status" class="hud-room-note" hidden></p>
 </div>
 `;
@@ -426,6 +427,7 @@ export const HOST_COHOSTS_AND_BANS_HTML = `
 `;
 
 const MAX_COHOSTS = 5;
+const MAX_SPOTLIGHT_SPEAKERS = 3;
 
 const HOST_TOPIC_CONTROLS_HTML = `
 <form id="hud-room-host-topic-form" class="room-custom-group" novalidate>
@@ -496,6 +498,7 @@ export function createHudRoomSwitcherController({
   now = () => Date.now(),
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
+  maxSpotlightSpeakers = MAX_SPOTLIGHT_SPEAKERS,
   getState,
 }) {
   const byIdEl = (id) => switcherEl?.querySelector(`#${id}`) ?? null;
@@ -554,6 +557,7 @@ export function createHudRoomSwitcherController({
   }
   const hostModerationLabelEl = byIdEl('hud-room-host-moderation-label');
   const megaphoneToggleEl = byIdEl('hud-room-megaphone-toggle');
+  const spotlightLimitNoteEl = byIdEl('hud-room-spotlight-limit-note');
   const gatherAllEl = byIdEl('hud-room-gather-all');
   const gatherStatusEl = byIdEl('hud-room-gather-status');
   const muteAllEl = byIdEl('hud-room-mute-all');
@@ -1525,13 +1529,37 @@ export function createHudRoomSwitcherController({
     const spotlightSpeakerIds = Array.isArray(roomSettings?.spotlightSpeakerIds)
       ? roomSettings.spotlightSpeakerIds
       : [];
+    const resolvedMaxSpotlightSpeakers =
+      Number.isFinite(maxSpotlightSpeakers) && maxSpotlightSpeakers > 0
+        ? Math.floor(maxSpotlightSpeakers)
+        : MAX_SPOTLIGHT_SPEAKERS;
     const isMegaphoneActive = Boolean(selfId && spotlightSpeakerIds.includes(selfId));
+    const megaphoneAtLimit =
+      !isMegaphoneActive && spotlightSpeakerIds.length >= resolvedMaxSpotlightSpeakers;
     if (megaphoneToggleEl) {
       megaphoneToggleEl.textContent = t('room.hostMegaphoneToggle');
       megaphoneToggleEl.setAttribute('aria-pressed', String(isMegaphoneActive));
       megaphoneToggleEl.classList.toggle('is-active', isMegaphoneActive);
       megaphoneToggleEl.dataset.state = isMegaphoneActive ? 'on' : 'off';
+      setElementDisabled(megaphoneToggleEl, megaphoneAtLimit, {
+        doc: getDoc(),
+        candidates: [gatherAllEl, muteAllEl, lowerAllHandsEl, unlistedToggleEl, summaryEl],
+      });
+      megaphoneToggleEl.title = megaphoneAtLimit
+        ? t('moderation.spotlightLimitReached', { max: resolvedMaxSpotlightSpeakers })
+        : '';
     }
+    setInlineStatusState({
+      statusEl: spotlightLimitNoteEl,
+      controls: megaphoneToggleEl,
+      message: megaphoneAtLimit
+        ? t('room.hostSpotlightLimitNote', {
+            count: spotlightSpeakerIds.length,
+            max: resolvedMaxSpotlightSpeakers,
+          })
+        : '',
+      announce: false,
+    });
     if (gatherAllEl) {
       gatherAllEl.textContent = t('room.hostGatherAll');
     }
@@ -1561,7 +1589,6 @@ export function createHudRoomSwitcherController({
       sessionName: state.sessionName ?? '',
       coHosts: state.coHosts ?? null,
     });
-    syncGatherCooldownUI();
     syncGatherCooldownUI({ announce });
   }
 
@@ -1804,12 +1831,18 @@ export function createHudRoomSwitcherController({
   });
 
   megaphoneToggleEl?.addEventListener('click', () => {
+    if (megaphoneToggleEl.disabled) return;
     const state = getState?.();
     const selfId = state?.selfId ?? null;
     const activeIds = Array.isArray(state?.roomSettings?.spotlightSpeakerIds)
       ? state.roomSettings.spotlightSpeakerIds
       : [];
+    const resolvedMaxSpotlightSpeakers =
+      Number.isFinite(maxSpotlightSpeakers) && maxSpotlightSpeakers > 0
+        ? Math.floor(maxSpotlightSpeakers)
+        : MAX_SPOTLIGHT_SPEAKERS;
     const active = Boolean(selfId && activeIds.includes(selfId));
+    if (!active && activeIds.length >= resolvedMaxSpotlightSpeakers) return;
     onSetMegaphone?.(!active);
   });
 

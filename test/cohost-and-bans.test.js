@@ -1535,6 +1535,7 @@ test('co-host and session ban i18n keys exist in EN and KO with matching placeho
     'room.bannedError',
     'status.bannedByHost',
     'connection.bannedByHost',
+    'connection.tryRejoining',
     'moderation.ban',
     'moderation.banAria',
     'moderation.banConfirm',
