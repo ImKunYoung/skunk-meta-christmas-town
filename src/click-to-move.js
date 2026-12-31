@@ -26,7 +26,9 @@ const MAX_ADAPTIVE_STEP = 1.8;
 const DEFAULT_MIN_FLOOR = -6;
 const DEFAULT_MAX_FLOOR = 64;
 const FLOOR_MATCH_TOLERANCE = 0.38;
-const STALL_PROGRESS_EPS = 0.012;
+const STALL_MIN_SPEED = 0.35;
+const STALL_MIN_STEP_EPS = 1e-5;
+const STALL_MAX_STEP_EPS = 0.012;
 
 export function classifyCanvasPointerRelease({
   startX,
@@ -415,10 +417,7 @@ export function createClickToMoveController({
       remaining < approachSlowdownRadius &&
       approachSlowdownRadius > arrivalRadius
     ) {
-      const floorSpeed = Math.min(
-        baseSpeed,
-        Math.max(minApproachSpeed, (STALL_PROGRESS_EPS * 1.5) / dt),
-      );
+      const floorSpeed = Math.min(baseSpeed, minApproachSpeed);
       const t = Math.max(
         0,
         Math.min(1, (remaining - arrivalRadius) / (approachSlowdownRadius - arrivalRadius)),
@@ -440,8 +439,12 @@ export function createClickToMoveController({
       ? Math.hypot(activeWaypoint.x - resolved.x, activeWaypoint.north - resolved.north)
       : remaining;
     const progress = remaining - nextRemaining;
+    const stallEps = Math.max(
+      STALL_MIN_STEP_EPS,
+      Math.min(STALL_MIN_SPEED * dt, STALL_MAX_STEP_EPS, stepDistance * 0.5),
+    );
 
-    if (!resolved || (moved < STALL_PROGRESS_EPS && progress < STALL_PROGRESS_EPS)) {
+    if (!resolved || (moved < stallEps && progress < stallEps)) {
       stalledMs += dt * 1000;
       if (stalledMs >= stallTimeoutMs) {
         if (!replanned && activePathfinder) {
