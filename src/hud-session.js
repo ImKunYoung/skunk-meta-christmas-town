@@ -20,6 +20,7 @@ import {
   benches,
   canStand,
   events,
+  findStandableOffset,
   floorAt,
   getFloorBounds,
   moveFloor,
@@ -48,6 +49,13 @@ import {
   visitorProfilesEqual,
 } from '../shared/profile.js';
 import { DEFAULT_ROOM_ID, isAutoOverflowRoom, isOverflowRoomId } from '../shared/rooms.js';
+import {
+  BENCH_SIT_MAX_HORIZONTAL,
+  BENCH_SIT_MAX_VERTICAL,
+  computeBenchSlotPose,
+  normalizeSitDrop,
+  STANDARD_SIT_BODY_DROP,
+} from '../shared/seating.js';
 import {
   FULL_VOLUME_METRES,
   resolvePrivateVoiceZone,
@@ -1600,6 +1608,7 @@ export function createHudSession(bridge) {
   let lastRideMoveHintAt = -Infinity;
   let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, stopRequested }
   let sitting = false;
+  let activeBenchSeat = null; // { bench, benchId, slotIndex, sitDrop, returnPose: { x, north, floor } }
   const moveEnvelope = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
   let photoMode = false;
   let photoZoomFov = PHOTO_FOV_DEFAULT;
@@ -4515,7 +4524,7 @@ export function createHudSession(bridge) {
     if (!sitting) {
       for (const b of benches) {
         const d = Math.hypot(x - b.x, north - b.north);
-        if (d <= 2.45 && Math.abs(floor - b.floor) <= 1.4) {
+        if (d <= BENCH_SIT_MAX_HORIZONTAL && Math.abs(floor - b.floor) <= BENCH_SIT_MAX_VERTICAL) {
           const locBench = localizeBench(b);
           candidates.push({
             id: `bench:${b.id}`,
@@ -4638,6 +4647,54 @@ export function createHudSession(bridge) {
     });
   }
 
+  function resolveLocalBenchReturnPose(seat) {
+    const ret = seat?.returnPose;
+    if (
+      ret &&
+      Number.isFinite(ret.x) &&
+      Number.isFinite(ret.north) &&
+      Number.isFinite(ret.floor) &&
+      canStand(ret.x, ret.north, ret.floor)
+    ) {
+      return { x: ret.x, north: ret.north, floor: ret.floor };
+    }
+    const bench = seat?.bench;
+    const originX = bench?.x ?? self?.x ?? 0;
+    const originNorth = bench?.north ?? self?.north ?? 0;
+    const originFloor = bench?.floor ?? self?.floor ?? 0;
+    const baseAngle = Number.isFinite(bench?.yaw) ? bench.yaw : (self?.angle ?? 0);
+    const offset = findStandableOffset(originX, originNorth, originFloor, {
+      radii: [0.85, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0],
+      baseAngle,
+    });
+    if (offset && canStand(offset.x, offset.north, offset.floor)) {
+      return { x: offset.x, north: offset.north, floor: offset.floor };
+    }
+    return null;
+  }
+
+  function restoreBenchSeatReturnPose({ notifyServer = true } = {}) {
+    if (!activeBenchSeat) return false;
+    const seat = activeBenchSeat;
+    activeBenchSeat = null;
+    if (self) {
+      const exitPose = resolveLocalBenchReturnPose(seat);
+      if (exitPose) {
+        self.x = exitPose.x;
+        self.north = exitPose.north;
+        self.floor = exitPose.floor;
+      }
+      delete self.sitDrop;
+      world.snapLocalVisuals(self);
+      districtMap?.syncSelf({ positionChanged: true });
+      positionDirty = true;
+    }
+    if (notifyServer && socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'seat', mode: 'stand' }));
+    }
+    return true;
+  }
+
   function warpToPlatform(dest, lineId) {
     cancelClickToMove({ clearHover: true });
     wayfinding?.stopFollowing({ reason: 'transit', silent: true });
@@ -4646,9 +4703,11 @@ export function createHudSession(bridge) {
     navInput.pendingWalk = null;
     dirty = false;
     positionDirty = false;
+    activeBenchSeat = null;
     if (sitting) {
       sitting = false;
       if (self) self.sitting = false;
+      if (self) delete self.sitDrop;
       world?.setSitting(false);
       dirty = true;
     }
@@ -4668,10 +4727,20 @@ export function createHudSession(bridge) {
 
     if (act.type === 'stand') {
       if (sitting) {
+        const hadBenchSeat = restoreBenchSeatReturnPose({ notifyServer: true });
         sitting = false;
-        if (self) self.sitting = false;
+        if (self) {
+          self.sitting = false;
+          delete self.sitDrop;
+        }
         world.setSitting(false);
-        dirty = true;
+        if (!hadBenchSeat) {
+          dirty = true;
+        } else {
+          dirty = false;
+          lastMove = performance.now();
+          updatePlace();
+        }
       }
       showToast(t('toast.stoodUpTitle'), t('toast.stoodUpDetail'));
       checkInteractions();
@@ -4688,9 +4757,15 @@ export function createHudSession(bridge) {
       cancelClickToMove({ clearHover: true });
       wayfinding?.stopFollowing({ reason: 'transit', silent: true });
       moveEnvelope.reset();
+      if (activeBenchSeat) {
+        restoreBenchSeatReturnPose({ notifyServer: false });
+      }
       if (sitting) dirty = true;
       sitting = false;
-      if (self) self.sitting = false;
+      if (self) {
+        self.sitting = false;
+        delete self.sitDrop;
+      }
       world.setSitting(false);
       manualSelectionId = null;
       manualSelectionOrigin = null;
@@ -4757,13 +4832,39 @@ export function createHudSession(bridge) {
       cancelClickToMove({ clearHover: true });
       wayfinding?.stopFollowing({ reason: 'sit', silent: true });
       moveEnvelope.reset();
+      const returnPose = canStand(self.x, self.north, self.floor)
+        ? { x: self.x, north: self.north, floor: self.floor }
+        : (findStandableOffset(self.x, self.north, self.floor, {
+            radii: [0.85, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0],
+            baseAngle: act.bench.yaw,
+          }) ?? { x: self.x, north: self.north, floor: self.floor });
+      const slotPose = computeBenchSlotPose(act.bench, 0);
+      activeBenchSeat = {
+        bench: act.bench,
+        benchId: act.bench.id,
+        slotIndex: slotPose.slotIndex,
+        sitDrop: slotPose.sitDrop,
+        returnPose,
+      };
       sitting = true;
-      if (self) self.sitting = true;
-      world.setSitting(true, act.bench.yaw);
+      self.x = slotPose.x;
+      self.north = slotPose.north;
+      self.floor = slotPose.floor;
       self.angle = act.bench.yaw;
-      dirty = true;
+      self.sitting = true;
+      self.sitDrop = slotPose.sitDrop;
+      world.setSitting(true, act.bench.yaw, slotPose.sitDrop);
+      world.snapLocalVisuals(self);
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'seat', mode: 'sit', benchId: act.bench.id }));
+        dirty = false;
+        lastMove = performance.now();
+      } else {
+        dirty = true;
+      }
       lookController.syncAimMarker();
-      districtMap?.syncSelf({ positionChanged: false });
+      districtMap?.syncSelf({ positionChanged: true });
+      updatePlace();
       world.celebrate('lanterns', self.x, self.north, self.floor);
       playNotes([261.63, 329.63, 392.0], 'sine', 0.09, 0.85);
       const locBench = localizeBench(act.bench);
@@ -4907,10 +5008,14 @@ export function createHudSession(bridge) {
       if (spot.sit) {
         cancelClickToMove({ clearHover: true });
         moveEnvelope.reset();
+        const hadBenchSeat = sitting ? restoreBenchSeatReturnPose({ notifyServer: true }) : false;
         sitting = !sitting;
-        if (self) self.sitting = sitting;
+        if (self) {
+          self.sitting = sitting;
+          if (!sitting) delete self.sitDrop;
+        }
         world.setSitting(sitting);
-        dirty = true;
+        dirty = !hadBenchSeat;
         if (sitting) {
           world.celebrate(spot.event, self.x, self.north, self.floor);
           playNotes([293.66, 369.99, 440.0, 587.33]);
@@ -6298,9 +6403,15 @@ export function createHudSession(bridge) {
           isRiding: () => Boolean(riding),
           isSitting: () => sitting,
           clearSitting: () => {
-            if (sitting) dirty = true;
+            if (sitting) {
+              restoreBenchSeatReturnPose({ notifyServer: true });
+              dirty = true;
+            }
             sitting = false;
-            if (self) self.sitting = false;
+            if (self) {
+              self.sitting = false;
+              delete self.sitDrop;
+            }
             world.setSitting(false);
           },
           areaFor,
@@ -9374,6 +9485,7 @@ export function createHudSession(bridge) {
     world.clear(preserveCameraMode ? { preserveCameraMode: true } : undefined);
     riding = null;
     sitting = false;
+    activeBenchSeat = null;
     moveEnvelope.reset();
     actionCandidates = [];
     manualSelectionId = null;
@@ -9580,6 +9692,9 @@ export function createHudSession(bridge) {
         ? preservedStatusExpiresAt
         : normalizeStatusExpiresAt(packet.self?.statusExpiresAt),
       sitting: Boolean(packet.self?.sitting),
+      sitDrop: Number.isFinite(packet.self?.sitDrop)
+        ? normalizeSitDrop(packet.self.sitDrop, STANDARD_SIT_BODY_DROP)
+        : undefined,
       handRaised: Boolean(packet.self?.handRaised),
       handRaisedAt: normalizeHandRaisedAt(packet.self?.handRaised, packet.self?.handRaisedAt),
       profile: isRoomSwitch
@@ -9770,6 +9885,9 @@ export function createHudSession(bridge) {
         statusEmoji: normalizeCustomStatusEmoji(player.statusEmoji),
         statusExpiresAt: normalizeStatusExpiresAt(player.statusExpiresAt),
         sitting: Boolean(player.sitting),
+        sitDrop: Number.isFinite(player.sitDrop)
+          ? normalizeSitDrop(player.sitDrop, STANDARD_SIT_BODY_DROP)
+          : undefined,
         handRaised: Boolean(player.handRaised),
         handRaisedAt: normalizeHandRaisedAt(player.handRaised, player.handRaisedAt),
         profile: normalizeVisitorProfile(player.profile),
@@ -10363,6 +10481,9 @@ export function createHudSession(bridge) {
             statusEmoji: normalizeCustomStatusEmoji(packet.player.statusEmoji),
             statusExpiresAt: normalizeStatusExpiresAt(packet.player.statusExpiresAt),
             sitting: Boolean(packet.player.sitting),
+            sitDrop: Number.isFinite(packet.player.sitDrop)
+              ? normalizeSitDrop(packet.player.sitDrop, STANDARD_SIT_BODY_DROP)
+              : undefined,
             handRaised: Boolean(packet.player.handRaised),
             handRaisedAt: normalizeHandRaisedAt(
               packet.player.handRaised,
@@ -10414,6 +10535,11 @@ export function createHudSession(bridge) {
             remote.floor = packet.floor;
             remote.angle = packet.angle;
             remote.sitting = Boolean(packet.sitting);
+            if (remote.sitting && Number.isFinite(packet.sitDrop)) {
+              remote.sitDrop = normalizeSitDrop(packet.sitDrop, STANDARD_SIT_BODY_DROP);
+            } else {
+              delete remote.sitDrop;
+            }
             wayfinding?.handleRemoteMove(remote);
             scheduleRosterRefresh();
             districtMap?.markVisitorDirty(packet.id);
@@ -10434,6 +10560,11 @@ export function createHudSession(bridge) {
             remote.floor = entry.floor;
             remote.angle = entry.angle;
             remote.sitting = Boolean(entry.sitting);
+            if (remote.sitting && Number.isFinite(entry.sitDrop)) {
+              remote.sitDrop = normalizeSitDrop(entry.sitDrop, STANDARD_SIT_BODY_DROP);
+            } else {
+              delete remote.sitDrop;
+            }
             wayfinding?.handleRemoteMove(remote);
             world.update(entry);
             districtMap?.markVisitorDirty(entry.id);
@@ -10601,9 +10732,78 @@ export function createHudSession(bridge) {
           }
           break;
         }
+        case 'seat': {
+          if (!self) break;
+          if (packet.mode === 'sit') {
+            if (!sitting || (activeBenchSeat && activeBenchSeat.benchId !== packet.benchId)) {
+              break;
+            }
+            const nextDrop = Number.isFinite(packet.sitDrop)
+              ? normalizeSitDrop(packet.sitDrop, STANDARD_SIT_BODY_DROP)
+              : STANDARD_SIT_BODY_DROP;
+            const matchedBench =
+              activeBenchSeat?.bench ?? benches.find((b) => b.id === packet.benchId) ?? null;
+            activeBenchSeat = {
+              bench: matchedBench,
+              benchId: packet.benchId,
+              slotIndex: Number.isInteger(packet.slotIndex) ? packet.slotIndex : 0,
+              sitDrop: nextDrop,
+              returnPose: activeBenchSeat?.returnPose ?? null,
+            };
+            moveEnvelope.reset();
+            sitting = true;
+            self.x = packet.x;
+            self.north = packet.north;
+            self.floor = packet.floor;
+            if (Number.isFinite(packet.angle)) self.angle = packet.angle;
+            self.sitting = true;
+            self.sitDrop = nextDrop;
+            world.setSitting(true, self.angle, nextDrop);
+            world.snapLocalVisuals(self);
+            lookController.syncAimMarker();
+            districtMap?.syncSelf({ positionChanged: true });
+            updatePlace();
+            checkInteractions();
+          } else if (packet.mode === 'stand') {
+            activeBenchSeat = null;
+            sitting = false;
+            self.x = packet.x;
+            self.north = packet.north;
+            self.floor = packet.floor;
+            if (Number.isFinite(packet.angle)) self.angle = packet.angle;
+            self.sitting = false;
+            delete self.sitDrop;
+            world.setSitting(false);
+            world.snapLocalVisuals(self);
+            districtMap?.syncSelf({ positionChanged: true });
+            updatePlace();
+            checkInteractions();
+          }
+          break;
+        }
+        case 'seat_rejected': {
+          if (!self || !activeBenchSeat) break;
+          if (packet.benchId && activeBenchSeat.benchId !== packet.benchId) break;
+          restoreBenchSeatReturnPose({ notifyServer: false });
+          sitting = false;
+          self.sitting = false;
+          delete self.sitDrop;
+          world.setSitting(false);
+          dirty = false;
+          updatePlace();
+          checkInteractions();
+          break;
+        }
         case 'position':
           if (!self) break;
           moveEnvelope.reset();
+          if (activeBenchSeat && canStand(packet.x, packet.north, packet.floor)) {
+            activeBenchSeat = null;
+            sitting = false;
+            self.sitting = false;
+            delete self.sitDrop;
+            world.setSitting(false);
+          }
           self.x = packet.x;
           self.north = packet.north;
           self.floor = packet.floor;
@@ -10616,8 +10816,10 @@ export function createHudSession(bridge) {
           riding = null;
           world.setRiding(false);
           lastRideMoveHintAt = -Infinity;
+          activeBenchSeat = null;
           sitting = false;
           self.sitting = false;
+          delete self.sitDrop;
           world.setSitting(false);
           navInput.pendingWalk = null;
           moveEnvelope.reset();
@@ -11696,6 +11898,9 @@ export function createHudSession(bridge) {
     const running = clickToMoveMod.isDoubleClickGround(lastGroundClick, clickSample);
     lastGroundClick = clickSample;
     if (sitting) {
+      restoreBenchSeatReturnPose({ notifyServer: true });
+    }
+    if (sitting) {
       sitting = false;
       self.sitting = false;
       world.setSitting(false);
@@ -12046,8 +12251,10 @@ export function createHudSession(bridge) {
     }
     if (dt && (hasManualMove || navInput.pendingWalk)) {
       if (sitting) {
+        restoreBenchSeatReturnPose({ notifyServer: true });
         sitting = false;
         self.sitting = false;
+        delete self.sitDrop;
         world.setSitting(false);
         dirty = true;
       }

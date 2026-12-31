@@ -107,7 +107,8 @@ export function pickVisitorFromRay({
     const minX = actor.x - halfWidth;
     const maxX = actor.x + halfWidth;
     const minY = actor.y;
-    const maxY = actor.y + Math.max(0.4, height - SIT_BODY_DROP * sitBlend);
+    const effectiveDrop = Number.isFinite(actor.sitDrop) ? actor.sitDrop : SIT_BODY_DROP;
+    const maxY = actor.y + Math.max(0.4, height - effectiveDrop * sitBlend);
     const minZ = actor.z - halfWidth;
     const maxZ = actor.z + halfWidth;
 

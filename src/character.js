@@ -19,6 +19,7 @@ import {
   normalizePresenceStatus,
   resolveEffectivePresence,
 } from '../shared/presence.js';
+import { normalizeSitDrop, STANDARD_SIT_BODY_DROP } from '../shared/seating.js';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import {
   addPiece,
@@ -114,9 +115,19 @@ const POS_EPSILON = 1e-4;
 const YAW_EPSILON = 1e-4;
 const PACE_EPSILON = 0.001;
 export const NAMEPLATE_BASE_Y = 1.91;
-export const SIT_BODY_DROP = 0.155;
-export const SIT_LEG_PITCH = 1.42;
-export const SIT_KNEE_PITCH = -1.38;
+export const SIT_BODY_DROP = STANDARD_SIT_BODY_DROP;
+const THIGH_LENGTH = -CALAVERA_KNEE_PIVOT.y;
+
+export function computeSeatedLegAngles(sitDrop = SIT_BODY_DROP) {
+  const drop = normalizeSitDrop(sitDrop, SIT_BODY_DROP);
+  const cosAlpha = Math.max(-1, Math.min(1, (THIGH_LENGTH - drop) / THIGH_LENGTH));
+  const legPitch = Math.acos(cosAlpha);
+  return { legPitch, kneePitch: -legPitch };
+}
+
+const DEFAULT_SEATED_LEG_ANGLES = computeSeatedLegAngles(SIT_BODY_DROP);
+export const SIT_LEG_PITCH = DEFAULT_SEATED_LEG_ANGLES.legPitch;
+export const SIT_KNEE_PITCH = DEFAULT_SEATED_LEG_ANGLES.kneePitch;
 export const SIT_ARM_PITCH = 0.42;
 
 // Transform slot indices per remote visitor
@@ -700,6 +711,13 @@ function stepAvatarMotion(
 export function computeAvatarPose(state, emoteScratch, outPose) {
   const { activeEmote, stride, pace } = state;
   const sitBlend = Math.min(1, Math.max(0, state.sitBlend ?? 0));
+  const effectiveDrop = Number.isFinite(state.sitDrop)
+    ? normalizeSitDrop(state.sitDrop, SIT_BODY_DROP)
+    : SIT_BODY_DROP;
+  const { legPitch: seatedLegPitch, kneePitch: seatedKneePitch } =
+    effectiveDrop === SIT_BODY_DROP
+      ? DEFAULT_SEATED_LEG_ANGLES
+      : computeSeatedLegAngles(effectiveDrop);
   const walkWeight = 1 - sitBlend;
   const emoteElapsed = emoteScratch.elapsed;
   const emoteEnv = emoteScratch.env;
@@ -717,16 +735,16 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
   const emoteBounce = bodyBounce * (1 - 0.5 * sitBlend);
   outPose.emoteBounce = emoteBounce;
   outPose.bodyY =
-    Math.abs(Math.sin(stride)) * pace * 0.029 * walkWeight - SIT_BODY_DROP * sitBlend + emoteBounce;
+    Math.abs(Math.sin(stride)) * pace * 0.029 * walkWeight - effectiveDrop * sitBlend + emoteBounce;
   outPose.bodyTilt = bodyTilt;
 
   const sinStride = Math.sin(stride);
   for (let li = 0; li < 2; li++) {
     const side = li === 0 ? -1 : 1;
     const swing = sinStride * pace * side;
-    outPose.legX[li] = swing * 0.58 * walkWeight + SIT_LEG_PITCH * sitBlend;
+    outPose.legX[li] = swing * 0.58 * walkWeight + seatedLegPitch * sitBlend;
     if (outPose.kneeX) {
-      outPose.kneeX[li] = sitBlend > 0 ? SIT_KNEE_PITCH * sitBlend : 0;
+      outPose.kneeX[li] = sitBlend > 0 ? seatedKneePitch * sitBlend : 0;
     }
     const restArmX = -swing * 0.43 * walkWeight + SIT_ARM_PITCH * sitBlend;
     const baseArmZ = side * 0.12;
@@ -834,6 +852,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       targetAngle: player.angle,
       sitting: isSitting,
       sitBlend: isSitting ? 1 : 0,
+      sitDrop: normalizeSitDrop(player.sitDrop, SIT_BODY_DROP),
       stride: 0,
       pace: 0,
       status: normalizePresenceStatus(player.status),
@@ -850,6 +869,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       packedZ: NaN,
       packedRotY: NaN,
       packedSitBlend: NaN,
+      packedSitDrop: NaN,
       packedHandRaised: false,
       packedPace: NaN,
       packedEmote: null,
@@ -886,19 +906,25 @@ export function createCharacterSystem(scene, names, options = {}) {
     ensureBatchCapacity();
 
     return {
-      update({ x, north, floor, angle: heading, sitting }) {
+      update({ x, north, floor, angle: heading, sitting, sitDrop }) {
         actor.targetX = x;
         actor.targetY = floor;
         actor.targetZ = -north;
         actor.targetAngle = heading;
         actor.sitting = Boolean(sitting);
+        if (actor.sitting) {
+          actor.sitDrop = normalizeSitDrop(sitDrop, SIT_BODY_DROP);
+        }
       },
-      snap({ x, north, floor, angle: heading, sitting }) {
+      snap({ x, north, floor, angle: heading, sitting, sitDrop }) {
         if (Number.isFinite(x)) actor.targetX = x;
         if (Number.isFinite(floor)) actor.targetY = floor;
         if (Number.isFinite(north)) actor.targetZ = -north;
         if (Number.isFinite(heading)) actor.targetAngle = heading;
         if (sitting !== undefined) actor.sitting = Boolean(sitting);
+        if (actor.sitting) {
+          actor.sitDrop = normalizeSitDrop(sitDrop, SIT_BODY_DROP);
+        }
         snapAvatarMotion(actor);
         actor.packedIndex = -1;
       },
@@ -993,6 +1019,9 @@ export function createCharacterSystem(scene, names, options = {}) {
     actor.targetZ = -player.north;
     actor.targetAngle = player.angle;
     actor.sitting = Boolean(player.sitting);
+    if (actor.sitting) {
+      actor.sitDrop = normalizeSitDrop(player.sitDrop, SIT_BODY_DROP);
+    }
   }
 
   function setVoice(id, state) {
@@ -1166,6 +1195,7 @@ export function createCharacterSystem(scene, names, options = {}) {
           actor.z === actor.packedZ &&
           actor.rotY === actor.packedRotY &&
           actor.sitBlend === actor.packedSitBlend &&
+          actor.sitDrop === actor.packedSitDrop &&
           actor.handRaised === actor.packedHandRaised;
 
         if (canSkipPack) {
@@ -1228,6 +1258,7 @@ export function createCharacterSystem(scene, names, options = {}) {
           actor.packedZ = actor.z;
           actor.packedRotY = actor.rotY;
           actor.packedSitBlend = actor.sitBlend;
+          actor.packedSitDrop = actor.sitDrop;
           actor.packedHandRaised = actor.handRaised;
           actor.packedPace = actor.pace;
           actor.packedEmote = actor.activeEmote;
@@ -1237,7 +1268,11 @@ export function createCharacterSystem(scene, names, options = {}) {
 
         // Dirty-checked nameplate and chat/emote bubble projection
         const emoteBounce = canSkipPack ? 0 : poseScratch.emoteBounce;
-        const labelY = actor.y + NAMEPLATE_BASE_Y - SIT_BODY_DROP * actor.sitBlend + emoteBounce;
+        const labelY =
+          actor.y +
+          NAMEPLATE_BASE_Y -
+          (Number.isFinite(actor.sitDrop) ? actor.sitDrop : SIT_BODY_DROP) * actor.sitBlend +
+          emoteBounce;
         const anchorLabel = !isLocal || actor.nameplateEnabled ? actor.label : null;
         let bubbleAnchorVisible;
         if (anchorLabel) {
@@ -1446,6 +1481,7 @@ export function createCharacter(scene, names, player) {
     targetAngle: player.angle,
     sitting: initialSitting,
     sitBlend: initialSitting ? 1 : 0,
+    sitDrop: normalizeSitDrop(player.sitDrop, SIT_BODY_DROP),
     stride: 0,
     pace: 0,
     handRaised: Boolean(player.handRaised),
@@ -1495,19 +1531,25 @@ export function createCharacter(scene, names, player) {
   }
 
   return {
-    update({ x, north, floor, angle: heading, sitting }) {
+    update({ x, north, floor, angle: heading, sitting, sitDrop }) {
       motion.targetX = x;
       motion.targetY = floor;
       motion.targetZ = -north;
       motion.targetAngle = heading;
       motion.sitting = Boolean(sitting);
+      if (motion.sitting) {
+        motion.sitDrop = normalizeSitDrop(sitDrop, SIT_BODY_DROP);
+      }
     },
-    snap({ x, north, floor, angle: heading, sitting }) {
+    snap({ x, north, floor, angle: heading, sitting, sitDrop }) {
       if (Number.isFinite(x)) motion.targetX = x;
       if (Number.isFinite(floor)) motion.targetY = floor;
       if (Number.isFinite(north)) motion.targetZ = -north;
       if (Number.isFinite(heading)) motion.targetAngle = heading;
       if (sitting !== undefined) motion.sitting = Boolean(sitting);
+      if (motion.sitting) {
+        motion.sitDrop = normalizeSitDrop(sitDrop, SIT_BODY_DROP);
+      }
       snapAvatarMotion(motion);
       root.position.set(motion.x, motion.y, motion.z);
       root.rotation.y = motion.rotY;
@@ -1579,7 +1621,7 @@ export function createCharacter(scene, names, player) {
       const labelY =
         root.position.y +
         NAMEPLATE_BASE_Y -
-        SIT_BODY_DROP * motion.sitBlend +
+        (Number.isFinite(motion.sitDrop) ? motion.sitDrop : SIT_BODY_DROP) * motion.sitBlend +
         poseScratch.emoteBounce;
       const anchorLabel = nameplateEnabled ? label : null;
       let bubbleAnchorVisible;
