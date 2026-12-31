@@ -6,6 +6,7 @@ import {
   CAFE_TERRACE_SPEC,
   CASA_HEARTH_SPEC,
   getLanternPavilionCornerXN,
+  getTrolleyInfillLandingPiers,
   LANTERN_PAVILION_SPEC,
   localToWorldXN,
   PLAZA_KIOSK_SPEC,
@@ -219,6 +220,16 @@ function deriveTrolleyInfillStation(def, out) {
         ]);
       }
     }
+  }
+
+  for (const pier of getTrolleyInfillLandingPiers(def)) {
+    out.circles.push([
+      pier.x,
+      pier.north,
+      TROLLEY_INFILL_STATION_SPEC.landingPierRadius,
+      groundFloor,
+      pier.yTop,
+    ]);
   }
 }
 

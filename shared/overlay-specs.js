@@ -147,7 +147,84 @@ export const TROLLEY_INFILL_STATION_SPEC = Object.freeze({
   towerPillarTopOffset: 0.9,
   towerPillarRadiusScale: 1.0,
   towerPillarRadius: OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom,
+  towerPillarCapHeight: 0.08,
+  towerPillarCapWidth: Number((OVERLAY_GEOMETRY_SPECS.pillar.radiusTop * 2 + 0.06).toFixed(6)),
+  landingSlabThickness: 0.32,
+  landingPierInset: 0.16,
+  landingPierRadiusScale: 1.0,
+  landingPierRadius: OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom,
+  landingElevatedEps: 0.35,
+  landingPierDedupeEps: 0.25,
 });
+
+export function getTrolleyInfillLandingPiers(def) {
+  const landings = Array.isArray(def?.landings) ? def.landings : [];
+  if (landings.length === 0) return [];
+  const floor = Number.isFinite(def.floor) ? def.floor : 0;
+  const groundFloor = Number.isFinite(def.groundFloor) ? def.groundFloor : floor - 6;
+  const dedupeEps = TROLLEY_INFILL_STATION_SPEC.landingPierDedupeEps;
+  const towerCorners = [];
+
+  if (Array.isArray(def.towerBounds) && def.towerBounds.length >= 4) {
+    const [tx0, tx1, tn0, tn1] = def.towerBounds;
+    const inset = TROLLEY_INFILL_STATION_SPEC.towerCornerInset;
+    for (const tx of [tx0 + inset, tx1 - inset]) {
+      for (const tn of [tn0 + inset, tn1 - inset]) {
+        towerCorners.push([tx, tn]);
+      }
+    }
+  }
+
+  const piers = [];
+  for (let i = 0; i < landings.length; i++) {
+    const l = landings[i];
+    if (!Array.isArray(l) || l.length < 5) continue;
+    const ly = l[4];
+    const pierTop = ly - TROLLEY_INFILL_STATION_SPEC.landingSlabThickness;
+    if (
+      !Number.isFinite(ly) ||
+      ly <= groundFloor + TROLLEY_INFILL_STATION_SPEC.landingElevatedEps ||
+      pierTop <= groundFloor
+    ) {
+      continue;
+    }
+    const lMinX = Math.min(l[0], l[1]);
+    const lMaxX = Math.max(l[0], l[1]);
+    const lMinN = Math.min(l[2], l[3]);
+    const lMaxN = Math.max(l[2], l[3]);
+    const lw = Math.max(0.5, lMaxX - lMinX);
+    const ld = Math.max(0.5, lMaxN - lMinN);
+    const insetX = Math.min(TROLLEY_INFILL_STATION_SPEC.landingPierInset, lw * 0.25);
+    const insetN = Math.min(TROLLEY_INFILL_STATION_SPEC.landingPierInset, ld * 0.25);
+
+    for (const px of [lMinX + insetX, lMaxX - insetX]) {
+      for (const pn of [lMinN + insetN, lMaxN - insetN]) {
+        let coveredByTower = false;
+        for (let t = 0; t < towerCorners.length; t++) {
+          if (Math.hypot(px - towerCorners[t][0], pn - towerCorners[t][1]) <= dedupeEps) {
+            coveredByTower = true;
+            break;
+          }
+        }
+        if (coveredByTower) continue;
+
+        let merged = false;
+        for (let p = 0; p < piers.length; p++) {
+          if (Math.hypot(px - piers[p].x, pn - piers[p].north) <= dedupeEps) {
+            if (pierTop > piers[p].yTop) piers[p].yTop = pierTop;
+            merged = true;
+            break;
+          }
+        }
+        if (!merged) {
+          piers.push({ x: px, north: pn, yTop: pierTop });
+        }
+      }
+    }
+  }
+
+  return piers;
+}
 
 export const RUNTIME_BENCH_PARTS = Object.freeze([
   // Seat, plush wine cushion, carved backrest, and gold crest (local -Z faces forward)

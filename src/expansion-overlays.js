@@ -4,6 +4,7 @@ import {
   CAFE_TERRACE_SPEC,
   CASA_HEARTH_SPEC,
   getLanternPavilionCornerXN,
+  getTrolleyInfillLandingPiers,
   LANTERN_PAVILION_SPEC,
   localToWorldXZ,
   OVERLAY_GEOMETRY_SPECS,
@@ -1256,6 +1257,17 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     allSlabs.push({ minX: lMinX, maxX: lMaxX, minN: lMinN, maxN: lMaxN, y: ly, isDeck: false });
   }
 
+  // Grounded underside support piers for elevated landings (stacked footprints deduplicated)
+  for (const pier of getTrolleyInfillLandingPiers(def)) {
+    pushPillar(
+      pier.x,
+      pierFloor,
+      pier.yTop,
+      -pier.north,
+      TROLLEY_INFILL_STATION_SPEC.landingPierRadiusScale,
+    );
+  }
+
   // Compute guardrail openings for deck and each landing from abutting flights, same-height slabs, and ground entries
   const EDGE_EPS = 0.2;
   const HEIGHT_EPS = 0.35;
@@ -1359,16 +1371,22 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     const fcz = -((f[2] + f[3]) * 0.5);
     const run = axis === 'x' ? fw : runN;
     const width = axis === 'x' ? runN : fw;
-    const steps = Math.max(4, Math.min(6, Math.round(run / 1.6)));
+    const stepsFromRun = Math.round(run / 0.42);
+    const stepsFromRise = Math.ceil(Math.abs(dh) / 0.18);
+    const steps = Math.max(4, Math.min(60, Math.max(stepsFromRun, stepsFromRise)));
     const treadRun = run / steps;
     const stepRise = Math.abs(dh) / steps;
-    const treadThick = Math.max(0.16, stepRise + 0.06);
+    const treadThick = Math.max(0.08, Math.min(0.2, stepRise + 0.03));
     const treadWidth = Math.max(0.2, width - 0.06);
-    const stanchionCount = run >= 14 ? 3 : 2;
+    const stanchionCount = Math.max(2, Math.ceil(run / 2.8) + 1);
     if (axis === 'x') {
       const slopeLen = Math.hypot(fw, dh);
       const pitch = Math.atan2(dh, fw);
       const rotation = [0, 0, pitch];
+      farCollector.push(barXGeo, stoneMat, [fcx, fcy, fcz], {
+        rotation,
+        scale: [slopeLen, 0.24, treadWidth],
+      });
       // Stepped stone treads and overlapping risers (ends sit inside the twin stringers)
       for (let i = 0; i < steps; i++) {
         const t = (i + 0.5) / steps;
@@ -1404,6 +1422,10 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
       const slopeLen = Math.hypot(runN, dh);
       const pitch = Math.atan2(dh, runN);
       const rotation = [pitch, 0, 0];
+      farCollector.push(barZGeo, stoneMat, [fcx, fcy, fcz], {
+        rotation,
+        scale: [treadWidth, 0.24, slopeLen],
+      });
       // Stepped stone treads and overlapping risers (ends sit inside the twin stringers)
       for (let i = 0; i < steps; i++) {
         const t = (i + 0.5) / steps;
@@ -1440,14 +1462,22 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   if (def.towerBounds) {
     const [tx0, tx1, tn0, tn1] = def.towerBounds;
     const inset = TROLLEY_INFILL_STATION_SPEC.towerCornerInset;
+    const pillarTopY = floor + TROLLEY_INFILL_STATION_SPEC.towerPillarTopOffset;
+    const capW = TROLLEY_INFILL_STATION_SPEC.towerPillarCapWidth;
+    const capH = TROLLEY_INFILL_STATION_SPEC.towerPillarCapHeight;
     for (const tx of [tx0 + inset, tx1 - inset]) {
       for (const tz of [-(tn0 + inset), -(tn1 - inset)]) {
         pushPillar(
           tx,
           pierFloor,
-          floor + TROLLEY_INFILL_STATION_SPEC.towerPillarTopOffset,
+          pillarTopY,
           tz,
           TROLLEY_INFILL_STATION_SPEC.towerPillarRadiusScale,
+        );
+        collector.pushBox(
+          [tx, anchorOnTop(pillarTopY, capH, 0.01), tz],
+          [capW, capH, capW],
+          stoneMat,
         );
       }
     }

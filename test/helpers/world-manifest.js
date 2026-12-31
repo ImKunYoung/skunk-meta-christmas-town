@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { collectTransitPlatforms } from '../../shared/navigation-shared.js';
+import { getTrolleyInfillLandingPiers } from '../../shared/overlay-specs.js';
 
 const HANGUL_RE = /[가-힣]/;
 const MUSICAL_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'singer']);
@@ -43,7 +44,7 @@ export function countSolidOverlayProps(overlayList) {
     } else if (overlay.kind === 'cafe-terrace') {
       count += 6;
     } else if (overlay.kind === 'trolley-infill-station') {
-      count += 8 + (overlay.towerBounds ? 4 : 0);
+      count += 8 + (overlay.towerBounds ? 4 : 0) + getTrolleyInfillLandingPiers(overlay).length;
     } else if (overlay.kind === 'casa-hearth') {
       count += 3;
     }
