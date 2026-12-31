@@ -264,6 +264,7 @@ export const MESSAGES_KO_HUD = {
     '이미지를 보내려면 다시 연결해 주세요. 오프라인 대기열은 텍스트만 지원합니다.',
   'chat.imageUploading': '이미지 업로드 중…',
   'chat.imageLoading': '이미지 불러오는 중…',
+  'chat.imageLoadedAnnounce': '이미지를 불러왔습니다',
   'chat.imageLoadErrorTitle': '이미지를 불러올 수 없습니다',
   'chat.imageLoadErrorHint': '연결 상태를 확인한 뒤 다시 시도해 주세요.',
   'chat.imageRetry': '다시 시도',

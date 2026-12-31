@@ -262,6 +262,7 @@ export const MESSAGES_EN_HUD = {
   'chat.imageOfflineRejected': 'Reconnect to send images. Offline queueing supports text only.',
   'chat.imageUploading': 'Uploading image…',
   'chat.imageLoading': 'Loading image…',
+  'chat.imageLoadedAnnounce': 'Image loaded',
   'chat.imageLoadErrorTitle': 'Could not load image',
   'chat.imageLoadErrorHint': 'Check your connection and try again.',
   'chat.imageRetry': 'Retry',
