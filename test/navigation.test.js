@@ -24,6 +24,7 @@ import {
   deriveRuntimeBenchColliders,
   deriveRuntimeColliders,
 } from '../shared/overlay-colliders.js';
+import { getTrolleyInfillLandingPiers } from '../shared/overlay-specs.js';
 import { countSolidOverlayProps, worldCounts } from './helpers/world-manifest.js';
 
 const FLOOR_EPSILON = 1e-6;
@@ -3435,6 +3436,14 @@ test('derived runtime colliders block all 124 solid overlay prop footprints and 
             });
           }
         }
+      }
+      for (const pier of getTrolleyInfillLandingPiers(overlay)) {
+        solidProps.push({
+          label: `${overlay.id} landing pier`,
+          x: pier.x,
+          north: pier.north,
+          floor: overlay.groundFloor,
+        });
       }
     } else if (overlay.kind === 'casa-hearth') {
       const yaw = overlay.yaw ?? 0;

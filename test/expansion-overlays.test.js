@@ -15,6 +15,10 @@ import {
   OVERLAY_COLLIDER_KINDS,
   validateOverlayDiscovery,
 } from '../shared/overlay-colliders.js';
+import {
+  getTrolleyInfillLandingPiers,
+  TROLLEY_INFILL_STATION_SPEC,
+} from '../shared/overlay-specs.js';
 import { getTrolleySpecs, normalizeTrolleySpecs } from '../shared/transit.js';
 import {
   buildExpansionOverlays,
@@ -2698,11 +2702,12 @@ test('all production overlays ground every pillar, plinth, pier, and deck within
           it.size.x < 1.0 &&
           it.size.z < 1.0,
       );
-      const expectedPierCount = def.towerBounds ? 8 : 4;
+      const expectedPierCount =
+        4 + (def.towerBounds ? 4 : 0) + getTrolleyInfillLandingPiers(def).length;
       assert.equal(
         deepPiers.length,
         expectedPierCount,
-        `${def.id}: expected ${expectedPierCount} viaduct/tower piers`,
+        `${def.id}: expected ${expectedPierCount} viaduct/tower/landing piers`,
       );
       for (const pier of deepPiers) {
         assert.ok(
@@ -3000,4 +3005,267 @@ test('every terrace-bridge, station-stair, and trolley-infill-station railing sp
       }
     }
   }
+});
+
+test('all trolley-infill-station elevated landings have grounded piers, capped tower pillars, stringer-contained treads, proportional stanchions, far ramp slabs, and groundFloor-bounded colliders', () => {
+  const stations = overlays.filter((o) => o.kind === 'trolley-infill-station');
+  assert.equal(stations.length, 6, 'expected 6 trolley-infill-station overlays');
+
+  const registry = createExpansionOverlayRegistry();
+  const makePools = () => {
+    const geometries = {
+      map: new Map(),
+      get(key, factory) {
+        if (!this.map.has(key)) this.map.set(key, factory());
+        return this.map.get(key);
+      },
+    };
+    const materials = {
+      map: new Map(),
+      get(key, spec) {
+        if (!this.map.has(key)) this.map.set(key, { key, spec });
+        return this.map.get(key);
+      },
+    };
+    return { geometries, materials };
+  };
+
+  let totalElevatedLandings = 0;
+  let totalCheckedFlights = 0;
+  let towerStationCount = 0;
+
+  for (const def of stations) {
+    const pools = makePools();
+    const res = registry.get('trolley-infill-station')(def, pools);
+    const pillarGeo = pools.geometries.map.get('pillar');
+    const boxGeo = pools.geometries.map.get('unit-box');
+    const postGeo = pools.geometries.map.get('post-prism');
+    const barXGeo = pools.geometries.map.get('bar-prism-x');
+    const barZGeo = pools.geometries.map.get('bar-prism-z');
+
+    const groundFloor = Number.isFinite(def.groundFloor) ? def.groundFloor : def.floor - 6;
+    const pierFloor = Number.isFinite(def.pierFloor)
+      ? Math.min(groundFloor, def.pierFloor)
+      : groundFloor;
+
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+
+    const pillars = res.instances
+      .filter((inst) => inst.geometry === pillarGeo)
+      .map((inst) => {
+        inst.matrix.decompose(pos, quat, scl);
+        const halfH = scl.y * 1.8;
+        return { x: pos.x, n: -pos.z, minY: pos.y - halfH, maxY: pos.y + halfH };
+      });
+
+    // 1. Every elevated landing must have vertical support piers at all 4 corners from slab underside down to pierFloor
+    const expectedLandingPiers = getTrolleyInfillLandingPiers(def);
+    for (let i = 0; i < expectedLandingPiers.length; i++) {
+      for (let j = i + 1; j < expectedLandingPiers.length; j++) {
+        const dist = Math.hypot(
+          expectedLandingPiers[i].x - expectedLandingPiers[j].x,
+          expectedLandingPiers[i].north - expectedLandingPiers[j].north,
+        );
+        assert.ok(
+          dist > TROLLEY_INFILL_STATION_SPEC.landingPierDedupeEps,
+          `${def.id}: duplicate stacked landing pier at (${expectedLandingPiers[i].x.toFixed(2)}, ${expectedLandingPiers[i].north.toFixed(2)})`,
+        );
+      }
+    }
+
+    for (const l of def.landings ?? []) {
+      const ly = l[4];
+      const slabUnderside = ly - TROLLEY_INFILL_STATION_SPEC.landingSlabThickness;
+      if (ly <= groundFloor + TROLLEY_INFILL_STATION_SPEC.landingElevatedEps) continue;
+      totalElevatedLandings += 1;
+      const lMinX = Math.min(l[0], l[1]);
+      const lMaxX = Math.max(l[0], l[1]);
+      const lMinN = Math.min(l[2], l[3]);
+      const lMaxN = Math.max(l[2], l[3]);
+      const insetX = Math.min(
+        TROLLEY_INFILL_STATION_SPEC.landingPierInset,
+        Math.max(0.5, lMaxX - lMinX) * 0.25,
+      );
+      const insetN = Math.min(
+        TROLLEY_INFILL_STATION_SPEC.landingPierInset,
+        Math.max(0.5, lMaxN - lMinN) * 0.25,
+      );
+      for (const cx of [lMinX + insetX, lMaxX - insetX]) {
+        for (const cn of [lMinN + insetN, lMaxN - insetN]) {
+          const support = pillars.find(
+            (p) =>
+              Math.hypot(p.x - cx, p.n - cn) <= TROLLEY_INFILL_STATION_SPEC.landingPierDedupeEps &&
+              Math.abs(p.minY - pierFloor) <= 0.05 &&
+              p.maxY >= slabUnderside - 0.05,
+          );
+          assert.ok(
+            support,
+            `${def.id}: elevated landing at y=${ly} corner (${cx.toFixed(2)}, ${cn.toFixed(2)}) lacks vertical pier to pierFloor=${pierFloor}`,
+          );
+        }
+      }
+    }
+
+    // 2. All towerBounds corner pillars must have a top stone cap closing the open cylinder rim
+    if (Array.isArray(def.towerBounds) && def.towerBounds.length >= 4) {
+      towerStationCount += 1;
+      const [tx0, tx1, tn0, tn1] = def.towerBounds;
+      const inset = TROLLEY_INFILL_STATION_SPEC.towerCornerInset;
+      const pillarTopY = def.floor + TROLLEY_INFILL_STATION_SPEC.towerPillarTopOffset;
+      const capBoxes = res.instances
+        .filter((inst) => inst.geometry === boxGeo && inst.material.key === 'stone')
+        .map((inst) => {
+          inst.matrix.decompose(pos, quat, scl);
+          return { x: pos.x, y: pos.y, n: -pos.z, sx: scl.x, sy: scl.y, sz: scl.z };
+        });
+      for (const tx of [tx0 + inset, tx1 - inset]) {
+        for (const tn of [tn0 + inset, tn1 - inset]) {
+          const cap = capBoxes.find(
+            (b) =>
+              Math.hypot(b.x - tx, b.n - tn) < 0.02 &&
+              b.y - b.sy * 0.5 <= pillarTopY + 1e-4 &&
+              b.y + b.sy * 0.5 >= pillarTopY + 0.04 &&
+              b.sx >= 0.28 &&
+              b.sz >= 0.28,
+          );
+          assert.ok(
+            cap,
+            `${def.id}: towerBounds pillar at (${tx.toFixed(2)}, ${tn.toFixed(2)}) missing top cap at y=${pillarTopY}`,
+          );
+        }
+      }
+    }
+
+    // 3. Every stair flight must keep treads strictly inside the 0.26m sloped stringer envelope,
+    //    scale stanchions proportionally to run, and emit a simplified far-LOD ramp slab
+    const stoneInstances = res.instances.filter((inst) => inst.material.key === 'stone');
+    const farStoneBars = res.farInstances.filter(
+      (inst) =>
+        inst.material.key === 'stone' && (inst.geometry === barXGeo || inst.geometry === barZGeo),
+    );
+    assert.equal(
+      farStoneBars.length,
+      (def.flights ?? []).length,
+      `${def.id}: expected 1 far-LOD ramp slab per flight`,
+    );
+
+    for (let fi = 0; fi < (def.flights ?? []).length; fi++) {
+      totalCheckedFlights += 1;
+      const f = def.flights[fi];
+      const fMinX = Math.min(f[0], f[1]);
+      const fMaxX = Math.max(f[0], f[1]);
+      const fMinN = Math.min(f[2], f[3]);
+      const fMaxN = Math.max(f[2], f[3]);
+      const hStart = f[4];
+      const hEnd = f[5];
+      const dh = hEnd - hStart;
+      const fAxis = f[6] === 'x' ? 'x' : 'y';
+      const run = fAxis === 'x' ? fMaxX - fMinX : fMaxN - fMinN;
+      const width = fAxis === 'x' ? fMaxN - fMinN : fMaxX - fMinX;
+      const slopeLen = Math.hypot(run, dh);
+      const cosPitch = run / slopeLen;
+      const stringerHalfVert = 0.13 / cosPitch;
+
+      const treadGeo = fAxis === 'x' ? barZGeo : barXGeo;
+      const treads = stoneInstances
+        .filter((inst) => inst.geometry === treadGeo)
+        .map((inst) => {
+          inst.matrix.decompose(pos, quat, scl);
+          return { x: pos.x, y: pos.y, n: -pos.z, sx: scl.x, sy: scl.y, sz: scl.z };
+        })
+        .filter((t) => {
+          const widthDim = fAxis === 'x' ? t.sz : t.sx;
+          return (
+            Math.abs(widthDim - Math.max(0.2, width - 0.06)) < 0.05 &&
+            t.x >= fMinX - 0.05 &&
+            t.x <= fMaxX + 0.05 &&
+            t.n >= fMinN - 0.05 &&
+            t.n <= fMaxN + 0.05 &&
+            t.y >= Math.min(hStart, hEnd) - 0.5 &&
+            t.y <= Math.max(hStart, hEnd) + 0.1
+          );
+        });
+      assert.ok(
+        treads.length >= Math.ceil(Math.abs(dh) / 0.18),
+        `${def.id} F${fi}: expected rise-proportional step count, got ${treads.length}`,
+      );
+
+      for (const tread of treads) {
+        const treadHalfRun = (fAxis === 'x' ? tread.sx : tread.sz) * 0.5;
+        const coord = fAxis === 'x' ? tread.x : tread.n;
+        const startCoord = fAxis === 'x' ? f[0] : f[2];
+        const treadBottom = tread.y - tread.sy * 0.5;
+        for (const endCoord of [coord - treadHalfRun, coord + treadHalfRun]) {
+          const tParam = (endCoord - startCoord) / run;
+          const stringerBottomAtEnd = hStart + tParam * dh - 0.16 - stringerHalfVert;
+          assert.ok(
+            treadBottom >= stringerBottomAtEnd - 1e-4,
+            `${def.id} F${fi}: tread bottom (${treadBottom.toFixed(3)}) protrudes below stringer bottom (${stringerBottomAtEnd.toFixed(3)})`,
+          );
+        }
+      }
+
+      const stanchions = stoneInstances
+        .filter((inst) => inst.geometry === postGeo)
+        .map((inst) => {
+          inst.matrix.decompose(pos, quat, scl);
+          return { x: pos.x, y: pos.y, n: -pos.z, sx: scl.x, sy: scl.y, sz: scl.z };
+        })
+        .filter(
+          (p) =>
+            Math.abs(p.sx - 0.08) < 1e-3 &&
+            Math.abs(p.sz - 0.08) < 1e-3 &&
+            Math.abs(p.sy - 0.94) < 1e-3 &&
+            p.x >= fMinX - 0.05 &&
+            p.x <= fMaxX + 0.05 &&
+            p.n >= fMinN - 0.05 &&
+            p.n <= fMaxN + 0.05 &&
+            p.y >= Math.min(hStart, hEnd) - 0.5 &&
+            p.y <= Math.max(hStart, hEnd) + 1.0,
+        );
+      const expectedPerSide = Math.max(2, Math.ceil(run / 2.8) + 1);
+      assert.equal(
+        stanchions.length,
+        expectedPerSide * 2,
+        `${def.id} F${fi}: expected ${expectedPerSide * 2} proportional stanchions for run=${run.toFixed(2)}m, got ${stanchions.length}`,
+      );
+      if (def.id === 'trolley-station-lower-city' && fi === 1) {
+        assert.ok(
+          stanchions.length >= 16,
+          `trolley-station-lower-city F1 (20.9m run) expected >= 16 stanchions, got ${stanchions.length}`,
+        );
+      }
+    }
+
+    // 4. Navigation colliders include every generated landing pier bounded below by groundFloor
+    const colliders = deriveOverlayColliders([def]);
+    for (const pier of expectedLandingPiers) {
+      const match = colliders.circles.find(
+        ([cx, cn, r, bottom, top]) =>
+          Math.hypot(cx - pier.x, cn - pier.north) < 1e-4 &&
+          Math.abs(r - TROLLEY_INFILL_STATION_SPEC.landingPierRadius) < 1e-4 &&
+          Math.abs(bottom - groundFloor) < 1e-4 &&
+          Math.abs(top - pier.yTop) < 1e-4,
+      );
+      assert.ok(
+        match,
+        `${def.id}: missing groundFloor-bounded collider for landing pier at (${pier.x.toFixed(2)}, ${pier.north.toFixed(2)})`,
+      );
+    }
+    for (const [, , , bottom] of colliders.circles) {
+      assert.ok(
+        bottom >= groundFloor - 1e-6,
+        `${def.id}: collider bottom ${bottom} drops below groundFloor=${groundFloor}`,
+      );
+    }
+  }
+
+  assert.equal(towerStationCount, 4, 'expected 4 towerBounds stations verified');
+  assert.equal(totalCheckedFlights, 27, 'expected all 27 flights verified');
+  assert.ok(
+    totalElevatedLandings >= 25,
+    `expected all elevated landings verified, got ${totalElevatedLandings}`,
+  );
 });

@@ -251,17 +251,25 @@ test('integration: startEarlyRoomJoin buffers real server welcome + peer join + 
   });
 
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timed out waiting for welcome')), 5000);
-    const poll = setInterval(() => {
-      if (early.connection.readyState === WebSocket.OPEN) {
-        // Wait briefly for server welcome message to arrive into the buffer
-        clearInterval(poll);
-        setTimeout(() => {
-          clearTimeout(timer);
-          resolve();
-        }, 80);
-      }
-    }, 10);
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('timed out waiting for welcome'));
+    }, 5000);
+    const onMessage = () => {
+      cleanup();
+      resolve();
+    };
+    const onClose = () => {
+      cleanup();
+      reject(new Error('socket closed before welcome arrived'));
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      early.connection.removeEventListener('message', onMessage);
+      early.connection.removeEventListener('close', onClose);
+    };
+    early.connection.addEventListener('message', onMessage);
+    early.connection.addEventListener('close', onClose);
   });
 
   const handoff = early.attach();
