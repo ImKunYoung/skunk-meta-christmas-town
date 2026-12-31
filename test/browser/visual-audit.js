@@ -2,20 +2,19 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as joinPath, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { GRAPHICS_STORAGE_KEYS } from '../../src/graphics.js';
-import {
-  captureFailureScreenshots,
-  joinVisitor,
-  launchBrowser,
-  startCityServer,
-  waitForJoinReady,
-} from '../helpers/browser.js';
-import { diffPngBuffers } from '../helpers/image-diff.js';
+import { captureFailureScreenshots, launchBrowser, startCityServer } from '../helpers/browser.js';
 import {
   flattenManifestAngles,
   VISUAL_AUDIT_CATEGORIES,
   VISUAL_AUDIT_MANIFEST,
 } from '../helpers/visual-audit-manifest.js';
+import {
+  createAuditContext,
+  diffAndWriteBaselinePng,
+  navigateAndJoinAuditView,
+  parseAuditCliArgs,
+  runWorkerShardedBatch,
+} from './audit-harness.js';
 
 export const VISUAL_AUDIT_VIEWPORT = Object.freeze({ width: 1280, height: 720 });
 const DEFAULT_SCALE_FACTOR = 0.5;
@@ -26,147 +25,39 @@ const WORKER_COUNT = 2;
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const TRACKED_EVIDENCE_DIR = joinPath(REPO_ROOT, 'evidence', 'visual-audit');
 
-function readRequiredFlagValue(argv, index, flagName) {
-  const value = argv[index + 1];
-  if (!value || value.startsWith('--')) {
-    throw new Error(`Missing argument for ${flagName}`);
-  }
-  return value;
-}
-
 export function parseVisualAuditCliArgs(argv = process.argv.slice(2), env = process.env) {
-  const options = {
-    outDir: env?.EVIDENCE_DIR ? resolvePath(env.EVIDENCE_DIR) : null,
-    baselineDir: env?.VISUAL_AUDIT_BASELINE_DIR ? resolvePath(env.VISUAL_AUDIT_BASELINE_DIR) : null,
-    diffDir: null,
-    maxDiffRatio: null,
-    channelTolerance: 2,
-    scaleFactor: DEFAULT_SCALE_FACTOR,
-    categories: null,
-    viewpoints: null,
-    assertDiff: true,
-    saveEvidence: false,
-  };
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === '--no-assert') {
-      options.assertDiff = false;
-    } else if (arg === '--save-evidence') {
-      options.saveEvidence = true;
-    } else if (arg === '--out') {
-      options.outDir = resolvePath(readRequiredFlagValue(argv, i, '--out'));
-      i += 1;
-    } else if (arg.startsWith('--out=')) {
-      const value = arg.slice('--out='.length);
-      if (!value) throw new Error('Missing argument for --out');
-      options.outDir = resolvePath(value);
-    } else if (arg === '--baseline' || arg === '--before') {
-      options.baselineDir = resolvePath(readRequiredFlagValue(argv, i, arg));
-      i += 1;
-    } else if (arg.startsWith('--baseline=') || arg.startsWith('--before=')) {
-      const value = arg.slice(arg.indexOf('=') + 1);
-      if (!value) throw new Error(`Missing argument for ${arg.split('=')[0]}`);
-      options.baselineDir = resolvePath(value);
-    } else if (arg === '--diff-dir') {
-      options.diffDir = resolvePath(readRequiredFlagValue(argv, i, '--diff-dir'));
-      i += 1;
-    } else if (arg.startsWith('--diff-dir=')) {
-      const value = arg.slice('--diff-dir='.length);
-      if (!value) throw new Error('Missing argument for --diff-dir');
-      options.diffDir = resolvePath(value);
-    } else if (arg === '--max-diff-ratio') {
-      const value = Number(readRequiredFlagValue(argv, i, '--max-diff-ratio'));
-      if (!Number.isFinite(value) || value < 0 || value > 1) {
-        throw new Error('Expected --max-diff-ratio between 0 and 1');
-      }
-      options.maxDiffRatio = value;
-      i += 1;
-    } else if (arg.startsWith('--max-diff-ratio=')) {
-      const value = Number(arg.slice('--max-diff-ratio='.length));
-      if (!Number.isFinite(value) || value < 0 || value > 1) {
-        throw new Error('Expected --max-diff-ratio between 0 and 1');
-      }
-      options.maxDiffRatio = value;
-    } else if (arg === '--channel-tolerance') {
-      const value = Number(readRequiredFlagValue(argv, i, '--channel-tolerance'));
-      if (!Number.isFinite(value) || value < 0 || value > 255) {
-        throw new Error('Expected --channel-tolerance between 0 and 255');
-      }
-      options.channelTolerance = value;
-      i += 1;
-    } else if (arg.startsWith('--channel-tolerance=')) {
-      const value = Number(arg.slice('--channel-tolerance='.length));
-      if (!Number.isFinite(value) || value < 0 || value > 255) {
-        throw new Error('Expected --channel-tolerance between 0 and 255');
-      }
-      options.channelTolerance = value;
-    } else if (arg === '--scale') {
-      const value = Number(readRequiredFlagValue(argv, i, '--scale'));
-      if (!Number.isFinite(value) || value <= 0 || value > 2) {
-        throw new Error('Expected --scale between 0 and 2');
-      }
-      options.scaleFactor = value;
-      i += 1;
-    } else if (arg.startsWith('--scale=')) {
-      const value = Number(arg.slice('--scale='.length));
-      if (!Number.isFinite(value) || value <= 0 || value > 2) {
-        throw new Error('Expected --scale between 0 and 2');
-      }
-      options.scaleFactor = value;
-    } else if (arg === '--categories') {
-      options.categories = readRequiredFlagValue(argv, i, '--categories')
-        .split(',')
-        .map((c) => c.trim())
-        .filter(Boolean);
-      i += 1;
-    } else if (arg.startsWith('--categories=')) {
-      options.categories = arg
-        .slice('--categories='.length)
-        .split(',')
-        .map((c) => c.trim())
-        .filter(Boolean);
-    } else if (arg === '--viewpoints') {
-      options.viewpoints = readRequiredFlagValue(argv, i, '--viewpoints')
-        .split(',')
-        .map((v) => v.trim())
-        .filter(Boolean);
-      i += 1;
-    } else if (arg.startsWith('--viewpoints=')) {
-      options.viewpoints = arg
-        .slice('--viewpoints='.length)
-        .split(',')
-        .map((v) => v.trim())
-        .filter(Boolean);
-    } else {
-      throw new Error(`Unknown CLI argument: ${arg}`);
-    }
-  }
+  const options = parseAuditCliArgs(argv, {
+    defaults: {
+      outDir: env?.EVIDENCE_DIR ? resolvePath(env.EVIDENCE_DIR) : null,
+      baselineDir: env?.VISUAL_AUDIT_BASELINE_DIR
+        ? resolvePath(env.VISUAL_AUDIT_BASELINE_DIR)
+        : null,
+      diffDir: null,
+      maxDiffRatio: null,
+      channelTolerance: 2,
+      scaleFactor: DEFAULT_SCALE_FACTOR,
+      categories: null,
+      viewpoints: null,
+      assertDiff: true,
+      saveEvidence: false,
+    },
+    missingDirectoryPrefix: 'Missing argument',
+    missingValuePrefix: 'Missing argument',
+    assertOptionKey: 'assertDiff',
+    allowBeforeAlias: true,
+    allowDiffOptions: true,
+    allowSaveEvidence: true,
+    listFlags: {
+      '--categories': 'categories',
+      '--viewpoints': 'viewpoints',
+    },
+  });
 
   if (options.saveEvidence && !options.outDir) {
     options.outDir = TRACKED_EVIDENCE_DIR;
   }
 
   return options;
-}
-
-async function waitForAnimationFrames(page, count = SETTLE_FRAMES) {
-  await page.evaluate(
-    (frames) =>
-      new Promise((resolve) => {
-        let remaining = frames;
-        const step = () => {
-          remaining -= 1;
-          if (remaining <= 0) {
-            resolve();
-            return;
-          }
-          requestAnimationFrame(step);
-        };
-        requestAnimationFrame(step);
-      }),
-    count,
-  );
 }
 
 export async function compareAuditDirectories({
@@ -182,25 +73,14 @@ export async function compareAuditDirectories({
   const exceeded = [];
 
   for (const angle of angles) {
-    const fileName = `${angle.name}.png`;
-    const beforeBytes = await readFile(joinPath(beforeDir, fileName));
-    const afterBytes = await readFile(joinPath(afterDir, fileName));
-    const diff = diffPngBuffers(afterBytes, beforeBytes, {
+    const afterBytes = await readFile(joinPath(afterDir, `${angle.name}.png`));
+    const summary = await diffAndWriteBaselinePng({
+      name: angle.name,
+      currentBytes: afterBytes,
+      baselineDir: beforeDir,
+      diffDir,
       channelTolerance,
-      emitDiffPng: Boolean(diffDir),
     });
-    const diffFile = diffDir && diff.diffPng ? `${angle.name}-diff.png` : null;
-    if (diffFile) {
-      await writeFile(joinPath(diffDir, diffFile), diff.diffPng);
-    }
-    const summary = {
-      changedPixels: diff.changedPixels,
-      totalPixels: diff.totalPixels,
-      changedRatio: Number(diff.changedRatio.toFixed(6)),
-      maxChannelDelta: diff.maxChannelDelta,
-      meanAbsoluteError: Number(diff.meanAbsoluteError.toFixed(4)),
-      diffFile,
-    };
     results[angle.name] = summary;
     if (maxDiffRatio !== null && summary.changedRatio > maxDiffRatio) {
       exceeded.push({ name: angle.name, changedRatio: summary.changedRatio, maxDiffRatio });
@@ -250,102 +130,52 @@ export async function runVisualAudit(options = {}) {
   const unorderedCaptures = {};
 
   async function captureBatch(batch, workerIndex) {
-    const context = await browser.newContext({
+    const { context, page, setActiveLabel } = await createAuditContext(browser, {
       viewport: VISUAL_AUDIT_VIEWPORT,
-      deviceScaleFactor: scaleFactor,
+      scaleFactor,
       reducedMotion: 'reduce',
-    });
-    const page = await context.newPage();
-    page.setDefaultTimeout(60_000);
-
-    await page.route('**/*', (route) => {
-      const url = route.request().url();
-      if (url.startsWith(server.origin) || url.startsWith('data:') || url.startsWith('blob:')) {
-        return route.continue();
-      }
-      errors.push(`Blocked external request: ${url}`);
-      return route.abort();
-    });
-
-    await page.addInitScript(
-      ([presetKey, bloomKey]) => {
-        try {
-          window.localStorage.setItem(presetKey, 'medium');
-          window.localStorage.setItem(bloomKey, 'false');
-          window.localStorage.setItem('coco.onboardingDone', '1');
-        } catch {
-          // Ignore unavailable storage.
-        }
-      },
-      [GRAPHICS_STORAGE_KEYS.preset, GRAPHICS_STORAGE_KEYS.bloom],
-    );
-
-    let activeAngle = 'init';
-    page.on('pageerror', (err) => errors.push(`[${activeAngle}] pageerror: ${err.message}`));
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') errors.push(`[${activeAngle}] console.error: ${msg.text()}`);
+      blockExternalRequests: true,
+      origin: server.origin,
+      graphicsPreset: 'medium',
+      bloom: false,
+      preserveExistingStorage: false,
+      errors,
     });
 
     const roomParam = `room=visual-audit-worker-${workerIndex}`;
     try {
       let isFirst = true;
       for (const angle of batch) {
-        activeAngle = angle.name;
+        setActiveLabel(angle.name);
         const startedAt = Date.now();
-        const separator = angle.query.includes('?') ? '&' : '?';
-        const url = `${server.origin}/${angle.query}${separator}${roomParam}`;
 
         try {
-          if (isFirst) {
-            await Promise.all([
-              ...['ciudad.glb', 'draco_decoder'].map((resource) =>
-                page.waitForResponse((res) => res.url().includes(resource) && res.ok(), {
-                  timeout: TIMEOUT_MS,
-                }),
-              ),
-              page.goto(url, { waitUntil: 'domcontentloaded' }),
-            ]);
-            isFirst = false;
-          } else {
-            await page.goto(url, { waitUntil: 'domcontentloaded' });
-          }
-
-          await waitForJoinReady(page, { timeout: TIMEOUT_MS });
-          await joinVisitor(page, {
-            name: 'Auditor',
-            clickStrategy: 'dispatchEvent',
-            joinReadyTimeout: TIMEOUT_MS,
-            readyTimeout: TIMEOUT_MS,
+          await navigateAndJoinAuditView(page, {
+            origin: server.origin,
+            query: angle.query,
+            roomParam,
+            waitForAssets: isFirst,
+            timeout: TIMEOUT_MS,
+            visitorName: 'Auditor',
+            settleMs: SETTLE_MS,
+            settleFrames: SETTLE_FRAMES,
           });
-          await page.waitForTimeout(SETTLE_MS);
-          await waitForAnimationFrames(page, SETTLE_FRAMES);
+          isFirst = false;
 
           const fileName = `${angle.name}.png`;
           const filePath = joinPath(outDir, fileName);
           const pngBytes = await page.screenshot({ type: 'png', animations: 'disabled' });
           await writeFile(filePath, pngBytes);
 
-          let diffSummary = null;
-          if (baselineDir) {
-            const baselinePath = joinPath(baselineDir, fileName);
-            const baselineBytes = await readFile(baselinePath);
-            const diff = diffPngBuffers(pngBytes, baselineBytes, {
-              channelTolerance,
-              emitDiffPng: Boolean(diffDir),
-            });
-            const diffFile = diffDir && diff.diffPng ? `${angle.name}-diff.png` : null;
-            if (diffFile) {
-              await writeFile(joinPath(diffDir, diffFile), diff.diffPng);
-            }
-            diffSummary = {
-              changedPixels: diff.changedPixels,
-              totalPixels: diff.totalPixels,
-              changedRatio: Number(diff.changedRatio.toFixed(6)),
-              maxChannelDelta: diff.maxChannelDelta,
-              meanAbsoluteError: Number(diff.meanAbsoluteError.toFixed(4)),
-              diffFile,
-            };
-          }
+          const diffSummary = baselineDir
+            ? await diffAndWriteBaselinePng({
+                name: angle.name,
+                currentBytes: pngBytes,
+                baselineDir,
+                diffDir,
+                channelTolerance,
+              })
+            : null;
 
           unorderedCaptures[angle.name] = {
             file: fileName,
@@ -379,13 +209,7 @@ export async function runVisualAudit(options = {}) {
   }
 
   try {
-    const batches = Array.from({ length: WORKER_COUNT }, () => []);
-    for (let i = 0; i < selectedAngles.length; i += 1) {
-      batches[i % WORKER_COUNT].push(selectedAngles[i]);
-    }
-    await Promise.all(
-      batches.map((b, idx) => (b.length > 0 ? captureBatch(b, idx) : null)).filter(Boolean),
-    );
+    await runWorkerShardedBatch(selectedAngles, captureBatch, { workerCount: WORKER_COUNT });
   } finally {
     await browser.close();
     await server.stop();

@@ -1,14 +1,9 @@
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join as joinPath, resolve as resolvePath } from 'node:path';
+import { join as joinPath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { GRAPHICS_STORAGE_KEYS } from '../../src/graphics.js';
-import {
-  joinVisitor,
-  launchBrowser,
-  startCityServer,
-  waitForJoinReady,
-} from '../helpers/browser.js';
+import { launchBrowser, startCityServer } from '../helpers/browser.js';
 import {
   analyzePng,
   computeBloomSkyDrift,
@@ -19,6 +14,12 @@ import {
   formatMetricDiff,
   formatMetricSummary,
 } from '../helpers/photometrics.js';
+import {
+  createAuditContext,
+  navigateAndJoinAuditView,
+  parseAuditCliArgs,
+  waitForAnimationFrames,
+} from './audit-harness.js';
 
 export const VIEWPORT = Object.freeze({ width: 1280, height: 800 });
 export const UI_OVERLAY_WAYPOINT_QUERY = 'Palacio';
@@ -118,63 +119,15 @@ export const LIGHTING_VIEWS = Object.freeze([
 ]);
 
 export function parseCliArgs(argv = process.argv.slice(2)) {
-  const options = {
-    outDir: null,
-    baselineDir: null,
-    assertBudgets: true,
-  };
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === '--no-assert') {
-      options.assertBudgets = false;
-    } else if (arg === '--out') {
-      const value = argv[i + 1];
-      if (!value || value.startsWith('--')) {
-        throw new Error('Missing directory argument for --out');
-      }
-      options.outDir = resolvePath(value);
-      i += 1;
-    } else if (arg.startsWith('--out=')) {
-      const value = arg.slice('--out='.length);
-      if (!value) throw new Error('Missing directory argument for --out');
-      options.outDir = resolvePath(value);
-    } else if (arg === '--baseline') {
-      const value = argv[i + 1];
-      if (!value || value.startsWith('--')) {
-        throw new Error('Missing directory argument for --baseline');
-      }
-      options.baselineDir = resolvePath(value);
-      i += 1;
-    } else if (arg.startsWith('--baseline=')) {
-      const value = arg.slice('--baseline='.length);
-      if (!value) throw new Error('Missing directory argument for --baseline');
-      options.baselineDir = resolvePath(value);
-    } else {
-      throw new Error(`Unknown CLI argument: ${arg}`);
-    }
-  }
-
-  return options;
-}
-
-async function waitForAnimationFrames(page, count = SETTLE_FRAMES) {
-  await page.evaluate(
-    (frames) =>
-      new Promise((resolve) => {
-        let remaining = frames;
-        const step = () => {
-          remaining -= 1;
-          if (remaining <= 0) {
-            resolve();
-            return;
-          }
-          requestAnimationFrame(step);
-        };
-        requestAnimationFrame(step);
-      }),
-    count,
-  );
+  return parseAuditCliArgs(argv, {
+    defaults: {
+      outDir: null,
+      baselineDir: null,
+      assertBudgets: true,
+    },
+    missingDirectoryPrefix: 'Missing directory argument',
+    assertOptionKey: 'assertBudgets',
+  });
 }
 
 async function waitForSceneStability(page, settleMs = FOG_SETTLE_MS) {
@@ -182,49 +135,6 @@ async function waitForSceneStability(page, settleMs = FOG_SETTLE_MS) {
     await page.waitForTimeout(settleMs);
   }
   await waitForAnimationFrames(page, SETTLE_FRAMES);
-}
-
-async function navigateAndJoinView(page, origin, view, { waitForAssets = false } = {}) {
-  await page.evaluate(
-    ([presetKey, presetValue, bloomKey, bloomValue]) => {
-      try {
-        window.localStorage.setItem(presetKey, presetValue);
-        window.localStorage.setItem(bloomKey, bloomValue);
-        window.localStorage.setItem('coco.onboardingDone', '1');
-      } catch {
-        // Ignore unavailable storage.
-      }
-    },
-    [
-      GRAPHICS_STORAGE_KEYS.preset,
-      view.preset ?? 'high',
-      GRAPHICS_STORAGE_KEYS.bloom,
-      String(view.bloom),
-    ],
-  );
-
-  const url = `${origin}/${view.query}`;
-  if (waitForAssets) {
-    await Promise.all([
-      ...['ciudad.glb', 'draco_decoder'].map((resource) =>
-        page.waitForResponse((response) => response.url().includes(resource) && response.ok(), {
-          timeout: TIMEOUT_MS,
-        }),
-      ),
-      page.goto(url, { waitUntil: 'domcontentloaded' }),
-    ]);
-  } else {
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
-  }
-
-  await waitForJoinReady(page, { timeout: TIMEOUT_MS });
-  await joinVisitor(page, {
-    name: 'Photometrics',
-    clickStrategy: 'dispatchEvent',
-    joinReadyTimeout: TIMEOUT_MS,
-    readyTimeout: TIMEOUT_MS,
-  });
-  await waitForSceneStability(page, FOG_SETTLE_MS);
 }
 
 async function toggleBloomInSettings(page, enabled) {
@@ -398,62 +308,37 @@ async function captureViewBatch(
   uiPngBytes,
   errors,
 ) {
-  const context = await browser.newContext({
+  const { context, page, setActiveLabel } = await createAuditContext(browser, {
     viewport: VIEWPORT,
-    deviceScaleFactor: 1,
-  });
-  const page = await context.newPage();
-  page.setDefaultTimeout(60_000);
-  await page.addInitScript(
-    ([presetKey, bloomKey]) => {
-      try {
-        if (window.localStorage.getItem(presetKey) === null) {
-          window.localStorage.setItem(presetKey, 'high');
-        }
-        if (window.localStorage.getItem(bloomKey) === null) {
-          window.localStorage.setItem(bloomKey, 'true');
-        }
-        window.localStorage.setItem('coco.onboardingDone', '1');
-      } catch {
-        // Ignore unavailable storage.
-      }
-    },
-    [GRAPHICS_STORAGE_KEYS.preset, GRAPHICS_STORAGE_KEYS.bloom],
-  );
-  let activeViewName = 'init';
-  page.on('pageerror', (error) => errors.push(`[${activeViewName}] pageerror: ${error.message}`));
-  page.on('console', (message) => {
-    if (message.type() === 'error') {
-      errors.push(`[${activeViewName}] console.error: ${message.text()}`);
-    }
+    scaleFactor: 1,
+    blockExternalRequests: false,
+    graphicsPreset: 'high',
+    bloom: true,
+    preserveExistingStorage: true,
+    errors,
   });
 
   try {
     let isFirst = true;
     for (const view of batch) {
-      activeViewName = view.name;
+      setActiveLabel(view.name);
       const startedAt = Date.now();
-      if (isFirst) {
-        await Promise.all([
-          ...['ciudad.glb', 'draco_decoder'].map((resource) =>
-            page.waitForResponse((response) => response.url().includes(resource) && response.ok(), {
-              timeout: TIMEOUT_MS,
-            }),
-          ),
-          page.goto(`${origin}/${view.query}`, { waitUntil: 'domcontentloaded' }),
-        ]);
-        await waitForJoinReady(page, { timeout: TIMEOUT_MS });
-        await joinVisitor(page, {
-          name: 'Photometrics',
-          clickStrategy: 'dispatchEvent',
-          joinReadyTimeout: TIMEOUT_MS,
-          readyTimeout: TIMEOUT_MS,
-        });
-        await waitForSceneStability(page, FOG_SETTLE_MS);
-        isFirst = false;
-      } else {
-        await navigateAndJoinView(page, origin, view, { waitForAssets: false });
-      }
+      await navigateAndJoinAuditView(page, {
+        origin,
+        query: view.query,
+        waitForAssets: isFirst,
+        timeout: TIMEOUT_MS,
+        visitorName: 'Photometrics',
+        settleMs: FOG_SETTLE_MS,
+        settleFrames: SETTLE_FRAMES,
+        storageOverrides: isFirst
+          ? null
+          : {
+              graphicsPreset: view.preset ?? 'high',
+              bloom: view.bloom,
+            },
+      });
+      isFirst = false;
 
       views[view.name] = await captureLosslessPng(page, outDir, view);
       console.log(`  captured ${view.name} (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`);
@@ -462,7 +347,7 @@ async function captureViewBatch(
       let bloomOffPngBytes = null;
       if (view.bloomTogglePair) {
         const pairedView = viewByName.get(view.bloomTogglePair);
-        activeViewName = pairedView.name;
+        setActiveLabel(pairedView.name);
         const pairStartedAt = Date.now();
         await toggleBloomInSettings(page, pairedView.bloom);
         currentBloom = pairedView.bloom;
@@ -488,7 +373,7 @@ async function captureViewBatch(
             await toggleBloomInSettings(page, false);
             currentBloom = false;
           }
-          activeViewName = uiOffView.name;
+          setActiveLabel(uiOffView.name);
           const uiOffStartedAt = Date.now();
           await activateWaypointBeaconOverlay(page, UI_OVERLAY_WAYPOINT_QUERY);
           const offCapture = await captureLosslessPng(page, outDir, uiOffView, {
@@ -512,7 +397,7 @@ async function captureViewBatch(
             `  captured ${uiOffView.name} (${((Date.now() - uiOffStartedAt) / 1000).toFixed(1)}s)`,
           );
 
-          activeViewName = uiOnView.name;
+          setActiveLabel(uiOnView.name);
           const uiOnStartedAt = Date.now();
           await toggleBloomInSettings(page, true);
           currentBloom = true;
@@ -531,7 +416,7 @@ async function captureViewBatch(
 
       if (view.lowPresetPair) {
         const lowPresetView = viewByName.get(view.lowPresetPair);
-        activeViewName = lowPresetView.name;
+        setActiveLabel(lowPresetView.name);
         const lowStartedAt = Date.now();
         try {
           await setGraphicsPresetInSettings(page, lowPresetView.preset ?? 'low');
