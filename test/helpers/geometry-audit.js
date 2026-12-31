@@ -804,3 +804,332 @@ export function auditOverlayColliderParity({
 
   return { drifts };
 }
+
+function clipPoly2D(subject, clip) {
+  let out = subject;
+  for (let i = 0; i < clip.length; i += 1) {
+    if (out.length === 0) break;
+    const input = out;
+    out = [];
+    const a = clip[i];
+    const b = clip[(i + 1) % clip.length];
+    const ex = b[0] - a[0];
+    const ey = b[1] - a[1];
+    for (let j = 0; j < input.length; j += 1) {
+      const curr = input[j];
+      const prev = input[(j + input.length - 1) % input.length];
+      const currIn = ex * (curr[1] - a[1]) - ey * (curr[0] - a[0]) >= -1e-9;
+      const prevIn = ex * (prev[1] - a[1]) - ey * (prev[0] - a[0]) >= -1e-9;
+      if (currIn !== prevIn) {
+        const dx = curr[0] - prev[0];
+        const dy = curr[1] - prev[1];
+        const denom = ex * dy - ey * dx;
+        if (Math.abs(denom) > 1e-12) {
+          const t = (ex * (a[1] - prev[1]) - ey * (a[0] - prev[0])) / denom;
+          out.push([prev[0] + t * dx, prev[1] + t * dy]);
+        }
+      }
+      if (currIn) out.push(curr);
+    }
+  }
+  return out;
+}
+
+function polyArea2D(poly) {
+  let area = 0;
+  for (let i = 0; i < poly.length; i += 1) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    area += p[0] * q[1] - q[0] * p[1];
+  }
+  return Math.abs(area) * 0.5;
+}
+
+function ensureCCW2D(tri) {
+  const cross =
+    (tri[1][0] - tri[0][0]) * (tri[2][1] - tri[0][1]) -
+    (tri[1][1] - tri[0][1]) * (tri[2][0] - tri[0][0]);
+  return cross < 0 ? [tri[0], tri[2], tri[1]] : tri;
+}
+
+export function auditTriangleMeshesCoplanar(
+  meshes,
+  {
+    minArea = DEFAULT_MIN_TRIANGLE_AREA,
+    normalDotThreshold = 0.99,
+    planeTolerance = 0.004,
+    minOverlapArea = 0.05,
+    maxSamples = 20,
+  } = {},
+) {
+  let totalTriangles = 0;
+  const nonFiniteTriangles = [];
+  const degenerateTriangles = [];
+  const coplanarDiffMaterialFaces = [];
+  let coplanarDiffMaterialPairCount = 0;
+
+  const nScale = 6;
+  const dScale = 100;
+  const makeBucketKey = (rx, ry, rz, rd) =>
+    ((rx + 16) | ((ry + 16) << 6) | ((rz + 16) << 12)) + rd * 262144;
+
+  for (const mesh of meshes) {
+    const tris = [];
+    const buckets = new Map();
+
+    for (const prim of mesh.primitives) {
+      const { positions, indices, materialIndex, materialName } = prim;
+      const triCount = Math.floor(indices.length / 3);
+      totalTriangles += triCount;
+
+      for (let f = 0; f < triCount; f += 1) {
+        const i0 = indices[f * 3] * 3;
+        const i1 = indices[f * 3 + 1] * 3;
+        const i2 = indices[f * 3 + 2] * 3;
+        const ax = positions[i0];
+        const ay = positions[i0 + 1];
+        const az = positions[i0 + 2];
+        const bx = positions[i1];
+        const by = positions[i1 + 1];
+        const bz = positions[i1 + 2];
+        const cx = positions[i2];
+        const cy = positions[i2 + 1];
+        const cz = positions[i2 + 2];
+
+        if (
+          !Number.isFinite(ax) ||
+          !Number.isFinite(ay) ||
+          !Number.isFinite(az) ||
+          !Number.isFinite(bx) ||
+          !Number.isFinite(by) ||
+          !Number.isFinite(bz) ||
+          !Number.isFinite(cx) ||
+          !Number.isFinite(cy) ||
+          !Number.isFinite(cz)
+        ) {
+          if (nonFiniteTriangles.length < 10) {
+            nonFiniteTriangles.push({ mesh: mesh.name, material: materialName, faceIndex: f });
+          }
+          continue;
+        }
+
+        const abx = bx - ax;
+        const aby = by - ay;
+        const abz = bz - az;
+        const acx = cx - ax;
+        const acy = cy - ay;
+        const acz = cz - az;
+        let nx = aby * acz - abz * acy;
+        let ny = abz * acx - abx * acz;
+        let nz = abx * acy - aby * acx;
+        const crossLen = Math.hypot(nx, ny, nz);
+        const area = 0.5 * crossLen;
+        if (area <= minArea) {
+          if (degenerateTriangles.length < 10) {
+            degenerateTriangles.push({
+              mesh: mesh.name,
+              material: materialName,
+              faceIndex: f,
+              area,
+              centroid: [
+                Number(((ax + bx + cx) / 3).toFixed(3)),
+                Number(((ay + by + cy) / 3).toFixed(3)),
+                Number(((az + bz + cz) / 3).toFixed(3)),
+              ],
+            });
+          }
+          continue;
+        }
+
+        nx /= crossLen;
+        ny /= crossLen;
+        nz /= crossLen;
+        const d = nx * ax + ny * ay + nz * az;
+        const idx = tris.length;
+        const rnx = Math.round(nx * nScale);
+        const rny = Math.round(ny * nScale);
+        const rnz = Math.round(nz * nScale);
+        const rd = Math.round(d * dScale);
+        tris.push({
+          mat: materialIndex,
+          materialName,
+          nx,
+          ny,
+          nz,
+          d,
+          rnx,
+          rny,
+          rnz,
+          rd,
+          cx: (ax + bx + cx) / 3,
+          cy: (ay + by + cy) / 3,
+          cz: (az + bz + cz) / 3,
+          minX: Math.min(ax, bx, cx),
+          maxX: Math.max(ax, bx, cx),
+          minY: Math.min(ay, by, cy),
+          maxY: Math.max(ay, by, cy),
+          minZ: Math.min(az, bz, cz),
+          maxZ: Math.max(az, bz, cz),
+          v: [
+            [ax, ay, az],
+            [bx, by, bz],
+            [cx, cy, cz],
+          ],
+        });
+
+        const key = makeBucketKey(rnx, rny, rnz, rd);
+        let arr = buckets.get(key);
+        if (!arr) {
+          arr = [];
+          buckets.set(key, arr);
+        }
+        arr.push(idx);
+      }
+    }
+
+    const distinctMaterials = new Set(tris.map((t) => t.mat));
+    if (distinctMaterials.size < 2) continue;
+
+    const seenPairs = new Set();
+    const stride = tris.length + 1;
+
+    for (let i = 0; i < tris.length; i += 1) {
+      const A = tris[i];
+      for (let dx = -1; dx <= 1; dx += 1) {
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dz = -1; dz <= 1; dz += 1) {
+            for (let dd = -1; dd <= 1; dd += 1) {
+              const arr = buckets.get(makeBucketKey(A.rnx + dx, A.rny + dy, A.rnz + dz, A.rd + dd));
+              if (!arr) continue;
+              for (let k = 0; k < arr.length; k += 1) {
+                const j = arr[k];
+                if (j <= i) continue;
+                const B = tris[j];
+                if (A.mat === B.mat) continue;
+                if (A.maxX < B.minX - planeTolerance || B.maxX < A.minX - planeTolerance) continue;
+                if (A.maxY < B.minY - planeTolerance || B.maxY < A.minY - planeTolerance) continue;
+                if (A.maxZ < B.minZ - planeTolerance || B.maxZ < A.minZ - planeTolerance) continue;
+
+                const dot = A.nx * B.nx + A.ny * B.ny + A.nz * B.nz;
+                if (dot <= normalDotThreshold) continue;
+
+                const planeDelta = Math.abs(
+                  A.nx * (B.cx - A.cx) + A.ny * (B.cy - A.cy) + A.nz * (B.cz - A.cz),
+                );
+                if (planeDelta > planeTolerance) continue;
+
+                const anx = Math.abs(A.nx);
+                const any = Math.abs(A.ny);
+                const anz = Math.abs(A.nz);
+                const proj =
+                  anx >= any && anx >= anz
+                    ? (p) => [p[1], p[2]]
+                    : any >= anx && any >= anz
+                      ? (p) => [p[0], p[2]]
+                      : (p) => [p[0], p[1]];
+                const inter = clipPoly2D(ensureCCW2D(A.v.map(proj)), ensureCCW2D(B.v.map(proj)));
+                if (inter.length < 3) continue;
+                const overlapArea = polyArea2D(inter) / Math.max(anx, any, anz);
+                if (overlapArea < minOverlapArea) continue;
+
+                const pairKey = i * stride + j;
+                if (seenPairs.has(pairKey)) continue;
+                seenPairs.add(pairKey);
+                coplanarDiffMaterialPairCount += 1;
+
+                if (coplanarDiffMaterialFaces.length < maxSamples) {
+                  coplanarDiffMaterialFaces.push({
+                    mesh: mesh.name,
+                    materials: [A.materialName, B.materialName],
+                    overlapArea: Number(overlapArea.toFixed(4)),
+                    planeDelta: Number(planeDelta.toFixed(5)),
+                    normalDot: Number(dot.toFixed(5)),
+                    centroid: [
+                      Number(A.cx.toFixed(3)),
+                      Number(A.cy.toFixed(3)),
+                      Number(A.cz.toFixed(3)),
+                    ],
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    totalTriangles,
+    nonFiniteTriangles,
+    degenerateTriangles,
+    coplanarDiffMaterialFaces,
+    coplanarDiffMaterialPairCount,
+  };
+}
+
+export function extractBatchedGroupMeshes(group, { label = 'batched-group' } = {}) {
+  group.updateMatrixWorld(true);
+  const byMaterial = new Map();
+  const instMat = new THREE.Matrix4();
+  const worldMat = new THREE.Matrix4();
+  const va = new THREE.Vector3();
+  const vb = new THREE.Vector3();
+  const vc = new THREE.Vector3();
+
+  group.traverse((obj) => {
+    if (!obj.isBatchedMesh || !obj.visible) return;
+    if (obj.name.endsWith('_far') || obj.name.endsWith(':far')) return;
+
+    const matKey = obj.material?.uuid ?? 'unassigned';
+    let bucket = byMaterial.get(matKey);
+    if (!bucket) {
+      bucket = {
+        materialIndex: byMaterial.size,
+        materialName: obj.material?.name || `${label}-mat-${byMaterial.size}`,
+        positions: [],
+        indices: [],
+      };
+      byMaterial.set(matKey, bucket);
+    }
+
+    const geo = obj.geometry;
+    const pos = geo?.attributes?.position;
+    if (!pos) return;
+    const index = geo.index;
+
+    for (let i = 0; i < obj.instanceCount; i += 1) {
+      const geoId = obj.getGeometryIdAt(i);
+      const range = obj.getGeometryRangeAt(geoId);
+      if (!range) continue;
+      obj.getMatrixAt(i, instMat);
+      worldMat.multiplyMatrices(obj.matrixWorld, instMat);
+      const start = range.start;
+      const count = range.count;
+      for (let k = 0; k < count; k += 3) {
+        const i0 = index ? index.getX(start + k) : start + k;
+        const i1 = index ? index.getX(start + k + 1) : start + k + 1;
+        const i2 = index ? index.getX(start + k + 2) : start + k + 2;
+        va.fromBufferAttribute(pos, i0).applyMatrix4(worldMat);
+        vb.fromBufferAttribute(pos, i1).applyMatrix4(worldMat);
+        vc.fromBufferAttribute(pos, i2).applyMatrix4(worldMat);
+        const base = bucket.positions.length / 3;
+        bucket.positions.push(va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z);
+        bucket.indices.push(base, base + 1, base + 2);
+      }
+    }
+  });
+
+  const primitives = [];
+  for (const bucket of byMaterial.values()) {
+    primitives.push({
+      primitiveIndex: primitives.length,
+      materialIndex: bucket.materialIndex,
+      materialName: bucket.materialName,
+      positions: new Float32Array(bucket.positions),
+      indices: new Uint32Array(bucket.indices),
+    });
+  }
+
+  return [{ meshIndex: 0, name: label, primitives }];
+}

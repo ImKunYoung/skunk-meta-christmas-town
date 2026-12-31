@@ -9,9 +9,11 @@ import {
   deriveRuntimeBenchColliders,
 } from '../shared/overlay-colliders.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
+import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { createGroundRing } from '../src/ground-ring.js';
 import { createVoiceRangeHalo } from '../src/voice-range-halo.js';
+import { buildWizardingVillageModules } from '../src/wizarding-village-modules.js';
 import { CLOSEUP_VIEWS, parseCloseupCliArgs } from './browser/geometry-closeups.js';
 import {
   auditCoplanarRenderOrders,
@@ -20,9 +22,11 @@ import {
   auditOverlayColliderParity,
   auditRuntimeBenchColliderParity,
   auditTransformDeterminants,
+  auditTriangleMeshesCoplanar,
   auditWalkableSurfaceGrounding,
   computeDepthBufferStepMm,
   decodeCiudadGlb,
+  extractBatchedGroupMeshes,
 } from './helpers/geometry-audit.js';
 import { diffPngBuffers, encodePngRgba } from './helpers/image-diff.js';
 import { decodePng } from './helpers/photometrics.js';
@@ -33,6 +37,10 @@ const rootDir = new URL('../', import.meta.url);
 // until Blender stair/terrace geometry fixes land; new regressions above this ceiling fail CI.
 const CIUDAD_WALKABLE_DELTA_RATCHET_MAX = 200;
 const BENCH_SIDE_LAMP_OVERHANG_RATCHET_M = 0.4;
+// Explicit ratchet ceilings for pre-existing procedural cross-material coplanar pairs
+// (dot > 0.99, plane delta <= 4 mm, overlap area >= 0.05 m²); new regressions fail CI immediately.
+const GOTHIC_COPLANAR_RATCHET_MAX = 219;
+const WIZARDING_COPLANAR_RATCHET_MAX = 0;
 
 test('ciudad.glb passes degenerate-triangle, positive-determinant, and walkable-surface grounding ratchet audits', async () => {
   const glbBuffer = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
@@ -180,6 +188,74 @@ test('expansion overlays and runtime benches pass grounding, collider parity, wi
     );
   } finally {
     benchBuilt.dispose();
+  }
+});
+
+test('Gothic castle and Wizarding village modules pass finite vertex, degenerate triangle, positive determinant, and coplanar ratchet audits', () => {
+  assert.equal(
+    district.gothicModules.length,
+    25,
+    `expected 25 gothicModules in shared/district.json, got ${district.gothicModules.length}`,
+  );
+  assert.equal(
+    district.wizardingModules.length,
+    16,
+    `expected 16 wizardingModules in shared/district.json, got ${district.wizardingModules.length}`,
+  );
+
+  for (const { label, defs, build, coplanarRatchetMax, minTriangles } of [
+    {
+      label: 'gothic-castle-modules',
+      defs: district.gothicModules,
+      build: (scene, list) => buildGothicCastleModules(scene, list),
+      coplanarRatchetMax: GOTHIC_COPLANAR_RATCHET_MAX,
+      minTriangles: 10_000,
+    },
+    {
+      label: 'wizarding-village-modules',
+      defs: district.wizardingModules,
+      build: (scene, list) => buildWizardingVillageModules(scene, list),
+      coplanarRatchetMax: WIZARDING_COPLANAR_RATCHET_MAX,
+      minTriangles: 5_000,
+    },
+  ]) {
+    const scene = new THREE.Scene();
+    const built = build(scene, defs);
+    try {
+      const detAudit = auditTransformDeterminants(built.group, { label });
+      assert.equal(
+        detAudit.negativeDeterminants.length,
+        0,
+        `${label} contain negative-determinant transforms: ${JSON.stringify(detAudit.negativeDeterminants.slice(0, 5))}`,
+      );
+
+      const meshes = extractBatchedGroupMeshes(built.group, { label });
+      const coplanarAudit = auditTriangleMeshesCoplanar(meshes, {
+        normalDotThreshold: 0.99,
+        planeTolerance: 0.004,
+        minOverlapArea: 0.05,
+      });
+      assert.ok(
+        coplanarAudit.totalTriangles >= minTriangles,
+        `expected >=${minTriangles} triangles in ${label}, got ${coplanarAudit.totalTriangles}`,
+      );
+      assert.equal(
+        coplanarAudit.nonFiniteTriangles.length,
+        0,
+        `${label} has non-finite triangles: ${JSON.stringify(coplanarAudit.nonFiniteTriangles)}`,
+      );
+      assert.equal(
+        coplanarAudit.degenerateTriangles.length,
+        0,
+        `${label} has degenerate triangles: ${JSON.stringify(coplanarAudit.degenerateTriangles)}`,
+      );
+      assert.ok(
+        coplanarAudit.coplanarDiffMaterialPairCount <= coplanarRatchetMax,
+        `${label} coplanar cross-material pairs (${coplanarAudit.coplanarDiffMaterialPairCount}) exceeded ratchet ceiling (${coplanarRatchetMax}); sample: ${JSON.stringify(coplanarAudit.coplanarDiffMaterialFaces.slice(0, 5))}`,
+      );
+    } finally {
+      built.dispose();
+    }
   }
 });
 

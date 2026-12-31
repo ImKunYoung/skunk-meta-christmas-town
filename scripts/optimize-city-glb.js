@@ -25,9 +25,9 @@ const OFFLINE_MIN_SPLIT_TRIANGLES = 2_000;
 const OFFLINE_MIN_CELL_TRIANGLES = 500;
 const SPATIAL_GRID_TIER_VERSION = 4;
 const DEGENERATE_TRIANGLE_AREA_EPSILON = 1e-8;
-const COPLANAR_NORMAL_DOT = 0.999;
+const COPLANAR_NORMAL_DOT = 0.99;
 const COPLANAR_PLANE_TOLERANCE = 0.005;
-const COPLANAR_OVERLAP_AREA_EPSILON = 1e-4;
+const COPLANAR_OVERLAP_AREA_EPSILON = 0.01;
 const COPLANAR_MIN_BIAS = 0.006;
 
 const OPEN_SHEET_CITY_MATERIALS = new Set([
@@ -1509,24 +1509,6 @@ function separateCoplanarCrossMaterialFaces(
         ny /= len;
         nz /= len;
 
-        // Canonicalize orientation for bucketing so opposite-facing double-sided pairs meet.
-        let sign = 1;
-        if (
-          nx < -1e-4 ||
-          (Math.abs(nx) <= 1e-4 && ny < -1e-4) ||
-          (Math.abs(nx) <= 1e-4 && Math.abs(ny) <= 1e-4 && nz < -1e-4)
-        ) {
-          sign = -1;
-        }
-        const cnx = nx * sign;
-        const cny = ny * sign;
-        const cnz = nz * sign;
-        const rnx = Math.round(cnx * 10);
-        const rny = Math.round(cny * 10);
-        const rnz = Math.round(cnz * 10);
-        const altNx = cnx * 10 >= rnx ? rnx + 1 : rnx - 1;
-        const altNy = cny * 10 >= rny ? rny + 1 : rny - 1;
-        const altNz = cnz * 10 >= rnz ? rnz + 1 : rnz - 1;
         const minX = Math.min(ax, bx, cx);
         const maxX = Math.max(ax, bx, cx);
         const minY = Math.min(ay, by, cy);
@@ -1542,9 +1524,9 @@ function separateCoplanarCrossMaterialFaces(
           nx,
           ny,
           nz,
-          cnx,
-          cny,
-          cnz,
+          cnx: Math.abs(nx),
+          cny: Math.abs(ny),
+          cnz: Math.abs(nz),
           cx: (ax + bx + cx) / 3,
           cy: (ay + by + cy) / 3,
           cz: (az + bz + cz) / 3,
@@ -1560,10 +1542,29 @@ function separateCoplanarCrossMaterialFaces(
             [cx, cy, cz],
           ],
         };
-        const nKeys = new Set([`${rnx},${rny},${rnz}`]);
-        if (Math.abs(cnx * 10 - rnx) > 0.2) nKeys.add(`${altNx},${rny},${rnz}`);
-        if (Math.abs(cny * 10 - rny) > 0.2) nKeys.add(`${rnx},${altNy},${rnz}`);
-        if (Math.abs(cnz * 10 - rnz) > 0.2) nKeys.add(`${rnx},${rny},${altNz}`);
+        const nKeys = new Set();
+        const addNormalKeys = (vx, vy, vz) => {
+          const rnx = Math.round(vx * 4);
+          const rny = Math.round(vy * 4);
+          const rnz = Math.round(vz * 4);
+          const altNx = vx * 4 >= rnx ? rnx + 1 : rnx - 1;
+          const altNy = vy * 4 >= rny ? rny + 1 : rny - 1;
+          const altNz = vz * 4 >= rnz ? rnz + 1 : rnz - 1;
+          const nxList = Math.abs(vx * 4 - rnx) > 0.15 ? [rnx, altNx] : [rnx];
+          const nyList = Math.abs(vy * 4 - rny) > 0.15 ? [rny, altNy] : [rny];
+          const nzList = Math.abs(vz * 4 - rnz) > 0.15 ? [rnz, altNz] : [rnz];
+          for (const kx of nxList) {
+            for (const ky of nyList) {
+              for (const kz of nzList) {
+                nKeys.add(`${kx},${ky},${kz}`);
+              }
+            }
+          }
+        };
+        addNormalKeys(nx, ny, nz);
+        if (doubleSided) {
+          addNormalKeys(-nx, -ny, -nz);
+        }
         const x0 = Math.floor(minX / CELL_SIZE);
         const x1 = Math.floor(maxX / CELL_SIZE);
         const y0 = Math.floor(minY / CELL_SIZE);
@@ -1593,78 +1594,87 @@ function separateCoplanarCrossMaterialFaces(
 
     for (const list of spatialBuckets.values()) {
       if (list.length < 2) continue;
-      const firstMat = list[0].matIdx;
-      let hasMultiMat = false;
-      for (let i = 1; i < list.length; i++) {
-        if (list[i].matIdx !== firstMat) {
-          hasMultiMat = true;
-          break;
-        }
-      }
-      if (!hasMultiMat) continue;
-
+      const byMat = new Map();
       for (let i = 0; i < list.length; i++) {
-        const A = list[i];
-        for (let j = i + 1; j < list.length; j++) {
-          const B = list[j];
-          if (A.matIdx === B.matIdx) continue;
-          const dot = A.nx * B.nx + A.ny * B.ny + A.nz * B.nz;
-          const sameFacing = dot >= COPLANAR_NORMAL_DOT;
-          const oppositeDoubleSided =
-            dot <= -COPLANAR_NORMAL_DOT && (A.doubleSided || B.doubleSided);
-          if (!sameFacing && !oppositeDoubleSided) continue;
+        const t = list[i];
+        let matList = byMat.get(t.matIdx);
+        if (!matList) {
+          matList = [];
+          byMat.set(t.matIdx, matList);
+        }
+        matList.push(t);
+      }
+      if (byMat.size < 2) continue;
 
-          if (A.maxX <= B.minX - 0.01 || B.maxX <= A.minX - 0.01) continue;
-          if (A.maxY <= B.minY - 0.01 || B.maxY <= A.minY - 0.01) continue;
-          if (A.maxZ <= B.minZ - 0.01 || B.maxZ <= A.minZ - 0.01) continue;
+      const matLists = [...byMat.values()];
+      for (let m1 = 0; m1 < matLists.length; m1++) {
+        const listA = matLists[m1];
+        for (let m2 = m1 + 1; m2 < matLists.length; m2++) {
+          const listB = matLists[m2];
+          for (let i = 0; i < listA.length; i++) {
+            const A = listA[i];
+            for (let j = 0; j < listB.length; j++) {
+              const B = listB[j];
+              const dot = A.nx * B.nx + A.ny * B.ny + A.nz * B.nz;
+              const sameFacing = dot >= COPLANAR_NORMAL_DOT;
+              const oppositeDoubleSided =
+                dot <= -COPLANAR_NORMAL_DOT && (A.doubleSided || B.doubleSided);
+              if (!sameFacing && !oppositeDoubleSided) continue;
 
-          const planeDist = Math.abs(
-            A.nx * (B.cx - A.cx) + A.ny * (B.cy - A.cy) + A.nz * (B.cz - A.cz),
-          );
-          if (planeDist > COPLANAR_PLANE_TOLERANCE) continue;
+              if (A.maxX <= B.minX - 0.01 || B.maxX <= A.minX - 0.01) continue;
+              if (A.maxY <= B.minY - 0.01 || B.maxY <= A.minY - 0.01) continue;
+              if (A.maxZ <= B.minZ - 0.01 || B.maxZ <= A.minZ - 0.01) continue;
 
-          const anx = Math.abs(A.cnx);
-          const any = Math.abs(A.cny);
-          const anz = Math.abs(A.cnz);
-          const proj =
-            anx >= any && anx >= anz
-              ? (p) => [p[1], p[2]]
-              : any >= anx && any >= anz
-                ? (p) => [p[0], p[2]]
-                : (p) => [p[0], p[1]];
-          const inter = clipPoly2D(ensureCCW2D(A.v.map(proj)), ensureCCW2D(B.v.map(proj)));
-          if (inter.length < 3) continue;
-          const area3d = polyArea2D(inter) / Math.max(anx, any, anz);
-          if (area3d <= COPLANAR_OVERLAP_AREA_EPSILON) continue;
+              const planeDist = Math.abs(
+                A.nx * (B.cx - A.cx) + A.ny * (B.cy - A.cy) + A.nz * (B.cz - A.cz),
+              );
+              if (planeDist > COPLANAR_PLANE_TOLERANCE) continue;
 
-          const aIsSecondary =
-            A.priority > B.priority || (A.priority === B.priority && A.matIdx > B.matIdx);
-          const target = aIsSecondary ? A : B;
-          const other = aIsSecondary ? B : A;
-          // Bias along target's front normal (or along the single-sided neighbor's normal if opposite-facing).
-          const bnx = sameFacing ? target.nx : !other.doubleSided ? other.nx : target.nx;
-          const bny = sameFacing ? target.ny : !other.doubleSided ? other.ny : target.ny;
-          const bnz = sameFacing ? target.nz : !other.doubleSided ? other.nz : target.nz;
-          const signedDist =
-            bnx * (other.cx - target.cx) +
-            bny * (other.cy - target.cy) +
-            bnz * (other.cz - target.cz);
-          const qErr =
-            (qSteps[target.ci] + qSteps[other.ci]) *
-            0.75 *
-            (Math.abs(bnx) + Math.abs(bny) + Math.abs(bnz));
-          const clearance =
-            Math.max(COPLANAR_MIN_BIAS, qErr + COPLANAR_PLANE_TOLERANCE + 0.002) * clearanceScale;
-          const bias = Math.max(COPLANAR_MIN_BIAS, signedDist + clearance);
+              const anx = Math.abs(A.cnx);
+              const any = Math.abs(A.cny);
+              const anz = Math.abs(A.cnz);
+              const proj =
+                anx >= any && anx >= anz
+                  ? (p) => [p[1], p[2]]
+                  : any >= anx && any >= anz
+                    ? (p) => [p[0], p[2]]
+                    : (p) => [p[0], p[1]];
+              const inter = clipPoly2D(ensureCCW2D(A.v.map(proj)), ensureCCW2D(B.v.map(proj)));
+              if (inter.length < 3) continue;
+              const area3d = polyArea2D(inter) / Math.max(anx, any, anz);
+              if (area3d <= COPLANAR_OVERLAP_AREA_EPSILON) continue;
 
-          let chunkMap = biasesByChunk.get(target.ci);
-          if (!chunkMap) {
-            chunkMap = new Map();
-            biasesByChunk.set(target.ci, chunkMap);
-          }
-          const prev = chunkMap.get(target.faceOffset);
-          if (!prev || bias > prev.bias) {
-            chunkMap.set(target.faceOffset, { nx: bnx, ny: bny, nz: bnz, bias });
+              const aIsSecondary =
+                A.priority > B.priority || (A.priority === B.priority && A.matIdx > B.matIdx);
+              const target = aIsSecondary ? A : B;
+              const other = aIsSecondary ? B : A;
+              // Bias along target's front normal (or along the single-sided neighbor's normal if opposite-facing).
+              const bnx = sameFacing ? target.nx : !other.doubleSided ? other.nx : target.nx;
+              const bny = sameFacing ? target.ny : !other.doubleSided ? other.ny : target.ny;
+              const bnz = sameFacing ? target.nz : !other.doubleSided ? other.nz : target.nz;
+              const signedDist =
+                bnx * (other.cx - target.cx) +
+                bny * (other.cy - target.cy) +
+                bnz * (other.cz - target.cz);
+              const qErr =
+                (qSteps[target.ci] + qSteps[other.ci]) *
+                0.75 *
+                (Math.abs(bnx) + Math.abs(bny) + Math.abs(bnz));
+              const clearance =
+                Math.max(COPLANAR_MIN_BIAS, qErr + COPLANAR_PLANE_TOLERANCE + 0.002) *
+                clearanceScale;
+              const bias = Math.max(COPLANAR_MIN_BIAS, signedDist + clearance);
+
+              let chunkMap = biasesByChunk.get(target.ci);
+              if (!chunkMap) {
+                chunkMap = new Map();
+                biasesByChunk.set(target.ci, chunkMap);
+              }
+              const prev = chunkMap.get(target.faceOffset);
+              if (!prev || bias > prev.bias) {
+                chunkMap.set(target.faceOffset, { nx: bnx, ny: bny, nz: bnz, bias });
+              }
+            }
           }
         }
       }
@@ -1692,7 +1702,8 @@ function separateCoplanarCrossMaterialFaces(
       const nextIdx = new Uint32Array(chunk.indices);
 
       let cursor = oldVertCount;
-      for (const [faceOffset, { nx, ny, nz, bias }] of faceMap.entries()) {
+      const sortedFaceEntries = [...faceMap.entries()].sort((a, b) => a[0] - b[0]);
+      for (const [faceOffset, { nx, ny, nz, bias }] of sortedFaceEntries) {
         for (let k = 0; k < 3; k++) {
           const oldVi = nextIdx[faceOffset + k];
           const newVi = cursor++;
@@ -2825,9 +2836,9 @@ export async function optimizeCityGlbBuffer(
 
   const strippedDracoCache = new Map();
 
-  function optimizeStandaloneDracoPrimitive(prim, dracoExt, dracoBytes) {
+  function resolveStandaloneDracoPrimitive(prim, dracoExt, dracoBytes) {
     if (!canStripFlatNormals(prim, dracoExt)) {
-      return buildPassthroughDracoPrimitive(prim, dracoExt, dracoBytes);
+      return null;
     }
 
     const cacheKey = `${sha256(dracoBytes)}|${dracoExt.attributes.POSITION}|${dracoExt.attributes.NORMAL}`;
@@ -2878,6 +2889,11 @@ export async function optimizeCityGlbBuffer(
       strippedDracoCache.set(cacheKey, cached);
     }
 
+    return cached;
+  }
+
+  function optimizeStandaloneDracoPrimitive(prim, dracoExt, dracoBytes) {
+    const cached = resolveStandaloneDracoPrimitive(prim, dracoExt, dracoBytes);
     if (cached === null) {
       return buildPassthroughDracoPrimitive(prim, dracoExt, dracoBytes);
     }
@@ -2891,7 +2907,7 @@ export async function optimizeCityGlbBuffer(
 
   for (const oldMi of sortedInstancedMeshes) {
     const oldMesh = meshes[oldMi];
-    const passthroughOrStandalone = [];
+    const instancedEntries = [];
     const groupedFlatPrims = new Map(); // groupKey -> [{ prim, dracoExt, dracoBytes }]
     const groupedSmoothPrims = new Map(); // groupKey -> [{ prim, dracoExt, dracoBytes }]
 
@@ -2928,11 +2944,27 @@ export async function optimizeCityGlbBuffer(
         }
         list.push({ prim, dracoExt, dracoBytes });
       } else {
-        passthroughOrStandalone.push(optimizeStandaloneDracoPrimitive(prim, dracoExt, dracoBytes));
+        const cached = resolveStandaloneDracoPrimitive(prim, dracoExt, dracoBytes);
+        if (cached) {
+          instancedEntries.push({
+            kind: 'encoded',
+            encoded: cached,
+            material: prim.material,
+            mode: prim.mode ?? 4,
+          });
+        } else {
+          instancedEntries.push({
+            kind: 'passthrough',
+            prim,
+            dracoExt,
+            dracoBytes,
+            material: prim.material,
+            mode: prim.mode ?? 4,
+          });
+        }
       }
     }
 
-    const newPrimitives = [...passthroughOrStandalone];
     for (const [isSmoothGroup, groupedMap] of [
       [false, groupedFlatPrims],
       [true, groupedSmoothPrims],
@@ -2967,13 +2999,14 @@ export async function optimizeCityGlbBuffer(
             subEntries[0].prim.attributes.COLOR_0 !== undefined &&
             Boolean(subEntries[0].prim.attributes.NORMAL !== undefined) === keepNormals
           ) {
-            newPrimitives.push(
-              buildPassthroughDracoPrimitive(
-                subEntries[0].prim,
-                subEntries[0].dracoExt,
-                subEntries[0].dracoBytes,
-              ),
-            );
+            instancedEntries.push({
+              kind: 'passthrough',
+              prim: subEntries[0].prim,
+              dracoExt: subEntries[0].dracoExt,
+              dracoBytes: subEntries[0].dracoBytes,
+              material: subEntries[0].prim.material,
+              mode: subEntries[0].prim.mode ?? 4,
+            });
             continue;
           }
 
@@ -3052,18 +3085,179 @@ export async function optimizeCityGlbBuffer(
                 ? normCheck.normals
                 : pruned.normals;
           }
-          const encoded = encodeDracoPrimitive(
-            encModule,
-            decModule,
-            finalPositions,
-            finalNormals,
-            finalIndices,
-            finalColors,
-            finalUvs,
-            finalUv1s,
-          );
-          newPrimitives.push(buildEncodedDracoPrimitive(encoded, mergedGroup.materialIndex, 4));
+          instancedEntries.push({
+            kind: 'chunk',
+            material: mergedGroup.materialIndex,
+            mode: 4,
+            positions: finalPositions,
+            normals: finalNormals,
+            indices: finalIndices,
+            colors: finalColors,
+            uvs: finalUvs,
+            uv1s: finalUv1s,
+          });
         }
+      }
+    }
+
+    // Separate coplanar cross-material faces across multi-material primitives of this instanced mesh
+    // before Draco encoding, preserving untouched passthrough primitives for byte-for-byte idempotency.
+    const instancedDistinctMats = new Set(
+      instancedEntries.filter((e) => e.mode === 4).map((e) => e.material ?? -1),
+    );
+    if (instancedDistinctMats.size >= 2) {
+      const preChunks = [];
+      for (let ei = 0; ei < instancedEntries.length; ei++) {
+        const entry = instancedEntries[ei];
+        if (entry.mode !== 4) continue;
+        if (entry.kind === 'chunk') {
+          preChunks.push({
+            entryIdx: ei,
+            material: entry.material,
+            positions: entry.positions,
+            normals: entry.normals ?? null,
+            indices: entry.indices,
+            colors: entry.colors ?? null,
+            uvs: entry.uvs ?? null,
+            uv1s: entry.uv1s ?? null,
+          });
+        } else if (entry.kind === 'encoded' && entry.encoded?.verified) {
+          const v = entry.encoded.verified;
+          preChunks.push({
+            entryIdx: ei,
+            material: entry.material,
+            positions: v.positions,
+            normals: v.normals ?? null,
+            indices: v.indices,
+            colors: v.colors ?? null,
+            uvs: v.uvs ?? null,
+            uv1s: v.uv1s ?? null,
+          });
+        } else if (entry.kind === 'passthrough') {
+          const d = getDecodedPrimitive(entry.dracoExt, entry.dracoBytes);
+          preChunks.push({
+            entryIdx: ei,
+            material: entry.material,
+            positions: d.positions,
+            normals: d.normals ?? null,
+            indices: d.indices,
+            colors: d.colors ?? null,
+            uvs: d.uvs ?? null,
+            uv1s: d.uv1s ?? null,
+          });
+        }
+      }
+      if (preChunks.length >= 2) {
+        const { modifiedChunks } = separateCoplanarCrossMaterialFaces(preChunks, workingMaterials);
+        for (const ci of modifiedChunks) {
+          const pc = preChunks[ci];
+          const entry = instancedEntries[pc.entryIdx];
+          entry.kind = 'chunk';
+          entry.encoded = null;
+          entry.positions = pc.positions;
+          entry.normals = pc.normals ?? null;
+          entry.indices = pc.indices;
+          entry.colors = pc.colors ?? null;
+          entry.uvs = pc.uvs ?? null;
+          entry.uv1s = pc.uv1s ?? null;
+        }
+      }
+    }
+
+    for (const entry of instancedEntries) {
+      if (entry.kind !== 'chunk') continue;
+      entry.encoded = encodeDracoPrimitive(
+        encModule,
+        decModule,
+        entry.positions,
+        entry.normals,
+        entry.indices,
+        entry.colors,
+        entry.uvs,
+        entry.uv1s,
+      );
+      entry.kind = 'encoded';
+    }
+
+    // Post-Draco verification pass for multi-material instanced meshes: catch quantization-induced overlaps
+    // and re-encode only modified primitives.
+    if (instancedDistinctMats.size >= 2) {
+      const postChunks = [];
+      for (let ei = 0; ei < instancedEntries.length; ei++) {
+        const entry = instancedEntries[ei];
+        if (entry.mode !== 4) continue;
+        if (entry.kind === 'encoded' && entry.encoded?.verified) {
+          const v = entry.encoded.verified;
+          postChunks.push({
+            entryIdx: ei,
+            material: entry.material,
+            positions: v.positions,
+            normals: v.normals ?? null,
+            indices: v.indices,
+            colors: v.colors ?? null,
+            uvs: v.uvs ?? null,
+            uv1s: v.uv1s ?? null,
+          });
+        } else if (entry.kind === 'passthrough') {
+          const d = getDecodedPrimitive(entry.dracoExt, entry.dracoBytes);
+          postChunks.push({
+            entryIdx: ei,
+            material: entry.material,
+            positions: d.positions,
+            normals: d.normals ?? null,
+            indices: d.indices,
+            colors: d.colors ?? null,
+            uvs: d.uvs ?? null,
+            uv1s: d.uv1s ?? null,
+          });
+        }
+      }
+      if (postChunks.length >= 2) {
+        for (let pass = 0; pass < 8; pass++) {
+          const { modifiedChunks } = separateCoplanarCrossMaterialFaces(
+            postChunks,
+            workingMaterials,
+            { maxIterations: 2, clearanceScale: 1 + pass * 0.5 },
+          );
+          if (modifiedChunks.size === 0) break;
+          for (const ci of modifiedChunks) {
+            const pc = postChunks[ci];
+            const entry = instancedEntries[pc.entryIdx];
+            const reEncoded = encodeDracoPrimitive(
+              encModule,
+              decModule,
+              pc.positions,
+              pc.normals,
+              pc.indices,
+              pc.colors,
+              pc.uvs,
+              pc.uv1s,
+            );
+            entry.kind = 'encoded';
+            if (!reEncoded) {
+              entry.encoded = null;
+              continue;
+            }
+            entry.encoded = reEncoded;
+            pc.positions = reEncoded.verified.positions;
+            pc.normals = reEncoded.verified.normals ?? null;
+            pc.indices = reEncoded.verified.indices;
+            pc.colors = reEncoded.verified.colors ?? null;
+            pc.uvs = reEncoded.verified.uvs ?? null;
+            pc.uv1s = reEncoded.verified.uv1s ?? null;
+          }
+        }
+      }
+    }
+
+    const newPrimitives = [];
+    for (const entry of instancedEntries) {
+      if (entry.kind === 'passthrough') {
+        newPrimitives.push(
+          buildPassthroughDracoPrimitive(entry.prim, entry.dracoExt, entry.dracoBytes),
+        );
+      } else if (entry.encoded) {
+        newPrimitives.push(buildEncodedDracoPrimitive(entry.encoded, entry.material, entry.mode));
       }
     }
 
@@ -3479,9 +3673,52 @@ export async function optimizeCityGlbBuffer(
       }
     }
 
-    const triChunks = pendingEntries.filter((e) => e.kind === 'chunk' && e.mode === 4);
+    const triChunks = [];
+    for (let pi = 0; pi < pendingEntries.length; pi++) {
+      const e = pendingEntries[pi];
+      if (e.kind === 'chunk' && e.mode === 4) {
+        triChunks.push({
+          pendingIdx: pi,
+          material: e.material,
+          positions: e.positions,
+          normals: e.normals ?? null,
+          indices: e.indices,
+          colors: e.colors ?? null,
+          uvs: e.uvs ?? null,
+          uv1s: e.uv1s ?? null,
+        });
+      } else if (e.kind === 'passthrough' && (e.prim.mode ?? 4) === 4) {
+        const d = getDecodedPrimitive(e.dracoExt, e.dracoBytes);
+        triChunks.push({
+          pendingIdx: pi,
+          material: e.prim.material,
+          positions: d.positions,
+          normals: d.normals ?? null,
+          indices: d.indices,
+          colors: d.colors ?? null,
+          uvs: d.uvs ?? null,
+          uv1s: d.uv1s ?? null,
+        });
+      }
+    }
     if (triChunks.length >= 2) {
-      separateCoplanarCrossMaterialFaces(triChunks, workingMaterials);
+      const { modifiedChunks } = separateCoplanarCrossMaterialFaces(triChunks, workingMaterials);
+      for (const ci of modifiedChunks) {
+        const tc = triChunks[ci];
+        const entry = pendingEntries[tc.pendingIdx];
+        if (entry.kind === 'passthrough') {
+          entry.kind = 'chunk';
+          entry.material = entry.prim.material;
+          entry.mode = entry.prim.mode ?? 4;
+          entry.spatialCell = entry.prim.extras?.spatialCell;
+        }
+        entry.positions = tc.positions;
+        entry.normals = tc.normals ?? null;
+        entry.indices = tc.indices;
+        entry.colors = tc.colors ?? null;
+        entry.uvs = tc.uvs ?? null;
+        entry.uv1s = tc.uv1s ?? null;
+      }
     }
 
     const encodedEntries = [];
@@ -3505,22 +3742,35 @@ export async function optimizeCityGlbBuffer(
     }
 
     // Post-Draco verification pass: catch any coplanar pairs induced by 13-bit quantization
-    // and re-encode only the affected chunks so the final decoded GLB has 0 overlaps.
+    // (including passthrough chunks) and re-encode only the affected chunks so the final decoded GLB has 0 overlaps.
     const postDracoChunks = [];
     for (let i = 0; i < encodedEntries.length; i++) {
       const item = encodedEntries[i];
-      if (!item.encoded?.verified || item.entry.mode !== 4) continue;
-      const v = item.encoded.verified;
-      postDracoChunks.push({
-        encodedIdx: i,
-        material: item.entry.material,
-        positions: v.positions,
-        normals: v.normals ?? null,
-        indices: v.indices,
-        colors: v.colors ?? null,
-        uvs: v.uvs ?? null,
-        uv1s: v.uv1s ?? null,
-      });
+      if (item.encoded?.verified && item.entry.mode === 4) {
+        const v = item.encoded.verified;
+        postDracoChunks.push({
+          encodedIdx: i,
+          material: item.entry.material,
+          positions: v.positions,
+          normals: v.normals ?? null,
+          indices: v.indices,
+          colors: v.colors ?? null,
+          uvs: v.uvs ?? null,
+          uv1s: v.uv1s ?? null,
+        });
+      } else if (item.passthrough && (item.entry.prim.mode ?? 4) === 4) {
+        const d = getDecodedPrimitive(item.entry.dracoExt, item.entry.dracoBytes);
+        postDracoChunks.push({
+          encodedIdx: i,
+          material: item.entry.prim.material,
+          positions: d.positions,
+          normals: d.normals ?? null,
+          indices: d.indices,
+          colors: d.colors ?? null,
+          uvs: d.uvs ?? null,
+          uv1s: d.uv1s ?? null,
+        });
+      }
     }
     if (postDracoChunks.length >= 2) {
       for (let pass = 0; pass < 8; pass++) {
@@ -3533,6 +3783,12 @@ export async function optimizeCityGlbBuffer(
         for (const ci of modifiedChunks) {
           const pc = postDracoChunks[ci];
           const item = encodedEntries[pc.encodedIdx];
+          if (item.passthrough) {
+            item.passthrough = false;
+            item.entry.material = item.entry.prim.material;
+            item.entry.mode = item.entry.prim.mode ?? 4;
+            item.entry.spatialCell = item.entry.prim.extras?.spatialCell;
+          }
           const reEncoded = encodeDracoPrimitive(
             encModule,
             decModule,
@@ -3581,11 +3837,13 @@ export async function optimizeCityGlbBuffer(
         item.entry.material,
         item.entry.mode,
       );
-      newPrim.extras = {
-        spatialCell: item.entry.spatialCell,
-        spatialCellSize: cellSize,
-        spatialGridTier: SPATIAL_GRID_TIER_VERSION,
-      };
+      if (item.entry.spatialCell !== undefined) {
+        newPrim.extras = {
+          spatialCell: item.entry.spatialCell,
+          spatialCellSize: cellSize,
+          spatialGridTier: SPATIAL_GRID_TIER_VERSION,
+        };
+      }
       consolidatedPrimitives.push(newPrim);
     }
 
