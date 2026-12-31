@@ -13,6 +13,7 @@ updates:
       development-dependencies:
         dependency-type: "development"
         exclude-patterns:
+          - "@mediapipe/tasks-vision"
           - "pdfjs-dist"
         update-types:
           - "minor"
