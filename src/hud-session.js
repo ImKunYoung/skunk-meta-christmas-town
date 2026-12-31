@@ -502,6 +502,8 @@ export function createHudSession(bridge) {
     fetchRoomOccupancy,
     startOccupancyPolling,
     stopOccupancyPolling,
+    onRoomLockedLanding,
+    onRoomJoined,
     setEntryStatus,
     updateInvitePreview,
     renderMicLevel,
@@ -613,6 +615,7 @@ export function createHudSession(bridge) {
   const presenceHandBadge = get('presence-hand-badge');
   const presenceHandCount = get('presence-hand-count');
   const presenceHandSr = get('presence-hand-sr');
+  const pendingKnocksById = new Map();
   const presenceStatusSr = get('presence-status-sr');
   let selectedStatusDuration = 'none';
   let presenceDirtyOffline = false;
@@ -2962,6 +2965,7 @@ export function createHudSession(bridge) {
               refreshVisibleChatControls,
               renderPinnedMessagesBar,
               refreshHostModerationUI,
+              pendingKnocksById,
               onSpotlightSpeakersChanged: () => {
                 refreshHostModerationUI();
                 refreshVoiceZoneHud();
@@ -3080,6 +3084,8 @@ export function createHudSession(bridge) {
                 onLowerAllHands: requestHostLowerAllHands,
                 onRemoveCoHost: (targetId) => requestHostSetCoHost(targetId, false),
                 onUnbanPeer: requestHostUnbanPeer,
+                onKnockDecision: runRoomMod('sendKnockDecision'),
+                pendingKnocksById,
                 onToggleFavoriteRoom: toggleFavoriteRoom,
                 onRemoveSavedRoom: removeSavedRoom,
                 onShowToast: showToast,
@@ -9480,6 +9486,10 @@ export function createHudSession(bridge) {
       getRequestedRoomOnJoin() !== assignedRoomId &&
       isOverflowRoomId(assignedRoomId);
     setActiveRoomId(assignedRoomId);
+    onRoomJoined?.(assignedRoomId);
+    if (isRoomSwitch || roomChanged || !roomSettings.isHost) {
+      roomModerationController?.clearPendingKnocks?.();
+    }
     if (!isReconnect) {
       recordRoomVisit?.(assignedRoomId);
     }
@@ -9940,6 +9950,7 @@ export function createHudSession(bridge) {
 
   function disconnectSocket(sendLeave = false) {
     hudRoomController?.cancelPendingSwitch({ notifyFailure: false });
+    roomModerationController?.clearPendingKnocks?.();
     outbox.stopFlush();
     rttProbe.stop({ reset: true });
     const current = socket;
@@ -10135,6 +10146,8 @@ export function createHudSession(bridge) {
         }
       }
       passcodeInput?.focus({ preventScroll: true });
+    } else if (errorCode === 'room_locked') {
+      onRoomLockedLanding?.();
     } else {
       visitorName.focus({ preventScroll: true });
     }

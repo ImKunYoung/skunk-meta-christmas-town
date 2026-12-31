@@ -29,10 +29,51 @@ export function createArrivalKnockController({
   fetchRoomOccupancy,
   onAdmitted,
   onRoomUnlocked,
+  now = () => Date.now(),
+  setIntervalFn = (fn, ms) => setInterval(fn, ms),
+  clearIntervalFn = (id) => clearInterval(id),
+  createKnockSessionFn = createKnockSession,
 }) {
-  const knockSession = createKnockSession();
+  const knockSession = createKnockSessionFn();
+  let countdownTimer = null;
+  let activeExpiresAt = null;
+  let activeRoomLabel = '';
+
+  function clearCountdown() {
+    if (countdownTimer !== null) {
+      clearIntervalFn(countdownTimer);
+      countdownTimer = null;
+    }
+    activeExpiresAt = null;
+    activeRoomLabel = '';
+  }
+
+  function renderCountdownStatus() {
+    if (!Number.isFinite(activeExpiresAt) || !activeRoomLabel) return;
+    const remainingSeconds = Math.max(0, Math.ceil((activeExpiresAt - now()) / 1000));
+    setEntryStatus('knock.waitingCountdownStatus', {
+      room: activeRoomLabel,
+      seconds: remainingSeconds,
+    });
+    if (remainingSeconds <= 0 && countdownTimer !== null) {
+      clearIntervalFn(countdownTimer);
+      countdownTimer = null;
+    }
+  }
+
+  function startCountdown(roomLabel, expiresAt) {
+    clearCountdown();
+    if (!Number.isFinite(expiresAt)) return;
+    activeRoomLabel = roomLabel;
+    activeExpiresAt = expiresAt;
+    renderCountdownStatus();
+    if (Math.ceil((expiresAt - now()) / 1000) > 0) {
+      countdownTimer = setIntervalFn(renderCountdownStatus, 1000);
+    }
+  }
 
   function cancel({ sendCancel = true, showCancelledStatus = false } = {}) {
+    clearCountdown();
     if (!knockSession.cancel({ sendCancel })) return;
     setElementDisabled(entryButton, !isWorldLoaded());
     setElementHidden(knockCancelButton, true, {
@@ -57,6 +98,7 @@ export function createArrivalKnockController({
     announcer.announcePolite(t('knock.waitingStatus', { room: roomLabel }));
 
     const finishWithError = (statusKey, vars = null, { focusPasscode = false } = {}) => {
+      clearCountdown();
       setElementDisabled(entryButton, !isWorldLoaded());
       if (focusPasscode && roomPasscodeField && roomPasscodeInput) {
         setElementHidden(roomPasscodeField, false);
@@ -86,7 +128,13 @@ export function createArrivalKnockController({
       name,
       passcode,
       note,
+      onPending: ({ expiresAt }) => {
+        if (Number.isFinite(expiresAt)) {
+          startCountdown(roomLabel, expiresAt);
+        }
+      },
       onAdmitted: (admissionToken) => {
+        clearCountdown();
         setElementHidden(knockCancelButton, true, {
           candidates: [entryButton, roomPasscodeInput, visitorNameInput],
         });
@@ -106,6 +154,7 @@ export function createArrivalKnockController({
         fetchRoomOccupancy?.();
       },
       onRoomNotLocked: () => {
+        clearCountdown();
         setElementHidden(knockCancelButton, true, {
           candidates: [entryButton, roomPasscodeInput, visitorNameInput],
         });

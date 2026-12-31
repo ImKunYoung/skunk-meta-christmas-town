@@ -285,6 +285,109 @@
   padding: 4px 8px;
   font-size: 0.7rem;
 }
+.hud-room-pending-knocks-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #e9b28624;
+}
+.hud-room-pending-knocks-section[hidden] {
+  display: none;
+}
+.hud-room-pending-knocks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  max-height: 176px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.hud-room-pending-knocks-list[hidden] {
+  display: none;
+}
+.hud-room-knock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid #f6ba7033;
+  background: #140e20d9;
+  min-width: 0;
+}
+.hud-room-knock-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.hud-room-knock-name-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+.hud-room-knock-name {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--cream);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.hud-room-knock-sep {
+  color: var(--dim);
+  flex: none;
+}
+.hud-room-knock-countdown {
+  font-size: 0.72rem;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.hud-room-knock-note {
+  font-size: 0.68rem;
+  line-height: 1.3;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hud-room-knock-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.hud-room-knock-admit-btn {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #ffd166;
+  background: #f5a623;
+  color: #291800;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hud-room-knock-admit-btn:hover {
+  background: #ffc880;
+  border-color: #ffe299;
+}
+.hud-room-knock-deny-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+}
 .hud-room-toggle-btn {
   flex: 1 1 auto;
   padding: 6px 10px;
