@@ -56,6 +56,7 @@ import {
 } from '../shared/voice.js';
 import { formatToastAnnouncement } from './announcer.js';
 import { syncToggleButton } from './audio-check-ui.js';
+import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import {
   CAMERA_ZOOM_BUTTON_DELTA_Y,
   loadCameraSettings,
@@ -1277,6 +1278,7 @@ export function createHudSession(bridge) {
     webcamRuntime.syncProximity();
   }
 
+  bindBlurPrefetchIntent(cameraButton);
   cameraButton?.addEventListener('click', (event) => {
     if (self) void ensureWebcamRuntime().then((rt) => rt.toggleCamera());
     releaseHudFocus(event);

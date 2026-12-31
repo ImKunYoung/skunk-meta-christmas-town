@@ -1,5 +1,6 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
 import { WEBCAM_MAX_REMOTE_DESKTOP, WEBCAM_MAX_REMOTE_NARROW } from '../shared/webcam.js';
+import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import {
   findAdjacentEntry,
   focusElement,
@@ -296,6 +297,7 @@ export function createWebcamBubblesHudController({
       event?.stopPropagation?.();
       onToggleBlur();
     });
+    bindBlurPrefetchIntent(blurBtn, { doc });
 
     actions.append(flipBtn, blurBtn);
 

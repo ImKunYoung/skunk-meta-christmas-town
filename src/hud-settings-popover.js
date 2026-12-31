@@ -1,4 +1,5 @@
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
+import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import { clampLookSensitivity, saveCameraSettings } from './camera-settings.js';
 import { setElementDisabled } from './focus.js';
 import { saveGraphicsSettings } from './graphics.js';
@@ -941,6 +942,9 @@ export function createHudSettingsPopoverController(bridge) {
     setSavedCameraDeviceId?.(nextId);
     getWebcamRuntime?.()?.handleDeviceChange(nextId);
   });
+  bindBlurPrefetchIntent(webcamDeviceSelect, { doc });
+  bindBlurPrefetchIntent(webcamPreviewToggle, { doc });
+  bindBlurPrefetchIntent(webcamBlurGroup, { focusEvent: 'focusin', doc });
   webcamPreviewToggle?.addEventListener('click', (event) => {
     void ensureWebcamRuntime?.().then((rt) => rt?.toggleSettingsPreview());
     releaseHudFocus(event);

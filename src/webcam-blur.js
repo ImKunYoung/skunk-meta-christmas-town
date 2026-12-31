@@ -1,6 +1,9 @@
 import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
 import { normalizeWebcamBlurMode, WEBCAM_BLUR_INIT_TIMEOUT_MS } from '../shared/webcam.js';
+import { prefetchWebcamBlurAssets } from './blur-prefetch.js';
 import { getWebcamVideoProfile, stopWebcamStream } from './webcam.js';
+
+export { prefetchWebcamBlurAssets };
 
 const TASKS_VISION_ASSET_BASE =
   typeof __TASKS_VISION_ASSET_BASE__ === 'string' && __TASKS_VISION_ASSET_BASE__
@@ -405,17 +408,159 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
   }
 }
 
-export async function defaultCreateSegmenter({
-  assetBaseUrl = TASKS_VISION_ASSET_BASE,
-  canvas = null,
-  filesetResolver = FilesetResolver,
-  imageSegmenterClass = ImageSegmenter,
-} = {}) {
-  const normalizedBase = normalizeAssetBaseUrl(assetBaseUrl);
-  const wasmBase = normalizedBase.replace(/\/+$/, '') || '/assets/tasks-vision';
-  const modelAssetPath = `${normalizedBase}${SELFIE_SEGMENTER_MODEL_FILE}`;
-  const vision = await filesetResolver.forVisionTasks(wasmBase);
+const DEFAULT_WARM_SEGMENTER_IDLE_TIMEOUT_MS = 60_000;
 
+const warmCache = {
+  generation: 0,
+  visionBase: null,
+  visionPromise: null,
+  assetBaseUrl: null,
+  segmenterPromise: null,
+  segmenter: null,
+  canvas: null,
+  doc: null,
+  inUse: false,
+  lastTimestampMs: -1,
+  idleTimerId: null,
+  unloadWin: null,
+  unloadHandler: null,
+  config: {
+    idleTimeoutMs: DEFAULT_WARM_SEGMENTER_IDLE_TIMEOUT_MS,
+    filesetResolver: FilesetResolver,
+    imageSegmenterClass: ImageSegmenter,
+    setTimeoutFn: setTimeout,
+    clearTimeoutFn: clearTimeout,
+  },
+};
+
+function clearWarmIdleTimer() {
+  if (warmCache.idleTimerId !== null) {
+    warmCache.config.clearTimeoutFn(warmCache.idleTimerId);
+    warmCache.idleTimerId = null;
+  }
+}
+
+function detachWarmUnloadListeners() {
+  if (warmCache.unloadWin && warmCache.unloadHandler) {
+    warmCache.unloadWin.removeEventListener?.('pagehide', warmCache.unloadHandler);
+    warmCache.unloadWin.removeEventListener?.('beforeunload', warmCache.unloadHandler);
+  }
+  warmCache.unloadWin = null;
+  warmCache.unloadHandler = null;
+}
+
+function attachWarmUnloadListeners(win) {
+  if (!win || typeof win.addEventListener !== 'function') return;
+  if (warmCache.unloadWin === win && warmCache.unloadHandler) return;
+  detachWarmUnloadListeners();
+  const onUnload = () => {
+    evictWarmSegmenterCache();
+  };
+  warmCache.unloadWin = win;
+  warmCache.unloadHandler = onUnload;
+  win.addEventListener('pagehide', onUnload);
+  win.addEventListener('beforeunload', onUnload);
+}
+
+function closeSegmenterSafely(seg) {
+  if (!seg || typeof seg.close !== 'function') return;
+  try {
+    void Promise.resolve(seg.close()).catch(() => {});
+  } catch {
+    // Ignore segmenter close errors.
+  }
+}
+
+export function evictWarmSegmenterCache({ resetConfig = false, clearVision = false } = {}) {
+  warmCache.generation += 1;
+  clearWarmIdleTimer();
+  detachWarmUnloadListeners();
+  const toClose = warmCache.segmenter;
+  warmCache.segmenter = null;
+  warmCache.segmenterPromise = null;
+  warmCache.assetBaseUrl = null;
+  warmCache.canvas = null;
+  warmCache.doc = null;
+  warmCache.inUse = false;
+  warmCache.lastTimestampMs = -1;
+  if (clearVision) {
+    warmCache.visionBase = null;
+    warmCache.visionPromise = null;
+  }
+  closeSegmenterSafely(toClose);
+  if (resetConfig) {
+    warmCache.visionBase = null;
+    warmCache.visionPromise = null;
+    warmCache.config = {
+      idleTimeoutMs: DEFAULT_WARM_SEGMENTER_IDLE_TIMEOUT_MS,
+      filesetResolver: FilesetResolver,
+      imageSegmenterClass: ImageSegmenter,
+      setTimeoutFn: setTimeout,
+      clearTimeoutFn: clearTimeout,
+    };
+  }
+}
+
+export function configureWarmSegmenterCache({
+  idleTimeoutMs,
+  filesetResolver,
+  imageSegmenterClass,
+  setTimeoutFn,
+  clearTimeoutFn,
+} = {}) {
+  if (typeof idleTimeoutMs === 'number' && Number.isFinite(idleTimeoutMs) && idleTimeoutMs >= 0) {
+    warmCache.config.idleTimeoutMs = idleTimeoutMs;
+  }
+  if (filesetResolver) {
+    warmCache.config.filesetResolver = filesetResolver;
+  }
+  if (imageSegmenterClass) {
+    warmCache.config.imageSegmenterClass = imageSegmenterClass;
+  }
+  if (typeof setTimeoutFn === 'function') {
+    warmCache.config.setTimeoutFn = setTimeoutFn;
+  }
+  if (typeof clearTimeoutFn === 'function') {
+    warmCache.config.clearTimeoutFn = clearTimeoutFn;
+  }
+}
+
+function scheduleWarmIdleEviction() {
+  clearWarmIdleTimer();
+  if (warmCache.inUse || (!warmCache.segmenter && !warmCache.segmenterPromise)) return;
+  const timeoutMs = warmCache.config.idleTimeoutMs;
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) return;
+  warmCache.idleTimerId = warmCache.config.setTimeoutFn(() => {
+    warmCache.idleTimerId = null;
+    if (!warmCache.inUse) {
+      evictWarmSegmenterCache();
+    }
+  }, timeoutMs);
+}
+
+function getOrLoadCachedVision(wasmBase) {
+  if (warmCache.visionPromise && warmCache.visionBase === wasmBase) {
+    return warmCache.visionPromise;
+  }
+  const resolver = warmCache.config.filesetResolver;
+  warmCache.visionBase = wasmBase;
+  const promise = Promise.resolve()
+    .then(() => resolver.forVisionTasks(wasmBase))
+    .catch((err) => {
+      if (warmCache.visionPromise === promise) {
+        warmCache.visionBase = null;
+        warmCache.visionPromise = null;
+      }
+      throw err;
+    });
+  warmCache.visionPromise = promise;
+  return promise;
+}
+
+async function createSegmenterWithVision(
+  vision,
+  { modelAssetPath, canvas = null, imageSegmenterClass = ImageSegmenter },
+) {
   const buildOptions = (delegate) => {
     const options = {
       baseOptions: {
@@ -437,6 +582,95 @@ export async function defaultCreateSegmenter({
   } catch {
     return imageSegmenterClass.createFromOptions(vision, buildOptions('CPU'));
   }
+}
+
+export async function defaultCreateSegmenter({
+  assetBaseUrl = TASKS_VISION_ASSET_BASE,
+  canvas = null,
+  filesetResolver = FilesetResolver,
+  imageSegmenterClass = ImageSegmenter,
+} = {}) {
+  const normalizedBase = normalizeAssetBaseUrl(assetBaseUrl);
+  const wasmBase = normalizedBase.replace(/\/+$/, '') || '/assets/tasks-vision';
+  const modelAssetPath = `${normalizedBase}${SELFIE_SEGMENTER_MODEL_FILE}`;
+  const vision = await filesetResolver.forVisionTasks(wasmBase);
+  return createSegmenterWithVision(vision, { modelAssetPath, canvas, imageSegmenterClass });
+}
+
+export function warmWebcamBlurSegmenter({
+  assetBaseUrl = TASKS_VISION_ASSET_BASE,
+  canvas = null,
+  doc = typeof document !== 'undefined' ? document : null,
+  win = typeof window !== 'undefined' ? window : null,
+} = {}) {
+  const normalizedBase = normalizeAssetBaseUrl(assetBaseUrl);
+  attachWarmUnloadListeners(win);
+
+  if (warmCache.canvas) {
+    const existingGl = warmCache.canvas.getContext?.('webgl2');
+    if (existingGl?.isContextLost?.()) {
+      evictWarmSegmenterCache();
+      attachWarmUnloadListeners(win);
+    }
+  }
+
+  if (warmCache.assetBaseUrl === normalizedBase) {
+    if (warmCache.segmenter) {
+      return Promise.resolve(warmCache.segmenter);
+    }
+    if (warmCache.segmenterPromise) {
+      return warmCache.segmenterPromise;
+    }
+  } else if (warmCache.segmenter || warmCache.segmenterPromise) {
+    evictWarmSegmenterCache();
+    attachWarmUnloadListeners(win);
+  }
+
+  let sharedCanvas = canvas;
+  if (!sharedCanvas && doc && typeof doc.createElement === 'function') {
+    const candidate = doc.createElement('canvas');
+    if (candidate?.getContext?.('webgl2')) {
+      sharedCanvas = candidate;
+    }
+  }
+
+  const myGen = warmCache.generation;
+  const wasmBase = normalizedBase.replace(/\/+$/, '') || '/assets/tasks-vision';
+  const modelAssetPath = `${normalizedBase}${SELFIE_SEGMENTER_MODEL_FILE}`;
+  const promise = getOrLoadCachedVision(wasmBase)
+    .then((vision) =>
+      createSegmenterWithVision(vision, {
+        modelAssetPath,
+        canvas: sharedCanvas,
+        imageSegmenterClass: warmCache.config.imageSegmenterClass,
+      }),
+    )
+    .then((seg) => {
+      if (warmCache.generation !== myGen) {
+        closeSegmenterSafely(seg);
+        return null;
+      }
+      warmCache.segmenter = seg;
+      if (!warmCache.inUse) {
+        scheduleWarmIdleEviction();
+      }
+      return seg;
+    })
+    .catch((err) => {
+      if (warmCache.generation === myGen && warmCache.segmenterPromise === promise) {
+        warmCache.segmenterPromise = null;
+        warmCache.assetBaseUrl = null;
+        warmCache.canvas = null;
+        warmCache.doc = null;
+      }
+      throw err;
+    });
+
+  warmCache.assetBaseUrl = normalizedBase;
+  warmCache.segmenterPromise = promise;
+  warmCache.canvas = sharedCanvas;
+  warmCache.doc = sharedCanvas ? doc : null;
+  return promise;
 }
 
 function closeSegmentationResult(result) {
@@ -473,7 +707,7 @@ function selectPersonConfidenceMask(result) {
   return masks.length > 1 ? (masks[1] ?? null) : (masks[0] ?? null);
 }
 
-function waitForVideoReady(video, timeoutMs = 4000) {
+function waitForVideoReady(video, timeoutMs = 4000, onCancelRegister = null) {
   if (!video) return Promise.resolve();
   if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
     return Promise.resolve();
@@ -493,6 +727,7 @@ function waitForVideoReady(video, timeoutMs = 4000) {
     const onReady = () => finish(null);
     const onError = () => finish(new Error('webcam_blur_video_error'));
     const timer = setTimeout(() => finish(null), timeoutMs);
+    onCancelRegister?.(() => finish(new Error('webcam_blur_cancelled')));
     video.addEventListener?.('loadeddata', onReady, { once: true });
     video.addEventListener?.('playing', onReady, { once: true });
     video.addEventListener?.('error', onError, { once: true });
@@ -530,7 +765,10 @@ export function createWebcamBlurProcessor({
           ? () => performance.now()
           : () => Date.now();
 
+  const useWarmCache = createSegmenter === defaultCreateSegmenter;
   let segmenter = null;
+  let usingWarmSegmenter = false;
+  let cancelVideoWait = null;
   let sourceVideo = null;
   let outputCanvas = null;
   let outputCtx = null;
@@ -640,6 +878,10 @@ export function createWebcamBlurProcessor({
       // before outputStream is exposed, or fail closed with full-frame blur if already streaming.
       if (!outputStream) {
         disposeWebGLCompositor();
+        if (usingWarmSegmenter && warmCache.canvas === outputCanvas) {
+          warmCache.canvas = null;
+          warmCache.doc = null;
+        }
         if (!initCanvas2DPipeline({ replaceOutputCanvas: true })) {
           failAndStop('webcam_blur_canvas_unsupported');
           return;
@@ -656,8 +898,14 @@ export function createWebcamBlurProcessor({
 
   function nextSegmentTimestampMs(nowMs = getNow()) {
     const candidate = Math.floor(Number.isFinite(nowMs) ? nowMs : 0);
-    const next = candidate > lastSegmentTimestampMs ? candidate : lastSegmentTimestampMs + 1;
+    const floorMs = usingWarmSegmenter
+      ? Math.max(lastSegmentTimestampMs, warmCache.lastTimestampMs)
+      : lastSegmentTimestampMs;
+    const next = candidate > floorMs ? candidate : floorMs + 1;
     lastSegmentTimestampMs = next;
+    if (usingWarmSegmenter) {
+      warmCache.lastTimestampMs = next;
+    }
     return next;
   }
 
@@ -761,7 +1009,7 @@ export function createWebcamBlurProcessor({
     if (stopped) return;
     const error = err instanceof Error ? err : new Error(String(reason || 'blur_failed'));
     rejectFirstFrame(error);
-    stop();
+    stop({ invalidateCache: true });
     onError?.(reason || 'blur_failed', error);
   }
 
@@ -951,7 +1199,19 @@ export function createWebcamBlurProcessor({
       throw new Error('webcam_blur_dom_unavailable');
     }
 
-    outputCanvas = doc.createElement('canvas');
+    let reusedWarmCanvas = false;
+    if (useWarmCache && !warmCache.inUse && warmCache.canvas && warmCache.doc === doc) {
+      const existingGl = warmCache.canvas.getContext?.('webgl2');
+      if (existingGl && !existingGl.isContextLost?.()) {
+        outputCanvas = warmCache.canvas;
+        reusedWarmCanvas = true;
+      } else if (existingGl?.isContextLost?.()) {
+        evictWarmSegmenterCache();
+      }
+    }
+    if (!reusedWarmCanvas) {
+      outputCanvas = doc.createElement('canvas');
+    }
     applyCanvasDimensions();
     if (typeof outputCanvas.captureStream !== 'function') {
       stop();
@@ -977,6 +1237,9 @@ export function createWebcamBlurProcessor({
         useWebGL2 = true;
       } catch {
         disposeWebGLCompositor();
+        if (reusedWarmCanvas) {
+          evictWarmSegmenterCache();
+        }
         // outputCanvas already bound to webgl2; replace with a fresh canvas for 2D fallback.
         if (!initCanvas2DPipeline({ replaceOutputCanvas: true })) {
           stop();
@@ -993,15 +1256,20 @@ export function createWebcamBlurProcessor({
     sourceVideo.autoplay = true;
     sourceVideo.playsInline = true;
     sourceVideo.srcObject = rawStream;
-    try {
-      await sourceVideo.play?.();
-    } catch {
-      // Headless/mock video elements may reject play() while still producing frames.
-    }
-    await waitForVideoReady(sourceVideo);
-    if (stopped) {
-      throw new Error('webcam_blur_cancelled');
-    }
+
+    const videoReadyPromise = (async () => {
+      try {
+        await sourceVideo.play?.();
+      } catch {
+        // Headless/mock video elements may reject play() while still producing frames.
+      }
+      if (stopped) {
+        throw new Error('webcam_blur_cancelled');
+      }
+      await waitForVideoReady(sourceVideo, 4000, (cancelFn) => {
+        cancelVideoWait = cancelFn;
+      });
+    })();
 
     const segmenterOptions = {
       assetBaseUrl: TASKS_VISION_ASSET_BASE,
@@ -1011,18 +1279,61 @@ export function createWebcamBlurProcessor({
     if (useWebGL2) {
       segmenterOptions.canvas = outputCanvas;
     }
-    segmenter = await createSegmenter(segmenterOptions);
-    if (stopped) {
-      try {
-        await segmenter?.close?.();
-      } catch {
-        // Ignore close errors during cancellation.
+
+    const leaseWarmCache = useWarmCache && !warmCache.inUse;
+    if (leaseWarmCache) {
+      warmCache.inUse = true;
+      usingWarmSegmenter = true;
+      clearWarmIdleTimer();
+    }
+
+    let startupAborted = false;
+    let resolvedSegmenter = null;
+    const segmenterPromise = (
+      leaseWarmCache
+        ? warmWebcamBlurSegmenter(segmenterOptions)
+        : Promise.resolve().then(() => createSegmenter(segmenterOptions))
+    ).then((seg) => {
+      if (startupAborted || stopped) {
+        if (!leaseWarmCache) {
+          closeSegmenterSafely(seg);
+        }
+        return null;
       }
-      segmenter = null;
+      resolvedSegmenter = seg;
+      return seg;
+    });
+
+    try {
+      const [, seg] = await Promise.all([videoReadyPromise, segmenterPromise]);
+      cancelVideoWait = null;
+      resolvedSegmenter = seg;
+    } catch (err) {
+      startupAborted = true;
+      cancelVideoWait = null;
+      void videoReadyPromise.catch(() => {});
+      void segmenterPromise.catch(() => {});
+      if (resolvedSegmenter && !leaseWarmCache) {
+        closeSegmenterSafely(resolvedSegmenter);
+      }
+      resolvedSegmenter = null;
+      if (stopped) {
+        throw new Error('webcam_blur_cancelled');
+      }
+      stop();
+      throw err;
+    }
+
+    if (stopped) {
+      if (resolvedSegmenter && !leaseWarmCache) {
+        closeSegmenterSafely(resolvedSegmenter);
+      }
       throw new Error('webcam_blur_cancelled');
     }
+
+    segmenter = resolvedSegmenter;
     if (!segmenter || typeof segmenter.segmentForVideo !== 'function') {
-      stop();
+      stop({ invalidateCache: leaseWarmCache });
       throw new Error('webcam_blur_invalid_segmenter');
     }
 
@@ -1048,7 +1359,7 @@ export function createWebcamBlurProcessor({
       clearTimeoutFn(initTimer);
     } catch (err) {
       clearTimeoutFn(initTimer);
-      stop();
+      stop({ invalidateCache: true });
       throw err;
     }
 
@@ -1078,9 +1389,14 @@ export function createWebcamBlurProcessor({
     applyCanvasDimensions();
   }
 
-  function stop() {
+  function stop({ invalidateCache = false } = {}) {
     if (stopped) return;
     stopped = true;
+    if (cancelVideoWait) {
+      const cancel = cancelVideoWait;
+      cancelVideoWait = null;
+      cancel();
+    }
     clearScheduledCallbacks();
     detachCanvasContextLostListener();
     if (webglWinListenerTarget && webglContextLostHandler) {
@@ -1106,14 +1422,19 @@ export function createWebcamBlurProcessor({
       }
       sourceVideo = null;
     }
-    if (segmenter) {
+    if (usingWarmSegmenter) {
+      usingWarmSegmenter = false;
+      segmenter = null;
+      if (invalidateCache) {
+        evictWarmSegmenterCache();
+      } else {
+        warmCache.inUse = false;
+        scheduleWarmIdleEviction();
+      }
+    } else if (segmenter) {
       const toClose = segmenter;
       segmenter = null;
-      try {
-        void Promise.resolve(toClose.close?.()).catch(() => {});
-      } catch {
-        // Ignore segmenter close errors.
-      }
+      closeSegmenterSafely(toClose);
     }
     outputCanvas = null;
     outputCtx = null;
