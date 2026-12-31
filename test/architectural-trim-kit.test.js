@@ -136,3 +136,91 @@ test('slab(), deck(), Juliet balconies, station galleries, and awnings include f
   assert.match(cocoLandmarksSrc, /def supermarket\([\s\S]*?place_corbel\(/);
   assert.match(cocoLandmarksSrc, /def bespoke_cafe\([\s\S]*?place_corbel\(/);
 });
+
+test('Marigold Bridge piers, Teleferico gantries, station sign portals, alley foundations, and Fiesta Concert Stage reuse instanced plinth, corbel, and rail archetypes', () => {
+  assert.match(cocoGeomSrc, /def place_pier_plinth\(/);
+
+  // 1. Alley house foundations
+  assert.match(
+    cocoWorldSrc,
+    /mesh\.box\(hx,\s*hy,\s*\(emz - 0\.70 - 20\.0\) \* 0\.5,\s*2\.2,\s*2\.2,[\s\S]*?place_pier_plinth\(mesh,\s*hx,\s*hy,\s*-20\.0,\s*2\.2,\s*2\.2[\s\S]*?place_corbel\(/,
+    'winding alley house foundations must spawn instanced PierPlinth_basalt and underside Corbel brackets',
+  );
+
+  // 2. Estacion Mirador Este and Estacion Panteon Norte sign portals
+  assert.match(
+    cocoWorldSrc,
+    /ESTACION ESTE[\s\S]*?place_pier_plinth\(mesh,\s*px_sign,\s*224\.16,\s*8\.1[\s\S]*?place_corbel\(/,
+    'Estacion Mirador Este sign portal must use instanced PierPlinth_basalt and Corbel brackets',
+  );
+  assert.match(
+    cocoWorldSrc,
+    /ESTACION NORTE[\s\S]*?place_pier_plinth\(mesh,\s*76\.36,\s*py_sign,\s*11\.7[\s\S]*?place_corbel\(/,
+    'Estacion Panteon Norte sign portal must use instanced PierPlinth_basalt and Corbel brackets',
+  );
+  assert.doesNotMatch(
+    cocoWorldSrc,
+    /mesh\.box\(px_sign,\s*224\.16,\s*8\.1 \+ 0\.24,\s*0\.48,\s*0\.48,\s*0\.48,\s*'bronze'\)/,
+    'Estacion Mirador Este sign portal must replace bare 0.48m bronze base cubes',
+  );
+  assert.doesNotMatch(
+    cocoWorldSrc,
+    /mesh\.box\(76\.36,\s*py_sign,\s*11\.7 \+ 0\.24,\s*0\.48,\s*0\.48,\s*0\.48,\s*'bronze'\)/,
+    'Estacion Panteon Norte sign portal must replace bare 0.48m bronze base cubes',
+  );
+
+  // 3. Marigold Bridge arch piers
+  assert.match(
+    cocoWorldSrc,
+    /mesh\.box\(px,\s*12\.0,\s*\(shaft_bot \+ shaft_top\) \* 0\.5,\s*2\.4,\s*4\.4,[\s\S]*?place_pier_plinth\(mesh,\s*px,\s*12\.0,\s*-20\.0,\s*2\.4,\s*4\.4[\s\S]*?place_corbel\(/,
+    'Marigold Bridge arch piers must spawn instanced PierPlinth_basalt bases and cap Corbel brackets',
+  );
+
+  // 4. Teleferico passenger boarding portal gantries
+  assert.match(
+    cocoWorldSrc,
+    /Open twin-leg boarding portal gantry[\s\S]*?place_pier_plinth\(mesh,\s*px \+ side,\s*py,\s*z_base[\s\S]*?place_corbel\(/,
+    'Teleferico boarding gantries must use instanced PierPlinth_basalt bases and crossbeam Corbel braces',
+  );
+  assert.doesNotMatch(
+    cocoWorldSrc,
+    /mesh\.box\(px \+ side,\s*py,\s*z_base \+ 0\.35,\s*0\.72,\s*0\.72,\s*0\.70,\s*'bronze'\)/,
+    'Teleferico boarding gantries must replace bare 0.72m bronze base cubes',
+  );
+
+  // 5. Fiesta Concert Stage arch spring plinths and rear/side guardrails
+  assert.match(
+    cocoLandmarksSrc,
+    /def fiesta_concert_stage\([\s\S]*?place_pier_plinth\(mesh,\s*cx \+ side \* 8\.025,\s*cy \+ 13\.0,\s*stage_z[\s\S]*?rail\(mesh,\s*cx - 7\.85,\s*cy \+ 16\.35,\s*cx \+ 7\.85,\s*cy \+ 16\.35,\s*stage_z,\s*lamp_color='fuchsia',\s*sparse=True\)/,
+    'Fiesta Concert Stage must spawn instanced arch spring plinths and visible fuchsia rear guardrail',
+  );
+
+  // Verify increased instanced archetype counts in exported ciudad.glb
+  const gltf = loadCiudadGltf();
+  const instanceCounts = new Map();
+  for (const node of gltf.nodes ?? []) {
+    if (node.mesh === undefined) continue;
+    const meshName = gltf.meshes?.[node.mesh]?.name ?? '';
+    instanceCounts.set(meshName, (instanceCounts.get(meshName) ?? 0) + 1);
+  }
+  assert.ok(
+    (instanceCounts.get('Archetype | PierPlinth_basalt') ?? 0) >= 460,
+    `expected >= 460 Archetype | PierPlinth_basalt instances, got ${instanceCounts.get('Archetype | PierPlinth_basalt') ?? 0}`,
+  );
+  assert.ok(
+    (instanceCounts.get('Archetype | PierPlinth_wine') ?? 0) >= 52,
+    `expected >= 52 Archetype | PierPlinth_wine instances, got ${instanceCounts.get('Archetype | PierPlinth_wine') ?? 0}`,
+  );
+  assert.ok(
+    (instanceCounts.get('Archetype | Corbel') ?? 0) >= 340,
+    `expected >= 340 Archetype | Corbel instances, got ${instanceCounts.get('Archetype | Corbel') ?? 0}`,
+  );
+  assert.ok(
+    (instanceCounts.get('Archetype | RailRun8_fuchsia') ?? 0) >= 31,
+    `expected >= 31 Archetype | RailRun8_fuchsia instances, got ${instanceCounts.get('Archetype | RailRun8_fuchsia') ?? 0}`,
+  );
+  assert.ok(
+    (instanceCounts.get('Archetype | RailRun2_fuchsia') ?? 0) >= 12,
+    `expected >= 12 Archetype | RailRun2_fuchsia instances, got ${instanceCounts.get('Archetype | RailRun2_fuchsia') ?? 0}`,
+  );
+});

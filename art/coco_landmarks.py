@@ -41,6 +41,7 @@ from coco_geom import (
     place_corbel,
     place_enterable_house,
     place_gazebo_bench,
+    place_pier_plinth,
     rail,
     sign,
     skull,
@@ -1438,7 +1439,12 @@ def fiesta_concert_stage(mesh, collection, inst_col, materials, archetypes, cx=1
     mesh.layout.block(cx, cy + 12.5, z, 16.0, 8.0, 1.05)
     for side in (-1, 1):
         mesh.layout.block(cx + side * 8.025, cy + 13.0, stage_z, 0.85, 3.8, 4.5)
+        place_pier_plinth(mesh, cx + side * 8.025, cy + 13.0, stage_z, 0.86, 3.20, height=0.50, shade='wine')
     mesh.layout.block(cx, cy + 16.35, stage_z, 16.0, 0.30, 1.2)
+    # Visible rear guardrail along the 1.1m stage drop-off and side edge rails clear of the stairways
+    rail(mesh, cx - 7.85, cy + 16.35, cx + 7.85, cy + 16.35, stage_z, lamp_color='fuchsia', sparse=True)
+    for side in (-1, 1):
+        rail(mesh, cx + side * 7.85, cy + 15.05, cx + side * 7.85, cy + 16.35, stage_z, lamp_color='fuchsia', sparse=True)
     # Symmetric side stairways connecting Plaza de la Música (z) to stage top (stage_z)
     stairway(mesh, 'Plaza de la Música', cx - 10.8, cx - 8.0, cy + 8.7, cy + 10.9, z, stage_z, 'x')
     stairway(mesh, 'Plaza de la Música', cx + 8.0, cx + 10.8, cy + 8.7, cy + 10.9, stage_z, z, 'x')

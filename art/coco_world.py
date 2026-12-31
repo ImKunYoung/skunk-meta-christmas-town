@@ -28,8 +28,10 @@ from coco_geom import (
     mirrored,
     place_bench,
     place_bistro_seat,
+    place_corbel,
     place_enterable_house,
     place_gazebo_bench,
+    place_pier_plinth,
     polyline_rail,
     rail,
     sign,
@@ -398,8 +400,14 @@ def winding_alley(
                 if clear:
                     h_angle = atan2(-ox, oy)
                     mesh.box(hx, hy, emz - 0.35, 5.4, 5.0, 0.70, 'basalt', h_angle)
+                    hpt = frame(hx, hy, h_angle)
                     if not _point_near_other_surface(hx, hy, emz - 10.0, 2.6, 12.0, 9.2):
                         mesh.box(hx, hy, (emz - 0.70 - 20.0) * 0.5, 2.2, 2.2, emz + 19.3, 'slate', h_angle)
+                        place_pier_plinth(mesh, hx, hy, -20.0, 2.2, 2.2, height=1.0, angle=h_angle, shade='basalt')
+                        place_corbel(mesh, *hpt(0.0, 1.1, emz - 0.70), angle=h_angle + pi, width=2.0, depth=1.35, height=1.25)
+                    else:
+                        for cu in (-1.6, 1.6):
+                            place_corbel(mesh, *hpt(cu, -2.5, emz - 0.70), angle=h_angle + pi, width=1.2, depth=1.4, height=1.1)
                     place_enterable_house(
                         inst_col, mesh.layout, archetypes, hx, hy, emz,
                         angle=h_angle, variant=(i + seed_offset),
@@ -1232,9 +1240,10 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     meeting_center(mesh, collection, materials,
                    'meeting-mirador', 'Sala Mirador · 스카이 전망 회의실', 184.0, 182.0, 8.1, angle=0.0, big=False)
     # Grounded twin-post sign portal and framed backing board for ESTACION ESTE (clear of east opening [212, 224])
-    for px_sign in (203.6, 207.6):
+    for px_sign, sgn in ((203.6, 1), (207.6, -1)):
         mesh.box(px_sign, 224.16, 8.1 + 2.98, 0.26, 0.26, 5.96, 'iron')
-        mesh.box(px_sign, 224.16, 8.1 + 0.24, 0.48, 0.48, 0.48, 'bronze')
+        place_pier_plinth(mesh, px_sign, 224.16, 8.1, 0.36, 0.36, height=0.48, shade='basalt')
+        place_corbel(mesh, px_sign + sgn * 0.13, 224.16, 8.1 + 4.84, angle=sgn * pi / 2, width=0.85, depth=0.55, height=0.65)
     mesh.box(206.5, 224.16, 8.1 + 5.45, 6.2, 0.22, 1.00, 'indigo')
     mesh.box(206.5, 224.16, 8.1 + 6.00, 6.4, 0.28, 0.12, 'bronze')
     mesh.box(206.5, 224.16, 8.1 + 4.90, 6.4, 0.28, 0.12, 'bronze')
@@ -1381,9 +1390,10 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         arch(mesh, frame(rx, 345.0, pi / 2), 0, 11.7 + 4.4, 7.2, 4.2, 0.36, 0.44, 'iron', segs=12, base=11.7)
         arch(mesh, frame(rx, 345.0, pi / 2), 0, 11.7 + 4.4, 6.9, 3.9, 0.10, 0.14, 'neon-gold', segs=12)
     # Grounded twin-post sign portal framing the west trolley opening [342.4, 347.6] for ESTACION NORTE
-    for py_sign in (341.4, 348.6):
+    for py_sign, sgn, c_ang in ((341.4, 1, pi), (348.6, -1, 0.0)):
         mesh.box(76.36, py_sign, 11.7 + 2.98, 0.26, 0.26, 5.96, 'iron')
-        mesh.box(76.36, py_sign, 11.7 + 0.24, 0.48, 0.48, 0.48, 'bronze')
+        place_pier_plinth(mesh, 76.36, py_sign, 11.7, 0.36, 0.36, height=0.48, shade='basalt')
+        place_corbel(mesh, 76.36, py_sign + sgn * 0.13, 11.7 + 4.82, angle=c_ang, width=0.85, depth=0.55, height=0.65)
     mesh.box(76.36, 345.0, 11.7 + 5.45, 0.22, 7.2, 1.05, 'indigo')
     mesh.box(76.36, 345.0, 11.7 + 6.02, 0.28, 7.4, 0.12, 'bronze')
     mesh.box(76.36, 345.0, 11.7 + 4.88, 0.28, 7.4, 0.12, 'bronze')
@@ -1720,10 +1730,17 @@ def build_transit_network(mesh):
         z_girder_bot = _bridge_girder_bottom(px)
         cap_h = 0.80
         cap_top = z_girder_bot + 0.04
+        cap_bot = cap_top - cap_h
         shaft_bot = -20.1
-        shaft_top = cap_top - cap_h + 0.04
+        shaft_top = cap_bot + 0.04
         mesh.box(px, 12.0, (shaft_bot + shaft_top) * 0.5, 2.4, 4.4, shaft_top - shaft_bot, 'iron')
+        place_pier_plinth(mesh, px, 12.0, -20.0, 2.4, 4.4, height=1.2, shade='basalt')
         mesh.box(px, 12.0, cap_top - cap_h * 0.5, 3.0, 5.0, cap_h, 'gold')
+        for sx in (-1, 1):
+            for cy_off in (-1.3, 1.3):
+                place_corbel(mesh, px + sx * 1.2, 12.0 + cy_off, cap_bot, angle=sx * pi / 2, width=1.2, depth=0.35, height=0.90)
+        for sy in (-1, 1):
+            place_corbel(mesh, px, 12.0 + sy * 2.2, cap_bot, angle=0.0 if sy < 0 else pi, width=1.2, depth=0.35, height=0.90)
         # Solid iron corbel abutments anchoring the arch feet directly into both piers!
         mesh.box(px - side * 0.9, 12.0, 5.2, 2.2, 4.4, 1.4, 'bronze')
         mesh.box(px - side * 0.6, 12.0, 5.2, 2.4, 4.6, 0.25, 'gold')
@@ -1883,8 +1900,10 @@ def build_transit_network(mesh):
             if z_base > -10.0:
                 # Open twin-leg boarding portal gantry (wide 5.4m clearance!)
                 for side in (-2.7, 2.7):
+                    sgn = -1 if side > 0 else 1
                     mesh.box(px + side, py, z_base + h * 0.5, 0.48, 0.48, h, 'iron')
-                    mesh.box(px + side, py, z_base + 0.35, 0.72, 0.72, 0.70, 'bronze')
+                    place_pier_plinth(mesh, px + side, py, z_base, 0.56, 0.56, height=0.70, shade='basalt')
+                    place_corbel(mesh, px + side + sgn * 0.24, py, z_top - 0.275, angle=sgn * pi / 2, width=1.2, depth=0.95, height=1.15)
                     mesh.layout.block(px + side, py, z_base, 0.48, 0.48, h)
                     mesh.layout.block(px + side, py, z_base, 0.72, 0.72, 0.70)
                 mesh.box(px, py, z_top, 6.2, 0.65, 0.55, 'bronze')
