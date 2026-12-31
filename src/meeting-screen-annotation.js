@@ -85,6 +85,7 @@ export function createScreenAnnotationStore({
 } = {}) {
   const pointers = new Map();
   const strokes = [];
+  let strokeVersion = 0;
 
   function setPointer({
     authorId,
@@ -151,6 +152,7 @@ export function createScreenAnnotationStore({
       if (final || targetPoints.length >= maxPointsPerStroke) {
         existing.completedAt = now;
       }
+      strokeVersion += 1;
       return true;
     }
 
@@ -190,6 +192,7 @@ export function createScreenAnnotationStore({
     if (strokes.length > maxStrokes) {
       strokes.splice(0, strokes.length - maxStrokes);
     }
+    strokeVersion += 1;
     return true;
   }
 
@@ -202,45 +205,88 @@ export function createScreenAnnotationStore({
 
   function prune(now = nowFn()) {
     let changed = false;
+    let strokesChanged = false;
+    let minRemaining = Infinity;
+    const activePointers = [];
     for (const [authorId, pointer] of pointers.entries()) {
-      if (now - pointer.updatedAt >= pointerIdleMs) {
+      const remaining = pointer.updatedAt + pointerIdleMs - now;
+      if (remaining <= 0) {
         pointers.delete(authorId);
         changed = true;
+      } else {
+        activePointers.push(pointer);
+        if (remaining < minRemaining) minRemaining = remaining;
       }
     }
     const orphanCutoff = fadeMs * ORPHAN_STROKE_MULTIPLIER;
+    let hasFadingStrokes = false;
     for (let i = strokes.length - 1; i >= 0; i -= 1) {
       const entry = strokes[i];
-      const expiredCompleted = entry.completedAt !== null && now - entry.completedAt >= fadeMs;
-      const expiredOrphan = entry.completedAt === null && now - entry.updatedAt >= orphanCutoff;
-      const expiredLifetime = entry.completedAt === null && now - entry.createdAt >= maxLifetimeMs;
-      if (expiredCompleted || expiredOrphan || expiredLifetime) {
-        strokes.splice(i, 1);
-        changed = true;
+      const isCompleted = entry.completedAt !== null && entry.completedAt !== undefined;
+      if (isCompleted) {
+        const remaining = entry.completedAt + fadeMs - now;
+        if (remaining <= 0) {
+          strokes.splice(i, 1);
+          changed = true;
+          strokesChanged = true;
+        } else {
+          hasFadingStrokes = true;
+          if (remaining < minRemaining) minRemaining = remaining;
+        }
+      } else {
+        const orphanRemaining = entry.updatedAt + orphanCutoff - now;
+        const lifetimeRemaining = entry.createdAt + maxLifetimeMs - now;
+        const remaining = Math.min(orphanRemaining, lifetimeRemaining);
+        if (remaining <= 0) {
+          strokes.splice(i, 1);
+          changed = true;
+          strokesChanged = true;
+        } else if (remaining < minRemaining) {
+          minRemaining = remaining;
+        }
       }
     }
+    if (strokesChanged) {
+      strokeVersion += 1;
+    }
+    const hasActive = activePointers.length > 0 || strokes.length > 0;
     return {
       changed,
-      hasActive: pointers.size > 0 || strokes.length > 0,
+      hasActive,
+      hasFadingStrokes,
+      nextExpiryMs:
+        hasActive && Number.isFinite(minRemaining) ? Math.max(1, Math.ceil(minRemaining)) : null,
+      pointers: activePointers,
+      strokes,
+      strokeVersion,
     };
   }
 
   function removeAuthor(authorId) {
     if (typeof authorId !== 'string' || !authorId) return false;
     let changed = pointers.delete(authorId);
+    let strokesChanged = false;
     for (let i = strokes.length - 1; i >= 0; i -= 1) {
       if (strokes[i].authorId === authorId) {
         strokes.splice(i, 1);
         changed = true;
+        strokesChanged = true;
       }
+    }
+    if (strokesChanged) {
+      strokeVersion += 1;
     }
     return changed;
   }
 
   function clear() {
-    const hadAny = pointers.size > 0 || strokes.length > 0;
+    const hadStrokes = strokes.length > 0;
+    const hadAny = pointers.size > 0 || hadStrokes;
     pointers.clear();
     strokes.length = 0;
+    if (hadStrokes) {
+      strokeVersion += 1;
+    }
     return hadAny;
   }
 
@@ -299,6 +345,21 @@ function drawRoundedRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+const canvasRenderState = new WeakMap();
+const pointerCursorMeta = new WeakMap();
+
+function buildStaticStrokeFingerprint(strokes) {
+  if (!Array.isArray(strokes) || strokes.length === 0) return '';
+  let sig = `${strokes.length}`;
+  for (let i = 0; i < strokes.length; i += 1) {
+    const s = strokes[i];
+    const len = s?.points?.length ?? 0;
+    const lastPt = len > 0 ? s.points[len - 1] : null;
+    sig += `|${s?.id ?? ''}:${len}:${s?.updatedAt ?? ''}:${s?.color ?? ''}:${s?.width ?? ''}:${s?.authorName ?? ''}:${lastPt ? `${lastPt[0]},${lastPt[1]}` : ''}`;
+  }
+  return sig;
+}
+
 export function renderScreenAnnotationCanvas(
   canvas,
   strokes,
@@ -309,27 +370,91 @@ export function renderScreenAnnotationCanvas(
     dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
       ? Math.min(2, Math.max(1, window.devicePixelRatio))
       : 1,
+    dirty,
+    strokeVersion = null,
   } = {},
 ) {
   if (!canvas) return;
   applyOverlayContentRect(canvas, contentRect);
+  const left = Math.round((contentRect?.left ?? 0) * 100) / 100;
+  const top = Math.round((contentRect?.top ?? 0) * 100) / 100;
   const cssW = Math.max(0, Math.round(contentRect?.width ?? 0));
   const cssH = Math.max(0, Math.round(contentRect?.height ?? 0));
   const targetW = Math.max(1, Math.round(cssW * dpr));
   const targetH = Math.max(1, Math.round(cssH * dpr));
+  const strokeList = Array.isArray(strokes) ? strokes : [];
+  const isEmpty = cssW <= 0 || cssH <= 0 || strokeList.length === 0;
+  let hasFading = false;
+  if (!isEmpty) {
+    for (let i = 0; i < strokeList.length; i += 1) {
+      const s = strokeList[i];
+      if (s && s.completedAt !== null && s.completedAt !== undefined) {
+        hasFading = true;
+        break;
+      }
+    }
+  }
+  const prev = canvasRenderState.get(canvas);
+  const geometryMatches =
+    Boolean(prev) &&
+    prev.left === left &&
+    prev.top === top &&
+    prev.cssW === cssW &&
+    prev.cssH === cssH &&
+    prev.dpr === dpr &&
+    canvas.width === targetW &&
+    canvas.height === targetH;
+
+  let nextFingerprint = null;
+  if (dirty !== true && geometryMatches && !hasFading) {
+    if (isEmpty && prev.isEmpty) {
+      return;
+    }
+    if (!isEmpty && !prev.isEmpty) {
+      if (dirty === false) {
+        return;
+      }
+      if (strokeVersion !== null && prev.strokeVersion === strokeVersion) {
+        return;
+      }
+      if (strokeVersion === null) {
+        nextFingerprint = buildStaticStrokeFingerprint(strokeList);
+        if (prev.strokeFingerprint === nextFingerprint) {
+          return;
+        }
+      }
+    }
+  }
+
   if (canvas.width !== targetW) canvas.width = targetW;
   if (canvas.height !== targetH) canvas.height = targetH;
   const ctx = canvas.getContext?.('2d');
   if (!ctx) return;
   ctx.setTransform?.(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, targetW, targetH);
-  if (cssW <= 0 || cssH <= 0 || !Array.isArray(strokes) || strokes.length === 0) return;
+
+  const cachedFingerprint =
+    !isEmpty && !hasFading && strokeVersion === null
+      ? (nextFingerprint ?? buildStaticStrokeFingerprint(strokeList))
+      : null;
+  canvasRenderState.set(canvas, {
+    left,
+    top,
+    cssW,
+    cssH,
+    dpr,
+    isEmpty,
+    strokeVersion: hasFading ? null : strokeVersion,
+    strokeFingerprint: cachedFingerprint,
+  });
+
+  if (isEmpty) return;
 
   ctx.save();
   ctx.scale(dpr, dpr);
   const widthScale = Math.max(0.75, Math.min(2.2, cssW / 480));
 
-  for (const stroke of strokes) {
+  for (const stroke of strokeList) {
     if (!stroke?.points?.length) continue;
     const alpha =
       stroke.completedAt === null || stroke.completedAt === undefined
@@ -407,17 +532,33 @@ export function renderScreenPointersLayer(layerEl, pointers, contentRect, { doc 
   const list = Array.isArray(pointers) && cssW > 0 && cssH > 0 ? pointers : [];
 
   const existingNodes = new Map();
-  for (const child of [...(layerEl.children ?? [])]) {
-    const id = child?.dataset?.authorId;
-    if (id) existingNodes.set(id, child);
-    else child.remove?.();
+  const children = layerEl.children;
+  if (children && children.length > 0) {
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      const child = children[i];
+      const id = child?.dataset?.authorId;
+      if (id) existingNodes.set(id, child);
+      else child?.remove?.();
+    }
   }
 
+  if (list.length === 0) {
+    for (const node of existingNodes.values()) {
+      node.remove?.();
+    }
+    return;
+  }
+
+  // Pass 1: Mount new cursors, update label text/hidden, and remove stale cursors.
   const seenIds = new Set();
-  for (const pointer of list) {
+  const workList = [];
+  let needsMeasurement = false;
+
+  for (let i = 0; i < list.length; i += 1) {
+    const pointer = list[i];
     seenIds.add(pointer.authorId);
     let cursorEl = existingNodes.get(pointer.authorId);
-    const theme = getAnnotationBadgeTheme(pointer.color);
+    let meta = cursorEl ? pointerCursorMeta.get(cursorEl) : null;
     if (!cursorEl && ownerDoc?.createElement) {
       cursorEl = ownerDoc.createElement('div');
       cursorEl.className = 'meeting-screen-pointer-cursor';
@@ -438,51 +579,111 @@ export function renderScreenPointersLayer(layerEl, pointers, contentRect, { doc 
       cursorEl.appendChild(dotWrap);
       cursorEl.appendChild(labelEl);
       layerEl.appendChild(cursorEl);
+
+      meta = {
+        labelEl,
+        lastText: null,
+        lastHidden: null,
+        cachedLabelWidth: null,
+        lastColor: null,
+        lastSide: null,
+        lastTransform: null,
+      };
+      pointerCursorMeta.set(cursorEl, meta);
     }
     if (!cursorEl) continue;
-    const labelEl = cursorEl.querySelector?.('.meeting-screen-pointer-label');
-    const nextText = pointer.authorName || '';
-    if (labelEl) {
-      if (labelEl.textContent !== nextText) labelEl.textContent = nextText;
-      const nextHidden = !nextText;
-      if (Boolean(labelEl.hidden) !== nextHidden) labelEl.hidden = nextHidden;
+    if (!meta) {
+      meta = {
+        labelEl: cursorEl.querySelector?.('.meeting-screen-pointer-label') ?? null,
+        lastText: null,
+        lastHidden: null,
+        cachedLabelWidth: null,
+        lastColor: null,
+        lastSide: null,
+        lastTransform: null,
+      };
+      pointerCursorMeta.set(cursorEl, meta);
     }
+
+    const nextText = pointer.authorName || '';
+    const nextHidden = !nextText;
+    if (meta.lastText !== nextText) {
+      if (meta.labelEl && meta.labelEl.textContent !== nextText) {
+        meta.labelEl.textContent = nextText;
+      }
+      meta.lastText = nextText;
+      meta.cachedLabelWidth = nextHidden ? 0 : null;
+    }
+    if (meta.lastHidden !== nextHidden) {
+      if (meta.labelEl && Boolean(meta.labelEl.hidden) !== nextHidden) {
+        meta.labelEl.hidden = nextHidden;
+      }
+      meta.lastHidden = nextHidden;
+      if (nextHidden) meta.cachedLabelWidth = 0;
+    }
+    if (meta.cachedLabelWidth === null && meta.labelEl && !nextHidden) {
+      needsMeasurement = true;
+    }
+    workList.push({ pointer, cursorEl, meta });
+  }
+
+  for (const [authorId, node] of existingNodes.entries()) {
+    if (!seenIds.has(authorId)) {
+      node.remove?.();
+    }
+  }
+
+  // Pass 2: Pure read pass for uncached label widths (zero interleaved writes).
+  if (needsMeasurement) {
+    for (let i = 0; i < workList.length; i += 1) {
+      const { meta } = workList[i];
+      if (meta.cachedLabelWidth === null && meta.labelEl && !meta.lastHidden) {
+        const measuredLabelW = Number(meta.labelEl.offsetWidth);
+        meta.cachedLabelWidth =
+          Number.isFinite(measuredLabelW) && measuredLabelW > 0 ? measuredLabelW : 0;
+      }
+    }
+  }
+
+  // Pass 3: Pure write pass applying dataset, transform, and theme CSS vars only when changed.
+  for (let i = 0; i < workList.length; i += 1) {
+    const { pointer, cursorEl, meta } = workList[i];
+    const nextText = meta.lastText || '';
     const xPx = Number((pointer.x * cssW).toFixed(2));
     const yPx = Number((pointer.y * cssH).toFixed(2));
-    const measuredLabelW = Number(labelEl?.offsetWidth);
     const estimatedLabelW =
-      Number.isFinite(measuredLabelW) && measuredLabelW > 0
-        ? measuredLabelW
+      meta.cachedLabelWidth > 0
+        ? meta.cachedLabelWidth
         : nextText
           ? Math.ceil(nextText.length * 6.8 + 16)
           : 0;
     const flipLeft =
       estimatedLabelW > 0 && xPx + 12 + estimatedLabelW + 4 > cssW && xPx >= cssW / 2;
-    if (cursorEl.dataset) {
-      const nextSide = flipLeft ? 'left' : 'right';
+    const nextSide = flipLeft ? 'left' : 'right';
+    if (cursorEl.dataset && meta.lastSide !== nextSide) {
       if (cursorEl.dataset.labelSide !== nextSide) {
         cursorEl.dataset.labelSide = nextSide;
       }
+      meta.lastSide = nextSide;
     }
     const clampedX = Number(Math.max(6, Math.min(Math.max(6, cssW - 6), xPx)).toFixed(2));
     const clampedY = Number(Math.max(10, Math.min(Math.max(10, cssH - 10), yPx)).toFixed(2));
     const nextTransform = flipLeft
       ? `translate3d(${clampedX}px, ${clampedY}px, 0) translate(calc(-100% + 6px), -50%)`
       : `translate3d(${clampedX}px, ${clampedY}px, 0) translate(-6px, -50%)`;
-    if (cursorEl.style && cursorEl.style.transform !== nextTransform) {
-      cursorEl.style.transform = nextTransform;
+    if (cursorEl.style && meta.lastTransform !== nextTransform) {
+      if (cursorEl.style.transform !== nextTransform) {
+        cursorEl.style.transform = nextTransform;
+      }
+      meta.lastTransform = nextTransform;
     }
-    if (cursorEl.style?.setProperty) {
+    if (cursorEl.style?.setProperty && meta.lastColor !== pointer.color) {
+      const theme = getAnnotationBadgeTheme(pointer.color);
       cursorEl.style.setProperty('--pointer-color', pointer.color);
       cursorEl.style.setProperty('--pointer-pill-bg', theme.bg);
       cursorEl.style.setProperty('--pointer-pill-text', theme.text);
       cursorEl.style.setProperty('--pointer-glow', theme.glow);
-    }
-  }
-
-  for (const [authorId, node] of existingNodes.entries()) {
-    if (!seenIds.has(authorId)) {
-      node.remove?.();
+      meta.lastColor = pointer.color;
     }
   }
 }
