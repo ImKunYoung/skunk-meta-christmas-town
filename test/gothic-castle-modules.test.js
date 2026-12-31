@@ -2044,3 +2044,205 @@ test('live shared/district.json grounds all nine upper-wing Gothic modules to -2
     built.dispose();
   }
 });
+
+function polygonArea2D(poly) {
+  let sum = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(sum) * 0.5;
+}
+
+function ensureCCW2D(poly) {
+  let sum = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return sum < 0 ? poly.slice().reverse() : poly;
+}
+
+function clipPolygon2D(subject, clip) {
+  let output = subject;
+  for (let i = 0; i < clip.length; i++) {
+    const a = clip[i];
+    const b = clip[(i + 1) % clip.length];
+    const ex = b[0] - a[0];
+    const ey = b[1] - a[1];
+    const input = output;
+    output = [];
+    if (input.length === 0) break;
+    let s = input[input.length - 1];
+    let sIn = ex * (s[1] - a[1]) - ey * (s[0] - a[0]) >= -1e-9;
+    for (const e of input) {
+      const eIn = ex * (e[1] - a[1]) - ey * (e[0] - a[0]) >= -1e-9;
+      if (eIn) {
+        if (!sIn) {
+          const dx = e[0] - s[0];
+          const dy = e[1] - s[1];
+          const denom = ex * dy - ey * dx;
+          if (Math.abs(denom) > 1e-12) {
+            const t = (ex * (a[1] - s[1]) - ey * (a[0] - s[0])) / denom;
+            output.push([s[0] + t * dx, s[1] + t * dy]);
+          }
+        }
+        output.push(e);
+      } else if (sIn) {
+        const dx = e[0] - s[0];
+        const dy = e[1] - s[1];
+        const denom = ex * dy - ey * dx;
+        if (Math.abs(denom) > 1e-12) {
+          const t = (ex * (a[1] - s[1]) - ey * (a[0] - s[0])) / denom;
+          output.push([s[0] + t * dx, s[1] + t * dy]);
+        }
+      }
+      s = e;
+      sIn = eIn;
+    }
+  }
+  return output;
+}
+
+test('live shared/district.json Gothic Castle near-tier BatchedMesh triangles have zero exposed different-material coplanar overlaps', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  assert.equal(district.gothicModules.length, 25);
+
+  const scene = new THREE.Scene();
+  const built = buildGothicCastleModules(scene, district.gothicModules);
+  try {
+    const stats = built.getStats();
+    assert.ok(
+      stats.triangles <= GOTHIC_TRIANGLE_CEILING,
+      `triangles (${stats.triangles}) must stay <= ${GOTHIC_TRIANGLE_CEILING}`,
+    );
+    assert.ok(
+      stats.drawCalls <= GOTHIC_DRAW_CALL_CEILING,
+      `drawCalls (${stats.drawCalls}) must stay <= ${GOTHIC_DRAW_CALL_CEILING}`,
+    );
+    assert.ok(
+      stats.sharedMaterials <= GOTHIC_MATERIAL_CEILING,
+      `sharedMaterials (${stats.sharedMaterials}) must stay <= ${GOTHIC_MATERIAL_CEILING}`,
+    );
+
+    const tris = [];
+    const matIds = new Map();
+    const matrix = new THREE.Matrix4();
+    const v0 = new THREE.Vector3();
+    const v1 = new THREE.Vector3();
+    const v2 = new THREE.Vector3();
+    const e1 = new THREE.Vector3();
+    const e2 = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+
+    built.group.traverse((obj) => {
+      if (!obj.isBatchedMesh || !obj.visible) return;
+      let matId = matIds.get(obj.material);
+      if (matId === undefined) {
+        matId = matIds.size;
+        matIds.set(obj.material, matId);
+      }
+      const posAttr = obj.geometry.getAttribute('position');
+      const idxAttr = obj.geometry.getIndex();
+      for (let i = 0; i < obj.instanceCount; i++) {
+        const range = obj.getGeometryRangeAt(obj.getGeometryIdAt(i));
+        if (!range) continue;
+        obj.getMatrixAt(i, matrix);
+        const instKey = `${obj.uuid}:${i}`;
+        for (let k = range.start; k < range.start + range.count; k += 3) {
+          const i0 = idxAttr ? idxAttr.getX(k) : k;
+          const i1 = idxAttr ? idxAttr.getX(k + 1) : k + 1;
+          const i2 = idxAttr ? idxAttr.getX(k + 2) : k + 2;
+          v0.fromBufferAttribute(posAttr, i0).applyMatrix4(matrix);
+          v1.fromBufferAttribute(posAttr, i1).applyMatrix4(matrix);
+          v2.fromBufferAttribute(posAttr, i2).applyMatrix4(matrix);
+          e1.subVectors(v1, v0);
+          e2.subVectors(v2, v0);
+          normal.crossVectors(e1, e2);
+          if (normal.lengthSq() < 1e-12) continue;
+          normal.normalize();
+          tris.push({
+            a: v0.clone(),
+            b: v1.clone(),
+            c: v2.clone(),
+            n: normal.clone(),
+            d: normal.dot(v0),
+            matId,
+            instKey,
+            minX: Math.min(v0.x, v1.x, v2.x),
+            maxX: Math.max(v0.x, v1.x, v2.x),
+            minY: Math.min(v0.y, v1.y, v2.y),
+            maxY: Math.max(v0.y, v1.y, v2.y),
+            minZ: Math.min(v0.z, v1.z, v2.z),
+            maxZ: Math.max(v0.z, v1.z, v2.z),
+          });
+        }
+      }
+    });
+
+    // Sweep-and-prune on X for exact coplanar pair detection.
+    tris.sort((p, q) => p.minX - q.minX);
+    const maxSep = 0.004;
+    const minArea = 0.05;
+    const refAxis = new THREE.Vector3();
+    const uAxis = new THREE.Vector3();
+    const vAxis = new THREE.Vector3();
+
+    let exposedDiffMatPairs = 0;
+    let exposedTotalPairs = 0;
+
+    for (let i = 0; i < tris.length; i++) {
+      const t1 = tris[i];
+      for (let j = i + 1; j < tris.length; j++) {
+        const t2 = tris[j];
+        if (t2.minX > t1.maxX + maxSep) break;
+        if (t1.instKey === t2.instKey) continue;
+        if (t1.maxY + maxSep < t2.minY || t2.maxY + maxSep < t1.minY) continue;
+        if (t1.maxZ + maxSep < t2.minZ || t2.maxZ + maxSep < t1.minZ) continue;
+        if (t1.n.dot(t2.n) < 0.999) continue;
+        if (Math.abs(t1.d - t2.d) > maxSep) continue;
+
+        // Buried abyss footing undersides resting on the abyss floor (y = -20.25) are never exposed.
+        if (t1.n.y < -0.99 && Math.max(t1.maxY, t2.maxY) <= -20.24) continue;
+
+        if (Math.abs(t1.n.x) < 0.9) refAxis.set(1, 0, 0);
+        else refAxis.set(0, 1, 0);
+        uAxis.crossVectors(t1.n, refAxis).normalize();
+        vAxis.crossVectors(t1.n, uAxis).normalize();
+
+        const p1 = ensureCCW2D([
+          [t1.a.dot(uAxis), t1.a.dot(vAxis)],
+          [t1.b.dot(uAxis), t1.b.dot(vAxis)],
+          [t1.c.dot(uAxis), t1.c.dot(vAxis)],
+        ]);
+        const p2 = ensureCCW2D([
+          [t2.a.dot(uAxis), t2.a.dot(vAxis)],
+          [t2.b.dot(uAxis), t2.b.dot(vAxis)],
+          [t2.c.dot(uAxis), t2.c.dot(vAxis)],
+        ]);
+        const inter = clipPolygon2D(p1, p2);
+        if (inter.length < 3) continue;
+        if (polygonArea2D(inter) < minArea) continue;
+
+        exposedTotalPairs += 1;
+        if (t1.matId !== t2.matId) exposedDiffMatPairs += 1;
+      }
+    }
+
+    assert.equal(
+      exposedDiffMatPairs,
+      0,
+      `expected 0 exposed different-material coplanar pairs (area >= 0.05m², Δd <= 4mm), got ${exposedDiffMatPairs}`,
+    );
+    assert.ok(
+      exposedTotalPairs <= 260,
+      `expected exposed total coplanar pairs <= 260 (reduced from 531 baseline), got ${exposedTotalPairs}`,
+    );
+  } finally {
+    built.dispose();
+  }
+});
