@@ -2187,42 +2187,27 @@ test('photo mode keyboard exit restores savedOpener when #photo-toggle is hidden
   assert.equal(focusWorldCount, worldFocusBefore + 1);
 });
 
-test('chat-alert-toggle uses syncToggleButton with a stable localized aria-label across on and off states', () => {
+test('chat-alert-toggle acts as a dialog popover trigger with on/partial/off states and stable localized aria-label', async () => {
   const html =
     readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
     readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const { createChatMuteUiController } = await import('../src/hud-deferred-ui.js');
+  const { createChatChannelStore } = await import('../src/chat-channels.js');
 
   const btnMatch = html.match(/<button\b[^>]*id="chat-alert-toggle"[^>]*>/);
   assert.ok(btnMatch, 'Expected #chat-alert-toggle in index.html');
   assert.match(btnMatch[0], /\baria-label="Chat alerts"/);
   assert.match(btnMatch[0], /\bdata-i18n-aria-label="chat\.alertAria"/);
-
-  const fnMatch = hudSrc.match(
-    /function updateChatAlertButton\(\)\s*\{([\s\S]*?)\n {2}function setChatAlertsEnabled\(/,
-  );
-  assert.ok(fnMatch, 'Expected updateChatAlertButton in src/hud-session.js');
-  const body = fnMatch[1];
-  assert.match(body, /syncToggleButton\(\s*chatAlertToggle,/);
-  assert.match(body, /ariaLabel:\s*t\('chat\.alertAria'\)/);
-  assert.doesNotMatch(
-    body,
-    /\blabel\s*:/,
-    'Must omit label so inline SVG bell markup stays intact',
-  );
-  assert.doesNotMatch(
-    body,
-    /chat\.alertMuteAria|chat\.alertUnmuteAria/,
-    'Must not swap aria-label alongside aria-pressed',
-  );
+  assert.match(btnMatch[0], /\baria-haspopup="dialog"/);
+  assert.match(btnMatch[0], /\baria-expanded="false"/);
+  assert.match(hudSrc, /overlayManager\.toggle\('chat-alert-popover'/);
 
   for (const locale of ['en', 'ko']) {
     const attrs = new Map();
-    const svgPlaceholder = '<svg><use href="#icon-bell"/></svg>';
     const button = {
       dataset: {},
       title: '',
-      textContent: svgPlaceholder,
       setAttribute(name, value) {
         attrs.set(name, String(value));
       },
@@ -2233,31 +2218,42 @@ test('chat-alert-toggle uses syncToggleButton with a stable localized aria-label
         attrs.delete(name);
       },
     };
+    const store = createChatChannelStore();
+    let globalEnabled = true;
+    const saved = [];
+    const ctrl = createChatMuteUiController({
+      chatAlertToggle: button,
+      chatChannels: store,
+      t: (key, vars) => t(key, vars, locale),
+      getChatTabLabel: (id) => id,
+      getChatAlertsEnabled: () => globalEnabled,
+      setChatAlertsEnabled: (next) => {
+        globalEnabled = next;
+      },
+      persistMutes: (state) => saved.push(state),
+    });
+
     const expectedAria = t('chat.alertAria', null, locale);
 
-    syncToggleButton(button, {
-      pressed: true,
-      state: 'on',
-      ariaLabel: expectedAria,
-      title: t('chat.alertOnTitle', null, locale),
-    });
-    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    ctrl.syncAlertButton();
     assert.equal(button.dataset.state, 'on');
     assert.equal(button.getAttribute('aria-label'), expectedAria);
     assert.equal(button.title, t('chat.alertOnTitle', null, locale));
-    assert.equal(button.textContent, svgPlaceholder);
 
-    syncToggleButton(button, {
-      pressed: false,
-      state: 'off',
-      ariaLabel: expectedAria,
-      title: t('chat.alertOffTitle', null, locale),
-    });
-    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    ctrl.setChannelMuted('room', true, { announce: false });
+    assert.equal(button.dataset.state, 'partial');
+    assert.equal(button.getAttribute('aria-label'), expectedAria);
+    assert.equal(button.title, t('chat.alertPartialTitle', null, locale));
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].room, true);
+
+    globalEnabled = false;
+    ctrl.syncAlertButton();
     assert.equal(button.dataset.state, 'off');
     assert.equal(button.getAttribute('aria-label'), expectedAria);
     assert.equal(button.title, t('chat.alertOffTitle', null, locale));
-    assert.equal(button.textContent, svgPlaceholder);
+    // Saved per-channel mute flags remain intact when global alerts turn off
+    assert.equal(store.isChannelMuted('room'), true);
   }
 });
 

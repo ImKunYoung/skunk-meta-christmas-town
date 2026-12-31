@@ -1,3 +1,5 @@
+import { syncToggleButton } from './audio-check-ui.js';
+import { createDeferredLoader } from './deferred-loader.js';
 import { setElementHidden } from './focus.js';
 
 function trimOutboxFallbackPreview(text, maxLen = 64) {
@@ -441,5 +443,180 @@ export function createHudDeferredUi({
       roomStatus.refreshLocale();
       settingsStatus.refreshLocale();
     },
+  };
+}
+
+export function createMutedBellSvg(doc = document, { className = '', slashClass = '' } = {}) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = doc.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  if (className) svg.setAttribute('class', className);
+  const useEl = doc.createElementNS(ns, 'use');
+  useEl.setAttribute('href', '#icon-bell');
+  const slashEl = doc.createElementNS(ns, 'path');
+  if (slashClass) slashEl.setAttribute('class', slashClass);
+  slashEl.setAttribute('d', 'M3 3l18 18');
+  slashEl.setAttribute('fill', 'none');
+  slashEl.setAttribute('stroke', 'currentColor');
+  slashEl.setAttribute('stroke-width', '2');
+  svg.append(useEl, slashEl);
+  return svg;
+}
+
+export function createChatMuteUiController({
+  doc = typeof document !== 'undefined' ? document : null,
+  chatAlertToggle,
+  chatTargetBar,
+  chatTargetClear,
+  chatChannels,
+  overlayManager,
+  announcer,
+  t,
+  getChatTabLabel,
+  getChatAlertsEnabled,
+  setChatAlertsEnabled,
+  getChatTarget,
+  persistMutes,
+  onSyncUi,
+  releaseHudFocus,
+} = {}) {
+  let popoverCtrl = null;
+  let pendingOpen = false;
+  let targetMuteBtn = null;
+
+  const ensurePopover = createDeferredLoader(
+    () =>
+      Promise.all([import('./chat-alert-popover.css'), import('./chat-alert-popover.js')]).then(
+        ([, { mountChatAlertPopover, createChatAlertPopoverController }]) => {
+          if (!popoverCtrl) {
+            const root = mountChatAlertPopover(chatAlertToggle?.closest?.('header'), doc);
+            popoverCtrl = createChatAlertPopoverController({
+              popover: root,
+              t,
+              getState: () => ({ enabled: getChatAlertsEnabled(), ...chatChannels.getMuteState() }),
+              onToggleGlobal: (next) =>
+                setChatAlertsEnabled(next, { persist: true, announce: true }),
+              onToggleChannel: (ch, next) =>
+                setChannelMuted(ch, next, { persist: true, announce: true }),
+            });
+            overlay?.setElement?.(root);
+            if (root?.id) chatAlertToggle?.setAttribute('aria-controls', root.id);
+          }
+          return popoverCtrl;
+        },
+      ),
+    { fallback: null, logLabel: 'chat alert popover' },
+  );
+
+  const overlay = overlayManager?.register?.('chat-alert-popover', {
+    element: null,
+    trigger: chatAlertToggle,
+    isOpen: () => Boolean(pendingOpen || popoverCtrl?.isOpen?.()),
+    open: () => {
+      if (popoverCtrl) {
+        popoverCtrl.open();
+      } else {
+        pendingOpen = true;
+        void ensurePopover().then((ctrl) => {
+          if (!pendingOpen) return;
+          pendingOpen = false;
+          ctrl?.open();
+        });
+      }
+      overlayManager.syncExpandedState('chat-alert-popover', true);
+    },
+    close: () => {
+      pendingOpen = false;
+      popoverCtrl?.close?.();
+      overlayManager.syncExpandedState('chat-alert-popover', false);
+    },
+  });
+
+  function setChannelMuted(channel, muted, { persist = true, announce = true } = {}) {
+    const res = chatChannels.setChannelMuted(channel, muted);
+    if (persist) persistMutes(chatChannels.getMuteState());
+    syncAlertButton();
+    onSyncUi?.();
+    if (announce && res.changed) {
+      announcer?.announcePolite?.(
+        t(res.muted ? 'chat.channelMutedAnnounce' : 'chat.channelUnmutedAnnounce', {
+          channel: getChatTabLabel(channel),
+        }),
+      );
+    }
+  }
+
+  function setDmPartnerMuted(
+    partnerId,
+    muted,
+    { name = '', persist = true, announce = true } = {},
+  ) {
+    const res = chatChannels.setDmPartnerMuted(partnerId, muted);
+    if (persist) persistMutes(chatChannels.getMuteState());
+    syncAlertButton();
+    onSyncUi?.();
+    if (announce && res.changed) {
+      announcer?.announcePolite?.(
+        t(res.muted ? 'chat.dmMutedAnnounce' : 'chat.dmUnmutedAnnounce', {
+          name: name || partnerId,
+        }),
+      );
+    }
+  }
+
+  function syncAlertButton() {
+    if (!chatAlertToggle) return;
+    const enabled = Boolean(getChatAlertsEnabled());
+    const state = !enabled ? 'off' : chatChannels.hasAnyMuted() ? 'partial' : 'on';
+    chatAlertToggle.dataset.state = state;
+    chatAlertToggle.setAttribute('aria-label', t('chat.alertAria'));
+    chatAlertToggle.title =
+      state === 'off'
+        ? t('chat.alertOffTitle')
+        : state === 'partial'
+          ? t('chat.alertPartialTitle')
+          : t('chat.alertOnTitle');
+    popoverCtrl?.sync?.();
+  }
+
+  function syncTargetMuteButton(target) {
+    if (!target || !chatTargetBar || !doc) return;
+    if (!targetMuteBtn) {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.id = 'chat-target-mute';
+      btn.className = 'chat-alert-toggle chat-target-mute target-min';
+      btn.append(createMutedBellSvg(doc, { slashClass: 'chat-alert-slash' }));
+      btn.addEventListener('click', (event) => {
+        const current = getChatTarget?.();
+        if (!current) return;
+        setDmPartnerMuted(current.id, !chatChannels.isDmPartnerMuted(current.id), {
+          name: current.name,
+        });
+        releaseHudFocus?.(event);
+      });
+      if (chatTargetClear && chatTargetClear.parentNode === chatTargetBar) {
+        chatTargetBar.insertBefore(btn, chatTargetClear);
+      } else {
+        chatTargetBar.append(btn);
+      }
+      targetMuteBtn = btn;
+    }
+    const isMuted = chatChannels.isDmPartnerMuted(target.id);
+    syncToggleButton(targetMuteBtn, {
+      pressed: isMuted,
+      state: isMuted ? 'off' : 'on',
+      ariaLabel: t(isMuted ? 'chat.dmUnmuteAria' : 'chat.dmMuteAria', { name: target.name }),
+      title: t(isMuted ? 'chat.dmUnmuteTitle' : 'chat.dmMuteTitle'),
+    });
+  }
+
+  return {
+    syncAlertButton,
+    syncTargetMuteButton,
+    setChannelMuted,
+    setDmPartnerMuted,
+    createMutedChipIcon: () => createMutedBellSvg(doc, { className: 'chat-dm-chip-muted-icon' }),
   };
 }

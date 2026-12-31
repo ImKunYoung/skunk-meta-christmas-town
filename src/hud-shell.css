@@ -902,6 +902,7 @@
   padding: 0 10px 9px;
 }
 .chat header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -947,6 +948,7 @@
   gap: var(--target-gap);
 }
 .chat-alert-toggle {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -969,11 +971,22 @@
   width: 15px;
   height: 15px;
 }
-.chat-alert-toggle[data-state="on"] {
+.chat-alert-toggle[data-state="on"],
+.chat-alert-toggle[data-state="partial"] {
   color: var(--gold);
 }
-.chat-alert-toggle[data-state="on"] .chat-alert-slash {
+.chat-alert-toggle[data-state="on"] .chat-alert-slash,
+.chat-alert-toggle[data-state="partial"] .chat-alert-slash {
   display: none;
+}
+.chat-alert-toggle[data-state="partial"]::after {
+  content: "";
+  position: absolute;
+  inset: 4px 4px auto auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffb95f;
 }
 .chat-alert-toggle[data-state="off"] {
   color: var(--dim);
@@ -1063,6 +1076,21 @@
   color: #24122d;
   border: 1px solid #ffe4b0;
 }
+.chat-tab-badge.is-muted,
+.chat-dm-chip-badge.is-muted {
+  background: #343249;
+  color: #cac4d4;
+  border-color: #6a627d;
+}
+.chat-tab.is-muted,
+.chat-dm-chip-muted-icon {
+  color: #b4a9c4;
+}
+.chat-dm-chip-muted-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
 .chat-tab-badge[hidden] {
   display: none;
 }
@@ -1125,6 +1153,10 @@
 }
 .chat-target-clear {
   color: #e2d4ff;
+}
+.chat-target-clear:hover {
+  background: #a488e642;
+  color: var(--cream);
 }
 .chat-room-topic-dismiss:hover {
   background: #f6ba702e;
@@ -1776,10 +1808,6 @@
   white-space: nowrap;
   min-width: 0;
   flex: 1;
-}
-.chat-target-clear:hover {
-  background: #a488e642;
-  color: var(--cream);
 }
 .chat-scope {
   display: flex;
@@ -2939,6 +2967,7 @@ html[lang="ko"] .route-waypoint {
   }
   .chat-reply-btn,
   .chat-react-trigger,
+  .chat-target-mute,
   .chat-target-clear,
   .chat-room-topic-dismiss,
   .chat-jump-latest {

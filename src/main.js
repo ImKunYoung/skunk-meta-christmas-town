@@ -151,6 +151,7 @@ const AUDIO_STORAGE_KEYS = {
   pttKey: 'coco.pttKey',
   joinMuted: 'coco.joinMuted',
   chatAlerts: 'coco.chatAlerts',
+  chatChannelMutes: 'coco.chatChannelMutes',
   desktopAlerts: 'coco.desktopAlerts',
   liveCaptions: 'coco.liveCaptions',
   captionLanguage: 'coco.captionLanguage',

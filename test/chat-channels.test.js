@@ -7,8 +7,10 @@ import {
   createChatChannelStore,
   createChatTabsController,
   formatUnreadBadgeCount,
+  parseSavedChatChannelMutes,
   resolveDmPartner,
   resolveMessageChannel,
+  serializeChatChannelMutes,
 } from '../src/chat-channels.js';
 import { populateChatLine } from '../src/chat-format.js';
 import { createChatLogLiveRegionController } from '../src/hud-session.js';
@@ -717,4 +719,157 @@ test('createChatChannelStore groups DM partners by recency, tracks per-partner u
   assert.equal(store.getActiveDmPartnerId(), null);
   assert.deepEqual(store.getDmPartners('self-1'), []);
   assert.deepEqual(store.getUnreadCounts(), { room: 0, nearby: 0, dm: 0 });
+});
+
+test('parseSavedChatChannelMutes and serializeChatChannelMutes handle valid, missing, and malformed storage values', () => {
+  assert.deepEqual(parseSavedChatChannelMutes(null), {
+    room: false,
+    nearby: false,
+    dm: false,
+    dmPartners: [],
+  });
+  assert.deepEqual(parseSavedChatChannelMutes('{not-valid-json'), {
+    room: false,
+    nearby: false,
+    dm: false,
+    dmPartners: [],
+  });
+  assert.deepEqual(parseSavedChatChannelMutes('123'), {
+    room: false,
+    nearby: false,
+    dm: false,
+    dmPartners: [],
+  });
+
+  const serialized = serializeChatChannelMutes({
+    room: true,
+    nearby: false,
+    dm: true,
+    dmPartners: ['p1', 'p2', 'p1', '', 42],
+  });
+  assert.deepEqual(parseSavedChatChannelMutes(serialized), {
+    room: true,
+    nearby: false,
+    dm: true,
+    dmPartners: ['p1', 'p2'],
+  });
+});
+
+test('createChatChannelStore tracks per-channel and per-DM mutes and excludes muted channels from unmuted unread totals', () => {
+  const store = createChatChannelStore({
+    initialMutes: JSON.stringify({ room: true, nearby: false, dm: false, dmPartners: ['p-elena'] }),
+  });
+
+  assert.equal(store.isChannelMuted('room'), true);
+  assert.equal(store.isChannelMuted('nearby'), false);
+  assert.equal(store.isDmPartnerMuted('p-elena'), true);
+  assert.equal(store.isDmPartnerMuted('p-mateo'), false);
+  assert.equal(store.hasAnyMuted(), true);
+
+  assert.equal(store.isMessageMuted({ channel: 'room' }), true);
+  assert.equal(store.isMessageMuted({ channel: 'nearby' }), false);
+  assert.equal(store.isMessageMuted({ channel: 'dm', partnerId: 'p-elena' }), true);
+  assert.equal(store.isMessageMuted({ channel: 'dm', partnerId: 'p-mateo' }), false);
+
+  // Collapsed chat receives messages across room (muted), nearby (unmuted), elena DM (muted), mateo DM (unmuted)
+  store.addMessage(
+    { id: 'p1', name: 'Sofia', text: 'Room chatter', timestamp: 10, scope: 'room' },
+    { isRemoteLive: true, chatOpen: false, selfId: 'self-1' },
+  );
+  store.addMessage(
+    { id: 'p2', name: 'Diego', text: 'Nearby hi', timestamp: 20, scope: 'nearby' },
+    { isRemoteLive: true, chatOpen: false, selfId: 'self-1' },
+  );
+  store.addMessage(
+    { id: 'p-elena', name: 'Elena', text: 'Muted DM', timestamp: 30, dm: true },
+    { isRemoteLive: true, chatOpen: false, selfId: 'self-1' },
+  );
+  store.addMessage(
+    { id: 'p-mateo', name: 'Mateo', text: 'Unmuted DM', timestamp: 40, dm: true },
+    { isRemoteLive: true, chatOpen: false, selfId: 'self-1' },
+  );
+
+  // Raw unread total includes all 4, while unmuted total only counts Nearby (1) + Mateo DM (1) = 2
+  assert.equal(store.getTotalUnread(), 4);
+  assert.equal(store.getUnmutedUnreadTotal(), 2);
+
+  // getDmPartners reflects muted flags
+  const partners = store.getDmPartners('self-1');
+  assert.equal(partners.find((p) => p.id === 'p-elena').muted, true);
+  assert.equal(partners.find((p) => p.id === 'p-mateo').muted, false);
+
+  // Muting the whole DM channel silences Mateo's DM too and drops unmuted total to 1 (Nearby only)
+  store.setChannelMuted('dm', true);
+  assert.equal(store.isMessageMuted({ channel: 'dm', partnerId: 'p-mateo' }), true);
+  assert.equal(store.getUnmutedUnreadTotal(), 1);
+  assert.equal(store.getDmPartners('self-1').find((p) => p.id === 'p-mateo').muted, true);
+
+  // Unmuting Room and DM restores unmuted unread count (except muted partner Elena)
+  store.setChannelMuted('room', false);
+  store.setChannelMuted('dm', false);
+  assert.equal(store.getUnmutedUnreadTotal(), 3);
+
+  // Unmuting Elena restores all 4 and clears hasAnyMuted()
+  store.setDmPartnerMuted('p-elena', false);
+  assert.equal(store.getUnmutedUnreadTotal(), 4);
+  assert.equal(store.hasAnyMuted(), false);
+});
+
+test('createChatTabsController dims muted tab badges and updates localized muted aria labels', () => {
+  const allBtn = createMockTabButton('chat-tab-all');
+  const roomBtn = createMockTabButton('chat-tab-room');
+  const nearbyBtn = createMockTabButton('chat-tab-nearby');
+  const dmBtn = createMockTabButton('chat-tab-dm');
+
+  const makeBadge = () => {
+    const attrs = new Map();
+    return {
+      textContent: '0',
+      hidden: true,
+      classList: createMockClassList(['chat-tab-badge']),
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+    };
+  };
+  const roomBadge = makeBadge();
+  const nearbyBadge = makeBadge();
+  const dmBadge = makeBadge();
+
+  const controller = createChatTabsController({
+    initialTab: 'dm',
+    tabs: [
+      { id: 'all', button: allBtn, badge: null },
+      { id: 'room', button: roomBtn, badge: roomBadge },
+      { id: 'nearby', button: nearbyBtn, badge: nearbyBadge },
+      { id: 'dm', button: dmBtn, badge: dmBadge },
+    ],
+  });
+
+  controller.syncBadges(
+    { room: 12, nearby: 2, dm: 1 },
+    {
+      getTabLabel: (id) => ({ all: 'All', room: 'Room', nearby: 'Nearby', dm: 'DMs' })[id],
+      formatUnreadAria: (tab, count) => `${tab}, ${count} unread`,
+      mutedChannels: { room: true, nearby: false, dm: false },
+      formatMutedAria: (tab) => `${tab} (muted)`,
+      formatMutedUnreadAria: (tab, count) => `${tab}, ${count} unread (muted)`,
+    },
+  );
+
+  assert.equal(roomBtn.classList.contains('is-muted'), true);
+  assert.equal(roomBadge.classList.contains('is-muted'), true);
+  assert.equal(roomBadge.textContent, '9+');
+  assert.equal(roomBadge.hidden, false);
+  assert.equal(roomBtn.getAttribute('aria-label'), 'Room, 12 unread (muted)');
+
+  assert.equal(nearbyBtn.classList.contains('is-muted'), false);
+  assert.equal(nearbyBadge.classList.contains('is-muted'), false);
+  assert.equal(nearbyBtn.getAttribute('aria-label'), 'Nearby, 2 unread');
 });

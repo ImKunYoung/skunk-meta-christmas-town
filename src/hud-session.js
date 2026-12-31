@@ -78,6 +78,7 @@ import {
   createChatChannelStore,
   createChatTabsController,
   formatUnreadBadgeCount,
+  serializeChatChannelMutes,
 } from './chat-channels.js';
 import {
   buildMentionNames,
@@ -123,7 +124,7 @@ import {
   releaseHudFocusOnClick,
   syncLazyOverlayTriggers,
 } from './hud-controls.js';
-import { createHudDeferredUi } from './hud-deferred-ui.js';
+import { createChatMuteUiController, createHudDeferredUi } from './hud-deferred-ui.js';
 import {
   getLocale,
   hasDistrictKoData,
@@ -1579,7 +1580,9 @@ export function createHudSession(bridge) {
   let lastEmoteFeedbackReason = null;
   let lastEmoteFeedbackAt = -Infinity;
   const EMOTE_OFFLINE_FEEDBACK_DEDUPE_MS = 2500;
-  const chatChannels = createChatChannelStore();
+  const chatChannels = createChatChannelStore({
+    initialMutes: readStorage(AUDIO_STORAGE_KEYS.chatChannelMutes),
+  });
   let lastAnnouncedUnreadCount = 0;
   let chatTarget = null;
   let deferDmChipSync = false;
@@ -2086,6 +2089,9 @@ export function createHudSession(bridge) {
     chatTabsController?.syncBadges(chatChannels.getUnreadCounts(), {
       getTabLabel: getChatTabLabel,
       formatUnreadAria: (tab, count) => t('chat.tabUnreadAria', { tab, count }),
+      mutedChannels: chatChannels.getMuteState(),
+      formatMutedAria: (tab) => t('chat.tabMutedAria', { tab }),
+      formatMutedUnreadAria: (tab, count) => t('chat.tabMutedUnreadAria', { tab, count }),
     });
   }
 
@@ -2216,16 +2222,25 @@ export function createHudSession(bridge) {
           label.className = 'chat-dm-chip-label';
           label.textContent = displayName;
           btn.append(label);
+          if (partner.muted) {
+            btn.classList.add('is-muted');
+            btn.append(chatMuteUi.createMutedChipIcon());
+          }
           if (partner.unreadCount > 0 && !isSelected) {
             const badge = ce('span');
-            badge.className = 'chat-dm-chip-badge';
+            badge.className = partner.muted ? 'chat-dm-chip-badge is-muted' : 'chat-dm-chip-badge';
             badge.setAttribute('aria-hidden', 'true');
             badge.textContent = formatUnreadBadgeCount(partner.unreadCount);
             btn.append(badge);
             btn.setAttribute(
               'aria-label',
-              t('chat.dmThreadUnreadAria', { name: displayName, count: partner.unreadCount }),
+              t(partner.muted ? 'chat.dmThreadMutedUnreadAria' : 'chat.dmThreadUnreadAria', {
+                name: displayName,
+                count: partner.unreadCount,
+              }),
             );
+          } else if (partner.muted) {
+            btn.setAttribute('aria-label', t('chat.dmThreadMutedAria', { name: displayName }));
           }
           frag.append(btn);
         }
@@ -2398,6 +2413,7 @@ export function createHudSession(bridge) {
       chatTargetBar.hidden = false;
       chatTargetBar.style.setProperty('--avatar-color', chatTarget.color);
       chatTargetLabel.textContent = dmLabel;
+      chatMuteUi?.syncTargetMuteButton?.(chatTarget);
       chatInput.placeholder = t('chat.dmInputPlaceholder', { name: chatTarget.name });
       chatInput.setAttribute('aria-label', dmLabel);
       if (chatDmPrompt) chatDmPrompt.hidden = true;
@@ -2572,13 +2588,7 @@ export function createHudSession(bridge) {
   }
 
   function updateChatAlertButton() {
-    const on = Boolean(chatAlertsEnabled);
-    syncToggleButton(chatAlertToggle, {
-      pressed: on,
-      state: on ? 'on' : 'off',
-      ariaLabel: t('chat.alertAria'),
-      title: on ? t('chat.alertOnTitle') : t('chat.alertOffTitle'),
-    });
+    chatMuteUi?.syncAlertButton?.();
   }
 
   function setChatAlertsEnabled(enabled, { persist = false, announce = false } = {}) {
@@ -5991,6 +6001,29 @@ export function createHudSession(bridge) {
     });
   }
 
+  const chatMuteUi = createChatMuteUiController({
+    doc: document,
+    chatAlertToggle,
+    chatTargetBar,
+    chatTargetClear,
+    chatChannels,
+    overlayManager,
+    announcer,
+    t,
+    getChatTabLabel,
+    getChatAlertsEnabled: () => chatAlertsEnabled,
+    setChatAlertsEnabled,
+    getChatTarget: () => chatTarget,
+    persistMutes: (state) =>
+      writeStorage(AUDIO_STORAGE_KEYS.chatChannelMutes, serializeChatChannelMutes(state)),
+    onSyncUi: () => {
+      renderChatTarget();
+      if (typeof renderChatDmThreads === 'function') renderChatDmThreads();
+      updateUnread();
+    },
+    releaseHudFocus,
+  });
+
   let chatEmojiPopover = null;
   const chatEmojiOverlay = overlayManager.register('chat-emoji-popover', {
     element: chatEmojiPopover,
@@ -7307,7 +7340,7 @@ export function createHudSession(bridge) {
 
   function updateUnread() {
     syncChatTabBadges();
-    const totalUnread = chatChannels.getTotalUnread();
+    const totalUnread = chatChannels.getUnmutedUnreadTotal();
     if (totalUnread <= 0 || !chatBody.hidden) {
       chatUnread.hidden = true;
       chatUnread.textContent = totalUnread > 0 ? formatUnreadBadgeCount(totalUnread) : '0';
@@ -8868,8 +8901,22 @@ export function createHudSession(bridge) {
               : 'chat.groupMentionRoomAnnounce';
         announcer.announcePolite(t(announceKey, { name: name ?? '' }));
       }
+      const isMessageMuted = chatChannels.isMessageMuted({
+        channel: storeResult.channel,
+        partnerId: storeResult.partnerId,
+      });
       if (chatAlertsEnabled && !quietMode && self?.status !== 'busy') {
-        const kind = dm ? 'dm' : isMentioned ? 'mention' : chatBody.hidden ? 'public' : null;
+        const kind = isMessageMuted
+          ? selfMention
+            ? 'mention'
+            : null
+          : dm
+            ? 'dm'
+            : isMentioned
+              ? 'mention'
+              : chatBody.hidden
+                ? 'public'
+                : null;
         if (kind) cocoAudio.playChatAlert(kind);
       }
     };
@@ -9044,6 +9091,10 @@ export function createHudSession(bridge) {
         quietMode: Boolean(quietMode) || self?.status === 'busy',
         status: self?.status,
         chatAlertsEnabled,
+        isMuted: chatChannels.isMessageMuted({
+          channel: storeResult.channel,
+          partnerId: storeResult.partnerId,
+        }),
         isBlocked: Boolean(id && blockedPeers.has(id)),
       };
       if (backgroundAlerts) {
@@ -11346,8 +11397,11 @@ export function createHudSession(bridge) {
     releaseHudFocus(event);
   });
   chatAlertToggle.addEventListener('click', (event) => {
-    setChatAlertsEnabled(!chatAlertsEnabled, { persist: true, announce: true });
-    releaseHudFocus(event);
+    event.stopPropagation();
+    overlayManager.toggle('chat-alert-popover', {
+      opener: chatAlertToggle,
+      reason: event.detail === 0 ? 'keyboard' : 'programmatic',
+    });
   });
   function handleEmoteActionClick(event) {
     const pickerToggle = event.target.closest('#emote-picker-toggle');
