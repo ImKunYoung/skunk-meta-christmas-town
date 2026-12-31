@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createSoaringAlebrijes } from '../src/alebrijes.js';
 import { boneMat, cheekMat, eyeMat, pantsMat, shoeMat } from '../src/calavera.js';
 import { createCharacter, createCharacterSystem } from '../src/character.js';
-import { createMoodAtmosphereController } from '../src/city-batching.js';
+import { createMoodAtmosphereController, INTERIOR_ZONE_FILL } from '../src/city-batching.js';
 import { applyPbrMacroVariationShader } from '../src/city-pbr.js';
 import {
   applyFresnelRimShader,
@@ -210,24 +210,66 @@ test('createMoodAtmosphereController eases zone fill smoothly between open plaza
   const cameraDir = new THREE.Vector3(0, 0, -1);
   const sampleZoneFill = (player, mood) => {
     controller.step(mood, player, cameraDir, 1, null, BLOOM_CONFIG);
-    return (hemiLight.intensity - 1.14) / 0.24;
+    return (hemiLight.intensity - 1.14) / 0.32;
   };
 
   assert.equal(sampleZoneFill(null, 'outdoor'), 0, 'landing vista stays at baseline');
   assert.equal(sampleZoneFill({ floor: 0.9 }, 'outdoor'), 0, 'Plaza of Memories stays at baseline');
+  assert.ok(
+    Math.abs(hemiLight.groundColor.r - 0.21) < 1e-6,
+    'outdoor groundColor.r stays invariant',
+  );
+  assert.ok(
+    Math.abs(hemiLight.groundColor.g - 0.044) < 1e-6,
+    'outdoor groundColor.g stays invariant',
+  );
+  assert.ok(
+    Math.abs(hemiLight.groundColor.b - 0.18) < 1e-6,
+    'outdoor groundColor.b stays invariant',
+  );
+  assert.equal(personalLight.distance, 16, 'outdoor personalLight distance stays invariant');
+  assert.equal(personalLight.decay, 1.85, 'outdoor personalLight decay stays invariant');
+  assert.equal(personalLight.intensity, 2.1, 'outdoor personalLight intensity stays invariant');
   assert.equal(sampleZoneFill({ floor: 8.1 }, 'outdoor'), 0, 'Crown Overlook stays at baseline');
   assert.equal(sampleZoneFill({ floor: 0 }, 'outdoor'), 0, 'Marigold Bridge stays at baseline');
-  assert.equal(
-    sampleZoneFill({ floor: -3.6 }, 'outdoor'),
-    1,
+  assert.ok(
+    Math.abs(sampleZoneFill({ floor: -3.6 }, 'outdoor') - 1) < 1e-12,
     'Lower City corridor reaches full alley fill',
   );
-  assert.equal(personalLight.distance, 28, 'full zone fill extends personalLight distance');
-  assert.equal(personalLight.intensity, 3, 'full zone fill boosts personalLight intensity');
+  assert.ok(
+    Math.abs(hemiLight.groundColor.r - 0.47) < 1e-6 &&
+      Math.abs(hemiLight.groundColor.g - 0.2) < 1e-6 &&
+      Math.abs(hemiLight.groundColor.b - 0.36) < 1e-6,
+    'full zone fill lifts hemiLight.groundColor upward bounce',
+  );
+  assert.ok(
+    Math.abs(hemiLight.intensity - 1.46) < 1e-6,
+    'full zone fill boosts hemiLight intensity',
+  );
+  assert.equal(personalLight.distance, 32, 'full zone fill extends personalLight distance');
+  assert.ok(
+    Math.abs(personalLight.decay - 1.3) < 1e-6,
+    'full zone fill softens personalLight decay',
+  );
+  assert.ok(
+    Math.abs(personalLight.intensity - 3.4) < 1e-6,
+    'full zone fill boosts personalLight intensity',
+  );
   const midStair = sampleZoneFill({ floor: -1.9 }, 'outdoor');
   assert.ok(midStair > 0.4 && midStair < 0.6, `expected smooth mid-stair ramp, got ${midStair}`);
-  assert.equal(sampleZoneFill({ floor: 2.7 }, 'tunnel'), 1, 'tunnel mood engages fill');
-  assert.equal(sampleZoneFill({ floor: 2.7 }, 'cave'), 1, 'cave mood engages fill');
+  assert.ok(
+    Math.abs(sampleZoneFill({ floor: 3.0441 }, 'interior') - INTERIOR_ZONE_FILL) < 1e-6,
+    'interior mood engages partial fill on above-ground rooms',
+  );
+  assert.ok(
+    Math.abs(sampleZoneFill({ floor: -3.6 }, 'interior') - 1) < 1e-12,
+    'underground interior retains full depth fill',
+  );
+  assert.ok(
+    Math.abs(sampleZoneFill({ floor: 2.7 }, 'tunnel') - 1) < 1e-12,
+    'tunnel mood engages fill',
+  );
+  assert.ok(Math.abs(sampleZoneFill({ floor: 2.7 }, 'cave') - 1) < 1e-12, 'cave mood engages fill');
 });
 
 test('applyFresnelRimToObject patches unique opaque MeshStandardMaterials across a hierarchy', () => {

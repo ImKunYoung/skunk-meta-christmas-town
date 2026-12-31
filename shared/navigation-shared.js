@@ -214,7 +214,8 @@ export function isGothicHallRegion(regionName = '') {
  * using existing region labels, mood state, and spot kinds without extra spatial assets.
  */
 export function isEnclosedLocation({ regionName = '', mood = 'outdoor', spotKind = '' } = {}) {
-  if (mood === 'cave' || mood === 'tunnel' || mood === 'gothic_hall') return true;
+  if (mood === 'cave' || mood === 'tunnel' || mood === 'gothic_hall' || mood === 'interior')
+    return true;
   if (spotKind && (ENCLOSED_SPOT_KINDS.has(spotKind) || isGothicHallSpotKind(spotKind)))
     return true;
   const name = typeof regionName === 'string' ? regionName.trim().toLowerCase() : '';
