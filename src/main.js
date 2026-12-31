@@ -1243,6 +1243,7 @@ const ensureHudSession = createSingleFlightLoader(
       districtNavLoaded = true;
       void world?.syncExpansionOverlays?.();
       void world?.syncGothicCastle?.();
+      void world?.syncWizardingVillage?.();
       void world?.syncAlebrijes?.();
       if (!hudSession) {
         const { hudRoot } = mountHudShell();
@@ -1716,6 +1717,7 @@ function preloadInviteNav() {
       districtNavLoaded = true;
       void world?.syncExpansionOverlays?.();
       void world?.syncGothicCastle?.();
+      void world?.syncWizardingVillage?.();
       void world?.syncAlebrijes?.();
       updateInvitePreview();
     },

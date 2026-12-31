@@ -322,6 +322,7 @@ class Layout:
         self.meetingScreens = []
         self.overlays = []
         self.gothicModules = []
+        self.wizardingModules = []
 
     def block(self, x, y, z, width, depth, height):
         self.boxes.append((x - width / 2, x + width / 2, y - depth / 2, y + depth / 2, z, z + height))

@@ -367,6 +367,7 @@ def build_nav_payload(layout):
         'meetingScreens': _round_deep(layout.meetingScreens),
         'overlays': _round_deep(layout.overlays),
         'gothicModules': _round_deep(layout.gothicModules),
+        'wizardingModules': _round_deep(layout.wizardingModules),
     }
 
 
