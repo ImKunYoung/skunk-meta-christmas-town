@@ -19,10 +19,15 @@ import {
 } from '../src/audio.js';
 import {
   applyMoodAtmosphereValues,
+  createMoodAtmosphereController,
   FOG_DENSITY,
+  GOTHIC_HALL_BLOOM_ADJUSTMENT,
+  resolveGothicHallBloomTarget,
   resolveMoodFogTarget,
 } from '../src/city-batching.js';
+import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
 import { createGothicHallCandles, deriveGothicHallZones } from '../src/gothic-hall-candles.js';
+import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { BLOOM_CONFIG, createPostProcessing } from '../src/world.js';
 
 function createMockRenderer(pixelRatio = 1, width = 800, height = 600) {
@@ -290,21 +295,40 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.25, 500);
   const { bloomPass, dispose } = createPostProcessing(renderer, scene, camera);
 
-  // Full gothic_hall mood
+  // Full gothic_hall mood uses preset-relative scaling rather than hardcoded ceilings
+  const highTarget = resolveGothicHallBloomTarget(BLOOM_CONFIG);
   applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 1, BLOOM_CONFIG);
   assert.ok(
-    bloomPass.strength > BLOOM_CONFIG.strength && Math.abs(bloomPass.strength - 0.24) < 1e-6,
-    'gothic_hall must boost UnrealBloomPass strength for stained-glass glow',
+    bloomPass.strength > BLOOM_CONFIG.strength &&
+      Math.abs(bloomPass.strength - highTarget.strength) < 1e-6,
+    'gothic_hall must boost UnrealBloomPass strength relative to baseline',
   );
   assert.ok(
-    bloomPass.radius > BLOOM_CONFIG.radius && Math.abs(bloomPass.radius - 0.28) < 1e-6,
-    'gothic_hall must widen UnrealBloomPass radius for stained-glass glow',
+    bloomPass.radius > BLOOM_CONFIG.radius && Math.abs(bloomPass.radius - highTarget.radius) < 1e-6,
+    'gothic_hall must widen UnrealBloomPass radius relative to baseline',
   );
   assert.ok(
-    bloomPass.threshold < BLOOM_CONFIG.threshold && Math.abs(bloomPass.threshold - 1.15) < 1e-6,
+    bloomPass.threshold < BLOOM_CONFIG.threshold &&
+      Math.abs(bloomPass.threshold - highTarget.threshold) < 1e-6,
+    'gothic_hall must lower UnrealBloomPass threshold relative to baseline',
   );
   assert.ok(hemiLight.color.r > hemiLight.color.b, 'hemiLight sky shifts to warm amber');
-  assert.ok(personalLight.intensity > 2.1, 'personalLight boosts warmth inside Gothic hall');
+  assert.ok(
+    hemiLight.intensity > 1.14 && hemiLight.intensity <= 1.25,
+    `gothic_hall hemiLight intensity should be modestly boosted, got ${hemiLight.intensity}`,
+  );
+  assert.ok(
+    personalLight.intensity > 2.1 && personalLight.intensity <= 2.65,
+    `gothic_hall personalLight intensity should be capped to avoid glass specular bloom, got ${personalLight.intensity}`,
+  );
+
+  // Combined zoneFill = 1 and gothicBlend = 1 stays capped at the zone-fill light ceilings
+  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 1, 1, BLOOM_CONFIG);
+  assert.ok(hemiLight.intensity <= 1.46 + 1e-9, 'combined hemiLight intensity must stay capped');
+  assert.ok(
+    personalLight.intensity <= 3.4 + 1e-9,
+    'combined personalLight intensity must stay capped',
+  );
 
   // Exiting back to outdoor restores exact baseline BLOOM_CONFIG and outdoor light parameters
   applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, BLOOM_CONFIG);
@@ -317,6 +341,168 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
   assert.equal(personalLight.decay, 1.85);
 
   dispose();
+});
+
+test('Gothic hall preset-relative bloom preserves medium vs high separation, keeps stained glass below threshold, and bounds candle bloom energy', () => {
+  const hemiLight = new THREE.HemisphereLight('#c4a0f5', '#7e3b76', 1.14);
+  const personalLight = new THREE.PointLight('#ffb652', 2.1, 16, 1.85);
+  const highBloom = {
+    strength: GRAPHICS_PRESETS.high.bloomStrength,
+    radius: GRAPHICS_PRESETS.high.bloomRadius,
+    threshold: GRAPHICS_PRESETS.high.bloomThreshold,
+  };
+  const mediumBloom = {
+    strength: GRAPHICS_PRESETS.medium.bloomStrength,
+    radius: GRAPHICS_PRESETS.medium.bloomRadius,
+    threshold: GRAPHICS_PRESETS.medium.bloomThreshold,
+  };
+
+  applyMoodAtmosphereValues(hemiLight, personalLight, highBloom, 0, 1, GRAPHICS_PRESETS.high);
+  applyMoodAtmosphereValues(hemiLight, personalLight, mediumBloom, 0, 1, GRAPHICS_PRESETS.medium);
+
+  assert.ok(
+    mediumBloom.threshold > highBloom.threshold,
+    `expected medium indoor threshold (${mediumBloom.threshold}) > high (${highBloom.threshold})`,
+  );
+  assert.ok(
+    mediumBloom.strength < highBloom.strength,
+    `expected medium indoor strength (${mediumBloom.strength}) < high (${highBloom.strength})`,
+  );
+  assert.ok(
+    mediumBloom.radius < highBloom.radius,
+    `expected medium indoor radius (${mediumBloom.radius}) < high (${highBloom.radius})`,
+  );
+  assert.equal(GOTHIC_HALL_BLOOM_ADJUSTMENT.strengthScale > 1, true);
+
+  // Verify stained-glass material stays below indoor bloom threshold even with indoor hemi + close personal light
+  const built = buildGothicCastleModules(new THREE.Scene(), [
+    {
+      id: 'gold-stained-window',
+      kind: 'stained-glass-window',
+      x: 0,
+      north: 20,
+      floor: 18.9,
+      glassColor: '#ffd27d',
+      secondaryColor: '#ffd27d',
+    },
+  ]);
+  let glassBatch = null;
+  built.group.traverse((child) => {
+    if (!glassBatch && child.material?.userData?.gothicBatchedEmissiveApplied) {
+      glassBatch = child;
+    }
+  });
+  assert.ok(glassBatch, 'expected stained-glass BatchedMesh with gothicBatchedEmissiveApplied');
+  const glassMat = glassBatch.material;
+  assert.ok(
+    glassMat.emissiveIntensity < 1.1,
+    `stained-glass emissiveIntensity should be moderated below 1.1, got ${glassMat.emissiveIntensity}`,
+  );
+  assert.ok(
+    glassMat.roughness >= 0.4,
+    `stained-glass roughness should be raised >= 0.4 to damp specular spikes, got ${glassMat.roughness}`,
+  );
+
+  const luminance = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  const goldLinear = new THREE.Color('#ffd27d');
+  const goldLum = luminance(goldLinear);
+  const emissiveLum = goldLum * glassMat.emissiveIntensity;
+  const hemiAvgLum = 0.5 * (luminance(hemiLight.color) + luminance(hemiLight.groundColor));
+  const hemiDiffuse = (goldLum / Math.PI) * hemiLight.intensity * hemiAvgLum;
+  const closeDist = 1.5;
+  const pointIrradiance =
+    (personalLight.intensity / closeDist ** personalLight.decay) * luminance(personalLight.color);
+  const pointDiffuse = (goldLum / Math.PI) * pointIrradiance;
+  const alpha = glassMat.roughness * glassMat.roughness;
+  const peakGgxD = 1 / (Math.PI * alpha * alpha);
+  const pointSpec = 0.04 * 0.25 * peakGgxD * pointIrradiance;
+  const worstCaseGlassLum = emissiveLum + hemiDiffuse + pointDiffuse + pointSpec;
+
+  assert.ok(
+    worstCaseGlassLum < highBloom.threshold,
+    `warm-gold stained-glass luminance (${worstCaseGlassLum.toFixed(3)}) must stay below high indoor threshold (${highBloom.threshold})`,
+  );
+  assert.ok(
+    worstCaseGlassLum < mediumBloom.threshold,
+    `warm-gold stained-glass luminance (${worstCaseGlassLum.toFixed(3)}) must stay below medium indoor threshold (${mediumBloom.threshold})`,
+  );
+  built.dispose();
+
+  // Floating candle flames (1.696 linear luminance) exceed indoor thresholds with bounded energy growth
+  const candles = createGothicHallCandles([
+    {
+      id: 'hall-candle-check',
+      kind: 'gothic-hall',
+      x: 0,
+      north: 50,
+      floor: 0,
+      width: 8,
+      length: 12,
+      height: 6,
+    },
+  ]);
+  const flameLum = luminance(candles.zones[0].flameMesh.material.color);
+  candles.dispose();
+  assert.ok(Math.abs(flameLum - 1.696) < 0.005, `expected flame luminance ~1.696, got ${flameLum}`);
+  assert.ok(flameLum > highBloom.threshold, 'candle flame must exceed high indoor bloom threshold');
+  assert.ok(
+    flameLum > mediumBloom.threshold,
+    'candle flame must exceed medium indoor bloom threshold',
+  );
+
+  const smoothstep = (edge0, edge1, x) => {
+    const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  };
+  const outdoorHighEnergy =
+    GRAPHICS_PRESETS.high.bloomStrength *
+    smoothstep(
+      GRAPHICS_PRESETS.high.bloomThreshold,
+      GRAPHICS_PRESETS.high.bloomThreshold + BLOOM_CONFIG.smoothWidth,
+      flameLum,
+    );
+  const indoorHighEnergy =
+    highBloom.strength *
+    smoothstep(highBloom.threshold, highBloom.threshold + BLOOM_CONFIG.smoothWidth, flameLum);
+  const indoorMediumEnergy =
+    mediumBloom.strength *
+    smoothstep(mediumBloom.threshold, mediumBloom.threshold + BLOOM_CONFIG.smoothWidth, flameLum);
+  const energyGrowth = indoorHighEnergy / outdoorHighEnergy;
+  assert.ok(indoorMediumEnergy > 0, 'medium preset must still produce a visible candle halo');
+  assert.ok(
+    energyGrowth > 1 && energyGrowth < 7,
+    `candle bloom energy growth (${energyGrowth.toFixed(2)}x) must stay well below legacy 11.7x`,
+  );
+
+  // Switching presets while inside a Gothic hall via controller.sync() updates bloom immediately
+  const controller = createMoodAtmosphereController({
+    scene: { fog: new THREE.FogExp2('#251858', 0.0024) },
+    hemiLight,
+    personalLight,
+    altitudeFogStrength: { value: 0 },
+    updateAtmosphericFogUniforms: () => {},
+    sharedFogUniforms: {},
+  });
+  const liveBloom = { ...highBloom };
+  controller.step(
+    'gothic_hall',
+    { floor: 18.9 },
+    new THREE.Vector3(0, 0, -1),
+    1,
+    liveBloom,
+    GRAPHICS_PRESETS.high,
+  );
+  assert.equal(liveBloom.threshold, highBloom.threshold);
+  assert.equal(liveBloom.strength, highBloom.strength);
+
+  controller.sync(liveBloom, GRAPHICS_PRESETS.medium);
+  assert.equal(liveBloom.threshold, mediumBloom.threshold);
+  assert.equal(liveBloom.strength, mediumBloom.strength);
+
+  // src/world.js delegates to createMoodAtmosphereController with no duplicated bloom override math
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(worldSrc, /GOTHIC_HALL_BLOOM_CONFIG|function\s+applyMoodValues\b/);
+  assert.match(worldSrc, /createMoodAtmosphereController/);
 });
 
 test('Gothic organ & choral theme maps castle halls without panteon_serenade fallback and cathedral reverb impulse has long stone tail', () => {
