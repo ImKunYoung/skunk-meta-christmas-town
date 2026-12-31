@@ -14,6 +14,11 @@ import {
   resolveChatAttachmentMime,
   sanitizeChatAttachmentFilename,
 } from '../shared/chat-attachments.js';
+import {
+  computeGroupDmKey,
+  MAX_GROUP_DM_RECIPIENTS,
+  normalizeRecipientIds,
+} from '../shared/chat-dm.js';
 import { extractFirstExternalUrl, normalizeLinkPreview } from '../shared/chat-link-preview.js';
 import {
   CHAT_EDIT_WINDOW_MS,
@@ -1594,7 +1599,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return pinnedMessages.map((entry) => ({ ...entry }));
     }
 
-    function resolveReplyToSnapshot(rawReplyTo, { scope, peerId, targetId = null }) {
+    function resolveReplyToSnapshot(
+      rawReplyTo,
+      { scope, peerId, targetId = null, targetIds = null },
+    ) {
       if (rawReplyTo === undefined || rawReplyTo === null || rawReplyTo === '') {
         return { ok: true, replyTo: null };
       }
@@ -1613,11 +1621,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return { ok: false, replyTo: null };
       }
       if (scope === 'dm') {
-        if (
-          !parentRecord.audienceIds?.has(peerId) ||
-          !targetId ||
-          !parentRecord.audienceIds?.has(targetId)
-        ) {
+        if (!parentRecord.audienceIds?.has(peerId)) {
+          return { ok: false, replyTo: null };
+        }
+        if (Array.isArray(targetIds)) {
+          if (
+            targetIds.length === 0 ||
+            !targetIds.every((id) => parentRecord.audienceIds?.has(id))
+          ) {
+            return { ok: false, replyTo: null };
+          }
+        } else if (!targetId || !parentRecord.audienceIds?.has(targetId)) {
           return { ok: false, replyTo: null };
         }
       } else if (scope === 'nearby') {
@@ -4370,7 +4384,44 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return null;
     }
 
-    function sendTypingUpdate(socket, peer, typing, target = null, scope = 'room') {
+    function sendTypingUpdate(
+      socket,
+      peer,
+      typing,
+      target = null,
+      scope = 'room',
+      { groupKey = null } = {},
+    ) {
+      if (Array.isArray(target)) {
+        const availableTargets = [];
+        for (const candidate of target) {
+          if (
+            candidate &&
+            candidate.socket.readyState === WebSocket.OPEN &&
+            isPeerAvailableTo(candidate.peer, peer.player.id)
+          ) {
+            availableTargets.push(candidate);
+          }
+        }
+        if (availableTargets.length === 0) return;
+        const toIds = availableTargets.map((item) => item.peer.player.id);
+        const payload = Buffer.from(
+          JSON.stringify({
+            type: 'typing',
+            id: peer.player.id,
+            name: peer.player.name,
+            typing,
+            dm: true,
+            toIds,
+            ...(groupKey ? { groupKey } : {}),
+          }),
+          'utf8',
+        );
+        for (const candidate of availableTargets) {
+          send(candidate.socket, payload);
+        }
+        return;
+      }
       if (target) {
         if (
           target.socket.readyState !== WebSocket.OPEN ||
@@ -4421,10 +4472,21 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function clearPeerTyping(socket, peer) {
       if (!peer.typing) return;
       const prevTo = peer.typingTo;
+      const prevToIds = peer.typingToIds;
+      const prevGroupKey = peer.typingGroupKey;
       const prevScope = peer.typingScope ?? 'room';
       peer.typing = false;
       peer.typingTo = null;
+      peer.typingToIds = null;
+      peer.typingGroupKey = null;
       peer.typingScope = 'room';
+      if (Array.isArray(prevToIds) && prevToIds.length > 0) {
+        const targets = prevToIds.map((id) => findPeerById(id)).filter(Boolean);
+        if (targets.length > 0) {
+          sendTypingUpdate(socket, peer, false, targets, 'room', { groupKey: prevGroupKey });
+        }
+        return;
+      }
       if (prevTo) {
         const target = findPeerById(prevTo);
         if (target) sendTypingUpdate(socket, peer, false, target);
@@ -4714,6 +4776,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         mic: false,
         typing: false,
         typingTo: null,
+        typingToIds: null,
+        typingGroupKey: null,
         typingScope: 'room',
         riding: null,
         privateVoiceZone: null,
@@ -8284,7 +8348,221 @@ export function attachRoom(http, publicOrigin, options = {}) {
             alt: pendingAsset.alt,
           };
         };
+        const hasToIds = Array.isArray(message.toIds);
         const hasTarget = message.to !== undefined && message.to !== null && message.to !== '';
+        if (hasToIds) {
+          const { ids: requestedIds, tooMany } = normalizeRecipientIds(message.toIds, {
+            selfId: peer.player.id,
+            max: MAX_GROUP_DM_RECIPIENTS,
+          });
+          if (tooMany) {
+            sendChatError(
+              socket,
+              'group_dm_limit',
+              `Group direct messages are limited to ${MAX_GROUP_DM_RECIPIENTS} recipients.`,
+            );
+            return;
+          }
+          if (requestedIds.length === 0) {
+            sendChatError(
+              socket,
+              'recipient_offline',
+              'That visitor is no longer in the district.',
+            );
+            return;
+          }
+          if (requestedIds.length === 1) {
+            const target = findPeerById(requestedIds[0]);
+            if (!target || target.socket.readyState !== WebSocket.OPEN) {
+              sendChatError(
+                socket,
+                'recipient_offline',
+                'That visitor is no longer in the district.',
+              );
+              return;
+            }
+            if (!isPeerAvailableTo(target.peer, peer.player.id)) {
+              sendChatError(
+                socket,
+                'recipient_unavailable',
+                'That visitor is not available for direct messages right now.',
+              );
+              return;
+            }
+            const dmReply = resolveReplyToSnapshot(message.replyTo, {
+              scope: 'dm',
+              peerId: peer.player.id,
+              targetId: target.peer.player.id,
+            });
+            if (!dmReply.ok) {
+              sendChatError(
+                socket,
+                'reply_invalid',
+                'That message is no longer available to reply to.',
+              );
+              return;
+            }
+            peer.chatAt = now;
+            clearPeerTyping(socket, peer);
+            const messageId = randomUUID();
+            const ts = Date.now();
+            const dmAudienceIds = new Set([peer.player.id, target.peer.player.id]);
+            const attachmentMeta = finalizeAttachment(messageId, 'dm', dmAudienceIds);
+            const dmRecord = {
+              scope: 'dm',
+              id: peer.player.id,
+              name: peer.player.name,
+              text: line,
+              ts,
+              deleted: false,
+              deletedByHost: false,
+              audienceIds: dmAudienceIds,
+              reactions: new Map(),
+              ...(attachmentMeta
+                ? {
+                    attachmentAssetId: attachmentMeta.assetId,
+                    attachmentAlt: attachmentMeta.alt,
+                    attachmentFilename: attachmentMeta.filename,
+                    attachmentKind: attachmentMeta.kind,
+                  }
+                : {}),
+            };
+            rememberScopedChat(messageId, dmRecord);
+            const payload = JSON.stringify({
+              type: 'chat',
+              messageId,
+              id: peer.player.id,
+              name: peer.player.name,
+              color: peer.player.color,
+              text: line,
+              ts,
+              dm: true,
+              to: target.peer.player.id,
+              toName: target.peer.player.name,
+              ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
+              ...(dmReply.replyTo ? { replyTo: dmReply.replyTo } : {}),
+            });
+            send(socket, payload);
+            send(target.socket, payload);
+            scheduleChatLinkPreview(messageId, dmRecord, socket, peer, line);
+            return;
+          }
+
+          const deliverableTargets = [];
+          const skipped = [];
+          for (const recipientId of requestedIds) {
+            const target = findPeerById(recipientId);
+            if (!target || target.socket.readyState !== WebSocket.OPEN) {
+              skipped.push({ id: recipientId, reason: 'offline' });
+              continue;
+            }
+            if (!isPeerAvailableTo(target.peer, peer.player.id)) {
+              const reason = target.peer.blockedIds.has(peer.player.id)
+                ? 'blocked'
+                : target.peer.quietMode
+                  ? 'quiet'
+                  : target.peer.player.status === 'busy'
+                    ? 'busy'
+                    : 'unavailable';
+              skipped.push({ id: recipientId, name: target.peer.player.name, reason });
+              continue;
+            }
+            deliverableTargets.push(target);
+          }
+
+          if (deliverableTargets.length === 0) {
+            const allOffline = skipped.every((entry) => entry.reason === 'offline');
+            sendChatError(
+              socket,
+              allOffline ? 'recipient_offline' : 'recipient_unavailable',
+              allOffline
+                ? 'None of those visitors are in the district anymore.'
+                : 'None of those visitors are available for direct messages right now.',
+            );
+            return;
+          }
+
+          const deliverableIds = deliverableTargets.map((t) => t.peer.player.id);
+          const deliverableNames = deliverableTargets.map((t) => t.peer.player.name);
+          const dmReply = resolveReplyToSnapshot(message.replyTo, {
+            scope: 'dm',
+            peerId: peer.player.id,
+            targetIds: deliverableIds,
+          });
+          if (!dmReply.ok) {
+            sendChatError(
+              socket,
+              'reply_invalid',
+              'That message is no longer available to reply to.',
+            );
+            return;
+          }
+
+          peer.chatAt = now;
+          clearPeerTyping(socket, peer);
+          const messageId = randomUUID();
+          const ts = Date.now();
+          const dmAudienceIds = new Set([peer.player.id, ...deliverableIds]);
+          const groupKey = computeGroupDmKey([peer.player.id, ...requestedIds]);
+          const attachmentMeta = finalizeAttachment(messageId, 'dm', dmAudienceIds);
+          const dmRecord = {
+            scope: 'dm',
+            id: peer.player.id,
+            name: peer.player.name,
+            text: line,
+            ts,
+            deleted: false,
+            deletedByHost: false,
+            audienceIds: dmAudienceIds,
+            ...(groupKey ? { groupKey } : {}),
+            reactions: new Map(),
+            ...(attachmentMeta
+              ? {
+                  attachmentAssetId: attachmentMeta.assetId,
+                  attachmentAlt: attachmentMeta.alt,
+                  attachmentFilename: attachmentMeta.filename,
+                  attachmentKind: attachmentMeta.kind,
+                }
+              : {}),
+          };
+          rememberScopedChat(messageId, dmRecord);
+          const payload = Buffer.from(
+            JSON.stringify({
+              type: 'chat',
+              messageId,
+              id: peer.player.id,
+              name: peer.player.name,
+              color: peer.player.color,
+              text: line,
+              ts,
+              dm: true,
+              toIds: deliverableIds,
+              toNames: deliverableNames,
+              ...(groupKey ? { groupKey } : {}),
+              ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
+              ...(dmReply.replyTo ? { replyTo: dmReply.replyTo } : {}),
+            }),
+            'utf8',
+          );
+          send(socket, payload);
+          for (const target of deliverableTargets) {
+            send(target.socket, payload);
+          }
+          if (skipped.length > 0) {
+            send(
+              socket,
+              JSON.stringify({
+                type: 'chat_notice',
+                code: 'partial_delivery',
+                deliveredCount: deliverableTargets.length,
+                skipped,
+                ...(groupKey ? { groupKey } : {}),
+              }),
+            );
+          }
+          scheduleChatLinkPreview(messageId, dmRecord, socket, peer, line);
+          return;
+        }
         if (hasTarget) {
           const targetId = typeof message.to === 'string' ? message.to.trim() : '';
           const target = targetId && targetId !== peer.player.id ? findPeerById(targetId) : null;
@@ -8498,18 +8776,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
         if (record.scope === 'dm') {
           if (!record.audienceIds.has(peer.player.id)) return;
-          let otherId = null;
+          let otherCount = 0;
+          let hasUnblockedOther = false;
           for (const participantId of record.audienceIds) {
-            if (participantId !== peer.player.id) {
-              otherId = participantId;
-              break;
+            if (participantId === peer.player.id) continue;
+            otherCount += 1;
+            if (
+              !peer.blockedIds.has(participantId) &&
+              !findPeerById(participantId)?.peer.blockedIds.has(peer.player.id)
+            ) {
+              hasUnblockedOther = true;
             }
           }
-          if (!otherId) return;
-          if (
-            peer.blockedIds.has(otherId) ||
-            findPeerById(otherId)?.peer.blockedIds.has(peer.player.id)
-          ) {
+          if (otherCount === 0) return;
+          if (!hasUnblockedOther) {
             sendChatError(
               socket,
               'reaction_blocked',
@@ -8777,7 +9057,54 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'typing' && typeof message.typing === 'boolean') {
         if (!consumeToken(peer.rateLimits.typing)) return;
+        const hasToIds = Array.isArray(message.toIds);
         const hasTarget = message.to !== undefined && message.to !== null && message.to !== '';
+        if (hasToIds) {
+          const { ids: normalizedIds, tooMany } = normalizeRecipientIds(message.toIds, {
+            selfId: peer.player.id,
+            max: MAX_GROUP_DM_RECIPIENTS,
+          });
+          if (tooMany || normalizedIds.length === 0) return;
+          if (normalizedIds.length === 1) {
+            const targetId = normalizedIds[0];
+            const target = findPeerById(targetId);
+            if (
+              !target ||
+              target.socket.readyState !== WebSocket.OPEN ||
+              !isPeerAvailableTo(target.peer, peer.player.id)
+            ) {
+              return;
+            }
+            if (peer.typing && (peer.typingTo !== targetId || peer.typingToIds !== null)) {
+              clearPeerTyping(socket, peer);
+            }
+            peer.typing = message.typing;
+            peer.typingTo = message.typing ? targetId : null;
+            peer.typingToIds = null;
+            peer.typingGroupKey = null;
+            peer.typingScope = 'room';
+            sendTypingUpdate(socket, peer, message.typing, target);
+            return;
+          }
+          const groupKey = computeGroupDmKey([peer.player.id, ...normalizedIds]);
+          const targets = normalizedIds.map((id) => findPeerById(id)).filter(Boolean);
+          const availableTargets = targets.filter(
+            (item) =>
+              item.socket.readyState === WebSocket.OPEN &&
+              isPeerAvailableTo(item.peer, peer.player.id),
+          );
+          if (availableTargets.length === 0) return;
+          if (peer.typing && (peer.typingGroupKey !== groupKey || peer.typingTo !== null)) {
+            clearPeerTyping(socket, peer);
+          }
+          peer.typing = message.typing;
+          peer.typingTo = null;
+          peer.typingToIds = message.typing ? normalizedIds : null;
+          peer.typingGroupKey = message.typing ? groupKey : null;
+          peer.typingScope = 'room';
+          sendTypingUpdate(socket, peer, message.typing, availableTargets, 'room', { groupKey });
+          return;
+        }
         if (hasTarget) {
           const targetId = typeof message.to === 'string' ? message.to.trim() : '';
           if (!targetId || targetId === peer.player.id) return;
@@ -8789,22 +9116,29 @@ export function attachRoom(http, publicOrigin, options = {}) {
           ) {
             return;
           }
-          if (peer.typing && peer.typingTo !== targetId) {
+          if (peer.typing && (peer.typingTo !== targetId || peer.typingToIds !== null)) {
             clearPeerTyping(socket, peer);
           }
           peer.typing = message.typing;
           peer.typingTo = message.typing ? targetId : null;
+          peer.typingToIds = null;
+          peer.typingGroupKey = null;
           peer.typingScope = 'room';
           sendTypingUpdate(socket, peer, message.typing, target);
           return;
         }
         const scope = message.scope === 'nearby' ? 'nearby' : 'room';
-        if (peer.typing && (peer.typingTo !== null || peer.typingScope !== scope)) {
+        if (
+          peer.typing &&
+          (peer.typingTo !== null || peer.typingToIds !== null || peer.typingScope !== scope)
+        ) {
           clearPeerTyping(socket, peer);
           if (!message.typing) return;
         }
         peer.typing = message.typing;
         peer.typingTo = null;
+        peer.typingToIds = null;
+        peer.typingGroupKey = null;
         peer.typingScope = message.typing ? scope : 'room';
         sendTypingUpdate(socket, peer, message.typing, null, scope);
       }

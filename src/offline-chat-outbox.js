@@ -117,8 +117,8 @@ export function createOfflineChatOutboxController({
   function formatEntryPreview(entry) {
     if (!entry) return '';
     const text = trimPreviewText(entry.payload?.text ?? '');
-    if (entry.to) {
-      const name = entry.targetLabel || entry.to;
+    if (entry.to || (Array.isArray(entry.toIds) && entry.toIds.length > 0)) {
+      const name = entry.targetLabel || entry.to || entry.toIds?.join(', ') || '';
       return t('chat.outboxPreviewDm', { name, text });
     }
     return text;
@@ -195,6 +195,9 @@ export function createOfflineChatOutboxController({
     others = getOthers(),
     blockedPeers = getBlockedPeers(),
   ) {
+    if (Array.isArray(entry?.toIds) && entry.toIds.length > 0) {
+      return entry.toIds.some((id) => Boolean(others?.has?.(id) && !blockedPeers?.has?.(id)));
+    }
     if (!entry?.to) return true;
     return Boolean(others?.has?.(entry.to) && !blockedPeers?.has?.(entry.to));
   }
@@ -208,7 +211,8 @@ export function createOfflineChatOutboxController({
     const pruned = [];
     for (let i = entries.length - 1; i >= 0; i -= 1) {
       const entry = entries[i];
-      if (entry.to && !isDirectMessageTargetValid(entry, others, blockedPeers)) {
+      const isDmEntry = Boolean(entry.to || (Array.isArray(entry.toIds) && entry.toIds.length > 0));
+      if (isDmEntry && !isDirectMessageTargetValid(entry, others, blockedPeers)) {
         pruned.unshift(entry);
         entries.splice(i, 1);
       }
@@ -225,13 +229,17 @@ export function createOfflineChatOutboxController({
     return pruned;
   }
 
-  function enqueue({ roomId = null, to = null, targetLabel = '', payload }) {
+  function enqueue({ roomId = null, to = null, toIds = null, targetLabel = '', payload }) {
     if (entries.length >= maxOutbox) {
       return { queued: false, count: entries.length, max: maxOutbox };
     }
+    const normalizedToIds = Array.isArray(toIds)
+      ? toIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
+      : null;
     entries.push({
       roomId: typeof roomId === 'string' && roomId ? roomId : null,
       to: typeof to === 'string' && to ? to : null,
+      ...(normalizedToIds && normalizedToIds.length > 0 ? { toIds: normalizedToIds } : {}),
       targetLabel: typeof targetLabel === 'string' ? targetLabel : '',
       payload,
     });

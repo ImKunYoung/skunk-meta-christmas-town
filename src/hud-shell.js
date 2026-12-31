@@ -367,10 +367,16 @@ hidden
 <button type="button" id="chat-jump-latest" class="chat-jump-latest target-min" hidden></button>
 </div>
 <p id="chat-typing" class="chat-typing" hidden></p>
+<div id="chat-dm-prompt-row" class="chat-dm-prompt-row">
 <p id="chat-dm-prompt" class="chat-dm-prompt" data-i18n="chat.dmPrompt" hidden>Pick a visitor from the roster or click Reply on a DM.</p>
+<button type="button" id="chat-dm-add" class="chat-target-add target-min" aria-expanded="false" aria-haspopup="dialog" aria-controls="chat-recipient-popover" aria-label="Add DM recipients" data-i18n-aria-label="chat.dmAddRecipientAria" data-i18n="chat.dmAddRecipient" hidden>+ Add</button>
+</div>
+<div id="chat-target-wrap" class="chat-target-wrap">
 <div id="chat-target" class="chat-target" hidden>
-<span id="chat-target-label" class="chat-target-label"></span>
+<div id="chat-target-chips" class="chat-target-chips" role="list" aria-label="DM recipients" data-i18n-aria-label="chat.dmRecipientsAria"></div>
+<span id="chat-target-label" class="chat-target-label sr-only"></span>
 <button type="button" id="chat-target-clear" class="chat-target-clear target-min" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
+</div>
 </div>
 <div id="chat-scope" class="chat-scope reflow-row" role="group" aria-label="Chat audience" data-i18n-aria-label="chat.scopeAria">
 <span id="chat-scope-label" class="chat-scope-label" data-i18n="chat.scopeLabel">Send to</span>

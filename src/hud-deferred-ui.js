@@ -1,4 +1,10 @@
+import {
+  computeGroupDmKey,
+  formatGroupDmLabel,
+  MAX_GROUP_DM_RECIPIENTS,
+} from '../shared/chat-dm.js';
 import { syncToggleButton } from './audio-check-ui.js';
+import { formatUnreadBadgeCount } from './chat-channels.js';
 import { createDeferredLoader } from './deferred-loader.js';
 import { setElementHidden } from './focus.js';
 
@@ -619,4 +625,309 @@ export function createChatMuteUiController({
     setDmPartnerMuted,
     createMutedChipIcon: () => createMutedBellSvg(doc, { className: 'chat-dm-chip-muted-icon' }),
   };
+}
+
+export function getChatTargetRecipients(target) {
+  if (!target) return [];
+  if (Array.isArray(target.recipients) && target.recipients.length > 0) {
+    return target.recipients;
+  }
+  if (target.id) {
+    return [{ id: target.id, name: target.name ?? target.id, color: target.color ?? '' }];
+  }
+  return [];
+}
+
+export function buildChatTargetFromRecipients(
+  players,
+  { selfId = null, activeThreadKey = null } = {},
+) {
+  if (!Array.isArray(players) || players.length === 0) return null;
+  const seen = new Set();
+  const recipients = [];
+  for (const p of players) {
+    if (!p || typeof p.id !== 'string' || !p.id || (selfId && p.id === selfId)) continue;
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    recipients.push({
+      id: p.id,
+      name: p.name ?? p.id,
+      color: p.color ?? '',
+    });
+    if (recipients.length >= MAX_GROUP_DM_RECIPIENTS) break;
+  }
+  if (recipients.length === 0) return null;
+  if (recipients.length === 1 && !activeThreadKey) {
+    const single = recipients[0];
+    return {
+      id: single.id,
+      name: single.name,
+      color: single.color,
+      ids: [single.id],
+      recipients,
+      isGroup: false,
+      threadKey: single.id,
+    };
+  }
+  const ids = recipients.map((r) => r.id);
+  const groupKey =
+    activeThreadKey || computeGroupDmKey([selfId ?? 'self', ...ids]) || ids.join(',');
+  return {
+    id: groupKey,
+    name: recipients.map((r) => r.name).join(', '),
+    color: recipients[0].color,
+    ids,
+    recipients,
+    isGroup: ids.length >= 2,
+    threadKey: groupKey,
+  };
+}
+
+export function renderChatDmThreadChips({
+  chatDmThreads,
+  chatChannels,
+  self,
+  others,
+  chatMuteUi,
+  t,
+  doc = typeof document === 'undefined' ? null : document,
+}) {
+  if (!chatDmThreads || !doc) return;
+  if (chatChannels.getActiveTab() !== 'dm') {
+    chatDmThreads.hidden = true;
+    chatDmThreads.replaceChildren();
+    return;
+  }
+  const partners = chatChannels.getDmPartners(self?.id);
+  if (partners.length === 0) {
+    chatDmThreads.hidden = true;
+    chatDmThreads.replaceChildren();
+    return;
+  }
+  const activePartnerId = chatChannels.getActiveDmPartnerId();
+  const frag = doc.createDocumentFragment();
+  const ce = (tag) => doc.createElement(tag);
+  const svgNs = 'http://www.w3.org/2000/svg';
+
+  const allBtn = ce('button');
+  allBtn.type = 'button';
+  allBtn.className = 'chat-dm-chip';
+  allBtn.dataset.dmPartner = '';
+  allBtn.setAttribute('aria-pressed', String(activePartnerId === null));
+  const allLabel = ce('span');
+  allLabel.className = 'chat-dm-chip-label';
+  allLabel.textContent = t('chat.dmThreadAll');
+  allBtn.append(allLabel);
+  frag.append(allBtn);
+
+  for (const partner of partners) {
+    let displayName = partner.name;
+    if (partner.isGroup && Array.isArray(partner.participantIds)) {
+      const liveNames = partner.participantIds.map(
+        (pid, idx) => others.get(pid)?.name || partner.participantNames?.[idx] || pid,
+      );
+      displayName = formatGroupDmLabel(liveNames) || partner.name;
+    } else {
+      displayName = others.get(partner.id)?.name || partner.name;
+    }
+    const isSelected = activePartnerId === partner.id;
+    const btn = ce('button');
+    btn.type = 'button';
+    btn.className = 'chat-dm-chip';
+    btn.dataset.dmPartner = partner.id;
+    if (partner.isGroup) {
+      btn.dataset.dmGroup = 'true';
+      const groupIcon =
+        typeof doc.createElementNS === 'function' ? doc.createElementNS(svgNs, 'svg') : ce('svg');
+      groupIcon.setAttribute('class', 'chat-dm-chip-group-icon');
+      groupIcon.setAttribute('viewBox', '0 0 24 24');
+      groupIcon.setAttribute('aria-hidden', 'true');
+      const pathEl =
+        typeof doc.createElementNS === 'function' ? doc.createElementNS(svgNs, 'path') : ce('path');
+      pathEl.setAttribute(
+        'd',
+        'M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 10.5a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5Zm10 8.5v-1.5a3.5 3.5 0 0 0-2.4-3.32M15.8 4.2a3.25 3.25 0 0 1 0 6.1',
+      );
+      pathEl.setAttribute('fill', 'none');
+      pathEl.setAttribute('stroke', 'currentColor');
+      pathEl.setAttribute('stroke-width', '1.6');
+      pathEl.setAttribute('stroke-linecap', 'round');
+      pathEl.setAttribute('stroke-linejoin', 'round');
+      groupIcon.append(pathEl);
+      btn.append(groupIcon);
+    }
+    btn.setAttribute('aria-pressed', String(isSelected));
+    const label = ce('span');
+    label.className = 'chat-dm-chip-label';
+    label.textContent = displayName;
+    btn.append(label);
+    if (partner.muted) {
+      btn.classList.add('is-muted');
+      btn.append(chatMuteUi.createMutedChipIcon());
+    }
+    if (partner.unreadCount > 0 && !isSelected) {
+      const badge = ce('span');
+      badge.className = partner.muted ? 'chat-dm-chip-badge is-muted' : 'chat-dm-chip-badge';
+      badge.setAttribute('aria-hidden', 'true');
+      badge.textContent = formatUnreadBadgeCount(partner.unreadCount);
+      btn.append(badge);
+      btn.setAttribute(
+        'aria-label',
+        t(partner.muted ? 'chat.dmThreadMutedUnreadAria' : 'chat.dmThreadUnreadAria', {
+          name: displayName,
+          count: partner.unreadCount,
+        }),
+      );
+    } else if (partner.muted) {
+      btn.setAttribute('aria-label', t('chat.dmThreadMutedAria', { name: displayName }));
+    }
+    frag.append(btn);
+  }
+
+  chatDmThreads.replaceChildren(frag);
+  chatDmThreads.hidden = false;
+}
+
+export function buildChatSendPayload({ chatTarget, text, chatScope, replyToId }) {
+  const isGroupTarget = Boolean(
+    chatTarget?.isGroup && Array.isArray(chatTarget.ids) && chatTarget.ids.length >= 2,
+  );
+  const payload = chatTarget
+    ? {
+        type: 'chat',
+        text,
+        ...(isGroupTarget ? { toIds: [...chatTarget.ids] } : { to: chatTarget.id }),
+        ...(replyToId ? { replyTo: replyToId } : {}),
+      }
+    : { type: 'chat', text, scope: chatScope, ...(replyToId ? { replyTo: replyToId } : {}) };
+  return { payload, isGroupTarget };
+}
+
+export function formatPartialDeliveryNotice({ skipped, others, chatTarget, t }) {
+  const recipients = getChatTargetRecipients(chatTarget);
+  const names = skipped
+    .map(
+      (item) =>
+        item?.name ||
+        others.get(item?.id)?.name ||
+        recipients.find((r) => r.id === item?.id)?.name ||
+        t('chat.dmUnknownVisitor'),
+    )
+    .join(', ');
+  return t('chat.dmPartialDelivery', { names });
+}
+
+export function resolveRemovedTargetRecipient({ chatTarget, peerId, fallbackName }) {
+  if (!chatTarget) return null;
+  const current = getChatTargetRecipients(chatTarget);
+  const match = current.find((r) => r.id === peerId);
+  if (!match) return null;
+  return {
+    name: fallbackName ?? match.name ?? peerId,
+    isGroupRemaining: current.length > 1,
+  };
+}
+
+export function resolveReconnectedTargetRecipients({ chatTarget, others, blockedPeers }) {
+  if (!chatTarget) return null;
+  const current = getChatTargetRecipients(chatTarget);
+  const valid = current
+    .filter((r) => others.has(r.id) && !blockedPeers.has(r.id))
+    .map((r) => others.get(r.id));
+  if (valid.length === 0) return { action: 'clear' };
+  if (valid.length !== current.length) return { action: 'update', recipients: valid };
+  return { action: 'keep' };
+}
+
+export function resolveDmPartnerSelection({
+  normalizedId,
+  threadInfo,
+  selfId,
+  others,
+  blockedPeers,
+  projectVisitorAvailability,
+}) {
+  let nextTarget = null;
+  let unavailableReason = null;
+  let unavailableName = '';
+  if (threadInfo?.isGroup) {
+    const availablePeers = [];
+    for (let i = 0; i < (threadInfo.participantIds?.length ?? 0); i += 1) {
+      const pid = threadInfo.participantIds[i];
+      const peer = others.get(pid);
+      if (!peer) {
+        if (!unavailableReason) {
+          unavailableReason = 'offline';
+          unavailableName = threadInfo.participantNames?.[i] ?? pid;
+        }
+        continue;
+      }
+      const availability = projectVisitorAvailability(peer, { blockedPeers });
+      if (availability.canMessage) availablePeers.push(peer);
+      else if (!unavailableReason) {
+        unavailableReason = availability.unavailableReason ?? 'unavailable';
+        unavailableName = peer.name;
+      }
+    }
+    if (availablePeers.length > 0) {
+      nextTarget = buildChatTargetFromRecipients(availablePeers, {
+        selfId,
+        activeThreadKey: normalizedId,
+      });
+      unavailableReason = null;
+    } else {
+      unavailableReason ??= 'offline';
+    }
+  } else {
+    const target = others.get(normalizedId);
+    if (target) {
+      const availability = projectVisitorAvailability(target, { blockedPeers });
+      if (availability.canMessage) nextTarget = target;
+      else {
+        unavailableReason = availability.unavailableReason ?? 'unavailable';
+        unavailableName = target.name;
+      }
+    } else {
+      unavailableReason = 'offline';
+    }
+  }
+  return { nextTarget, unavailableReason, unavailableName };
+}
+
+export function resolveDmReplySelection({
+  entry,
+  dmThread,
+  selfId,
+  others,
+  blockedPeers,
+  projectVisitorAvailability,
+}) {
+  if (dmThread?.isGroup) {
+    const availablePeers = dmThread.participantIds
+      .map((pid) => others.get(pid))
+      .filter((p) => p && projectVisitorAvailability(p, { blockedPeers }).canMessage);
+    if (availablePeers.length === 0) {
+      return { unavailableReason: 'offline', unavailableName: entry.name ?? '' };
+    }
+    return {
+      partnerId: dmThread.key,
+      target: buildChatTargetFromRecipients(availablePeers, {
+        selfId,
+        activeThreadKey: dmThread.key,
+      }),
+    };
+  }
+  const partnerId = selfId && entry.id === selfId ? (entry.to ?? null) : (entry.id ?? null);
+  const partner = partnerId ? others.get(partnerId) : null;
+  if (!partner) {
+    return { unavailableReason: 'offline', unavailableName: entry.name ?? '' };
+  }
+  const availability = projectVisitorAvailability(partner, { blockedPeers });
+  if (!availability.canMessage) {
+    return {
+      unavailableReason: availability.unavailableReason ?? 'unavailable',
+      unavailableName: partner.name,
+    };
+  }
+  return { partnerId, target: partner };
 }

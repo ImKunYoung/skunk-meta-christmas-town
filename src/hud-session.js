@@ -1,3 +1,4 @@
+import { MAX_GROUP_DM_RECIPIENTS } from '../shared/chat-dm.js';
 import {
   CHAT_PIN_LIMIT,
   CHAT_SNIPPET_MAX_LENGTH,
@@ -79,6 +80,7 @@ import {
   createChatChannelStore,
   createChatTabsController,
   formatUnreadBadgeCount,
+  resolveDmThread,
   serializeChatChannelMutes,
 } from './chat-channels.js';
 import {
@@ -128,7 +130,19 @@ import {
   releaseHudFocusOnClick,
   syncLazyOverlayTriggers,
 } from './hud-controls.js';
-import { createChatMuteUiController, createHudDeferredUi } from './hud-deferred-ui.js';
+import {
+  buildChatSendPayload,
+  buildChatTargetFromRecipients,
+  createChatMuteUiController,
+  createHudDeferredUi,
+  formatPartialDeliveryNotice,
+  getChatTargetRecipients,
+  renderChatDmThreadChips,
+  resolveDmPartnerSelection,
+  resolveDmReplySelection,
+  resolveReconnectedTargetRecipients,
+  resolveRemovedTargetRecipient,
+} from './hud-deferred-ui.js';
 import {
   getLocale,
   hasDistrictKoData,
@@ -661,6 +675,7 @@ export function createHudSession(bridge) {
   const chatJumpLatest = get('chat-jump-latest');
   const chatTyping = get('chat-typing');
   const chatDmPrompt = get('chat-dm-prompt');
+  const chatDmAdd = get('chat-dm-add');
   const chatTabAll = get('chat-tab-all');
   const chatTabRoom = get('chat-tab-room');
   const chatTabNearby = get('chat-tab-nearby');
@@ -673,9 +688,12 @@ export function createHudSession(bridge) {
   const chatSearchClear = get('chat-search-clear');
   const chatDmThreads = get('chat-dm-threads');
   let chatPinnedBarController = null;
+  const chatTargetWrap = get('chat-target-wrap');
   const chatTargetBar = get('chat-target');
+  const chatTargetChips = get('chat-target-chips');
   const chatTargetLabel = get('chat-target-label');
   const chatTargetClear = get('chat-target-clear');
+  let chatRecipientPicker = null;
   let chatReplyTargetBar = document.getElementById?.('chat-reply-target') ?? null;
   let chatReplyTargetLabel = null;
   let chatReplyTargetSnippet = null;
@@ -2205,72 +2223,15 @@ export function createHudSession(bridge) {
     if (!chatDmThreads) return;
     preserveFocusAcrossUpdate(
       chatDmThreads,
-      () => {
-        if (chatChannels.getActiveTab() !== 'dm') {
-          chatDmThreads.hidden = true;
-          chatDmThreads.replaceChildren();
-          return;
-        }
-        const partners = chatChannels.getDmPartners(self?.id);
-        if (partners.length === 0) {
-          chatDmThreads.hidden = true;
-          chatDmThreads.replaceChildren();
-          return;
-        }
-        const activePartnerId = chatChannels.getActiveDmPartnerId();
-        const frag = document.createDocumentFragment();
-        const ce = (tag) => document.createElement(tag);
-
-        const allBtn = ce('button');
-        allBtn.type = 'button';
-        allBtn.className = 'chat-dm-chip';
-        allBtn.dataset.dmPartner = '';
-        allBtn.setAttribute('aria-pressed', String(activePartnerId === null));
-        const allLabel = ce('span');
-        allLabel.className = 'chat-dm-chip-label';
-        allLabel.textContent = t('chat.dmThreadAll');
-        allBtn.append(allLabel);
-        frag.append(allBtn);
-
-        for (const partner of partners) {
-          const livePeer = others.get(partner.id);
-          const displayName = livePeer?.name || partner.name;
-          const isSelected = activePartnerId === partner.id;
-          const btn = ce('button');
-          btn.type = 'button';
-          btn.className = 'chat-dm-chip';
-          btn.dataset.dmPartner = partner.id;
-          btn.setAttribute('aria-pressed', String(isSelected));
-          const label = ce('span');
-          label.className = 'chat-dm-chip-label';
-          label.textContent = displayName;
-          btn.append(label);
-          if (partner.muted) {
-            btn.classList.add('is-muted');
-            btn.append(chatMuteUi.createMutedChipIcon());
-          }
-          if (partner.unreadCount > 0 && !isSelected) {
-            const badge = ce('span');
-            badge.className = partner.muted ? 'chat-dm-chip-badge is-muted' : 'chat-dm-chip-badge';
-            badge.setAttribute('aria-hidden', 'true');
-            badge.textContent = formatUnreadBadgeCount(partner.unreadCount);
-            btn.append(badge);
-            btn.setAttribute(
-              'aria-label',
-              t(partner.muted ? 'chat.dmThreadMutedUnreadAria' : 'chat.dmThreadUnreadAria', {
-                name: displayName,
-                count: partner.unreadCount,
-              }),
-            );
-          } else if (partner.muted) {
-            btn.setAttribute('aria-label', t('chat.dmThreadMutedAria', { name: displayName }));
-          }
-          frag.append(btn);
-        }
-
-        chatDmThreads.replaceChildren(frag);
-        chatDmThreads.hidden = false;
-      },
+      () =>
+        renderChatDmThreadChips({
+          chatDmThreads,
+          chatChannels,
+          self,
+          others,
+          chatMuteUi,
+          t,
+        }),
       {
         doc: document,
         capture: (active) => {
@@ -2320,30 +2281,39 @@ export function createHudSession(bridge) {
       return;
     }
 
-    const target = others.get(normalizedId);
-    let canReply = false;
+    const threadInfo = chatChannels.getDmPartners(self?.id).find((p) => p.id === normalizedId);
+    let nextTarget = null;
     let unavailableReason = null;
     let unavailableName = '';
-    if (target) {
-      const availability = projectVisitorAvailability(target, { blockedPeers });
-      if (availability.canMessage) {
-        canReply = true;
-      } else {
-        unavailableReason = availability.unavailableReason ?? 'unavailable';
-        unavailableName = target.name;
-      }
+    if (typeof resolveDmPartnerSelection === 'function') {
+      ({ nextTarget, unavailableReason, unavailableName } = resolveDmPartnerSelection({
+        normalizedId,
+        threadInfo,
+        selfId: self?.id ?? null,
+        others,
+        blockedPeers,
+        projectVisitorAvailability,
+      }));
     } else {
-      unavailableReason = 'offline';
+      const target = others.get(normalizedId);
+      if (target) {
+        const availability = projectVisitorAvailability(target, { blockedPeers });
+        if (availability.canMessage) nextTarget = target;
+        else {
+          unavailableReason = availability.unavailableReason ?? 'unavailable';
+          unavailableName = target.name;
+        }
+      } else {
+        unavailableReason = 'offline';
+      }
     }
 
     deferDmChipSync = true;
     try {
-      if (canReply) {
-        setChatTarget(target, { announce: false });
+      if (nextTarget) {
+        setChatTarget(nextTarget, { announce: false });
       } else {
-        if (chatTarget) {
-          clearChatTarget({ announce: false });
-        }
+        if (chatTarget) clearChatTarget({ announce: false });
         chatChannels.setActiveDmPartner(normalizedId, { chatOpen: !chatBody.hidden });
         renderChatTarget();
       }
@@ -2357,10 +2327,7 @@ export function createHudSession(bridge) {
     if (unavailableReason) {
       reportUnavailableDm(unavailableReason, unavailableName);
     } else {
-      const partnerName =
-        target?.name ||
-        chatChannels.getDmPartners(self?.id).find((p) => p.id === normalizedId)?.name ||
-        normalizedId;
+      const partnerName = threadInfo?.name || others.get(normalizedId)?.name || normalizedId;
       announcer.announcePolite(t('chat.dmThreadSelectedAnnounce', { name: partnerName }), {
         dedupeKey: 'chat-dm-thread',
         forceRepeat: true,
@@ -2429,6 +2396,39 @@ export function createHudSession(bridge) {
     }
   }
 
+  const ensureChatRecipientPicker = createDeferredLoader(
+    () =>
+      import('./chat-recipient-picker.js').then(({ createChatRecipientPickerController }) => {
+        chatRecipientPicker = createChatRecipientPickerController({
+          chatTargetWrap,
+          chatTargetChips,
+          chatDmAdd,
+          chatInput,
+          getSelf: () => self,
+          getOthers: () => others,
+          getBlockedPeers: () => blockedPeers,
+          getRecipients: () => getChatTargetRecipients(chatTarget),
+          onAddRecipient: (peer) => addChatTargetRecipient(peer),
+          onRemoveRecipient: (peerId, opts) => removeChatTargetRecipient(peerId, opts),
+          t,
+        });
+        return chatRecipientPicker;
+      }),
+    { name: 'chat-recipient-picker' },
+  );
+
+  function toggleRecipientPopover(opener = null) {
+    if (chatRecipientPicker) {
+      chatRecipientPicker.toggle(opener);
+      return;
+    }
+    void ensureChatRecipientPicker().then((picker) => {
+      if (!picker) return;
+      if (chatTarget) picker.renderChips(getChatTargetRecipients(chatTarget));
+      picker.open(opener);
+    });
+  }
+
   function renderChatTarget() {
     const isDmTab = chatChannels.getActiveTab() === 'dm';
     if (chatTarget) {
@@ -2436,14 +2436,33 @@ export function createHudSession(bridge) {
       chatTargetBar.hidden = false;
       chatTargetBar.style.setProperty('--avatar-color', chatTarget.color);
       chatTargetLabel.textContent = dmLabel;
+      if (chatTargetChips) {
+        const recipients = getChatTargetRecipients(chatTarget);
+        if (chatRecipientPicker) {
+          chatRecipientPicker.renderChips(recipients);
+        } else {
+          void ensureChatRecipientPicker().then((picker) => {
+            if (picker && chatTarget) picker.renderChips(getChatTargetRecipients(chatTarget));
+          });
+        }
+      }
       chatMuteUi?.syncTargetMuteButton?.(chatTarget);
       chatInput.placeholder = t('chat.dmInputPlaceholder', { name: chatTarget.name });
       chatInput.setAttribute('aria-label', dmLabel);
       if (chatDmPrompt) chatDmPrompt.hidden = true;
+      if (chatDmAdd) chatDmAdd.hidden = true;
     } else {
       chatTargetBar.hidden = true;
       chatTargetLabel.textContent = '';
+      chatTargetChips?.replaceChildren();
       if (chatDmPrompt) chatDmPrompt.hidden = !isDmTab;
+      if (chatDmAdd) {
+        chatDmAdd.hidden = !isDmTab;
+        chatDmAdd.setAttribute('aria-expanded', String(Boolean(chatRecipientPicker?.isOpen())));
+        if (isDmTab && !chatRecipientPicker) {
+          void ensureChatRecipientPicker();
+        }
+      }
       if (isDmTab) {
         chatInput.placeholder = t('chat.dmSelectPlaceholder');
         chatInput.setAttribute('aria-label', t('chat.dmPrompt'));
@@ -2467,10 +2486,35 @@ export function createHudSession(bridge) {
         chatInput.setAttribute('aria-label', t('chat.inputAria'));
       }
     }
+    chatRecipientPicker?.syncPresence();
     renderChatScope();
     if (typeof isMentionPopoverOpen === 'function' && isMentionPopoverOpen()) {
       updateMentionAutocomplete();
     }
+  }
+
+  function setChatTargets(players, { announce = false, activeThreadKey = null } = {}) {
+    setChatTarget(
+      buildChatTargetFromRecipients(players, { selfId: self?.id ?? null, activeThreadKey }),
+      { announce },
+    );
+  }
+
+  function addChatTargetRecipient(player) {
+    if (!player?.id) return;
+    const current = getChatTargetRecipients(chatTarget);
+    if (current.some((r) => r.id === player.id)) return;
+    if (current.length >= MAX_GROUP_DM_RECIPIENTS) {
+      showChatStatus(t('chat.dmGroupLimit', { max: MAX_GROUP_DM_RECIPIENTS }));
+      return;
+    }
+    setChatTargets([...current, player], { announce: true });
+  }
+
+  function removeChatTargetRecipient(peerId, { announce = true } = {}) {
+    if (!peerId || !chatTarget) return;
+    const remaining = getChatTargetRecipients(chatTarget).filter((r) => r.id !== peerId);
+    setChatTargets(remaining, { announce });
   }
 
   function setChatTarget(player, { announce = false } = {}) {
@@ -2489,7 +2533,17 @@ export function createHudSession(bridge) {
     ) {
       clearChatReplyTarget({ announce: false });
     }
-    chatTarget = { id: player.id, name: player.name, color: player.color };
+    chatTarget = Array.isArray(player.recipients)
+      ? player
+      : {
+          id: player.id,
+          name: player.name,
+          color: player.color,
+          ids: [player.id],
+          recipients: [{ id: player.id, name: player.name, color: player.color }],
+          isGroup: false,
+          threadKey: player.id,
+        };
     const partnerResult = chatChannels.setActiveDmPartner?.(player.id, {
       chatOpen: !chatBody.hidden,
     });
@@ -2523,6 +2577,9 @@ export function createHudSession(bridge) {
 
   function clearChatTarget({ announce = false } = {}) {
     const hadTarget = chatTarget !== null;
+    if (typeof chatRecipientPicker !== 'undefined') {
+      chatRecipientPicker?.close({ restoreFocus: false });
+    }
     if (localTypingActive && hadTarget) {
       stopLocalTyping();
     }
@@ -3605,10 +3662,19 @@ export function createHudSession(bridge) {
         dismissToastByKey(`gather-invite:${id}`);
         dismissToastByKey(`follow-invite:${id}`);
       }
-      if (chatTarget && chatTarget.id === id) {
-        const targetName = peer?.name ?? chatTarget.name;
-        clearChatTarget();
-        showChatStatus(t('chat.recipientBlocked', { name: targetName }));
+      const removedTarget = resolveRemovedTargetRecipient({
+        chatTarget,
+        peerId: id,
+        fallbackName: peer?.name,
+      });
+      if (removedTarget) {
+        if (removedTarget.isGroupRemaining) {
+          removeChatTargetRecipient(id, { announce: false });
+          showChatStatus(t('chat.dmGroupRecipientBlocked', { name: removedTarget.name }));
+        } else {
+          clearChatTarget();
+          showChatStatus(t('chat.recipientBlocked', { name: removedTarget.name }));
+        }
       }
       offlineChatOutbox?.pruneInvalidDirectMessages({ others, blockedPeers, announce: true });
     }
@@ -6907,6 +6973,9 @@ export function createHudSession(bridge) {
     presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
     updateStatusPickerUI();
     updatePresenceHandBadge();
+    if (typeof chatRecipientPicker !== 'undefined') {
+      chatRecipientPicker?.syncPresence();
+    }
 
     if (!presenceCard?.open || !rosterUi) {
       rosterPresenceDirty = true;
@@ -7588,22 +7657,36 @@ export function createHudSession(bridge) {
     });
   }
 
-  function sendTypingPacket(typing, targetId = chatTarget?.id ?? null, scope = chatScope) {
+  function sendTypingPacket(typing, target = chatTarget, scope = chatScope) {
     if (!self || socket?.readyState !== WebSocket.OPEN) return;
-    const payload = targetId
-      ? { type: 'typing', typing, to: targetId }
-      : { type: 'typing', typing, scope };
+    let payload;
+    if (target && typeof target === 'object') {
+      if (target.isGroup && Array.isArray(target.ids) && target.ids.length >= 2) {
+        payload = { type: 'typing', typing, toIds: [...target.ids] };
+      } else if (target.id) {
+        payload = { type: 'typing', typing, to: target.id };
+      } else {
+        payload = { type: 'typing', typing, scope };
+      }
+    } else if (typeof target === 'string' && target) {
+      payload = { type: 'typing', typing, to: target };
+    } else {
+      payload = { type: 'typing', typing, scope };
+    }
     socket.send(JSON.stringify(payload));
   }
+
+  let localTypingTargetSnapshot = null;
 
   function stopLocalTyping({ send = true } = {}) {
     clearTimeout(localTypingStopTimer);
     localTypingStopTimer = null;
     if (localTypingActive && send) {
-      sendTypingPacket(false, localTypingTargetId, localTypingScope);
+      sendTypingPacket(false, localTypingTargetSnapshot ?? localTypingTargetId, localTypingScope);
     }
     localTypingActive = false;
     localTypingTargetId = null;
+    localTypingTargetSnapshot = null;
     localTypingScope = chatScope;
     lastTypingSentAt = -Infinity;
   }
@@ -7643,11 +7726,14 @@ export function createHudSession(bridge) {
       localTypingTargetId !== targetId || (!targetId && localTypingScope !== scope);
     if (!localTypingActive || contextChanged || now - lastTypingSentAt >= CHAT_TYPING_THROTTLE_MS) {
       if (localTypingActive && contextChanged) {
-        sendTypingPacket(false, localTypingTargetId, localTypingScope);
+        sendTypingPacket(false, localTypingTargetSnapshot ?? localTypingTargetId, localTypingScope);
       }
-      sendTypingPacket(true, targetId, scope ?? chatScope);
+      sendTypingPacket(true, chatTarget, scope ?? chatScope);
       localTypingActive = true;
       localTypingTargetId = targetId;
+      localTypingTargetSnapshot = chatTarget
+        ? { ...chatTarget, ids: chatTarget.ids ? [...chatTarget.ids] : undefined }
+        : null;
       localTypingScope = scope ?? chatScope;
       lastTypingSentAt = now;
     }
@@ -8539,26 +8625,19 @@ export function createHudSession(bridge) {
     const scope = !isDm && entry.scope === 'nearby' ? 'nearby' : 'room';
     let partnerId = null;
     if (isDm) {
-      partnerId = self && entry.id === self.id ? (entry.to ?? null) : (entry.id ?? null);
-      if (!partnerId) {
-        reportUnavailableDm('offline', entry.name ?? '');
+      const resolved = resolveDmReplySelection({
+        entry,
+        dmThread: resolveDmThread(entry, self?.id),
+        selfId: self?.id ?? null,
+        others,
+        blockedPeers,
+        projectVisitorAvailability,
+      });
+      if (resolved.unavailableReason) {
+        reportUnavailableDm(resolved.unavailableReason, resolved.unavailableName);
         return;
       }
-      const partner = others.get(partnerId);
-      if (!partner) {
-        reportUnavailableDm('offline', entry.name ?? '');
-        return;
-      }
-      const availability = projectVisitorAvailability(partner, { blockedPeers });
-      if (!availability.canMessage) {
-        const reason = availability.blocked
-          ? 'blocked'
-          : availability.quiet
-            ? 'quiet'
-            : 'unavailable';
-        reportUnavailableDm(reason, partner.name);
-        return;
-      }
+      partnerId = resolved.partnerId;
       chatReplyTarget = {
         messageId: entry.messageId,
         id: entry.id ?? '',
@@ -8568,7 +8647,7 @@ export function createHudSession(bridge) {
         scope: 'room',
         partnerId,
       };
-      setChatTarget(partner, { announce: false });
+      setChatTarget(resolved.target, { announce: false });
     } else {
       chatReplyTarget = {
         messageId: entry.messageId,
@@ -8955,6 +9034,9 @@ export function createHudSession(bridge) {
       dm = false,
       to,
       toName,
+      toIds,
+      toNames,
+      groupKey,
       scope,
       reactions,
       replyTo,
@@ -8982,6 +9064,9 @@ export function createHudSession(bridge) {
       dm,
       to,
       toName,
+      ...(Array.isArray(toIds) ? { toIds } : {}),
+      ...(Array.isArray(toNames) ? { toNames } : {}),
+      ...(typeof groupKey === 'string' && groupKey ? { groupKey } : {}),
       scope: normalizedScope,
       reactions,
       replyTo,
@@ -10095,12 +10180,10 @@ export function createHudSession(bridge) {
     }
     scheduleStatusExpiryTimer();
     invalidateMentionNamesCache();
-    if (
-      isReconnect &&
-      chatTarget &&
-      (!others.has(chatTarget.id) || blockedPeers.has(chatTarget.id))
-    ) {
-      clearChatTarget({ announce: true });
+    if (isReconnect && chatTarget) {
+      const recon = resolveReconnectedTargetRecipients({ chatTarget, others, blockedPeers });
+      if (recon?.action === 'clear') clearChatTarget({ announce: true });
+      else if (recon?.action === 'update') setChatTargets(recon.recipients, { announce: false });
     }
     replayChatHistory(packet.history);
     chatChannels.setPinnedMessages(packet.pinnedMessages ?? []);
@@ -10894,10 +10977,19 @@ export function createHudSession(bridge) {
           dismissToastByKey(`gather-invite:${packet.id}`);
           dismissToastByKey(`follow-invite:${packet.id}`);
           let handledByDmStatus = false;
-          if (chatTarget && chatTarget.id === packet.id) {
-            const departedName = departed?.name ?? chatTarget.name;
-            clearChatTarget();
-            showChatStatus(t('chat.recipientLeft', { name: departedName }));
+          const departedTarget = resolveRemovedTargetRecipient({
+            chatTarget,
+            peerId: packet.id,
+            fallbackName: departed?.name,
+          });
+          if (departedTarget) {
+            if (departedTarget.isGroupRemaining) {
+              removeChatTargetRecipient(packet.id, { announce: false });
+              showChatStatus(t('chat.dmGroupRecipientLeft', { name: departedTarget.name }));
+            } else {
+              clearChatTarget();
+              showChatStatus(t('chat.recipientLeft', { name: departedTarget.name }));
+            }
             handledByDmStatus = true;
           }
           updatePresence();
@@ -11145,8 +11237,25 @@ export function createHudSession(bridge) {
           }
           showChatStatus(t('chat.rateLimited'));
           break;
+        case 'chat_notice':
+          if (packet.code === 'partial_delivery' && Array.isArray(packet.skipped)) {
+            const notice = formatPartialDeliveryNotice({
+              skipped: packet.skipped,
+              others,
+              chatTarget,
+              t,
+            });
+            showChatStatus(notice);
+            announcer.announcePolite(notice, {
+              dedupeKey: 'chat-partial-delivery',
+              forceRepeat: true,
+            });
+          }
+          break;
         case 'chat_error':
-          if (packet.code === 'recipient_offline') {
+          if (packet.code === 'group_dm_limit') {
+            showChatStatus(t('chat.dmGroupLimit', { max: MAX_GROUP_DM_RECIPIENTS }));
+          } else if (packet.code === 'recipient_offline') {
             if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
               offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
             }
@@ -11415,6 +11524,25 @@ export function createHudSession(bridge) {
   });
   document.addEventListener('pointerdown', (event) => {
     chatComposerPopovers?.handleDocumentPointerDown(event);
+    chatRecipientPicker?.handleDocumentPointerDown(event);
+  });
+  chatDmAdd?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleRecipientPopover(chatDmAdd);
+  });
+  chatTargetChips?.addEventListener('click', (event) => {
+    const addBtn = event.target?.closest?.('#chat-target-add');
+    if (addBtn && chatTargetChips.contains(addBtn)) {
+      event.stopPropagation();
+      toggleRecipientPopover(addBtn);
+      return;
+    }
+    const removeBtn = event.target?.closest?.('[data-remove-recipient-id]');
+    if (removeBtn && chatTargetChips.contains(removeBtn)) {
+      event.stopPropagation();
+      const recipientId = removeBtn.dataset.removeRecipientId;
+      removeChatTargetRecipient(recipientId, { announce: true });
+    }
   });
   function announceChatStatus(msg, dedupeKey) {
     showChatStatus(msg);
@@ -11486,9 +11614,12 @@ export function createHudSession(bridge) {
         announceChatStatus(t('chat.imageOfflineRejected'), 'chat-image-offline');
         return;
       }
-      const payload = chatTarget
-        ? { type: 'chat', text, to: chatTarget.id, ...(replyToId ? { replyTo: replyToId } : {}) }
-        : { type: 'chat', text, scope: chatScope, ...(replyToId ? { replyTo: replyToId } : {}) };
+      const { payload, isGroupTarget } = buildChatSendPayload({
+        chatTarget,
+        text,
+        chatScope,
+        replyToId,
+      });
       const targetLabel = chatTarget
         ? chatTarget.name
         : chatScope === 'nearby'
@@ -11496,7 +11627,8 @@ export function createHudSession(bridge) {
           : t('chat.scopeRoom');
       const queued = outbox.enqueue({
         roomId: getActiveRoomId(),
-        to: chatTarget ? chatTarget.id : null,
+        to: chatTarget && !isGroupTarget ? chatTarget.id : null,
+        toIds: isGroupTarget ? [...chatTarget.ids] : null,
         targetLabel,
         payload,
       });
@@ -11537,9 +11669,7 @@ export function createHudSession(bridge) {
       });
       return;
     }
-    const payload = chatTarget
-      ? { type: 'chat', text, to: chatTarget.id, ...(replyToId ? { replyTo: replyToId } : {}) }
-      : { type: 'chat', text, scope: chatScope, ...(replyToId ? { replyTo: replyToId } : {}) };
+    const { payload } = buildChatSendPayload({ chatTarget, text, chatScope, replyToId });
     socket.send(JSON.stringify(payload));
     completeSentChatMessage({ target: chatTarget, scope: chatScope });
   });

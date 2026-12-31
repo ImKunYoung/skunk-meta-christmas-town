@@ -1,3 +1,4 @@
+import { computeGroupDmKey, formatGroupDmLabel, isGroupDmKey } from '../shared/chat-dm.js';
 import {
   applyReactionDelta as applyReactionDeltaToMap,
   CHAT_PIN_LIMIT,
@@ -95,6 +96,63 @@ export function resolveDmPartner(entry, selfId = null) {
     name: hasName ? rawName.trim() : id,
     hasName,
     color: !isOutgoing && typeof entry.color === 'string' ? entry.color : '',
+  };
+}
+
+export function resolveDmThread(entry, selfId = null) {
+  if (!entry || resolveMessageChannel(entry) !== 'dm') return null;
+  const hasGroupKey = isGroupDmKey(entry.groupKey);
+  const rawToIds = Array.isArray(entry.toIds) ? entry.toIds : null;
+  const rawToNames = Array.isArray(entry.toNames) ? entry.toNames : null;
+  const isGroup = hasGroupKey || Boolean(rawToIds && rawToIds.length >= 2);
+  if (isGroup) {
+    const participantIds = [];
+    const participantNames = [];
+    const seen = new Set();
+    const addParticipant = (pid, pname) => {
+      if (typeof pid !== 'string') return;
+      const trimmedId = pid.trim();
+      if (!trimmedId || (selfId && trimmedId === selfId) || seen.has(trimmedId)) return;
+      seen.add(trimmedId);
+      participantIds.push(trimmedId);
+      const trimmedName = typeof pname === 'string' ? pname.trim() : '';
+      participantNames.push(trimmedName || trimmedId);
+    };
+    if (typeof entry.id === 'string' && entry.id) {
+      addParticipant(entry.id, entry.name);
+    }
+    if (rawToIds) {
+      for (let i = 0; i < rawToIds.length; i += 1) {
+        addParticipant(rawToIds[i], rawToNames?.[i]);
+      }
+    }
+    const threadKey = hasGroupKey
+      ? entry.groupKey
+      : computeGroupDmKey([entry.id, ...(rawToIds ?? [])]);
+    if (!threadKey) return null;
+    const label = formatGroupDmLabel(participantNames) || threadKey;
+    const fullNames = participantNames.join(', ') || label;
+    return {
+      key: threadKey,
+      id: threadKey,
+      isGroup: true,
+      name: label,
+      fullNames,
+      hasName: participantNames.length > 0,
+      color: '',
+      participantIds,
+      participantNames,
+    };
+  }
+  const partner = resolveDmPartner(entry, selfId);
+  if (!partner) return null;
+  return {
+    ...partner,
+    key: partner.id,
+    isGroup: false,
+    fullNames: partner.name,
+    participantIds: [partner.id],
+    participantNames: [partner.name],
   };
 }
 
@@ -310,8 +368,9 @@ export function createChatChannelStore({
     const channel = entry.channel ?? resolveMessageChannel(entry);
     if (channel === 'dm') {
       if (mutedChannels.dm) return true;
-      const partnerId = entry.partnerId ?? resolveDmPartner(entry, selfId)?.id ?? null;
-      return Boolean(partnerId && mutedDmPartners.has(partnerId));
+      const threadKey =
+        entry.threadKey ?? entry.partnerId ?? resolveDmThread(entry, selfId)?.key ?? null;
+      return Boolean(threadKey && mutedDmPartners.has(threadKey));
     }
     return Boolean(mutedChannels[channel]);
   }
@@ -340,8 +399,8 @@ export function createChatChannelStore({
     const channel = entry?.channel ?? resolveMessageChannel(entry);
     if (!isChannelVisible(channel, tab)) return false;
     if (tab === 'dm' && dmPartnerId) {
-      const partner = resolveDmPartner(entry, selfId);
-      return Boolean(partner && partner.id === dmPartnerId);
+      const thread = resolveDmThread(entry, selfId);
+      return Boolean(thread && thread.key === dmPartnerId);
     }
     return true;
   }
@@ -358,6 +417,7 @@ export function createChatChannelStore({
       entry.text,
       entry.name,
       entry.toName,
+      ...(Array.isArray(entry.toNames) ? entry.toNames : []),
       entry.attachment?.alt,
       entry.linkPreview?.title,
       entry.linkPreview?.domain,
@@ -553,7 +613,7 @@ export function createChatChannelStore({
 
   function addMessage(entry, { isRemoteLive = false, chatOpen = true, selfId = null } = {}) {
     const { channel, entry: stored, evicted, evictedEntries } = appendToBuffer(entry);
-    const partner = channel === 'dm' ? resolveDmPartner(stored, selfId) : null;
+    const thread = channel === 'dm' ? resolveDmThread(stored, selfId) : null;
     const isVisibleInActiveTab = isEntryVisibleInView(stored, {
       tab: activeTab,
       dmPartnerId: activeDmPartnerId,
@@ -562,8 +622,8 @@ export function createChatChannelStore({
     let unreadIncremented = false;
     if (isRemoteLive && (!chatOpen || !isVisibleInActiveTab)) {
       if (channel === 'dm') {
-        if (partner?.id) {
-          dmUnreadByPartner.set(partner.id, (dmUnreadByPartner.get(partner.id) ?? 0) + 1);
+        if (thread?.key) {
+          dmUnreadByPartner.set(thread.key, (dmUnreadByPartner.get(thread.key) ?? 0) + 1);
         } else {
           dmUnreadFallback += 1;
         }
@@ -576,7 +636,8 @@ export function createChatChannelStore({
     return {
       channel,
       entry: stored,
-      partnerId: partner?.id ?? null,
+      partnerId: thread?.key ?? null,
+      threadKey: thread?.key ?? null,
       evicted,
       evictedEntries,
       isVisibleInActiveTab,
@@ -622,41 +683,74 @@ export function createChatChannelStore({
 
     return list.filter((entry) => {
       if (activePartner) {
-        const partner = resolveDmPartner(entry, selfId);
-        if (!partner || partner.id !== activePartner) return false;
+        const thread = resolveDmThread(entry, selfId);
+        if (!thread || thread.key !== activePartner) return false;
       }
       if (normalizedQuery) {
-        return matchesSearchFields(normalizedQuery, [entry.text, entry.name, entry.toName]);
+        return matchesSearchFields(normalizedQuery, [
+          entry.text,
+          entry.name,
+          entry.toName,
+          ...(Array.isArray(entry.toNames) ? entry.toNames : []),
+        ]);
       }
       return true;
     });
   }
 
   function getDmPartners(selfId = null) {
-    const byId = new Map();
+    const byKey = new Map();
     for (const entry of buffers.dm) {
-      const partner = resolveDmPartner(entry, selfId);
-      if (!partner) continue;
-      let existing = byId.get(partner.id);
+      const thread = resolveDmThread(entry, selfId);
+      if (!thread) continue;
+      let existing = byKey.get(thread.key);
       if (!existing) {
         existing = {
-          id: partner.id,
-          name: partner.name,
-          hasName: partner.hasName,
-          color: partner.color,
+          id: thread.key,
+          threadKey: thread.key,
+          isGroup: thread.isGroup,
+          name: thread.name,
+          fullNames: thread.fullNames,
+          hasName: thread.hasName,
+          color: thread.color,
+          participantIds: [...thread.participantIds],
+          participantNamesById: new Map(
+            thread.participantIds.map((pid, idx) => [pid, thread.participantNames[idx] ?? pid]),
+          ),
           lastTimestamp: entry.timestamp,
           lastSeq: entry._seq,
           messageCount: 0,
         };
-        byId.set(partner.id, existing);
+        byKey.set(thread.key, existing);
+      } else if (thread.isGroup) {
+        for (let i = 0; i < thread.participantIds.length; i += 1) {
+          const pid = thread.participantIds[i];
+          const pname = thread.participantNames[i] ?? pid;
+          if (!existing.participantNamesById.has(pid)) {
+            existing.participantIds.push(pid);
+          }
+          if (pname && (pname !== pid || !existing.participantNamesById.has(pid))) {
+            existing.participantNamesById.set(pid, pname);
+          }
+        }
+        const mergedNames = existing.participantIds.map(
+          (pid) => existing.participantNamesById.get(pid) ?? pid,
+        );
+        existing.name = formatGroupDmLabel(mergedNames) || existing.id;
+        existing.fullNames = mergedNames.join(', ') || existing.name;
       }
       existing.messageCount += 1;
-      if (partner.hasName && (!existing.hasName || entry._seq >= existing.lastSeq)) {
-        existing.name = partner.name;
+      if (
+        !thread.isGroup &&
+        thread.hasName &&
+        (!existing.hasName || entry._seq >= existing.lastSeq)
+      ) {
+        existing.name = thread.name;
+        existing.fullNames = thread.fullNames;
         existing.hasName = true;
       }
-      if (partner.color) {
-        existing.color = partner.color;
+      if (thread.color) {
+        existing.color = thread.color;
       }
       if (
         entry.timestamp > existing.lastTimestamp ||
@@ -666,18 +760,36 @@ export function createChatChannelStore({
         existing.lastSeq = entry._seq;
       }
     }
-    const partners = [...byId.values()];
-    partners.sort((a, b) => b.lastTimestamp - a.lastTimestamp || b.lastSeq - a.lastSeq);
-    return partners.map(({ id, name, color, lastTimestamp, messageCount }) => ({
-      id,
-      name,
-      color,
-      lastTimestamp,
-      messageCount,
-      unreadCount: dmUnreadByPartner.get(id) ?? 0,
-      muted: mutedChannels.dm || mutedDmPartners.has(id),
-      partnerMuted: mutedDmPartners.has(id),
-    }));
+    const threads = [...byKey.values()];
+    threads.sort((a, b) => b.lastTimestamp - a.lastTimestamp || b.lastSeq - a.lastSeq);
+    return threads.map(
+      ({
+        id,
+        threadKey,
+        isGroup,
+        name,
+        fullNames,
+        color,
+        participantIds,
+        participantNamesById,
+        lastTimestamp,
+        messageCount,
+      }) => ({
+        id,
+        threadKey,
+        isGroup,
+        name,
+        fullNames,
+        color,
+        participantIds,
+        participantNames: participantIds.map((pid) => participantNamesById.get(pid) ?? pid),
+        lastTimestamp,
+        messageCount,
+        unreadCount: dmUnreadByPartner.get(id) ?? 0,
+        muted: mutedChannels.dm || mutedDmPartners.has(id),
+        partnerMuted: mutedDmPartners.has(id),
+      }),
+    );
   }
 
   function setActiveDmPartner(partnerId, { chatOpen = true } = {}) {

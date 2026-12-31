@@ -1,3 +1,4 @@
+import { formatGroupDmLabel, isGroupDmKey } from '../shared/chat-dm.js';
 import {
   CHAT_EDIT_WINDOW_MS,
   getChatReactionLabelKey,
@@ -1093,17 +1094,33 @@ function createReactTriggerIcon(doc) {
   return svg;
 }
 
-function appendChatChannelBadge(line, container, { dm, scope, to, toName, id, selfId, t, doc }) {
+function appendChatChannelBadge(
+  line,
+  container,
+  { dm, scope, to, toName, toIds, toNames, groupKey, id, selfId, t, doc },
+) {
   if (dm) {
+    const isGroup = isGroupDmKey(groupKey) || (Array.isArray(toIds) && toIds.length >= 2);
     line.classList.add('chat-dm');
     line.dataset.dm = 'true';
-    if (to) line.dataset.to = String(to);
+    if (isGroup) {
+      line.classList.add('chat-dm-group');
+      if (groupKey) line.dataset.groupKey = String(groupKey);
+    } else if (to) {
+      line.dataset.to = String(to);
+    }
     const badge = doc.createElement('span');
     badge.className = 'chat-dm-badge';
     if (selfId && id === selfId) {
+      const peerLabel = isGroup
+        ? formatGroupDmLabel(Array.isArray(toNames) && toNames.length > 0 ? toNames : toIds)
+        : (toName ?? '');
       badge.dataset.dmDir = 'out';
-      badge.dataset.dmPeer = toName ?? '';
-      badge.textContent = t('chat.dmBadgeTo', { name: toName ?? '' });
+      badge.dataset.dmPeer = peerLabel;
+      badge.textContent = t('chat.dmBadgeTo', { name: peerLabel });
+    } else if (isGroup) {
+      badge.dataset.dmDir = 'group';
+      badge.textContent = t('chat.dmGroupBadge');
     } else {
       badge.dataset.dmDir = 'in';
       badge.textContent = t('chat.dmBadgeFrom');
@@ -1152,6 +1169,9 @@ export function populateChatLine(line, payload, ctx) {
     dm = false,
     to,
     toName,
+    toIds = null,
+    toNames = null,
+    groupKey = null,
     scope = 'room',
     reactions = null,
     replyTo = null,
@@ -1192,6 +1212,7 @@ export function populateChatLine(line, payload, ctx) {
   line.replaceChildren();
   line.className = '';
   delete line.dataset.dm;
+  delete line.dataset.groupKey;
   delete line.dataset.to;
   delete line.dataset.scope;
   delete line.dataset.deleted;
@@ -1217,7 +1238,19 @@ export function populateChatLine(line, payload, ctx) {
     line.dataset.deleted = 'true';
     line.dataset.deletedByHost = String(Boolean(deletedByHost));
     line.append(timeEl);
-    appendChatChannelBadge(line, line, { dm, scope, to, toName, id, selfId, t, doc });
+    appendChatChannelBadge(line, line, {
+      dm,
+      scope,
+      to,
+      toName,
+      toIds,
+      toNames,
+      groupKey,
+      id,
+      selfId,
+      t,
+      doc,
+    });
     const tombstone = doc.createElement('span');
     tombstone.className = 'chat-tombstone';
     tombstone.dataset.deletedByHost = String(Boolean(deletedByHost));
@@ -1277,7 +1310,19 @@ export function populateChatLine(line, payload, ctx) {
   }
 
   contentContainer.append(timeEl);
-  appendChatChannelBadge(line, contentContainer, { dm, scope, to, toName, id, selfId, t, doc });
+  appendChatChannelBadge(line, contentContainer, {
+    dm,
+    scope,
+    to,
+    toName,
+    toIds,
+    toNames,
+    groupKey,
+    id,
+    selfId,
+    t,
+    doc,
+  });
 
   const handleIncomingDmReply = () => {
     if (id && blockedPeers?.has(id)) {
