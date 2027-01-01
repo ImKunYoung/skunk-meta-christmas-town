@@ -833,7 +833,13 @@ test('src/world.js wires fireworks and npcSystem into applyParticleDensity() and
   assert.ok(initMatch, 'expected initDistrict() in src/world.js');
   assert.ok(
     initMatch[0].includes('districtSystems.init()'),
-    'initDistrict() must trigger districtSystems.init() to load and configure npcSystem',
+    'initDistrict() must trigger districtSystems.init() to load arrival district systems',
+  );
+  const syncNpcsMatch = worldSrc.match(/syncNpcs\(defs = npcDefs\)\s*\{[\s\S]*?\n {4}\},/);
+  assert.ok(syncNpcsMatch, 'expected syncNpcs() in src/world.js');
+  assert.ok(
+    syncNpcsMatch[0].includes('districtSystems.syncNpcs()'),
+    'syncNpcs() must trigger districtSystems.syncNpcs() to load and configure npcSystem',
   );
   assert.ok(
     worldSrc.includes('getParticleDensity: () => graphics.particleDensity'),

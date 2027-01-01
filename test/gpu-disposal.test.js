@@ -681,6 +681,7 @@ test('lazy character and district loaders guard against late-resolving async imp
       }),
   });
   const pendingDistrict = districtLoader.init();
+  const pendingNpcs = districtLoader.syncNpcs();
   districtLoader.dispose();
   districtLoader.dispose();
   resolveTransit({
@@ -695,9 +696,10 @@ test('lazy character and district loaders guard against late-resolving async imp
       return { setScale() {}, setDensity() {}, refreshLocale() {}, dispose() {} };
     },
   });
-  const result = await pendingDistrict;
+  const [result, npcsResult] = await Promise.all([pendingDistrict, pendingNpcs]);
   assert.equal(result.transit, null);
   assert.equal(result.npcs, null);
+  assert.equal(npcsResult, null);
   assert.equal(transitCreated, 0, 'late transit load must not instantiate after dispose');
   assert.equal(npcsCreated, 0, 'late npcs load must not instantiate after dispose');
 });
@@ -756,6 +758,7 @@ test('createWorld dispose() detaches listeners, disposes firmament/petals/subsys
 
       // Initialize district subsystems (fountainSparkles, screens, transit, npcs, etc.)
       await world.initDistrict();
+      await world.syncNpcs();
 
       // Render one frame to upload geometries & textures into WebGLRenderer memory tracking
       world.frame(1.0, 0.016, 0.016, { x: 0, north: 0, floor: 0, angle: 0 });

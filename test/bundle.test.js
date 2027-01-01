@@ -8,21 +8,22 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import district from '../shared/district.json' with { type: 'json' };
 import { createNavigation, expandDistrictNav } from '../shared/navigation-core.js';
-import { expandDistrictArrival } from '../shared/navigation-shared.js';
+import { expandDistrictArrival, expandDistrictNpcs } from '../shared/navigation-shared.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const DEAD_CLIENT_KEYS = ['entrances', 'interiors', 'spawns'];
 const EXPECTED_ARRIVAL_KEYS = [
   'strings',
   'spots',
-  'npcs',
   'fountains',
   'meetingScreens',
   'transit',
   'doorwayCount',
   'benchCount',
   'eventCount',
+  'npcCount',
 ];
+const EXPECTED_NPCS_KEYS = ['strings', 'npcs'];
 const EXPECTED_NAV_KEYS = [
   'benches',
   'benchLabels',
@@ -375,6 +376,19 @@ test('production build emits a pruned district JSON asset and excludes district.
       `expected hashed district-nav-*.bin binary sidecar in ${assetsDir}`,
     );
 
+    const districtNpcsAssetName = assetFiles.find((name) =>
+      /^district-npcs-[0-9a-f]+\.json$/.test(name),
+    );
+    assert.ok(districtNpcsAssetName, `expected hashed district-npcs-*.json asset in ${assetsDir}`);
+
+    const districtNpcsBinAssetName = assetFiles.find((name) =>
+      /^district-npcs-[0-9a-f]+\.bin$/.test(name),
+    );
+    assert.ok(
+      districtNpcsBinAssetName,
+      `expected hashed district-npcs-*.bin binary sidecar in ${assetsDir}`,
+    );
+
     const districtKoAssetName = assetFiles.find((name) =>
       /^district-ko-[0-9a-f]+\.json$/.test(name),
     );
@@ -395,6 +409,11 @@ test('production build emits a pruned district JSON asset and excludes district.
     );
     const districtNavJsonText = await readFile(path.join(assetsDir, districtNavAssetName), 'utf8');
     const districtNavBinBytes = await readFile(path.join(assetsDir, districtNavBinAssetName));
+    const districtNpcsJsonText = await readFile(
+      path.join(assetsDir, districtNpcsAssetName),
+      'utf8',
+    );
+    const districtNpcsBinBytes = await readFile(path.join(assetsDir, districtNpcsBinAssetName));
     const districtKoJsonText = await readFile(path.join(assetsDir, districtKoAssetName), 'utf8');
 
     // Arrival district JSON + binary polyline sidecar must stay under the 26 KiB raw budget with >= 25% free headroom, and both must be preloaded in index.html.
@@ -439,6 +458,28 @@ test('production build emits a pruned district JSON asset and excludes district.
       indexHtml.includes(districtNavBinAssetName),
       false,
       `index.html must not preload deferred ${districtNavBinAssetName}`,
+    );
+
+    // Deferred district-npcs JSON + binary patrol sidecar must stay under the 16 KiB raw budget with >= 25% free headroom, and never be preloaded in index.html.
+    const npcsJsonBytes = Buffer.byteLength(districtNpcsJsonText, 'utf8');
+    const npcsBytes = npcsJsonBytes + districtNpcsBinBytes.byteLength;
+    assert.ok(
+      npcsBytes < 16 * 1024,
+      `district-npcs JSON + binary (${npcsBytes} bytes) exceeds 16 KiB (16,384 B) raw budget`,
+    );
+    assert.ok(
+      npcsBytes <= Math.floor(16 * 1024 * 0.75),
+      `district-npcs JSON + binary (${npcsBytes} bytes) must keep at least 25% free headroom below 16,384 B`,
+    );
+    assert.equal(
+      indexHtml.includes(districtNpcsAssetName),
+      false,
+      `index.html must not preload deferred ${districtNpcsAssetName}`,
+    );
+    assert.equal(
+      indexHtml.includes(districtNpcsBinAssetName),
+      false,
+      `index.html must not preload deferred ${districtNpcsBinAssetName}`,
     );
 
     // district-ko-*.json must be referenced by index bundle for lazy loading, never preloaded in index.html.
@@ -689,6 +730,7 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     const parsedArrival = JSON.parse(districtArrivalJsonText);
     const parsedNav = JSON.parse(districtNavJsonText);
+    const parsedNpcs = JSON.parse(districtNpcsJsonText);
     const parsedKo = JSON.parse(districtKoJsonText);
     for (const key of DEAD_CLIENT_KEYS) {
       assert.equal(
@@ -697,6 +739,11 @@ test('production build emits a pruned district JSON asset and excludes district.
         `parsed arrival JSON must not have "${key}"`,
       );
       assert.equal(Object.hasOwn(parsedNav, key), false, `parsed nav JSON must not have "${key}"`);
+      assert.equal(
+        Object.hasOwn(parsedNpcs, key),
+        false,
+        `parsed npcs JSON must not have "${key}"`,
+      );
     }
     assert.deepEqual(
       Object.keys(parsedArrival).sort(),
@@ -708,24 +755,25 @@ test('production build emits a pruned district JSON asset and excludes district.
       [...EXPECTED_NAV_KEYS].sort(),
       'parsed nav JSON must contain exact navigation keys',
     );
+    assert.deepEqual(
+      Object.keys(parsedNpcs).sort(),
+      [...EXPECTED_NPCS_KEYS].sort(),
+      'parsed npcs JSON must contain exact npcs keys',
+    );
     assert.equal(parsedArrival.doorwayCount, district.entrances.length);
     assert.equal(parsedArrival.benchCount, district.benches.length);
     assert.equal(parsedArrival.eventCount, district.events.length);
+    assert.equal(parsedArrival.npcCount, district.npcs.length);
     assert.ok(
       Array.isArray(parsedArrival.strings) && parsedArrival.strings.length > 0,
       'expected interned strings table in compacted arrival JSON',
     );
     assert.equal(parsedArrival.spots.length, district.spots.length);
-    assert.equal(parsedArrival.npcs.length, district.npcs.length);
     assert.equal(parsedArrival.fountains.length, district.fountains.length);
     assert.equal(parsedArrival.meetingScreens.length, district.meetingScreens.length);
     assert.ok(
       parsedArrival.spots.every((s) => Array.isArray(s)),
       'expected compacted positional tuple spots in arrival JSON',
-    );
-    assert.ok(
-      parsedArrival.npcs.every((n) => Array.isArray(n)),
-      'expected compacted positional tuple npcs in arrival JSON',
     );
     assert.ok(
       parsedArrival.fountains.every((f) => Array.isArray(f)),
@@ -738,6 +786,15 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.ok(
       Array.isArray(parsedArrival.transit),
       'expected compacted positional tuple transit in arrival JSON',
+    );
+    assert.ok(
+      Array.isArray(parsedNpcs.strings) && parsedNpcs.strings.length > 0,
+      'expected interned strings table in compacted npcs JSON',
+    );
+    assert.equal(parsedNpcs.npcs.length, district.npcs.length);
+    assert.ok(
+      parsedNpcs.npcs.every((n) => Array.isArray(n)),
+      'expected compacted positional tuple npcs in npcs JSON',
     );
     assert.equal(parsedNav.benches.length, district.benches.length);
     assert.equal(parsedNav.events.length, district.events.length);
@@ -756,8 +813,13 @@ test('production build emits a pruned district JSON asset and excludes district.
       districtArrivalBinBytes,
     );
     assert.equal(Object.hasOwn(expandedArrivalData, 'strings'), false);
+    assert.equal(Object.hasOwn(expandedArrivalData, 'npcs'), false);
     assert.equal(expandedArrivalData.spots.length, district.spots.length);
-    assert.equal(expandedArrivalData.npcs.length, district.npcs.length);
+    assert.equal(expandedArrivalData.npcCount, district.npcs.length);
+
+    const expandedNpcsData = expandDistrictNpcs(structuredClone(parsedNpcs), districtNpcsBinBytes);
+    assert.equal(Object.hasOwn(expandedNpcsData, 'strings'), false);
+    assert.equal(expandedNpcsData.npcs.length, district.npcs.length);
 
     const round2 = (v) => {
       const r = Math.round(v * 100) / 100;
@@ -784,9 +846,9 @@ test('production build emits a pruned district JSON asset and excludes district.
       assert.equal(Object.hasOwn(spot, 'action'), false, `spot ${spot.id} must omit inline action`);
     }
 
-    for (let i = 0; i < expandedArrivalData.npcs.length; i++) {
+    for (let i = 0; i < expandedNpcsData.npcs.length; i++) {
       const orig = district.npcs[i];
-      const npc = expandedArrivalData.npcs[i];
+      const npc = expandedNpcsData.npcs[i];
       assert.equal(npc.id, orig.id);
       assert.equal(npc.name, orig.name);
       assert.equal(npc.color, orig.color);

@@ -23,31 +23,25 @@ export function collectTransitPlatforms(transit) {
 }
 
 const ARRIVAL_BINARY_MAGIC = 0x31524143; // 'CAR1' little-endian
-const ARRIVAL_BINARY_HEADER_BYTES = 16;
+const ARRIVAL_BINARY_HEADER_BYTES = 12;
+const NPCS_BINARY_MAGIC = 0x31504e43; // 'CNP1' little-endian
+const NPCS_BINARY_HEADER_BYTES = 8;
 
-function decodeDistrictArrivalBinary(arrivalBinary) {
+function toUint8Array(binary, label) {
   const bytes =
-    arrivalBinary instanceof ArrayBuffer
-      ? new Uint8Array(arrivalBinary)
-      : ArrayBuffer.isView(arrivalBinary)
-        ? new Uint8Array(arrivalBinary.buffer, arrivalBinary.byteOffset, arrivalBinary.byteLength)
+    binary instanceof ArrayBuffer
+      ? new Uint8Array(binary)
+      : ArrayBuffer.isView(binary)
+        ? new Uint8Array(binary.buffer, binary.byteOffset, binary.byteLength)
         : null;
-  if (!bytes || bytes.byteLength < ARRIVAL_BINARY_HEADER_BYTES) {
-    throw new Error('Invalid binary arrival buffer');
+  if (!bytes) {
+    throw new Error(`Invalid binary ${label} buffer`);
   }
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const magic = view.getUint32(0, true);
-  if (magic !== ARRIVAL_BINARY_MAGIC) {
-    throw new Error(`Unexpected binary arrival header magic: 0x${magic.toString(16)}`);
-  }
-  const hasTrolley = view.getUint32(4, true);
-  if (hasTrolley !== 0 && hasTrolley !== 1) {
-    throw new Error(`Invalid binary arrival trolley flag: ${hasTrolley}`);
-  }
-  const cablecarCount = view.getUint32(8, true);
-  const npcCount = view.getUint32(12, true);
+  return bytes;
+}
 
-  let offset = ARRIVAL_BINARY_HEADER_BYTES;
+function createDeltaPointReader(bytes, startOffset, label) {
+  let offset = startOffset;
   const readInt = () => {
     let shift = 0;
     let value = 0;
@@ -59,10 +53,10 @@ function decodeDistrictArrivalBinary(arrivalBinary) {
       }
       shift += 7;
     }
-    throw new Error('Unexpected end of binary arrival buffer');
+    throw new Error(`Unexpected end of binary ${label} buffer`);
   };
 
-  const readDeltaPoints = () => {
+  return () => {
     const count = readInt();
     const out = new Array(count);
     let px = 0;
@@ -76,18 +70,81 @@ function decodeDistrictArrivalBinary(arrivalBinary) {
     }
     return out;
   };
+}
 
+function decodeDistrictArrivalBinary(arrivalBinary) {
+  const bytes = toUint8Array(arrivalBinary, 'arrival');
+  if (bytes.byteLength < ARRIVAL_BINARY_HEADER_BYTES) {
+    throw new Error('Invalid binary arrival buffer');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magic = view.getUint32(0, true);
+  if (magic !== ARRIVAL_BINARY_MAGIC) {
+    throw new Error(`Unexpected binary arrival header magic: 0x${magic.toString(16)}`);
+  }
+  const hasTrolley = view.getUint32(4, true);
+  if (hasTrolley !== 0 && hasTrolley !== 1) {
+    throw new Error(`Invalid binary arrival trolley flag: ${hasTrolley}`);
+  }
+  const cablecarCount = view.getUint32(8, true);
+
+  const readDeltaPoints = createDeltaPointReader(bytes, ARRIVAL_BINARY_HEADER_BYTES, 'arrival');
   const trolleyPoints = hasTrolley ? readDeltaPoints() : null;
   const cablecarPoints = new Array(cablecarCount);
   for (let i = 0; i < cablecarCount; i++) {
     cablecarPoints[i] = readDeltaPoints();
   }
+
+  return { trolleyPoints, cablecarPoints };
+}
+
+export function decodeDistrictNpcsBinary(npcsBinary) {
+  const bytes = toUint8Array(npcsBinary, 'npcs');
+  if (bytes.byteLength < NPCS_BINARY_HEADER_BYTES) {
+    throw new Error('Invalid binary npcs buffer');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magic = view.getUint32(0, true);
+  if (magic !== NPCS_BINARY_MAGIC) {
+    throw new Error(`Unexpected binary npcs header magic: 0x${magic.toString(16)}`);
+  }
+  const npcCount = view.getUint32(4, true);
+
+  const readDeltaPoints = createDeltaPointReader(bytes, NPCS_BINARY_HEADER_BYTES, 'npcs');
   const npcPaths = new Array(npcCount);
   for (let i = 0; i < npcCount; i++) {
     npcPaths[i] = readDeltaPoints();
   }
 
-  return { trolleyPoints, cablecarPoints, npcPaths };
+  return { npcPaths };
+}
+
+export function expandDistrictNpcs(npcsData, npcsBinary = null) {
+  if (!npcsData || typeof npcsData !== 'object') return npcsData;
+  const binary = npcsBinary ? decodeDistrictNpcsBinary(npcsBinary) : null;
+  const s = npcsData.strings;
+  const str = (v) => (typeof v === 'number' ? s?.[v] : v);
+
+  if (npcsData.npcs) {
+    npcsData.npcs = npcsData.npcs.map((e, i) => {
+      if (!Array.isArray(e)) return e;
+      const o = {
+        id: e[0],
+        name: e[1],
+        color: str(e[2]),
+        hat: str(e[3]),
+        prop: str(e[4]),
+        path: binary?.npcPaths[i] ?? [],
+        floor: e[5],
+        speed: e[6],
+      };
+      if (e[7] != null) o.sound = str(e[7]);
+      return o;
+    });
+  }
+
+  delete npcsData.strings;
+  return npcsData;
 }
 
 export function expandDistrictArrival(arrival, arrivalBinary = null) {
@@ -103,23 +160,6 @@ export function expandDistrictArrival(arrival, arrivalBinary = null) {
       if (e[5] != null) o.kind = str(e[5]);
       if (e[6] != null) o.event = str(e[6]);
       if (e[7]) o.sit = true;
-      return o;
-    });
-  }
-
-  if (arrival.npcs) {
-    arrival.npcs = expand(arrival.npcs, (e, i) => {
-      const o = {
-        id: e[0],
-        name: e[1],
-        color: str(e[2]),
-        hat: str(e[3]),
-        prop: str(e[4]),
-        path: binary?.npcPaths[i] ?? [],
-        floor: e[5],
-        speed: e[6],
-      };
-      if (e[7] != null) o.sound = str(e[7]);
       return o;
     });
   }

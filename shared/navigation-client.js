@@ -2,10 +2,13 @@ import districtArrivalBinUrl from 'virtual:district-arrival-bin-url';
 import districtArrivalUrl from 'virtual:district-arrival-url';
 import districtNavBinUrl from 'virtual:district-nav-bin-url';
 import districtNavUrl from 'virtual:district-nav-url';
+import districtNpcsBinUrl from 'virtual:district-npcs-bin-url';
+import districtNpcsUrl from 'virtual:district-npcs-url';
 import {
   collectTransitPlatforms,
   EMPTY_TRANSIT,
   expandDistrictArrival,
+  expandDistrictNpcs,
   RUN_SPEED,
   WALK_SPEED,
 } from './navigation-shared.js';
@@ -29,6 +32,7 @@ export let transit = EMPTY_TRANSIT;
 export let doorwayCount = 0;
 export let benchCount = 0;
 export let eventCount = 0;
+export let npcCount = 0;
 
 let navigationEngine = null;
 
@@ -115,17 +119,27 @@ export const loadDistrictArrival = createCachedLoader(() =>
   ]).then(([arrival, arrivalBin]) => {
     ({
       spots = [],
-      npcs = [],
       fountains = [],
       meetingScreens = [],
       transit = EMPTY_TRANSIT,
       doorwayCount = 0,
       benchCount = 0,
       eventCount = 0,
+      npcCount = 0,
     } = expandDistrictArrival(arrival, arrivalBin));
     syncDistrict();
     return arrival;
   }),
+);
+
+export const loadDistrictNpcs = createCachedLoader(() =>
+  Promise.all([fetchAsset(districtNpcsUrl), fetchAsset(districtNpcsBinUrl, 'arrayBuffer')]).then(
+    ([npcsData, npcsBin]) => {
+      ({ npcs = [] } = expandDistrictNpcs(npcsData, npcsBin));
+      npcCount ||= npcs.length;
+      return npcsData;
+    },
+  ),
 );
 
 export const loadDistrictNav = createCachedLoader(() =>
@@ -156,8 +170,11 @@ export const loadDistrictNav = createCachedLoader(() =>
 );
 
 export function loadDistrict() {
-  return Promise.all([loadDistrictArrival(), loadDistrictNav()]).then(([arrival, nav]) => ({
-    ...arrival,
-    ...nav,
-  }));
+  return Promise.all([loadDistrictArrival(), loadDistrictNav(), loadDistrictNpcs()]).then(
+    ([arrival, nav, npcsData]) => ({
+      ...arrival,
+      ...nav,
+      ...npcsData,
+    }),
+  );
 }
