@@ -136,7 +136,7 @@ const PLAZA_FIESTA = definePreset('plaza_fiesta', {
 });
 
 export const ZONE_ATMOSPHERE_PRESETS = Object.freeze({
-  // 9 district themes aligned with src/audio.js
+  // 10 district themes aligned with src/audio.js
   plaza_fiesta: PLAZA_FIESTA,
 
   bridge_overture: definePreset('bridge_overture', {
@@ -531,6 +531,55 @@ export const ZONE_ATMOSPHERE_PRESETS = Object.freeze({
     },
   }),
 
+  wizarding_village: definePreset('wizarding_village', {
+    enclosed: false,
+    fog: {
+      heightBase: -1.2,
+      heightFalloff: 0.066,
+      density: 0.0023,
+      nearColor: 0x22164c,
+      horizonColor: 0x6c3582,
+      vistaDensity: 0.00148,
+    },
+    lights: {
+      keyColor: 0xffd496,
+      keyIntensity: 1.2,
+      rimVioletColor: 0x9262f0,
+      rimVioletIntensity: 0.94,
+      rimAquaColor: 0x42d8e6,
+      rimAquaIntensity: 0.46,
+      accentColor: 0xffaa44,
+      accentIntensity: 2.8,
+      hemiSkyColor: 0xcfb4ec,
+      hemiGroundColor: 0x845a58,
+      hemiIntensity: 1.15,
+      personalColor: 0xffbe62,
+      personalIntensity: 2.2,
+      personalDistance: 18,
+      personalDecay: 1.8,
+    },
+    exposure: 1.04,
+    environmentIntensityScale: 0.96,
+    bloom: { strengthScale: 1.08, radiusScale: 1.06, thresholdOffset: -0.03 },
+    sky: {
+      zenith: 0x05041a,
+      midSky: 0x18124e,
+      horizon: 0x4e2a7c,
+      horizonGlow: 0xc4488a,
+      nadir: 0x0e0926,
+      auroraA: 0x52e8ec,
+      auroraB: 0xe658c8,
+      lunar: 0xfff2cc,
+    },
+    particles: {
+      petals: { density: 0.55, opacity: 0.65 },
+      lanterns: { density: 0.9, opacity: 0.95 },
+      fountainSparkles: { density: 0.65, opacity: 0.75 },
+      fireflies: { density: 1.0, opacity: 1.05 },
+      fireworks: { density: 0.5, opacity: 0.65 },
+    },
+  }),
+
   // 3 enclosed presets
   cave: definePreset('cave', {
     enclosed: true,
@@ -705,13 +754,19 @@ export function getZoneAtmospherePreset(mood = 'outdoor') {
 }
 
 const GOTHIC_CASTLE_EXTERIOR_RE =
-  /(?:viaducto\s+g[oó]tico|almena\s+norte|balc[oó]n\s+(?:oeste|este)|galer[ií]a\s+(?:oeste|este)|escalera\s+(?:oeste|este|de\s+la\s+torre)|torre\s+del\s+reloj\s+y\s+astronom[ií]a)/i;
+  /(?:viaducto\s+g[oó]tico|(?:portal|patio)\s+del\s+castillo|almena\s+norte|balc[oó]n\s+(?:oeste|este)|galer[ií]a\s+(?:oeste|este)|escalera\s+(?:oeste|este|de\s+la\s+torre)|torre\s+del\s+reloj\s+y\s+astronom[ií]a)/i;
+
+const WIZARDING_VILLAGE_REGION_RE =
+  /(?:portal\s+del\s+callej[oó]n\s+m[aá]gico|callej[oó]n\s+del\s+encanto|plaza\s+del\s+caldero\s+estelar|wizarding[\s_-]+village)/i;
 
 export function resolveDistrictAmbientTheme(regionName = '', floor = 0) {
   const name = typeof regionName === 'string' ? regionName.trim().toLowerCase() : '';
   if (name) {
     if (isGothicHallRegion(name) || GOTHIC_CASTLE_EXTERIOR_RE.test(name)) {
       return 'gothic_cathedral';
+    }
+    if (WIZARDING_VILLAGE_REGION_RE.test(name)) {
+      return 'wizarding_village';
     }
     if (
       name.includes('café') ||
@@ -830,7 +885,7 @@ function readExplicitPresetMeta(meta) {
 }
 
 /**
- * Shared district-to-preset resolver covering all 9 district themes plus enclosed presets
+ * Shared district-to-preset resolver covering all 10 district themes plus enclosed presets
  * (`cave`, `tunnel`, `gothic_hall`), honoring optional region metadata from `shared/district.json`.
  */
 export function resolveZoneAtmospherePreset({
