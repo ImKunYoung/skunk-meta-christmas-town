@@ -26,9 +26,12 @@ export const VIEWPORT = Object.freeze({ width: 1280, height: 800 });
 export const UI_OVERLAY_WAYPOINT_QUERY = 'Palacio';
 export const UI_OVERLAY_ROI = Object.freeze({ x: 634, y: 168, width: 12, height: 40 });
 const TIMEOUT_MS = 150_000;
+const UI_ACTION_TIMEOUT_MS = 60_000;
 const FOG_SETTLE_MS = 900;
 const SETTLE_FRAMES = 4;
-const WORKER_COUNT = 2;
+// 1280x800 scaleFactor:1 high-preset + bloom saturates SwiftShader on 4-vCPU CI runners
+// when more than one worker renders concurrently, causing 30s+ frame stalls and timeouts.
+const WORKER_COUNT = 1;
 
 export const LIGHTING_VIEWS = Object.freeze([
   Object.freeze({
@@ -151,7 +154,7 @@ async function toggleBloomInSettings(page, enabled) {
     details.open = true;
   });
   await page.waitForFunction(() => Boolean(document.querySelector('#graphics-bloom')), null, {
-    timeout: 30_000,
+    timeout: UI_ACTION_TIMEOUT_MS,
     polling: 100,
   });
   await waitForAnimationFrames(page, 2);
@@ -166,7 +169,7 @@ async function toggleBloomInSettings(page, enabled) {
   await page.waitForFunction(
     ([key, expected]) => window.localStorage.getItem(key) === expected,
     [GRAPHICS_STORAGE_KEYS.bloom, String(enabled)],
-    { timeout: 30_000, polling: 100 },
+    { timeout: UI_ACTION_TIMEOUT_MS, polling: 100 },
   );
   await waitForSceneStability(page, 300);
 }
@@ -178,7 +181,7 @@ async function setGraphicsPresetInSettings(page, preset) {
     details.open = true;
   });
   await page.waitForFunction(() => Boolean(document.querySelector('#graphics-preset')), null, {
-    timeout: 30_000,
+    timeout: UI_ACTION_TIMEOUT_MS,
     polling: 100,
   });
   await waitForAnimationFrames(page, 2);
@@ -193,7 +196,7 @@ async function setGraphicsPresetInSettings(page, preset) {
   await page.waitForFunction(
     ([key, expected]) => window.localStorage.getItem(key) === expected,
     [GRAPHICS_STORAGE_KEYS.preset, preset],
-    { timeout: 30_000, polling: 100 },
+    { timeout: UI_ACTION_TIMEOUT_MS, polling: 100 },
   );
   await waitForSceneStability(page, 300);
 }
@@ -212,7 +215,7 @@ async function activateWaypointBeaconOverlay(page, searchQuery = UI_OVERLAY_WAYP
       return Boolean(modal && !modal.hidden && document.querySelector('#map-detail-waypoint'));
     },
     null,
-    { timeout: 30_000, polling: 100 },
+    { timeout: UI_ACTION_TIMEOUT_MS, polling: 100 },
   );
   await page.evaluate((query) => {
     const search = document.querySelector('#map-search');
@@ -244,7 +247,7 @@ async function activateWaypointBeaconOverlay(page, searchQuery = UI_OVERLAY_WAYP
       return Boolean(pill && !pill.hidden && (!modal || modal.hidden));
     },
     null,
-    { timeout: 30_000, polling: 100 },
+    { timeout: UI_ACTION_TIMEOUT_MS, polling: 100 },
   );
   await waitForSceneStability(page, 200);
 }
@@ -260,7 +263,7 @@ async function clearWaypointBeaconOverlay(page) {
       return !pill || pill.hidden;
     },
     null,
-    { timeout: 30_000, polling: 100 },
+    { timeout: UI_ACTION_TIMEOUT_MS, polling: 100 },
   );
   await waitForAnimationFrames(page, SETTLE_FRAMES);
 }
@@ -319,6 +322,7 @@ async function captureViewBatch(
   const { context, page, setActiveLabel } = await createAuditContext(browser, {
     viewport: VIEWPORT,
     scaleFactor: 1,
+    defaultTimeout: TIMEOUT_MS,
     blockExternalRequests: true,
     origin,
     graphicsPreset: 'high',
