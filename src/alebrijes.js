@@ -111,6 +111,16 @@ const SWOOP_ARC_SAMPLES = 36;
 const MAX_CLEARANCE_STEPS = 20;
 const EMOTE_COOLDOWN = 7;
 const EMOTE_REACTIONS = new Set(['wave', 'clap', 'cheer', 'heart']);
+const WORLD_EVENT_COOLDOWN = 8;
+const WORLD_EVENT_SWOOP_LIMITS = Object.freeze({
+  concert_finale: 2,
+  shrine_lanterns: 2,
+  firework_festive: 1,
+  firework_warm: 1,
+  lanterns: 1,
+  trolley: 1,
+  cablecar: 1,
+});
 
 const ALEBRIJE_TEX_SIZE = 128;
 
@@ -482,6 +492,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
   const pArcA = new THREE.Vector3();
   const pArcB = new THREE.Vector3();
   const actorCooldowns = new Map();
+  const worldEventCooldowns = new Map();
   let lastTime = Number.NaN;
   let reactionClock = 0;
 
@@ -873,6 +884,110 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     };
   }
 
+  function reactToWorldEvent(kind, x, north, floor = 0, options = {}) {
+    if (
+      typeof kind !== 'string' ||
+      !Object.hasOwn(WORLD_EVENT_SWOOP_LIMITS, kind) ||
+      !Number.isFinite(x + north + floor)
+    ) {
+      return null;
+    }
+    if (
+      options?.enclosed === true ||
+      (options?.enclosed !== false && isPositionEnclosed(x, north, floor))
+    ) {
+      return null;
+    }
+    const sourceKey =
+      options?.sourceId !== undefined && options?.sourceId !== null
+        ? String(options.sourceId)
+        : `${kind}:${Math.round(x / 4)}:${Math.round(north / 4)}:${Math.round(floor / 2)}`;
+    if ((worldEventCooldowns.get(sourceKey) ?? -Infinity) > reactionClock) return null;
+
+    const tz = -north;
+    let occupiedSlots = 0;
+    const freeCandidates = [];
+    const burstCandidates = [];
+    for (let i = 0; i < flock.length; i++) {
+      const f = flock[i];
+      const busy = Boolean(f.swoop || f.trailSwoop);
+      if (busy) occupiedSlots += 1;
+      const dist = Math.hypot(f.x - x, f.z - tz);
+      if (dist <= MAX_SWOOP_RANGE) {
+        const entry = { idx: i, dist };
+        burstCandidates.push(entry);
+        if (!busy) freeCandidates.push(entry);
+      }
+    }
+    if (burstCandidates.length === 0) return null;
+
+    if (worldEventCooldowns.size > 64) {
+      for (const [key, until] of worldEventCooldowns) {
+        if (until <= reactionClock) worldEventCooldowns.delete(key);
+      }
+    }
+
+    const maxForKind = WORLD_EVENT_SWOOP_LIMITS[kind];
+    const reducedMotion = Boolean(options?.reducedMotion);
+    const availableSlots = Math.max(0, MAX_SWOOP_SLOTS - occupiedSlots);
+    const swoopCount = reducedMotion ? 0 : Math.min(maxForKind, availableSlots);
+
+    if (swoopCount > 0 && freeCandidates.length > 0) {
+      freeCandidates.sort((a, b) => a.dist - b.dist);
+      const chosen = freeCandidates.slice(0, swoopCount);
+      const startTime = Number.isFinite(lastTime) ? lastTime : 0;
+      const ty = Math.max(floor + 6.5, 8.5);
+      const triggered = [];
+      for (let k = 0; k < chosen.length; k++) {
+        const { idx, dist } = chosen[k];
+        const f = flock[idx];
+        const minDuration = 5.0 + k * 0.6;
+        const duration = Math.max(minDuration, (Math.PI * dist) / TARGET_SWOOP_SPEED + k * 0.6);
+        f.swoop = {
+          startTime,
+          duration,
+          elapsedReal: 0,
+          tx: chosen.length > 1 ? x + (k === 0 ? -3.5 : 3.5) : x,
+          ty: ty + k * 2.2,
+          tz: chosen.length > 1 ? tz + (k === 0 ? -2.5 : 2.5) : tz,
+          clearanceLift: 0,
+          burstEmitted: false,
+          fromWorldEvent: true,
+        };
+        ensureSwoopSpeedLimit(f);
+        ensureSwoopClearance(f);
+        ensureSwoopSpeedLimit(f);
+        triggered.push(f.s.id ?? idx);
+      }
+      worldEventCooldowns.set(sourceKey, reactionClock + WORLD_EVENT_COOLDOWN);
+      stardust.syncSwoops(flock);
+      return {
+        type: 'swoop',
+        kind,
+        ids: triggered,
+        count: triggered.length,
+      };
+    }
+
+    burstCandidates.sort((a, b) => a.dist - b.dist);
+    const chosen = burstCandidates.slice(0, maxForKind);
+    stardust.update(Number.isFinite(lastTime) ? lastTime : 0, reactionClock);
+    const triggered = [];
+    for (let k = 0; k < chosen.length; k++) {
+      const { idx } = chosen[k];
+      const f = flock[idx];
+      stardust.burst(f.x, f.y, f.z, f.s.colA, f.s.colB, 16);
+      triggered.push(f.s.id ?? idx);
+    }
+    worldEventCooldowns.set(sourceKey, reactionClock + WORLD_EVENT_COOLDOWN);
+    return {
+      type: 'stardust',
+      kind,
+      ids: triggered,
+      count: triggered.length,
+    };
+  }
+
   const nearestAudioScratch = {
     id: '',
     archetype: null,
@@ -991,14 +1106,15 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       const dy = f.y - eyeY;
       const dz = f.z - tz;
       const horiz = Math.hypot(dx, dz);
-      if (horiz > maxHorizDist && !f.swoop) continue;
+      const isPlayerSwoop = Boolean(f.swoop && !f.swoop.fromWorldEvent);
+      if (horiz > maxHorizDist && !isPlayerSwoop) continue;
       const dist = Math.hypot(dx, dy, dz) || 1e-4;
       const effectiveOverhead = hasExplicitOverhead
         ? baseOverhead
         : Math.max(baseOverhead, Math.max(f.s.rx || 0, f.s.rz || 0) + 2);
       const isOverhead = requireLook
         ? false
-        : horiz <= effectiveOverhead || Boolean(f.swoop && horiz <= maxHorizDist);
+        : horiz <= effectiveOverhead || Boolean(isPlayerSwoop && horiz <= maxHorizDist);
       let isLookedAt = false;
       if (!isOverhead && hasLook) {
         const dot = (dx * fx + dy * fy + dz * fz) / dist;
@@ -1093,6 +1209,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     update,
     triggerSwoop,
     reactToEmote,
+    reactToWorldEvent,
     hasNearby,
     querySighting,
     queryNearestAudioTarget,

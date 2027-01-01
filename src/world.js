@@ -1838,6 +1838,10 @@ export function createWorld(canvas, names, initialGraphics) {
     const platform = st?.platform;
     if (platform) {
       npcSystem?.reactToTransitArrival?.('trolley', platform[0], platform[1], platform[2]);
+      alebrijes?.reactToWorldEvent?.('trolley', platform[0], platform[1], platform[2], {
+        reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+        sourceId: st?.id ? `trolley:${st.id}` : undefined,
+      });
     }
     stationChimeCb?.(tr, st);
   }
@@ -1846,6 +1850,10 @@ export function createWorld(canvas, names, initialGraphics) {
     const platform = terminal?.platform;
     if (platform) {
       npcSystem?.reactToTransitArrival?.('cablecar', platform[0], platform[1], platform[2]);
+      alebrijes?.reactToWorldEvent?.('cablecar', platform[0], platform[1], platform[2], {
+        reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+        sourceId: terminal?.id ? `cablecar:${terminal.id}` : undefined,
+      });
     }
   }
 
@@ -2500,6 +2508,17 @@ export function createWorld(canvas, names, initialGraphics) {
         fireworks?.spawn(x, floor + 20, -north - 16, 'warm', 1.0);
       } else {
         fireworks?.spawn(x, floor + 24, -north - 18, 'festive', 1.05);
+      }
+      if (
+        kind === 'concert_finale' ||
+        kind === 'shrine_lanterns' ||
+        kind === 'firework_festive' ||
+        kind === 'firework_warm' ||
+        kind === 'lanterns'
+      ) {
+        alebrijes?.reactToWorldEvent?.(kind, x, north, floor, {
+          reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+        });
       }
       npcSystem?.reactToCelebration?.(kind, x, north, floor);
     },
