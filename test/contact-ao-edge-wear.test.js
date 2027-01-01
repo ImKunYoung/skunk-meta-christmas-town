@@ -24,7 +24,6 @@ import {
   CONTACT_AO_EDGE_WEAR_CACHE_KEY,
   isEligibleContactAoMaterial,
   SHARED_CONTACT_AO_TERRACE_UNIFORM,
-  syncCityTerraceElevations,
 } from '../src/contact-ao-edge-wear.js';
 import { buildExpansionOverlays } from '../src/expansion-overlays.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from '../src/fresnel-rim.js';
@@ -45,7 +44,7 @@ function compileMockShader(material) {
   return shader;
 }
 
-test('CITY_TERRACE_ELEVATIONS covers canonical terrace elevations from shared/district.json and syncs packed vec4 uniforms', () => {
+test('CITY_TERRACE_ELEVATIONS covers canonical terrace elevations from shared/district.json and packs all 24 vec4 uniform values', () => {
   const district = JSON.parse(
     readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
   );
@@ -57,16 +56,10 @@ test('CITY_TERRACE_ELEVATIONS covers canonical terrace elevations from shared/di
     );
   }
   assert.ok(district.overlays.length >= 65);
+  assert.equal(CITY_TERRACE_ELEVATIONS.length, 24);
   assert.equal(SHARED_CONTACT_AO_TERRACE_UNIFORM.value.length, 6);
-  assert.equal(SHARED_CONTACT_AO_TERRACE_UNIFORM.value[0].x, CITY_TERRACE_ELEVATIONS[0]);
-
-  syncCityTerraceElevations([0, 5, 10, 15]);
-  assert.equal(SHARED_CONTACT_AO_TERRACE_UNIFORM.value[0].x, 0);
-  assert.equal(SHARED_CONTACT_AO_TERRACE_UNIFORM.value[0].w, 15);
-  assert.equal(SHARED_CONTACT_AO_TERRACE_UNIFORM.value[1].x, -1e4);
-
-  syncCityTerraceElevations(CITY_TERRACE_ELEVATIONS);
-  assert.equal(SHARED_CONTACT_AO_TERRACE_UNIFORM.value[0].x, CITY_TERRACE_ELEVATIONS[0]);
+  const packed = SHARED_CONTACT_AO_TERRACE_UNIFORM.value.flatMap((v) => [v.x, v.y, v.z, v.w]);
+  assert.deepEqual(packed, [...CITY_TERRACE_ELEVATIONS]);
 });
 
 test('applyContactAoEdgeWearShader composes cleanly with city-pbr, city-triplanar, fresnel-rim, and atmospheric-fog without duplicate varyings or uniform redefinitions', () => {

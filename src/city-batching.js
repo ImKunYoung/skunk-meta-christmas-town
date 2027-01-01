@@ -856,40 +856,6 @@ export const ALTITUDE_FOG_CONFIG = Object.freeze({
   emissiveMinDensityScale: 0.44,
 });
 
-function smoothstep(edge0, edge1, x) {
-  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
-  return t * t * (3 - 2 * t);
-}
-
-/**
- * Analytical mirror of the fragment shader's altitude-attenuated FogExp2 factor.
- * Street level (y <= baseY) retains full exponential fog while upper castle towers
- * and emissive stained-glass windows preserve skyline contrast across 450-650 m.
- */
-export function computeAltitudeFogFactor({
-  distance,
-  worldY,
-  density,
-  isEmissive = false,
-  altitudeStrength = 1,
-}) {
-  if (!Number.isFinite(distance) || distance <= 0 || !Number.isFinite(density) || density <= 0) {
-    return 0;
-  }
-  const strength = Math.max(
-    0,
-    Math.min(1, Number.isFinite(altitudeStrength) ? altitudeStrength : 0),
-  );
-  const heightT = smoothstep(ALTITUDE_FOG_CONFIG.baseY, ALTITUDE_FOG_CONFIG.topY, worldY);
-  const minScale = isEmissive
-    ? ALTITUDE_FOG_CONFIG.emissiveMinDensityScale
-    : ALTITUDE_FOG_CONFIG.towerMinDensityScale;
-  const densityScale = 1 + (minScale - 1) * heightT * strength;
-  const effectiveDensity = density * densityScale;
-  const depthTerm = effectiveDensity * distance;
-  return 1 - Math.exp(-(depthTerm * depthTerm));
-}
-
 function isEmissiveCityMaterial(material) {
   if (!material?.emissive) return false;
   const intensity = material.emissiveIntensity ?? 1;

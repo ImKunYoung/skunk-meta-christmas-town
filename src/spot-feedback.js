@@ -7,24 +7,6 @@
  * street event in shared/district.json can be verified directly in Node.
  */
 
-export const SUPPORTED_CELEBRATE_EFFECTS = Object.freeze([
-  'alebrije_swoop',
-  'concert_finale',
-  'confetti_swirl',
-  'crystal_shimmer',
-  'firework_festive',
-  'firework_warm',
-  'guitar_serenade',
-  'lanterns',
-  'meeting_slide',
-  'petal_whirl',
-  'shrine_lanterns',
-  'station_bell',
-  'supermarket_chime',
-  'tunnel_glow',
-  'workout',
-]);
-
 const DEFAULT_NOTES_CUE = Object.freeze({
   type: 'notes',
   notes: Object.freeze([293.66, 369.99, 440.0, 587.33]),

@@ -21,7 +21,7 @@ import {
   applyMeetingWatchPacket,
   createPrivateZoneHudController,
 } from '../src/hud-meeting-runtime.js';
-import { createMeetingWatchPlayer, YT_PLAYER_STATES } from '../src/meeting-watch.js';
+import { createMeetingWatchPlayer } from '../src/meeting-watch.js';
 import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
 const MEETING_CSS = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
@@ -366,7 +366,7 @@ test('createMeetingWatchPlayer enforces nocookie origin, corrects drift > 1.5s, 
     data: JSON.stringify({
       event: 'infoDelivery',
       info: {
-        playerState: YT_PLAYER_STATES.PLAYING,
+        playerState: 1,
         currentTime: 45,
         duration: 300,
       },

@@ -217,27 +217,6 @@ function finalizeTwilightEnvTexture(data, width, height, type) {
 }
 
 /**
- * Synthesizes an in-memory equirectangular linear HDR DataTexture for twilight IBL.
- * Uses flipY = false so y = 0 is nadir (-PI/2) and y = height - 1 is zenith (+PI/2).
- */
-export function createTwilightEnvDataTexture({
-  width = ENV_WIDTH,
-  height = ENV_HEIGHT,
-  type = THREE.HalfFloatType,
-} = {}) {
-  const isFloat = type === THREE.FloatType;
-  const data = isFloat ? new Float32Array(width * height * 4) : new Uint16Array(width * height * 4);
-  const one = isFloat ? 1 : THREE.DataUtils.toHalfFloat(1);
-  const rgb = new Float64Array(3);
-
-  for (let y = 0; y < height; y++) {
-    fillTwilightEnvRow(data, y, width, height, isFloat, one, rgb);
-  }
-
-  return finalizeTwilightEnvTexture(data, width, height, type);
-}
-
-/**
  * Asynchronously synthesizes an equirectangular linear HDR DataTexture in row-chunked
  * main-thread slices, yielding before row 0 by default so callers like createWorld()
  * are not blocked during startup.

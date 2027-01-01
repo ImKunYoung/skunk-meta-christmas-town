@@ -5,7 +5,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   createEmptyMeetingWhiteboard,
   MEETING_WHITEBOARD_DEFAULT_PAGE_ID,
-  MEETING_WHITEBOARD_INTERACTION_TOOLS,
   MEETING_WHITEBOARD_MAX_ITEMS,
   MEETING_WHITEBOARD_MAX_PAGES,
   MEETING_WHITEBOARD_MAX_STROKES,
@@ -36,7 +35,7 @@ import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-
 test('shared/meeting.js normalizes multi-page whiteboards, migrates legacy flat boards, and enforces caps', () => {
   assert.equal(MEETING_WHITEBOARD_MAX_PAGES, 6);
   assert.equal(MEETING_WHITEBOARD_PAGE_TITLE_MAX_LENGTH, 32);
-  assert.ok(MEETING_WHITEBOARD_INTERACTION_TOOLS.includes('hand'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('data-board-tool="hand"'));
 
   // Empty board starts with Page 1
   const empty = createEmptyMeetingWhiteboard();

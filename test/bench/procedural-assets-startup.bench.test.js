@@ -10,7 +10,7 @@ import {
   clearCityPbrBufferCache,
   synthesizeCityPbrSet,
 } from '../../src/city-pbr.js';
-import { createTwilightEnvDataTexture } from '../../src/twilight-env.js';
+import { createTwilightEnvDataTextureAsync } from '../../src/twilight-env.js';
 
 const CITY_PBR_SET_IDS = Object.freeze(Object.keys(CITY_PBR_SETS));
 
@@ -30,6 +30,18 @@ function measureMedianColdMs(runColdSample, { warmup = 1, samples = 5 } = {}) {
   const results = [];
   for (let s = 0; s < samples; s++) {
     results.push(runColdSample());
+  }
+  results.sort((a, b) => a - b);
+  return results[Math.floor(results.length / 2)];
+}
+
+async function measureMedianColdMsAsync(runColdSample, { warmup = 1, samples = 5 } = {}) {
+  for (let w = 0; w < warmup; w++) {
+    await runColdSample();
+  }
+  const results = [];
+  for (let s = 0; s < samples; s++) {
+    results.push(await runColdSample());
   }
   results.sort((a, b) => a - b);
   return results[Math.floor(results.length / 2)];
@@ -57,11 +69,14 @@ function runColdCityPbrSample() {
   }
 }
 
-function runColdTwilightEnvSample() {
+async function runColdTwilightEnvSample() {
   let texture = null;
   try {
     const t0 = performance.now();
-    texture = createTwilightEnvDataTexture();
+    texture = await createTwilightEnvDataTextureAsync({
+      yieldBeforeStart: false,
+      sliceBudgetMs: Number.POSITIVE_INFINITY,
+    });
     assert.ok(texture?.isDataTexture, 'expected synthesized twilight IBL DataTexture');
     return performance.now() - t0;
   } finally {
@@ -84,7 +99,7 @@ function runColdCharacterPbrSample() {
   }
 }
 
-function runColdCombinedStartupSample() {
+async function runColdCombinedStartupSample() {
   clearCityPbrBufferCache();
   disposeCharacterPbrTextures();
   const cityTextures = [];
@@ -95,7 +110,10 @@ function runColdCombinedStartupSample() {
       const bundle = synthesizeCityPbrSet(setId, { includePbrMaps: true });
       cityTextures.push(bundle.albedo, bundle.normal, bundle.orm);
     }
-    twilightTexture = createTwilightEnvDataTexture();
+    twilightTexture = await createTwilightEnvDataTextureAsync({
+      yieldBeforeStart: false,
+      sliceBudgetMs: Number.POSITIVE_INFINITY,
+    });
     const charBundle = getCharacterPbrTextures();
     assert.equal(cityTextures.length, CITY_PBR_SET_IDS.length * 3);
     assert.ok(twilightTexture?.isDataTexture);
@@ -120,8 +138,8 @@ test('cold synthesis of all 6 CITY_PBR_SETS (18 DataTextures) stays within start
   );
 });
 
-test('cold synthesis of twilight IBL HDR DataTexture stays within startup budget', () => {
-  const medianMs = measureMedianColdMs(runColdTwilightEnvSample);
+test('cold synthesis of twilight IBL HDR DataTexture stays within startup budget', async () => {
+  const medianMs = await measureMedianColdMsAsync(runColdTwilightEnvSample);
   assert.ok(
     medianMs < BUDGETS_MS.twilightEnv,
     `expected cold twilight IBL synthesis < ${BUDGETS_MS.twilightEnv} ms, got ${medianMs.toFixed(2)} ms`,
@@ -136,8 +154,11 @@ test('cold synthesis of character PBR textures (17 DataTextures) stays within st
   );
 });
 
-test('combined cold procedural asset startup synthesis stays within startup budget', () => {
-  const medianMs = measureMedianColdMs(runColdCombinedStartupSample, { warmup: 1, samples: 3 });
+test('combined cold procedural asset startup synthesis stays within startup budget', async () => {
+  const medianMs = await measureMedianColdMsAsync(runColdCombinedStartupSample, {
+    warmup: 1,
+    samples: 3,
+  });
   assert.ok(
     medianMs < BUDGETS_MS.combinedColdStartup,
     `expected combined cold procedural asset startup < ${BUDGETS_MS.combinedColdStartup} ms, got ${medianMs.toFixed(2)} ms`,
