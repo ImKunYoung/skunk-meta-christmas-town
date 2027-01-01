@@ -356,7 +356,7 @@ test('AGENTS.md and README.md stay in parity with coco.yml verify commands and b
     (match) => match[1],
   );
 
-  assert.equal(matrixLegs.length, 8, 'Expected 8 browser-tests matrix legs in coco.yml');
+  assert.equal(matrixLegs.length, 9, 'Expected 9 browser-tests matrix legs in coco.yml');
   assert.ok(
     matrixLegs.includes('browser-visual-audit'),
     'Expected browser-visual-audit matrix leg in coco.yml',
@@ -365,10 +365,19 @@ test('AGENTS.md and README.md stay in parity with coco.yml verify commands and b
     matrixLegs.includes('browser-lighting-capture'),
     'Expected browser-lighting-capture matrix leg in coco.yml',
   );
+  assert.ok(
+    matrixLegs.includes('browser-closeups'),
+    'Expected browser-closeups matrix leg in coco.yml',
+  );
   assert.match(
     browserTestsJob,
     /- name: Upload visual audit artifacts\n\s+if: always\(\) && matrix\.name == 'browser-visual-audit'/,
     'Expected browser-visual-audit artifact upload on every run or failure',
+  );
+  assert.match(
+    browserTestsJob,
+    /- name: Upload closeup artifacts\n\s+if: always\(\) && matrix\.name == 'browser-closeups'/,
+    'Expected browser-closeups artifact upload on every run or failure',
   );
   for (const leg of matrixLegs) {
     assert.match(

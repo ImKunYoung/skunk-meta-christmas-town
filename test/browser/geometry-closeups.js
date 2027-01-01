@@ -80,6 +80,26 @@ export const CLOSEUP_VIEWS = Object.freeze([
     category: 'wizarding-village',
     query: '?x=-290&z=232&floor=8.1&yaw=-1.5708',
   }),
+  Object.freeze({
+    name: 'material-paving-plaza',
+    category: 'materials',
+    query: '?x=-5.5&z=74&floor=0.9&yaw=0.45',
+  }),
+  Object.freeze({
+    name: 'material-wall-plaster',
+    category: 'materials',
+    query: '?x=9.8&z=100.2&floor=2.7&yaw=0',
+  }),
+  Object.freeze({
+    name: 'material-trim-palacio',
+    category: 'materials',
+    query: '?x=-4.2&z=99.2&floor=2.7&yaw=0.45',
+  }),
+  Object.freeze({
+    name: 'material-foliage-cypress',
+    category: 'materials',
+    query: '?x=7.3&z=100.2&floor=2.7&yaw=0',
+  }),
 ]);
 
 export function parseCloseupCliArgs(argv = process.argv.slice(2), env = process.env) {
@@ -92,6 +112,7 @@ export function parseCloseupCliArgs(argv = process.argv.slice(2), env = process.
       channelTolerance: 2,
       scaleFactor: DEFAULT_SCALE_FACTOR,
       views: null,
+      categories: null,
       assertDiff: true,
     },
     missingDirectoryPrefix: 'Missing directory argument',
@@ -102,8 +123,26 @@ export function parseCloseupCliArgs(argv = process.argv.slice(2), env = process.
         key: 'views',
         missingPrefix: 'Missing comma-separated view list',
       },
+      '--categories': {
+        key: 'categories',
+        missingPrefix: 'Missing comma-separated category list',
+      },
     },
   });
+}
+
+export function selectCloseupViews(
+  { views = null, categories = null } = {},
+  allViews = CLOSEUP_VIEWS,
+) {
+  let selected = allViews;
+  if (Array.isArray(categories) && categories.length > 0) {
+    selected = selected.filter((v) => categories.includes(v.category));
+  }
+  if (Array.isArray(views) && views.length > 0) {
+    selected = selected.filter((v) => views.includes(v.name));
+  }
+  return selected;
 }
 
 export async function runGeometryCloseups(options = {}) {
@@ -113,10 +152,10 @@ export async function runGeometryCloseups(options = {}) {
   const maxDiffRatio = options.maxDiffRatio ?? null;
   const channelTolerance = options.channelTolerance ?? 2;
   const scaleFactor = options.scaleFactor ?? DEFAULT_SCALE_FACTOR;
-  const selectedViews =
-    Array.isArray(options.views) && options.views.length > 0
-      ? CLOSEUP_VIEWS.filter((v) => options.views.includes(v.name))
-      : CLOSEUP_VIEWS;
+  const selectedViews = selectCloseupViews({
+    views: options.views,
+    categories: options.categories,
+  });
   const assertDiff = options.assertDiff ?? true;
 
   await mkdir(outDir, { recursive: true });
