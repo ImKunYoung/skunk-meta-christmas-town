@@ -367,40 +367,79 @@ function createFbmSampler(basePeriod, octaves, seed) {
   };
 }
 
+const PBR_SLICE_BUDGET_MS = 8;
+
+function nowMs() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+function yieldMainThread() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function fillNormalRow(y, size, heights, strength, normalData) {
+  const ym = (y - 1 + size) % size;
+  const yp = y + 1 < size ? y + 1 : 0;
+  const rowM = ym * size;
+  const row = y * size;
+  const rowP = yp * size;
+  for (let x = 0; x < size; x++) {
+    const xm = (x - 1 + size) % size;
+    const xp = x + 1 < size ? x + 1 : 0;
+    const dx =
+      (heights[rowM + xp] +
+        2 * heights[row + xp] +
+        heights[rowP + xp] -
+        (heights[rowM + xm] + 2 * heights[row + xm] + heights[rowP + xm])) *
+      strength;
+    const dy =
+      (heights[rowP + xm] +
+        2 * heights[rowP + x] +
+        heights[rowP + xp] -
+        (heights[rowM + xm] + 2 * heights[rowM + x] + heights[rowM + xp])) *
+      strength;
+    // Top-down row layout paired with texture.flipY = true maps +V upward,
+    // so upright OpenGL tangent-space normals encode ny = +dy.
+    const nx = -dx;
+    const ny = dy;
+    const invLen = 1 / Math.hypot(nx, ny, 1);
+    const base = (row + x) * 4;
+    normalData[base] = toByte(nx * invLen * 0.5 + 0.5);
+    normalData[base + 1] = toByte(ny * invLen * 0.5 + 0.5);
+    normalData[base + 2] = toByte(invLen * 0.5 + 0.5);
+    normalData[base + 3] = 255;
+  }
+}
+
 function buildNormalDataFromHeights(heights, size, strength) {
   const normalData = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
-    const ym = (y - 1 + size) % size;
-    const yp = y + 1 < size ? y + 1 : 0;
-    const rowM = ym * size;
-    const row = y * size;
-    const rowP = yp * size;
-    for (let x = 0; x < size; x++) {
-      const xm = (x - 1 + size) % size;
-      const xp = x + 1 < size ? x + 1 : 0;
-      const dx =
-        (heights[rowM + xp] +
-          2 * heights[row + xp] +
-          heights[rowP + xp] -
-          (heights[rowM + xm] + 2 * heights[row + xm] + heights[rowP + xm])) *
-        strength;
-      const dy =
-        (heights[rowP + xm] +
-          2 * heights[rowP + x] +
-          heights[rowP + xp] -
-          (heights[rowM + xm] + 2 * heights[rowM + x] + heights[rowM + xp])) *
-        strength;
-      // Top-down row layout paired with texture.flipY = true maps +V upward,
-      // so upright OpenGL tangent-space normals encode ny = +dy.
-      const nx = -dx;
-      const ny = dy;
-      const invLen = 1 / Math.hypot(nx, ny, 1);
-      const base = (row + x) * 4;
-      normalData[base] = toByte(nx * invLen * 0.5 + 0.5);
-      normalData[base + 1] = toByte(ny * invLen * 0.5 + 0.5);
-      normalData[base + 2] = toByte(invLen * 0.5 + 0.5);
-      normalData[base + 3] = 255;
+    fillNormalRow(y, size, heights, strength, normalData);
+  }
+  return normalData;
+}
+
+async function buildNormalDataFromHeightsAsync(
+  heights,
+  size,
+  strength,
+  {
+    sliceBudgetMs = PBR_SLICE_BUDGET_MS,
+    isCancelled = () => false,
+    yieldSlice = yieldMainThread,
+    sliceState = { start: nowMs() },
+  } = {},
+) {
+  const normalData = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    if (nowMs() - sliceState.start >= sliceBudgetMs) {
+      await yieldSlice();
+      if (isCancelled()) return null;
+      sliceState.start = nowMs();
     }
+    fillNormalRow(y, size, heights, strength, normalData);
   }
   return normalData;
 }
@@ -591,6 +630,56 @@ function createRecipeSampler(setId) {
   }
 }
 
+function samplePbrRow(
+  recipe,
+  y,
+  size,
+  out,
+  albedoData,
+  needAlbedo,
+  includePbrMaps,
+  heights,
+  aoValues,
+  roughValues,
+  metalValues,
+  maxState,
+) {
+  const v = y / size;
+  const rowOffset = y * size;
+  for (let x = 0; x < size; x++) {
+    const u = x / size;
+    recipe.sample(u, v, out);
+    const idx = rowOffset + x;
+    if (needAlbedo) {
+      const base = idx * 4;
+      albedoData[base] = toByte(linearToSrgb(out[0]));
+      albedoData[base + 1] = toByte(linearToSrgb(out[1]));
+      albedoData[base + 2] = toByte(linearToSrgb(out[2]));
+      albedoData[base + 3] = 255;
+    }
+    if (includePbrMaps) {
+      heights[idx] = out[3];
+      aoValues[idx] = out[4];
+      roughValues[idx] = out[5];
+      metalValues[idx] = out[6];
+      if (out[5] > maxState.maxRough) maxState.maxRough = out[5];
+      if (out[6] > maxState.maxMetal) maxState.maxMetal = out[6];
+    }
+  }
+}
+
+function fillOrmRow(y, size, aoValues, roughValues, metalValues, roughScale, metalScale, ormData) {
+  const rowOffset = y * size;
+  for (let x = 0; x < size; x++) {
+    const i = rowOffset + x;
+    const base = i * 4;
+    ormData[base] = toByte(aoValues[i]);
+    ormData[base + 1] = toByte(roughValues[i] * roughScale);
+    ormData[base + 2] = toByte(metalValues[i] * metalScale);
+    ormData[base + 3] = 255;
+  }
+}
+
 function getOrSynthesizePbrBuffers(
   setId,
   { size = CITY_PBR_TEXTURE_SIZE, includePbrMaps = true } = {},
@@ -612,50 +701,119 @@ function getOrSynthesizePbrBuffers(
   const roughValues = includePbrMaps ? new Float32Array(pixelCount) : null;
   const metalValues = includePbrMaps ? new Float32Array(pixelCount) : null;
   const out = new Float64Array(7);
-  let maxRough = 0;
-  let maxMetal = 0;
+  const maxState = { maxRough: 0, maxMetal: 0 };
 
   for (let y = 0; y < size; y++) {
-    const v = y / size;
-    const rowOffset = y * size;
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      recipe.sample(u, v, out);
-      const idx = rowOffset + x;
-      if (needAlbedo) {
-        const base = idx * 4;
-        albedoData[base] = toByte(linearToSrgb(out[0]));
-        albedoData[base + 1] = toByte(linearToSrgb(out[1]));
-        albedoData[base + 2] = toByte(linearToSrgb(out[2]));
-        albedoData[base + 3] = 255;
-      }
-      if (includePbrMaps) {
-        heights[idx] = out[3];
-        aoValues[idx] = out[4];
-        roughValues[idx] = out[5];
-        metalValues[idx] = out[6];
-        if (out[5] > maxRough) maxRough = out[5];
-        if (out[6] > maxMetal) maxMetal = out[6];
-      }
-    }
+    samplePbrRow(
+      recipe,
+      y,
+      size,
+      out,
+      albedoData,
+      needAlbedo,
+      includePbrMaps,
+      heights,
+      aoValues,
+      roughValues,
+      metalValues,
+      maxState,
+    );
   }
 
   let normalData = cached?.normalData ?? null;
   let ormData = cached?.ormData ?? null;
   if (includePbrMaps) {
-    const roughScale = maxRough > 0 ? 1 / maxRough : 1;
-    const metalScale = maxMetal > 0 ? 1 / maxMetal : 1;
+    const roughScale = maxState.maxRough > 0 ? 1 / maxState.maxRough : 1;
+    const metalScale = maxState.maxMetal > 0 ? 1 / maxState.maxMetal : 1;
     ormData = new Uint8Array(pixelCount * 4);
-    for (let i = 0; i < pixelCount; i++) {
-      const base = i * 4;
-      ormData[base] = toByte(aoValues[i]);
-      ormData[base + 1] = toByte(roughValues[i] * roughScale);
-      ormData[base + 2] = toByte(metalValues[i] * metalScale);
-      ormData[base + 3] = 255;
+    for (let y = 0; y < size; y++) {
+      fillOrmRow(y, size, aoValues, roughValues, metalValues, roughScale, metalScale, ormData);
     }
     normalData = buildNormalDataFromHeights(heights, size, recipe.normalStrength);
   }
 
+  const entry = { size, albedoData, normalData, ormData };
+  cachedPbrBuffers.set(cacheKey, entry);
+  return entry;
+}
+
+async function getOrSynthesizePbrBuffersAsync(
+  setId,
+  {
+    size = CITY_PBR_TEXTURE_SIZE,
+    includePbrMaps = true,
+    sliceBudgetMs = PBR_SLICE_BUDGET_MS,
+    isCancelled = () => false,
+    yieldSlice = yieldMainThread,
+    sliceState = { start: nowMs() },
+  } = {},
+) {
+  if (isCancelled()) return null;
+  const cacheKey = `${setId}:${size}`;
+  const cached = cachedPbrBuffers.get(cacheKey);
+  if (cached && (!includePbrMaps || (cached.normalData && cached.ormData))) {
+    return cached;
+  }
+
+  const recipe = createRecipeSampler(setId);
+  if (!recipe) return null;
+
+  const pixelCount = size * size;
+  const albedoData = cached?.albedoData ?? new Uint8Array(pixelCount * 4);
+  const needAlbedo = !cached?.albedoData;
+  const heights = includePbrMaps ? new Float32Array(pixelCount) : null;
+  const aoValues = includePbrMaps ? new Float32Array(pixelCount) : null;
+  const roughValues = includePbrMaps ? new Float32Array(pixelCount) : null;
+  const metalValues = includePbrMaps ? new Float32Array(pixelCount) : null;
+  const out = new Float64Array(7);
+  const maxState = { maxRough: 0, maxMetal: 0 };
+
+  for (let y = 0; y < size; y++) {
+    if (nowMs() - sliceState.start >= sliceBudgetMs) {
+      await yieldSlice();
+      if (isCancelled()) return null;
+      sliceState.start = nowMs();
+    }
+    samplePbrRow(
+      recipe,
+      y,
+      size,
+      out,
+      albedoData,
+      needAlbedo,
+      includePbrMaps,
+      heights,
+      aoValues,
+      roughValues,
+      metalValues,
+      maxState,
+    );
+  }
+
+  let normalData = cached?.normalData ?? null;
+  let ormData = cached?.ormData ?? null;
+  if (includePbrMaps) {
+    const roughScale = maxState.maxRough > 0 ? 1 / maxState.maxRough : 1;
+    const metalScale = maxState.maxMetal > 0 ? 1 / maxState.maxMetal : 1;
+    ormData = new Uint8Array(pixelCount * 4);
+    for (let y = 0; y < size; y++) {
+      if (nowMs() - sliceState.start >= sliceBudgetMs) {
+        await yieldSlice();
+        if (isCancelled()) return null;
+        sliceState.start = nowMs();
+      }
+      fillOrmRow(y, size, aoValues, roughValues, metalValues, roughScale, metalScale, ormData);
+    }
+    normalData = await buildNormalDataFromHeightsAsync(heights, size, recipe.normalStrength, {
+      sliceBudgetMs,
+      isCancelled,
+      yieldSlice,
+      sliceState,
+    });
+    if (!normalData || isCancelled()) return null;
+  }
+
+  if (isCancelled()) return null;
   const entry = { size, albedoData, normalData, ormData };
   cachedPbrBuffers.set(cacheKey, entry);
   return entry;
@@ -691,8 +849,35 @@ export function synthesizeCityPbrSet(
   };
 }
 
-function yieldMainThread() {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+/**
+ * Asynchronously synthesizes (or retrieves from session cache) procedural PBR DataTextures
+ * in row-chunked main-thread slices, aborting cleanly when cancelled.
+ */
+export async function synthesizeCityPbrSetAsync(
+  setId,
+  {
+    size = CITY_PBR_TEXTURE_SIZE,
+    includePbrMaps = true,
+    sliceBudgetMs = PBR_SLICE_BUDGET_MS,
+    isCancelled = () => false,
+    yieldSlice = yieldMainThread,
+    sliceState = { start: nowMs() },
+  } = {},
+) {
+  const buffers = await getOrSynthesizePbrBuffersAsync(setId, {
+    size,
+    includePbrMaps,
+    sliceBudgetMs,
+    isCancelled,
+    yieldSlice,
+    sliceState,
+  });
+  if (!buffers || isCancelled()) return null;
+  return {
+    albedo: createPbrDataTexture(buffers.albedoData, buffers.size),
+    normal: includePbrMaps ? createPbrDataTexture(buffers.normalData, buffers.size) : null,
+    orm: includePbrMaps ? createPbrDataTexture(buffers.ormData, buffers.size) : null,
+  };
 }
 
 export function createCityPbrManager({
@@ -701,6 +886,9 @@ export function createCityPbrManager({
   synthesizeSet = null,
   softwareRenderer = false,
   textureSize = CITY_PBR_TEXTURE_SIZE,
+  sliceBudgetMs = PBR_SLICE_BUDGET_MS,
+  yieldSlice = yieldMainThread,
+  isContextLost = () => false,
 } = {}) {
   const loadedSets = new Map();
   const allTextures = new Set();
@@ -708,29 +896,44 @@ export function createCityPbrManager({
     softwareRenderer ? 1 : clampTextureAnisotropy(requested, renderer);
   let currentAnisotropy = resolveAnisotropy(maxAnisotropy);
   let disposed = false;
+  let generation = 0;
 
-  const generateSet = (setId) => {
+  const generateSet = (setId, { isCancelled, sliceState }) => {
     const includePbrMaps = !softwareRenderer;
     if (typeof synthesizeSet === 'function') {
       return Promise.resolve(synthesizeSet(setId, { includePbrMaps, size: textureSize }));
     }
-    return Promise.resolve(synthesizeCityPbrSet(setId, { includePbrMaps, size: textureSize }));
+    return synthesizeCityPbrSetAsync(setId, {
+      includePbrMaps,
+      size: textureSize,
+      sliceBudgetMs,
+      isCancelled,
+      yieldSlice,
+      sliceState,
+    });
   };
 
-  async function loadSet(setId) {
-    if (disposed) return null;
+  async function loadSet(setId, sliceState) {
+    if (disposed || isContextLost()) return null;
     if (loadedSets.has(setId)) return loadedSets.get(setId);
     const spec = CITY_PBR_SETS[setId];
     if (!spec) return null;
 
-    const promise = generateSet(setId)
+    const currentGen = generation;
+    const isCancelled = () => disposed || currentGen !== generation || isContextLost();
+
+    const promise = generateSet(setId, { isCancelled, sliceState })
       .then((generated) => {
-        if (!generated?.albedo) return null;
+        if (!generated?.albedo) {
+          if (loadedSets.get(setId) === promise) loadedSets.delete(setId);
+          return null;
+        }
         const { albedo, normal = null, orm = null } = generated;
-        if (disposed) {
+        if (isCancelled()) {
           albedo?.dispose?.();
           normal?.dispose?.();
           orm?.dispose?.();
+          if (loadedSets.get(setId) === promise) loadedSets.delete(setId);
           return null;
         }
         configurePbrTexture(albedo, {
@@ -761,7 +964,10 @@ export function createCityPbrManager({
         }
         return { spec, albedo, normal, orm };
       })
-      .catch(() => null);
+      .catch(() => {
+        if (loadedSets.get(setId) === promise) loadedSets.delete(setId);
+        return null;
+      });
 
     loadedSets.set(setId, promise);
     return promise;
@@ -775,7 +981,9 @@ export function createCityPbrManager({
       return [...allTextures];
     },
     async applyToScene(root) {
-      if (disposed || !root) return { setsLoaded: 0, materialsBound: 0 };
+      if (disposed || isContextLost() || !root) return { setsLoaded: 0, materialsBound: 0 };
+      const currentGen = generation;
+      const isCancelled = () => disposed || currentGen !== generation || isContextLost();
       const neededSets = new Set();
       const targetMaterials = new Set();
       root.traverse((obj) => {
@@ -793,17 +1001,19 @@ export function createCityPbrManager({
       if (neededSets.size === 0) return { setsLoaded: 0, materialsBound: 0 };
 
       const entries = [];
-      let sliceStart = typeof performance !== 'undefined' ? performance.now() : 0;
+      const sliceState = { start: nowMs() };
       for (const setId of neededSets) {
-        if (disposed) return { setsLoaded: 0, materialsBound: 0 };
-        const bundle = await loadSet(setId);
+        if (isCancelled()) return { setsLoaded: 0, materialsBound: 0 };
+        const bundle = await loadSet(setId, sliceState);
+        if (isCancelled()) return { setsLoaded: 0, materialsBound: 0 };
         entries.push([setId, bundle]);
-        if (typeof performance !== 'undefined' && performance.now() - sliceStart >= 8) {
-          await yieldMainThread();
-          sliceStart = performance.now();
+        if (nowMs() - sliceState.start >= sliceBudgetMs) {
+          await yieldSlice();
+          if (isCancelled()) return { setsLoaded: 0, materialsBound: 0 };
+          sliceState.start = nowMs();
         }
       }
-      if (disposed) return { setsLoaded: 0, materialsBound: 0 };
+      if (isCancelled()) return { setsLoaded: 0, materialsBound: 0 };
 
       const resolvedBySet = new Map(entries.filter(([, bundle]) => Boolean(bundle)));
       let materialsBound = 0;
@@ -867,6 +1077,7 @@ export function createCityPbrManager({
     dispose() {
       if (disposed) return;
       disposed = true;
+      generation += 1;
       for (const tex of allTextures) {
         tex?.dispose?.();
       }

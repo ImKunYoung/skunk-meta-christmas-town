@@ -2485,6 +2485,7 @@ export function createWorld(canvas, names, initialGraphics) {
           renderer,
           maxAnisotropy: effectiveAnisotropy,
           softwareRenderer,
+          isContextLost: () => contextLost,
         });
         await cityPbr.applyToScene(city);
         report({ stage: 'optimize', ratio: 0.92 });

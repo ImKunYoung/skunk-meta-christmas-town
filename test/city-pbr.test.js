@@ -10,10 +10,12 @@ import {
   CITY_PBR_SETS,
   CITY_PBR_TEXTURE_SIZE,
   clampTextureAnisotropy,
+  clearCityPbrBufferCache,
   configurePbrTexture,
   createCityPbrManager,
   resolveMaterialPbrSet,
   synthesizeCityPbrSet,
+  synthesizeCityPbrSetAsync,
 } from '../src/city-pbr.js';
 import { isSoftwareWebglRenderer } from '../src/diagnostics.js';
 import { getGraphicsPreset } from '../src/graphics.js';
@@ -779,4 +781,149 @@ test('resolveMaterialPbrSet maps split matte buckets accurately and applyToScene
     'expected untextured dark glass navy material in ciudad.glb scene',
   );
   manager.dispose();
+});
+
+test('synthesizeCityPbrSetAsync matches synchronous synthesizeCityPbrSet byte-for-byte across all 6 sets', async () => {
+  for (const setId of Object.keys(CITY_PBR_SETS)) {
+    clearCityPbrBufferCache();
+    const syncSet = synthesizeCityPbrSet(setId, { includePbrMaps: true });
+    clearCityPbrBufferCache();
+    let yields = 0;
+    const asyncSet = await synthesizeCityPbrSetAsync(setId, {
+      includePbrMaps: true,
+      sliceBudgetMs: 8,
+      yieldSlice: () => {
+        yields += 1;
+        return new Promise((resolve) => setTimeout(resolve, 0));
+      },
+    });
+    try {
+      assert.ok(asyncSet?.albedo && asyncSet?.normal && asyncSet?.orm);
+      assert.ok(yields >= 1, `expected ${setId} async synthesis to yield at least once`);
+      assert.deepEqual(
+        asyncSet.albedo.image.data,
+        syncSet.albedo.image.data,
+        `${setId} albedo mismatch`,
+      );
+      assert.deepEqual(
+        asyncSet.normal.image.data,
+        syncSet.normal.image.data,
+        `${setId} normal mismatch`,
+      );
+      assert.deepEqual(asyncSet.orm.image.data, syncSet.orm.image.data, `${setId} orm mismatch`);
+    } finally {
+      syncSet?.albedo?.dispose?.();
+      syncSet?.normal?.dispose?.();
+      syncSet?.orm?.dispose?.();
+      asyncSet?.albedo?.dispose?.();
+      asyncSet?.normal?.dispose?.();
+      asyncSet?.orm?.dispose?.();
+    }
+  }
+});
+
+test('createCityPbrManager.applyToScene yields cooperatively within row loops and cancels cleanly on dispose() or context loss', async () => {
+  clearCityPbrBufferCache();
+  const scene = new THREE.Group();
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const materials = [];
+  for (const setId of Object.keys(CITY_PBR_SETS)) {
+    const mat = new THREE.MeshStandardMaterial({ name: `test-${setId}` });
+    mat.userData = { pbrSet: setId };
+    materials.push(mat);
+    scene.add(new THREE.Mesh(geo, mat));
+  }
+
+  const slices = [];
+  let sliceStart = performance.now();
+  const manager = createCityPbrManager({
+    renderer: { capabilities: { getMaxAnisotropy: () => 8 } },
+    maxAnisotropy: 4,
+    yieldSlice: () => {
+      slices.push(performance.now() - sliceStart);
+      return new Promise((resolve) =>
+        setTimeout(() => {
+          sliceStart = performance.now();
+          resolve();
+        }, 0),
+      );
+    },
+  });
+
+  const stats = await manager.applyToScene(scene);
+  slices.push(performance.now() - sliceStart);
+  assert.equal(stats.setsLoaded, 6);
+  assert.equal(stats.materialsBound, 6);
+  assert.ok(
+    slices.length > Object.keys(CITY_PBR_SETS).length,
+    `expected intra-set row yields (>6 slices), got ${slices.length}`,
+  );
+  const longTasks = slices.filter((ms) => ms >= 50);
+  assert.equal(
+    longTasks.length,
+    0,
+    `expected zero >=50 ms Long Task slices, got ${longTasks.map((ms) => ms.toFixed(2)).join(', ')}`,
+  );
+  manager.dispose();
+
+  // Mid-synthesis dispose cancels remaining rows and leaves zero leaked DataTextures
+  clearCityPbrBufferCache();
+  const disposeScene = new THREE.Group();
+  const disposeMat = new THREE.MeshStandardMaterial({ name: 'dispose-test' });
+  disposeMat.userData = { pbrSet: 'masonry' };
+  disposeScene.add(new THREE.Mesh(geo, disposeMat));
+
+  let disposeYields = 0;
+  const disposingManager = createCityPbrManager({
+    sliceBudgetMs: 0,
+    yieldSlice: () => {
+      disposeYields += 1;
+      if (disposeYields === 2) {
+        disposingManager.dispose();
+      }
+      return Promise.resolve();
+    },
+  });
+  const disposeStats = await disposingManager.applyToScene(disposeScene);
+  assert.deepEqual(disposeStats, { setsLoaded: 0, materialsBound: 0 });
+  assert.equal(disposeYields, 2, 'expected row loop to stop immediately after dispose()');
+  assert.equal(disposingManager.getLoadedTextures().length, 0);
+  assert.equal(disposeMat.map, null);
+
+  // Mid-synthesis context loss cancels remaining rows cleanly and allows retry after restore
+  clearCityPbrBufferCache();
+  let contextLost = false;
+  let lostYields = 0;
+  const ctxScene = new THREE.Group();
+  const ctxMat = new THREE.MeshStandardMaterial({ name: 'ctx-test' });
+  ctxMat.userData = { pbrSet: 'plaster' };
+  ctxScene.add(new THREE.Mesh(geo, ctxMat));
+
+  const ctxManager = createCityPbrManager({
+    sliceBudgetMs: 0,
+    isContextLost: () => contextLost,
+    yieldSlice: () => {
+      lostYields += 1;
+      if (lostYields === 2) {
+        contextLost = true;
+      }
+      return Promise.resolve();
+    },
+  });
+  const lostStats = await ctxManager.applyToScene(ctxScene);
+  assert.deepEqual(lostStats, { setsLoaded: 0, materialsBound: 0 });
+  assert.equal(lostYields, 2, 'expected row loop to stop immediately after context loss');
+  assert.equal(ctxManager.getLoadedTextures().length, 0);
+  assert.equal(ctxMat.map, null);
+
+  contextLost = false;
+  const restoredStats = await ctxManager.applyToScene(ctxScene);
+  assert.equal(restoredStats.setsLoaded, 1);
+  assert.equal(restoredStats.materialsBound, 1);
+  assert.equal(ctxManager.getLoadedTextures().length, 3);
+  ctxManager.dispose();
+  geo.dispose();
+  for (const mat of [...materials, disposeMat, ctxMat]) {
+    mat.dispose();
+  }
 });
