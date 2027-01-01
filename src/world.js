@@ -2977,8 +2977,13 @@ export function createWorld(canvas, names, initialGraphics) {
       fireworks?.update(ambientDt);
       fountainSparkles?.update(ambientTime);
       fireflies?.update(ambientTime);
-      gothicCastle?.updateCandles(ambientTime, reducedMotionActive);
-      wizardingVillage?.updateAtmosphere(ambientTime, reducedMotionActive);
+      gothicCastle?.updateCandles(ambientTime, reducedMotionActive, camera.position, graphics);
+      wizardingVillage?.updateAtmosphere(
+        ambientTime,
+        reducedMotionActive,
+        camera.position,
+        graphics,
+      );
       const nameplateBatch = npcSystem ?? characters.nameplateBatch;
       nameplateBatch?.beginNameplateFrame?.();
       try {

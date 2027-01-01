@@ -13,6 +13,7 @@ import {
   WIZARDING_MODULE_KINDS,
 } from '../shared/wizarding-colliders.js';
 import { buildElevationMapGeometry, classifyElevationTier } from '../src/district-map-elevation.js';
+import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
 import {
   buildWizardingVillageModules,
@@ -20,6 +21,7 @@ import {
   createWizardingAtmosphere,
   deriveWizardingAtmosphereZones,
   WIZARDING_DRAW_CALL_CEILING,
+  WIZARDING_LOD_HYSTERESIS,
   WIZARDING_MATERIAL_CEILING,
   WIZARDING_TRIANGLE_CEILING,
 } from '../src/wizarding-village-modules.js';
@@ -1121,5 +1123,145 @@ test('buildCrookedStorefront anchors shop signs, adds underside corbels, and kee
 
       topY += storyHeight;
     }
+  }
+});
+
+test('createWizardingAtmosphere short-circuits reducedMotion after one static pose and gates updates by camera distance with hysteresis', () => {
+  const atm = createWizardingAtmosphere(district.wizardingModules);
+  try {
+    const bodyMeshes = atm.group.children.filter(
+      (c) => c.isInstancedMesh && c.name.startsWith('wizarding-candles-body:'),
+    );
+    const flameMeshes = atm.group.children.filter(
+      (c) => c.isInstancedMesh && c.name.startsWith('wizarding-candles-flame:'),
+    );
+    const sparkleClouds = atm.group.children.filter((c) => c.isPoints);
+    assert.equal(bodyMeshes.length, 2);
+    assert.equal(flameMeshes.length, 2);
+    assert.equal(sparkleClouds.length, 2);
+
+    // 1. Reduced motion writes static pose at most once on transition, then 0 times on later calls
+    const vBeforeRm = bodyMeshes.map((m) => m.instanceMatrix.version);
+    const fBeforeRm = flameMeshes.map((m) => m.instanceMatrix.version);
+    atm.update(1.5, { reducedMotion: true });
+    assert.deepEqual(
+      bodyMeshes.map((m) => m.instanceMatrix.version),
+      vBeforeRm.map((v) => v + 1),
+      'first reducedMotion call should apply static pose once',
+    );
+    assert.deepEqual(
+      flameMeshes.map((m) => m.instanceMatrix.version),
+      fBeforeRm.map((v) => v + 1),
+    );
+    assert.equal(sparkleClouds[0].material.uniforms.uTime.value, 0);
+
+    const vAfterFirstRm = bodyMeshes.map((m) => m.instanceMatrix.version);
+    const fAfterFirstRm = flameMeshes.map((m) => m.instanceMatrix.version);
+    atm.update(2.5, { reducedMotion: true });
+    atm.update(3.5, { reducedMotion: true });
+    assert.deepEqual(
+      bodyMeshes.map((m) => m.instanceMatrix.version),
+      vAfterFirstRm,
+      'subsequent reducedMotion calls must trigger 0 body matrix uploads',
+    );
+    assert.deepEqual(
+      flameMeshes.map((m) => m.instanceMatrix.version),
+      fAfterFirstRm,
+      'subsequent reducedMotion calls must trigger 0 flame matrix uploads',
+    );
+
+    // Returning to normal motion resumes per-frame updates
+    atm.update(4.0, { reducedMotion: false });
+    assert.deepEqual(
+      bodyMeshes.map((m) => m.instanceMatrix.version),
+      vAfterFirstRm.map((v) => v + 1),
+    );
+    assert.ok(Math.abs(sparkleClouds[0].material.uniforms.uTime.value - 4.0) < 1e-6);
+
+    // 2. Camera distance culling with hysteresis
+    const targetBody = bodyMeshes[0];
+    const targetFlame = flameMeshes[0];
+    const { center, radius } = targetBody.boundingSphere;
+    const cullDist = GRAPHICS_PRESETS.low.overlayCullDistance;
+    const halfHyst = WIZARDING_LOD_HYSTERESIS * 0.5;
+
+    const farCam = new THREE.Vector3(0, 1.65, -3);
+    const vBeforeFar = bodyMeshes.map((m) => m.instanceMatrix.version);
+    const uTimeBeforeFar = sparkleClouds[0].material.uniforms.uTime.value;
+    atm.update(5.0, { reducedMotion: false, cameraPosition: farCam, cullDistance: cullDist });
+    assert.deepEqual(
+      bodyMeshes.map((m) => m.instanceMatrix.version),
+      vBeforeFar,
+      'all wizarding candle zones at Plaza spawn on low preset must trigger 0 GPU uploads',
+    );
+    for (const m of bodyMeshes) assert.equal(m.visible, false);
+    for (const m of flameMeshes) assert.equal(m.visible, false);
+    for (const p of sparkleClouds) assert.equal(p.visible, false);
+    assert.equal(sparkleClouds[0].material.uniforms.uTime.value, uTimeBeforeFar);
+
+    // Hysteresis band keeps culled zone culled
+    const bandCam = new THREE.Vector3(center.x + cullDist + radius, 1.65, center.z);
+    atm.update(6.0, { reducedMotion: false, cameraPosition: bandCam, cullDistance: cullDist });
+    assert.equal(targetBody.visible, false);
+    assert.equal(targetBody.instanceMatrix.version, vBeforeFar[0]);
+
+    // Growing density while culled defers upload until re-entry
+    atm.setDensity(0.25);
+    atm.setDensity(1.0);
+    assert.equal(targetBody.visible, false);
+    assert.equal(targetBody.instanceMatrix.version, vBeforeFar[0]);
+
+    // Crossing inside overlayCullDistance + radius - halfHysteresis restores visibility and updates
+    const nearCam = new THREE.Vector3(center.x + cullDist + radius - halfHyst - 2, 1.65, center.z);
+    atm.update(7.0, { reducedMotion: false, cameraPosition: nearCam, cullDistance: cullDist });
+    assert.equal(targetBody.visible, true);
+    assert.equal(targetFlame.visible, true);
+    assert.equal(targetBody.instanceMatrix.version, vBeforeFar[0] + 1);
+    assert.ok(Math.abs(sparkleClouds[0].material.uniforms.uTime.value - 7.0) < 1e-6);
+
+    // Omitting cameraPosition un-culls all zones and updates normally
+    atm.update(8.0, { reducedMotion: false, cameraPosition: farCam, cullDistance: cullDist });
+    assert.equal(targetBody.visible, false);
+    const vBeforeUnbounded = bodyMeshes.map((m) => m.instanceMatrix.version);
+    atm.update(9.0, { reducedMotion: false });
+    for (const m of bodyMeshes) assert.equal(m.visible, true);
+    assert.deepEqual(
+      bodyMeshes.map((m) => m.instanceMatrix.version),
+      vBeforeUnbounded.map((v) => v + 1),
+    );
+  } finally {
+    atm.dispose();
+  }
+});
+
+test('buildWizardingVillageRuntime gates distant atmosphere updates via updateLod cache and explicit camera args', () => {
+  const scene = new THREE.Scene();
+  const runtime = buildWizardingVillageRuntime(scene, district.wizardingModules);
+  try {
+    const atmGroup = scene.children.find((c) => c.name === 'WizardingVillageAtmosphere');
+    assert.ok(atmGroup);
+    const bodyMeshes = atmGroup.children.filter(
+      (c) => c.isInstancedMesh && c.name.startsWith('wizarding-candles-body:'),
+    );
+    const spawn = new THREE.Vector3(0, 1.65, -3);
+    const v0 = bodyMeshes.map((m) => m.instanceMatrix.version);
+
+    runtime.updateLod(spawn, GRAPHICS_PRESETS.low);
+    runtime.updateAtmosphere(1.0, false);
+    assert.deepEqual(
+      bodyMeshes.map((m) => m.instanceMatrix.version),
+      v0,
+      'distant wizarding atmosphere must trigger 0 uploads on low preset after updateLod',
+    );
+    assert.equal(runtime.getAtmosphereStats().drawCalls, 0);
+
+    // Moving camera into the village restores visibility and updates matrices
+    const villageCam = new THREE.Vector3(-250, 9.7, -225);
+    runtime.updateAtmosphere(2.0, false, villageCam, GRAPHICS_PRESETS.low);
+    assert.equal(bodyMeshes[0].visible, true);
+    assert.equal(bodyMeshes[0].instanceMatrix.version, v0[0] + 1);
+    assert.ok(runtime.getAtmosphereStats().drawCalls > 0);
+  } finally {
+    runtime.dispose();
   }
 });
