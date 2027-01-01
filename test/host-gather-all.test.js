@@ -10,6 +10,7 @@ const MESSAGES_EN_HUD = MESSAGES.en;
 const MESSAGES_KO_HUD = MESSAGES.ko;
 
 import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 const HANGUL = /[가-힣]/;
 const SERVER_OPTIONS = {
@@ -18,81 +19,6 @@ const SERVER_OPTIONS = {
   joinRateBurst: 64,
   joinRateIntervalMs: 500,
 };
-
-function makeMockElement(tagName, id = '') {
-  const attrs = new Map();
-  const children = [];
-  const listeners = new Map();
-  const classes = new Set();
-  const el = {
-    tagName: String(tagName).toUpperCase(),
-    id,
-    type: '',
-    className: '',
-    textContent: '',
-    title: '',
-    placeholder: '',
-    value: '',
-    hidden: false,
-    disabled: false,
-    open: false,
-    dataset: {},
-    children,
-    classList: {
-      add: (...c) => {
-        for (const item of c) classes.add(item);
-      },
-      remove: (...c) => {
-        for (const item of c) classes.delete(item);
-      },
-      toggle: (c, force) => {
-        const next = force === undefined ? !classes.has(c) : Boolean(force);
-        if (next) classes.add(c);
-        else classes.delete(c);
-        return next;
-      },
-      contains: (c) => classes.has(c),
-    },
-    setAttribute: (k, v) => attrs.set(k, String(v)),
-    getAttribute: (k) => attrs.get(k) ?? null,
-    hasAttribute: (k) => attrs.has(k),
-    removeAttribute: (k) => attrs.delete(k),
-    addEventListener: (type, fn) => {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    click: () => {
-      for (const fn of listeners.get('click') ?? []) fn({ target: el });
-    },
-    focus: () => {
-      el.focusCount += 1;
-      if (el.ownerDocument) el.ownerDocument.activeElement = el;
-    },
-    focusCount: 0,
-    contains: (node) => node === el || children.some((child) => child.contains(node)),
-    append: (...nodes) => {
-      for (const node of nodes) {
-        node.parentNode = el;
-        children.push(node);
-      }
-    },
-    querySelector: (selector) => {
-      if (!selector.startsWith('#')) return null;
-      const targetId = selector.slice(1);
-      const visit = (node) => {
-        if (node.id === targetId) return node;
-        for (const child of node.children) {
-          const found = visit(child);
-          if (found) return found;
-        }
-        return null;
-      };
-      return visit(el);
-    },
-    ownerDocument: null,
-  };
-  return el;
-}
 
 test('server gather_all invites eligible visitors, skips quiet/busy/blocked peers, and includes meeting spotId', async () => {
   const server = await startRoomServer(t, { ...SERVER_OPTIONS, gatherAllCooldownMs: 200 });
@@ -294,13 +220,17 @@ test('server gather_all rejects Busy or Quiet hosts with host_unavailable withou
 test('hud-room-switcher renders gather-all button only for custom-room host and manages cooldown + focus restoration', () => {
   setLocale('en');
   const doc = { activeElement: null };
-  const switcherEl = makeMockElement('details', 'hud-room-switcher');
-  const summaryEl = makeMockElement('summary', 'hud-room-summary');
-  const hostControlsEl = makeMockElement('div', 'hud-room-host-controls');
-  const gatherAllEl = makeMockElement('button', 'hud-room-gather-all');
-  const gatherStatusEl = makeMockElement('p', 'hud-room-gather-status');
-  const muteAllEl = makeMockElement('button', 'hud-room-mute-all');
-  const lowerAllHandsEl = makeMockElement('button', 'hud-room-lower-all-hands');
+  const switcherEl = createSimpleMockElement('details', {
+    id: 'hud-room-switcher',
+    querySelectorIncludesSelf: true,
+  });
+  switcherEl.open = true;
+  const summaryEl = createSimpleMockElement('summary', { id: 'hud-room-summary' });
+  const hostControlsEl = createSimpleMockElement('div', { id: 'hud-room-host-controls' });
+  const gatherAllEl = createSimpleMockElement('button', { id: 'hud-room-gather-all' });
+  const gatherStatusEl = createSimpleMockElement('p', { id: 'hud-room-gather-status' });
+  const muteAllEl = createSimpleMockElement('button', { id: 'hud-room-mute-all' });
+  const lowerAllHandsEl = createSimpleMockElement('button', { id: 'hud-room-lower-all-hands' });
   for (const el of [
     switcherEl,
     summaryEl,
@@ -396,13 +326,17 @@ test('hud-room-switcher renders gather-all button only for custom-room host and 
 test('hud-room-switcher disables gather-all with localized hint and restores focus when host is Busy or in Quiet mode', () => {
   setLocale('en');
   const doc = { activeElement: null };
-  const switcherEl = makeMockElement('details', 'hud-room-switcher');
-  const summaryEl = makeMockElement('summary', 'hud-room-summary');
-  const hostControlsEl = makeMockElement('div', 'hud-room-host-controls');
-  const gatherAllEl = makeMockElement('button', 'hud-room-gather-all');
-  const gatherStatusEl = makeMockElement('p', 'hud-room-gather-status');
-  const muteAllEl = makeMockElement('button', 'hud-room-mute-all');
-  const lowerAllHandsEl = makeMockElement('button', 'hud-room-lower-all-hands');
+  const switcherEl = createSimpleMockElement('details', {
+    id: 'hud-room-switcher',
+    querySelectorIncludesSelf: true,
+  });
+  switcherEl.open = true;
+  const summaryEl = createSimpleMockElement('summary', { id: 'hud-room-summary' });
+  const hostControlsEl = createSimpleMockElement('div', { id: 'hud-room-host-controls' });
+  const gatherAllEl = createSimpleMockElement('button', { id: 'hud-room-gather-all' });
+  const gatherStatusEl = createSimpleMockElement('p', { id: 'hud-room-gather-status' });
+  const muteAllEl = createSimpleMockElement('button', { id: 'hud-room-mute-all' });
+  const lowerAllHandsEl = createSimpleMockElement('button', { id: 'hud-room-lower-all-hands' });
   for (const el of [
     switcherEl,
     summaryEl,

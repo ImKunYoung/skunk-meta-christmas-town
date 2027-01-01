@@ -11,38 +11,12 @@ import {
   syncVoiceBadgeA11y,
 } from '../src/voice-badge.js';
 import { withMockDom } from './helpers/mock-dom.js';
-
-function makeMockElement(tag = 'span') {
-  const attrs = new Map();
-  const children = [];
-  return {
-    tagName: tag,
-    dataset: {},
-    children,
-    setAttribute(name, value) {
-      attrs.set(name, String(value));
-    },
-    getAttribute(name) {
-      return attrs.has(name) ? attrs.get(name) : null;
-    },
-    removeAttribute(name) {
-      attrs.delete(name);
-    },
-    hasAttribute(name) {
-      return attrs.has(name);
-    },
-    append(...nodes) {
-      children.push(...nodes);
-    },
-  };
-}
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 function makeMockDoc() {
   return {
     createElementNS(ns, tag) {
-      const el = makeMockElement(tag);
-      el.namespaceURI = ns;
-      return el;
+      return createSimpleMockElement(tag, { ns });
     },
   };
 }
@@ -77,7 +51,7 @@ test('createVoiceIcon and createVoiceIconGroup build aria-hidden SVG icons inclu
 });
 
 test('applyVoiceDataset normalizes voice flags and suppresses speaking when muted or mic is off', () => {
-  const el = makeMockElement('li');
+  const el = createSimpleMockElement('li');
 
   const idle = applyVoiceDataset(el, {});
   assert.deepEqual(idle, { mic: false, speaking: false, muted: false });
@@ -93,7 +67,7 @@ test('applyVoiceDataset normalizes voice flags and suppresses speaking when mute
 });
 
 test('syncVoiceBadgeA11y exposes role="img" with localized label when active and hides when idle', () => {
-  const badge = makeMockElement('span');
+  const badge = createSimpleMockElement('span');
 
   for (const locale of ['en', 'ko']) {
     const labels = {
@@ -201,7 +175,7 @@ test('HTML sprite, CSS rules, and shared imports keep roster and nameplate voice
 });
 
 test('syncVoiceBadgeA11y performs zero attribute writes on repeated identical calls and updates cleanly on state or locale changes', () => {
-  const base = makeMockElement('span');
+  const base = createSimpleMockElement('span');
   let attrWrites = 0;
   const badge = {
     ...base,
