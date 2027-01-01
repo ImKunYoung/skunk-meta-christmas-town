@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../shared/voice.js';
 import { createActiveSpeakerHudController } from '../src/active-speaker-hud.js';
@@ -42,7 +43,7 @@ async function expectNoBinaryFrame(client, waitMs = 120) {
   );
 }
 
-function makeMockElement(tagName, id = '') {
+function makeMockElement(tagName, id = '', ownerDocument = null) {
   const attrs = new Map();
   const children = [];
   const listeners = new Map();
@@ -51,6 +52,7 @@ function makeMockElement(tagName, id = '') {
   const el = {
     tagName: String(tagName).toUpperCase(),
     id,
+    ownerDocument,
     type: '',
     className: '',
     textContent: '',
@@ -133,6 +135,16 @@ function makeMockElement(tagName, id = '') {
     },
     click() {
       el.dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
+    },
+    focus() {
+      if (el.ownerDocument) {
+        el.ownerDocument.activeElement = el;
+      }
+    },
+    blur() {
+      if (el.ownerDocument?.activeElement === el) {
+        el.ownerDocument.activeElement = null;
+      }
     },
     getBoundingClientRect() {
       return { left: 100, top: 40, width: 120, height: 28, right: 220, bottom: 68 };
@@ -512,6 +524,110 @@ test('client: voice-zone-shell renders inline Leave spotlight button only for gu
   });
   assert.equal(spotlightBadgeEl.hidden, true);
   assert.equal(spotlightLeaveButtonEl.hidden, true);
+});
+
+test('client: voice-zone-shell restores focus to HUD candidates or fallback before hiding Leave spotlight button and meets target-min sizing', () => {
+  setLocale('en');
+  const doc = makeMockDoc();
+  let mode = 'spotlight';
+  let fallbackCalls = 0;
+
+  const badgeEl = makeMockElement('div', 'private-zone-badge', doc);
+  const labelEl = makeMockElement('span', 'private-zone-label', doc);
+  const spotlightBadgeEl = makeMockElement('div', 'spotlight-zone-badge', doc);
+  const spotlightLabelEl = makeMockElement('span', 'spotlight-zone-label', doc);
+  const spotlightLeaveButtonEl = makeMockElement('button', 'spotlight-leave-btn', doc);
+  spotlightBadgeEl.append(spotlightLabelEl, spotlightLeaveButtonEl);
+
+  const micButton = makeMockElement('button', 'mic-toggle', doc);
+  const voiceButton = makeMockElement('button', 'voice-toggle', doc);
+  const hudTitle = makeMockElement('button', 'hud-title', doc);
+
+  const ctrl = createVoiceZoneShellController({
+    badgeEl,
+    labelEl,
+    spotlightBadgeEl,
+    spotlightLabelEl,
+    spotlightLeaveButtonEl,
+    spotlightLeaveFocusCandidates: [micButton, voiceButton, hudTitle],
+    spotlightLeaveFocusFallback: () => {
+      fallbackCalls += 1;
+      doc.activeElement = null;
+    },
+    t,
+    localizeSpot: (s) => s,
+    getSelfBroadcastMode: () => mode,
+    onLeaveSpotlight: () => {
+      mode = null;
+      ctrl.render();
+    },
+  });
+
+  // 1. Clicking Leave spotlight while focused moves focus to the first focusable candidate.
+  ctrl.render();
+  assert.equal(spotlightBadgeEl.hidden, false);
+  assert.equal(spotlightLeaveButtonEl.hidden, false);
+  spotlightLeaveButtonEl.focus();
+  assert.equal(doc.activeElement, spotlightLeaveButtonEl);
+
+  spotlightLeaveButtonEl.click();
+  assert.equal(spotlightLeaveButtonEl.hidden, true);
+  assert.equal(spotlightBadgeEl.hidden, true);
+  assert.equal(doc.activeElement, micButton);
+  assert.equal(fallbackCalls, 0);
+
+  // 2. Switching from spotlight to megaphone hides only the button and skips disabled candidates.
+  mode = 'spotlight';
+  ctrl.render();
+  spotlightLeaveButtonEl.focus();
+  assert.equal(doc.activeElement, spotlightLeaveButtonEl);
+  micButton.disabled = true;
+
+  mode = 'megaphone';
+  ctrl.render();
+  assert.equal(spotlightBadgeEl.hidden, false);
+  assert.equal(spotlightLeaveButtonEl.hidden, true);
+  assert.equal(doc.activeElement, voiceButton);
+  assert.equal(fallbackCalls, 0);
+
+  // 3. Entering a private zone when all candidates are unavailable invokes fallback instead of dropping focus.
+  mode = 'spotlight';
+  ctrl.render();
+  spotlightLeaveButtonEl.focus();
+  assert.equal(doc.activeElement, spotlightLeaveButtonEl);
+  voiceButton.hidden = true;
+  hudTitle.hidden = true;
+
+  ctrl.sync({
+    x: PRIVATE_ZONE.x,
+    north: PRIVATE_ZONE.north,
+    floor: PRIVATE_ZONE.floor ?? 0,
+  });
+  assert.equal(spotlightLeaveButtonEl.hidden, true);
+  assert.equal(spotlightBadgeEl.hidden, true);
+  assert.equal(fallbackCalls, 1);
+
+  // 4. Verify .target-min markup, coarse-pointer --touch-min CSS, and hud-session focus wiring.
+  const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const leaveBtnMatch = hudShellSrc.match(/<button\b[^>]*id="spotlight-leave-btn"[^>]*>/);
+  assert.ok(leaveBtnMatch, 'expected #spotlight-leave-btn in src/hud-shell.js');
+  assert.match(leaveBtnMatch[0], /\bclass="[^"]*\btarget-min\b[^"]*"/);
+
+  const hudShellCss = readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  const coarseStart = hudShellCss.indexOf('@media (pointer: coarse) {');
+  assert.ok(coarseStart >= 0, 'expected @media (pointer: coarse) block in src/hud-shell.css');
+  const coarseBlock = hudShellCss.slice(coarseStart, coarseStart + 2000);
+  assert.match(
+    coarseBlock,
+    /\.spotlight-leave-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/s,
+  );
+
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSessionSrc,
+    /spotlightLeaveFocusCandidates:\s*\[micButton,\s*voiceButton,\s*hudTitle\]/,
+  );
+  assert.match(hudSessionSrc, /spotlightLeaveFocusFallback:\s*focusWorld/);
 });
 
 test('client: active-speaker-hud renders Megaphone and Spotlight tags and passes chip element on click', () => {

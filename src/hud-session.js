@@ -942,6 +942,8 @@ export function createHudSession(bridge) {
     spotlightBadgeEl: spotlightZoneBadge,
     spotlightLabelEl: spotlightZoneLabel,
     spotlightLeaveButtonEl: get('spotlight-leave-btn'),
+    spotlightLeaveFocusCandidates: [micButton, voiceButton, hudTitle],
+    spotlightLeaveFocusFallback: focusWorld,
     voiceRangeHintEl: null,
     announcer,
     t,

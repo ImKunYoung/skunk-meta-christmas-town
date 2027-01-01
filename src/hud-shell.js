@@ -215,7 +215,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 <div id="spotlight-zone-badge" class="spotlight-zone-badge plaque" hidden>
 <span class="spotlight-zone-dot" aria-hidden="true"></span>
 <span id="spotlight-zone-label" class="spotlight-zone-label"></span>
-<button id="spotlight-leave-btn" type="button" class="spotlight-leave-btn" data-i18n="voice.leaveSpotlight" hidden>Leave spotlight</button>
+<button id="spotlight-leave-btn" type="button" class="spotlight-leave-btn target-min" data-i18n="voice.leaveSpotlight" hidden>Leave spotlight</button>
 </div>
 <p id="mic-status" class="plaque"></p>
 </div>
