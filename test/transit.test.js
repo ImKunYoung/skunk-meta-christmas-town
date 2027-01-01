@@ -2130,9 +2130,92 @@ test('trolley and gondola templates have zero floating parts, zero wheel embeddi
     assert.deepEqual(disconnected, [], `${label} must have 0 floating/disconnected parts`);
   };
 
+  const assertNoCrossMaterialCoplanarFaces = (parts, label, eps = 1e-4) => {
+    const boxes = parts
+      .filter((p) => p.kind === 'box' && !p.rotateX)
+      .map((p) => ({ part: p, box: partToAabb(p) }));
+    const overlaps = [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        if (a.part.bucket === b.part.bucket) continue;
+        const checks = [
+          [
+            'minX',
+            a.box.minX,
+            b.box.minX,
+            [a.box.minY, a.box.maxY],
+            [b.box.minY, b.box.maxY],
+            [a.box.minZ, a.box.maxZ],
+            [b.box.minZ, b.box.maxZ],
+          ],
+          [
+            'maxX',
+            a.box.maxX,
+            b.box.maxX,
+            [a.box.minY, a.box.maxY],
+            [b.box.minY, b.box.maxY],
+            [a.box.minZ, a.box.maxZ],
+            [b.box.minZ, b.box.maxZ],
+          ],
+          [
+            'minY',
+            a.box.minY,
+            b.box.minY,
+            [a.box.minX, a.box.maxX],
+            [b.box.minX, b.box.maxX],
+            [a.box.minZ, a.box.maxZ],
+            [b.box.minZ, b.box.maxZ],
+          ],
+          [
+            'maxY',
+            a.box.maxY,
+            b.box.maxY,
+            [a.box.minX, a.box.maxX],
+            [b.box.minX, b.box.maxX],
+            [a.box.minZ, a.box.maxZ],
+            [b.box.minZ, b.box.maxZ],
+          ],
+          [
+            'minZ',
+            a.box.minZ,
+            b.box.minZ,
+            [a.box.minX, a.box.maxX],
+            [b.box.minX, b.box.maxX],
+            [a.box.minY, a.box.maxY],
+            [b.box.minY, b.box.maxY],
+          ],
+          [
+            'maxZ',
+            a.box.maxZ,
+            b.box.maxZ,
+            [a.box.minX, a.box.maxX],
+            [b.box.minX, b.box.maxX],
+            [a.box.minY, a.box.maxY],
+            [b.box.minY, b.box.maxY],
+          ],
+        ];
+        for (const [face, v1, v2, r1a, r1b, r2a, r2b] of checks) {
+          if (Math.abs(v1 - v2) < eps) {
+            const ov1 = Math.min(r1a[1], r1b[1]) - Math.max(r1a[0], r1b[0]);
+            const ov2 = Math.min(r2a[1], r2b[1]) - Math.max(r2a[0], r2b[0]);
+            if (ov1 > eps && ov2 > eps) {
+              overlaps.push(
+                `${face}=${v1.toFixed(4)}: ${a.part.name}(${a.part.bucket}) vs ${b.part.name}(${b.part.bucket})`,
+              );
+            }
+          }
+        }
+      }
+    }
+    assert.deepEqual(overlaps, [], `${label} must have 0 cross-material coplanar face overlaps`);
+  };
+
   // 1. Trolley template audit
   const trolleyParts = getTrolleyTemplateParts();
   assertSingleConnectedComponent(trolleyParts, 'trolley template');
+  assertNoCrossMaterialCoplanarFaces(trolleyParts, 'trolley template');
 
   const trolleyByName = new Map(trolleyParts.map((p) => [p.name, partToAabb(p)]));
   const woodDeck = trolleyByName.get('wood-deck');
@@ -2162,9 +2245,11 @@ test('trolley and gondola templates have zero floating parts, zero wheel embeddi
     }
   }
 
-  // Side pillars reach roof bottom (Y = 3.230), include rear pillar at z = +1.94,
-  // and side window header beams close the gap above the side windows up to the roof
-  const expectedPillarZs = [-1.94, -0.94, 0.06, 1.06, 1.94];
+  // Side pillars reach roof bottom (Y = 3.230), close cabin-lower corners at |Z| = 2.30,
+  // center interior pillars symmetrically between side windows, and side window header beams
+  // close the gap above the side windows up to the roof
+  const cabinLower = trolleyByName.get('cabin-lower');
+  const expectedPillarZs = [-2.25, -1.0, 0.0, 1.0, 2.25];
   for (const side of ['left', 'right']) {
     const header = trolleyByName.get(`side-header-${side}`);
     assert.ok(header, `missing side-header-${side}`);
@@ -2176,10 +2261,35 @@ test('trolley and gondola templates have zero floating parts, zero wheel embeddi
       const pillar = trolleyByName.get(`side-pillar-${side}-${pz}`);
       assert.ok(pillar, `missing side-pillar-${side}-${pz}`);
       assert.ok(
+        Math.abs(pillar.minY - cabinLower.maxY) < 1e-9,
+        `side-pillar-${side}-${pz} bottom (${pillar.minY}) must meet cabin-lower top (${cabinLower.maxY})`,
+      );
+      assert.ok(
         Math.abs(pillar.maxY - mainRoof.minY) < 1e-9,
         `side-pillar-${side}-${pz} top (${pillar.maxY}) must meet roof bottom (${mainRoof.minY})`,
       );
     }
+    const rearCorner = trolleyByName.get(`side-pillar-${side}--2.25`);
+    const frontCorner = trolleyByName.get(`side-pillar-${side}-2.25`);
+    assert.ok(
+      Math.abs(rearCorner.minZ - cabinLower.minZ) < 1e-9,
+      `side-pillar-${side}--2.25 minZ (${rearCorner.minZ}) must close cabin-lower rear corner (${cabinLower.minZ})`,
+    );
+    assert.ok(
+      Math.abs(frontCorner.maxZ - cabinLower.maxZ) < 1e-9,
+      `side-pillar-${side}-2.25 maxZ (${frontCorner.maxZ}) must close cabin-lower front corner (${cabinLower.maxZ})`,
+    );
+  }
+
+  // Balcony end rails seat into both wood-deck (top 0.810) and balcony-end-rail-trim (bottom 1.600)
+  for (const endLabel of ['rear', 'front']) {
+    const endRailIron = trolleyByName.get(`balcony-end-rail-iron-${endLabel}`);
+    const endRailTrim = trolleyByName.get(`balcony-end-rail-trim-${endLabel}`);
+    assert.ok(endRailIron && endRailTrim, `missing balcony end rail parts for ${endLabel}`);
+    assert.ok(
+      endRailIron.minY < woodDeck.maxY && endRailIron.maxY > endRailTrim.minY,
+      `balcony-end-rail-iron-${endLabel} [${endRailIron.minY}, ${endRailIron.maxY}] must seat into wood-deck (${woodDeck.maxY}) and trim (${endRailTrim.minY})`,
+    );
   }
 
   // Articulated scissor pantograph connects base insulator (Y = 3.790) to collector shoe (Y = 4.650)
@@ -2251,6 +2361,7 @@ test('trolley and gondola templates have zero floating parts, zero wheel embeddi
   // 2. Gondola template audit
   const gondolaParts = getGondolaTemplateParts();
   assertSingleConnectedComponent(gondolaParts, 'gondola template');
+  assertNoCrossMaterialCoplanarFaces(gondolaParts, 'gondola template');
 
   const gondolaByName = new Map(gondolaParts.map((p) => [p.name, partToAabb(p)]));
   const cabinRoof = gondolaByName.get('cabin-roof');

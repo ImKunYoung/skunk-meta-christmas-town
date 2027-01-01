@@ -270,10 +270,10 @@ export function getTrolleyTemplateParts() {
   const pillarCenterY = (cabinLowerTopY + roofBottomY) / 2; // 2.5375
 
   addBox('cabin-lower', 2.38, cabinLowerHeight, 4.6, 0, cabinLowerY, 0, 'body');
-  addBox('cabin-belt-trim', 2.44, 0.14, 4.7, 0, 1.88, 0, 'trim');
+  addBox('cabin-belt-trim', 2.48, 0.14, 4.7, 0, 1.88, 0, 'trim');
 
   // Glowing cabin windows along both sides, side window header beams, & full-height side pillars
-  const pillarZs = [-1.94, -0.94, 0.06, 1.06, 1.94];
+  const pillarZs = [-2.25, -1.0, 0.0, 1.0, 2.25];
   const sideHeaderBottomY = 2.86;
   const sideHeaderTopY = 3.24;
   const sideHeaderHeight = sideHeaderTopY - sideHeaderBottomY; // 0.380 (closes gap to roof at 3.230)
@@ -318,7 +318,7 @@ export function getTrolleyTemplateParts() {
 
   addBox('main-roof', 2.58, roofHeight, 8.2, 0, roofCenterY, 0, 'roof');
   addBox('clerestory-roof', 1.85, clerestoryHeight, 6.4, 0, clerestoryCenterY, 0, 'body');
-  addBox('clerestory-windows', 1.92, 0.1, 6.5, 0, 3.5, 0, 'winGlow');
+  addBox('clerestory-windows', 1.92, 0.1, 6.5, 0, 3.53, 0, 'winGlow');
   for (const sx of [-1.31, 1.31]) {
     addBox(`roof-eave-${sx < 0 ? 'left' : 'right'}`, 0.09, 0.11, 8.25, sx, 3.32, 0, 'stripe');
   }
@@ -328,7 +328,7 @@ export function getTrolleyTemplateParts() {
     const endLabel = sz < 0 ? 'rear' : 'front';
     const endZ = sz * 4.02;
     addBox(`balcony-end-rail-trim-${endLabel}`, 2.38, 0.1, 0.1, 0, 1.65, endZ, 'trim');
-    addBox(`balcony-end-rail-iron-${endLabel}`, 2.38, 0.62, 0.08, 0, 1.15, endZ, 'iron');
+    addBox(`balcony-end-rail-iron-${endLabel}`, 2.36, 0.85, 0.08, 0, 1.22, endZ, 'iron');
     for (const sx of [-1.12, 1.12]) {
       const sideLabel = sx < 0 ? 'left' : 'right';
       addBox(`balcony-post-${endLabel}-${sideLabel}`, 0.09, 2.55, 0.09, sx, 2.02, endZ, 'iron');
@@ -638,10 +638,10 @@ export function getGondolaTemplateParts() {
     }
   }
   // Waist-high cabin walls & floor (floor top at y = CABLE_CABIN_OFFSET_Y = -4.070)
-  addBox('wall-rear', 2.42, 0.92, 0.12, 0, -3.65, -1.26, 'cabin');
-  addBox('wall-front', 2.42, 0.92, 0.12, 0, -3.65, 1.26, 'cabin');
-  addBox('wall-left', 0.12, 0.92, 2.4, -1.18, -3.65, 0, 'cabin');
-  addBox('wall-right', 0.12, 0.92, 2.4, 1.18, -3.65, 0, 'cabin');
+  addBox('wall-rear', 2.46, 0.92, 0.12, 0, -3.65, -1.26, 'cabin');
+  addBox('wall-front', 2.46, 0.92, 0.12, 0, -3.65, 1.26, 'cabin');
+  addBox('wall-left', 0.12, 0.92, 2.4, -1.17, -3.65, 0, 'cabin');
+  addBox('wall-right', 0.12, 0.92, 2.4, 1.17, -3.65, 0, 'cabin');
   addBox('cabin-floor', 2.48, floorHeight, 2.66, 0, floorCenterY, 0, 'gold');
   // Warm interior hanging lantern & suspension rod bridging roofBottomY (-1.840) to lanternTopY (-1.900)
   addBox('lantern-rod', 0.05, rodHeight, 0.05, 0, (rodTopY + rodBottomY) / 2, 0, 'iron');
