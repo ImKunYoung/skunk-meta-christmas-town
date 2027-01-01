@@ -1356,6 +1356,175 @@ export function clearGothicCastleCorridor(city) {
   return { trimmedRails, clearedSpires, splitRailTris };
 }
 
+const MIRADOR_WEST_X = -215.96;
+const MIRADOR_WEST_DECK_Y = 8.1;
+const WIZARDING_GATEWAY_NORTH_Z = -223.2;
+const WIZARDING_GATEWAY_SOUTH_Z = -218.8;
+const WIZARDING_GATEWAY_CENTER_Z = (WIZARDING_GATEWAY_NORTH_Z + WIZARDING_GATEWAY_SOUTH_Z) * 0.5;
+const WIZARDING_GATEWAY_INTERIOR_MARGIN = 0.25;
+
+function splitMiradorWestRailBarGeometry(geometry, northZ, southZ) {
+  const pos = geometry?.getAttribute?.('position');
+  if (!pos || pos.count < 3) return 0;
+  const index = geometry.getIndex();
+  const triCount = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
+  const spanningTris = [];
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = index ? index.getX(t * 3) : t * 3;
+    const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    const y0 = pos.getY(i0);
+    const y1 = pos.getY(i1);
+    const y2 = pos.getY(i2);
+    if (y0 < 8.3 || y0 > 9.3 || y1 < 8.3 || y1 > 9.3 || y2 < 8.3 || y2 > 9.3) {
+      continue;
+    }
+    const x0 = pos.getX(i0);
+    const x1 = pos.getX(i1);
+    const x2 = pos.getX(i2);
+    if (
+      x0 < MIRADOR_WEST_X - 0.3 ||
+      x0 > MIRADOR_WEST_X + 0.3 ||
+      x1 < MIRADOR_WEST_X - 0.3 ||
+      x1 > MIRADOR_WEST_X + 0.3 ||
+      x2 < MIRADOR_WEST_X - 0.3 ||
+      x2 > MIRADOR_WEST_X + 0.3
+    ) {
+      continue;
+    }
+    const z0 = pos.getZ(i0);
+    const z1 = pos.getZ(i1);
+    const z2 = pos.getZ(i2);
+    if (Math.min(z0, z1, z2) < northZ && Math.max(z0, z1, z2) > southZ) {
+      spanningTris.push([t, i0, i1, i2]);
+    }
+  }
+  if (spanningTris.length === 0) return 0;
+
+  // Clone vertices that need clamped Z copies (southZ for south run, northZ for north run).
+  const oldCount = pos.count;
+  const extraVerts = [];
+  const southCloneMap = new Map();
+  const northCloneMap = new Map();
+  const getClonedIndex = (origIdx, targetZ, map) => {
+    let cloned = map.get(origIdx);
+    if (cloned === undefined) {
+      cloned = oldCount + extraVerts.length;
+      extraVerts.push({ origIdx, targetZ });
+      map.set(origIdx, cloned);
+    }
+    return cloned;
+  };
+
+  const newIndices = index
+    ? Array.from(index.array)
+    : Array.from({ length: pos.count }, (_, i) => i);
+  for (const [t, i0, i1, i2] of spanningTris) {
+    const verts = [i0, i1, i2];
+    const southTri = verts.map((vi) =>
+      pos.getZ(vi) < WIZARDING_GATEWAY_CENTER_Z ? getClonedIndex(vi, southZ, southCloneMap) : vi,
+    );
+    const northTri = verts.map((vi) =>
+      pos.getZ(vi) > WIZARDING_GATEWAY_CENTER_Z ? getClonedIndex(vi, northZ, northCloneMap) : vi,
+    );
+    newIndices[t * 3] = southTri[0];
+    newIndices[t * 3 + 1] = southTri[1];
+    newIndices[t * 3 + 2] = southTri[2];
+    newIndices.push(northTri[0], northTri[1], northTri[2]);
+  }
+
+  const nextCount = oldCount + extraVerts.length;
+  for (const [attrName, attr] of Object.entries(geometry.attributes)) {
+    const itemSize = attr.itemSize;
+    const TypedArrayCtor = attr.array.constructor;
+    const nextArray = new TypedArrayCtor(nextCount * itemSize);
+    nextArray.set(attr.array);
+    for (let i = 0; i < extraVerts.length; i++) {
+      const { origIdx, targetZ } = extraVerts[i];
+      const dstBase = (oldCount + i) * itemSize;
+      const srcBase = origIdx * itemSize;
+      for (let k = 0; k < itemSize; k++) {
+        nextArray[dstBase + k] = attr.array[srcBase + k];
+      }
+      if (attrName === 'position') {
+        nextArray[dstBase + 2] = targetZ;
+      }
+    }
+    geometry.setAttribute(
+      attrName,
+      new THREE.BufferAttribute(nextArray, itemSize, attr.normalized),
+    );
+  }
+
+  const IndexCtor = nextCount > 65535 ? Uint32Array : Uint16Array;
+  geometry.setIndex(new THREE.BufferAttribute(new IndexCtor(newIndices), 1));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return spanningTris.length;
+}
+
+/**
+ * Opens the 4.40 m west gateway (z in [-223.20, -218.80], north [218.80, 223.20])
+ * in the Mirador del Café Oeste railing before static batching so wizarding-gateway-east
+ * is unobstructed without modifying ciudad.glb. Safe no-op once ciudad.glb is rebuilt.
+ */
+export function clearWizardingGatewayCorridor(city) {
+  let removedRails = 0;
+  let splitRailTris = 0;
+  if (!city) return { removedRails, splitRailTris };
+
+  city.updateMatrixWorld(true);
+  const blockingRails = [];
+  const bounds = new THREE.Box3();
+  const interiorNorthZ = WIZARDING_GATEWAY_NORTH_Z + WIZARDING_GATEWAY_INTERIOR_MARGIN;
+  const interiorSouthZ = WIZARDING_GATEWAY_SOUTH_Z - WIZARDING_GATEWAY_INTERIOR_MARGIN;
+
+  city.traverse((node) => {
+    if (node === city || !node.visible) return;
+    const { x, y, z } = node.position;
+
+    // 1. Remove west-edge Mirador railing run instances intersecting the gateway opening interior.
+    if (
+      Math.abs(x - MIRADOR_WEST_X) < 0.5 &&
+      Math.abs(y - MIRADOR_WEST_DECK_Y) < 0.25 &&
+      (node.isGroup || node.isMesh)
+    ) {
+      bounds.setFromObject(node);
+      if (!bounds.isEmpty()) {
+        if (bounds.min.z < interiorSouthZ && bounds.max.z > interiorNorthZ) {
+          blockingRails.push(node);
+          return;
+        }
+      } else if (z > interiorNorthZ && z < -216.0) {
+        blockingRails.push(node);
+        return;
+      }
+    }
+
+    // 2. Split continuous horizontal Mirador west rail bars inside City_Static_Consolidated across [-223.20, -218.80].
+    if (node.isMesh && node.geometry && x === 0 && y === 0 && z === 0) {
+      splitRailTris += splitMiradorWestRailBarGeometry(
+        node.geometry,
+        WIZARDING_GATEWAY_NORTH_Z,
+        WIZARDING_GATEWAY_SOUTH_Z,
+      );
+    }
+  });
+
+  for (const node of blockingRails) {
+    const parent = node.parent;
+    if (!parent) continue;
+    parent.remove(node);
+    removedRails += 1;
+  }
+
+  if (removedRails > 0 || splitRailTris > 0) {
+    city.updateMatrixWorld(true);
+  }
+  return { removedRails, splitRailTris };
+}
+
 export const INTERIOR_ZONE_FILL = 0.45;
 
 export const GOTHIC_HALL_BLOOM_ADJUSTMENT = Object.freeze({

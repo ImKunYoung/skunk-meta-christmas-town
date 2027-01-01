@@ -355,16 +355,16 @@ function buildVillageGateway(def, { geometries, materials }) {
   const pierOffset = openingWidth * 0.5 + pierWidth * 0.5;
   const archSpringY = floor + height - 1.45;
 
-  // Flush cobblestone threshold bridging Mirador del Café Oeste and the curved high street
+  // Raised cobblestone threshold sill (top at floor + 0.012) clearing Mirador deck (floor) and cobble-street (floor - 0.012)
   const [tx, tz] = toWorldXZ(0, 0);
   collector.pushBox(
-    [tx, floor - 0.16, tz],
+    [tx, floor - 0.148, tz],
     [openingWidth + pierWidth * 2 + 0.3, 0.32, thresholdHalfDepth * 2],
     stoneMat,
     { rotation: [0, yaw, 0], color: 0x6f687a },
   );
   farCollector.pushBox(
-    [tx, floor - 0.18, tz],
+    [tx, floor - 0.168, tz],
     [openingWidth + pierWidth * 2, 0.36, thresholdHalfDepth * 2],
     stoneMat,
     { rotation: [0, yaw, 0] },

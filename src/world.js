@@ -2405,6 +2405,7 @@ export function createWorld(canvas, names, initialGraphics) {
             applyCityRim,
             applyCityTriplanarShader,
             clearGothicCastleCorridor,
+            clearWizardingGatewayCorridor,
             getCityTriplanarLutsAsync,
             isEligibleTriplanarMaterial,
             isTriplanarEnabledForPreset,
@@ -2449,6 +2450,7 @@ export function createWorld(canvas, names, initialGraphics) {
           return;
         }
         clearGothicCastleCorridor(city);
+        clearWizardingGatewayCorridor(city);
         report({ stage: 'optimize', ratio: 0.9 });
         cityPbr?.dispose();
         cityPbr = createCityPbrManager({
