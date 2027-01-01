@@ -7,8 +7,6 @@ import { canStand, floorAt, moveFloor, regionAt, wizardingModules } from '../sha
 import { createNavigation } from '../shared/navigation-core.js';
 import {
   deriveWizardingColliders,
-  validateWizardingModule,
-  validateWizardingModules,
   WIZARDING_CLEARANCE,
   WIZARDING_MODULE_KINDS,
 } from '../shared/wizarding-colliders.js';
@@ -26,6 +24,10 @@ import {
   WIZARDING_MATERIAL_CEILING,
   WIZARDING_TRIANGLE_CEILING,
 } from '../src/wizarding-village-modules.js';
+import {
+  validateWizardingModule,
+  validateWizardingModules,
+} from './helpers/collider-validators.js';
 
 test('shared/wizarding-colliders.js has zero Three.js dependencies and registers all 5 wizarding kinds', () => {
   const source = readFileSync(new URL('../shared/wizarding-colliders.js', import.meta.url), 'utf8');

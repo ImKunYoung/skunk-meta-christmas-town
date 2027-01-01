@@ -1,6 +1,6 @@
-// Pure runtime collider derivation and discovery contract validation for
-// district.overlays and runtime: true benches. Shared by client and server
-// navigation (shared/navigation-core.js) with zero Three.js dependency.
+// Pure runtime collider derivation for district.overlays and
+// runtime: true benches. Shared by client and server navigation
+// (shared/navigation-core.js) with zero Three.js dependency.
 
 import { AXIS_ALIGN_EPS, pushRotatedBox } from './district-collider-primitives.js';
 import {
@@ -20,9 +20,6 @@ export { AXIS_ALIGN_EPS, pushRotatedBox };
 
 const DEDUPE_POS_EPS = 0.02;
 const DEDUPE_ANG_EPS = 0.01;
-
-const OVERLAY_DISCOVERY_TYPES = new Set(['spot', 'transit', 'structural']);
-const STRUCTURAL_OVERLAY_KINDS = new Set(['station-stair', 'terrace-bridge']);
 
 function deriveLanternPavilion(def, out) {
   const x = Number.isFinite(def.x) ? def.x : 0;
@@ -237,7 +234,7 @@ const OVERLAY_COLLIDER_BUILDERS = new Map([
   ['terrace-bridge', deriveZeroObstacles],
 ]);
 
-export const OVERLAY_COLLIDER_KINDS = Array.from(OVERLAY_COLLIDER_BUILDERS.keys());
+export const OVERLAY_COLLIDER_KINDS = Object.freeze(Array.from(OVERLAY_COLLIDER_BUILDERS.keys()));
 
 export function deriveOverlayColliders(overlays = []) {
   const out = { boxes: [], obbs: [], circles: [] };
@@ -361,47 +358,4 @@ export function deriveRuntimeColliders(district) {
     : staticCircles;
 
   return { boxes, obbs, circles };
-}
-
-export function validateOverlayDiscovery(overlay, { spotIds, transitPlatformIds } = {}) {
-  const errors = [];
-  if (!overlay || typeof overlay !== 'object') {
-    return ['overlay must be an object'];
-  }
-  const id = overlay.id ?? '<missing-id>';
-  const kind = overlay.kind;
-  if (!OVERLAY_COLLIDER_BUILDERS.has(kind)) {
-    errors.push(`overlay "${id}" has unsupported kind "${kind}"`);
-  }
-  const discovery = overlay.discovery;
-  if (!discovery || typeof discovery !== 'object') {
-    errors.push(`overlay "${id}" is missing a discovery descriptor`);
-    return errors;
-  }
-  if (!OVERLAY_DISCOVERY_TYPES.has(discovery.type)) {
-    errors.push(`overlay "${id}" has invalid discovery.type "${discovery.type}"`);
-    return errors;
-  }
-  if (STRUCTURAL_OVERLAY_KINDS.has(kind)) {
-    if (discovery.type !== 'structural') {
-      errors.push(`structural overlay "${id}" (${kind}) must have discovery.type === "structural"`);
-    }
-  } else if (kind === 'trolley-infill-station') {
-    if (discovery.type !== 'transit') {
-      errors.push(`station overlay "${id}" must have discovery.type === "transit"`);
-    } else if (typeof discovery.id !== 'string' || !discovery.id) {
-      errors.push(`station overlay "${id}" must specify a non-empty discovery.id`);
-    } else if (transitPlatformIds && !transitPlatformIds.has(discovery.id)) {
-      errors.push(`station overlay "${id}" references unknown transit platform "${discovery.id}"`);
-    }
-  } else {
-    if (discovery.type !== 'spot') {
-      errors.push(`landmark overlay "${id}" (${kind}) must have discovery.type === "spot"`);
-    } else if (typeof discovery.id !== 'string' || !discovery.id) {
-      errors.push(`landmark overlay "${id}" must specify a non-empty discovery.id`);
-    } else if (spotIds && !spotIds.has(discovery.id)) {
-      errors.push(`landmark overlay "${id}" references unknown spot "${discovery.id}"`);
-    }
-  }
-  return errors;
 }
