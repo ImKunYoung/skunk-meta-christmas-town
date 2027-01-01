@@ -485,17 +485,17 @@ export const NPC_DIALOGUE_EN = {
   },
   'npc-cafe-mirador': {
     lines: [
-      'Welcome to Café del Mirador on the west cliff! The north ridge path now connects straight to the Artist Quarter!',
-      'Sip a steaming Café de Olla while watching the lantern lights ripple down the canyon.',
-      'The sunset breeze along this western rim carries music all the way from the plaza.',
+      'Welcome to Café del Mirador on the west cliff! Pass west through Portal del Callejón Mágico to explore West Wizarding Village, or head north to the Artist Quarter!',
+      'Sip a steaming Café de Olla while watching the lantern lights ripple down the canyon toward the crooked storefronts of Callejón del Encanto.',
+      'The sunset breeze along this western rim carries music all the way from Plaza del Caldero Estelar and the main plaza.',
     ],
     context: {
       repeat:
-        'Back for another cliffside view? The night sky over the west canyon never disappoints.',
+        'Back for another cliffside view? The night sky over the west canyon and West Wizarding Village never disappoints.',
       district:
-        'Café del Mirador crowns the western cliff path linking the market to the Artist Quarter.',
+        'Café del Mirador crowns the western cliff path linking West Wizarding Village, the market, and the Artist Quarter.',
       discovered:
-        'You’ve charted quite a route already—pause here and admire how far you’ve climbed!',
+        'You’ve charted quite a route already—pause here before wandering west into Callejón del Encanto!',
       alebrije: 'An Alebrije just soared right up from the canyon beneath Café del Mirador!',
     },
   },
@@ -550,16 +550,17 @@ export const NPC_DIALOGUE_EN = {
   },
   'npc-cafe-summit': {
     lines: [
-      'You made it to the highest café in the city! Care for coffee beneath the Milky Way?',
-      'From up here, every lantern street below looks like a river of liquid gold.',
-      'Warm your hands on a Café de Olla before setting off the summit fireworks!',
+      'You made it to the highest café in the city! Care for coffee beneath the Milky Way before crossing Viaducto Gótico north to Gothic Castle?',
+      'From up here, every lantern street below looks like a river of liquid gold leading up to Patio del Castillo.',
+      'Warm your hands on a Café de Olla before visiting Salón de las Velas or setting off the summit fireworks!',
     ],
     context: {
-      repeat: 'Back at the top of the world! Nothing beats a second cup beneath the Milky Way.',
+      repeat:
+        'Back at the top of the world! Nothing beats a second cup beneath the Milky Way after touring Gothic Castle.',
       district:
-        'Mirador de las Estrellas is the crowning peak above every plaza, bridge, and cliff.',
+        'Mirador de las Estrellas is the crowning peak linking every plaza below to Gothic Castle across Viaducto Gótico.',
       discovered:
-        'What a journey—you’ve discovered landmarks all the way from the bridge to the stars!',
+        'What a journey—you’ve discovered landmarks all the way from the bridge to the stars and the castle gates!',
       alebrije:
         'Look how close that Alebrije is flying—up at the summit, you practically share the sky!',
     },
@@ -705,17 +706,17 @@ export const NPC_DIALOGUE_EN = {
   },
   'npc-summit-stargazer': {
     lines: [
-      'You reached Mirador de las Estrellas! Take in the Milky Way from the summit café!',
-      'You can also ride the cable car back down to Crown Overlook!',
-      'Trigger the summit finale whenever you’re ready to paint the constellations with fireworks.',
+      'You reached Mirador de las Estrellas! Walk north across Viaducto Gótico to explore Gothic Castle and its Clock & Astronomy Tower!',
+      'You can also ride the cable car back down to Crown Overlook whenever you finish touring Patio del Castillo!',
+      'Trigger the summit finale whenever you’re ready to paint the constellations above Torre del Reloj y Astronomía with fireworks.',
     ],
     context: {
       repeat:
-        'Back at the observatory dome? The constellations look even clearer once your eyes adjust.',
+        'Back at the observatory dome? The constellations above Gothic Castle look even clearer once your eyes adjust.',
       district:
-        'Mirador de las Estrellas is the highest overlook in town—every glowing district spreads out below.',
+        'Mirador de las Estrellas is the highest overlook in town—and the southern gateway to Gothic Castle across Viaducto Gótico.',
       discovered:
-        'You’ve mapped landmarks across the whole city; now let’s map the stars above it!',
+        'You’ve mapped landmarks across the whole city; now cross north to Gothic Castle and map the stars above it!',
       alebrije:
         'Look right beside the observatory—an Alebrije is gliding right across the Milky Way!',
     },
@@ -1089,16 +1090,17 @@ export const NPC_DIALOGUE_EN = {
   },
   'npc-mirador-w-host': {
     lines: [
-      'From Mirador del Café Oeste Terrace, the sunset canyon and Marigold Bridge stretch out together.',
-      'Pull up a seat beneath the glowing pergola and sip a slow-brewed Café de Olla.',
-      'Travelers crossing Puente del Ocaso always love stopping at this open-air overlook.',
+      'From Mirador del Café Oeste Terrace, you can step west through Portal del Callejón Mágico straight into West Wizarding Village!',
+      'Pull up a seat beneath the glowing pergola for a slow-brewed Café de Olla before exploring the crooked storefronts of Callejón del Encanto.',
+      'Travelers crossing Puente del Ocaso love pausing here before strolling west to Plaza del Caldero Estelar.',
     ],
     context: {
       repeat:
-        'Returning to the west overlook? The canyon lanterns shine even brighter on a second visit!',
+        'Returning to the west overlook? The lanterns of West Wizarding Village shine even brighter on a second visit!',
       district:
-        'Mirador del Café Oeste anchors the western cliff promenade with open views and warm hospitality.',
-      discovered: 'You have mapped out half the city—few vistas rival this breezy western terrace!',
+        'Mirador del Café Oeste anchors the western cliff promenade right beside the archway into West Wizarding Village.',
+      discovered:
+        'You have mapped out half the city—head west into Plaza del Caldero Estelar for one of its most enchanting squares!',
       alebrije:
         'Look up across the western sky—an Alebrije is tracing neon ribbons over the overlook!',
     },
@@ -1690,15 +1692,15 @@ export const NPC_DIALOGUE_EN = {
   },
   'npc-corridor-acantilado-s': {
     lines: [
-      'I keep the lanterns trimmed along Mirador del Acantilado Sur so every curve from West Mirador stays golden.',
-      'Follow this scenic cliff path north and you will arrive straight at Chocolatería del Acantilado.',
-      'On clear nights you can hear the west café guitars drifting up from the lower terrace.',
+      'I keep the lanterns trimmed along Mirador del Acantilado Sur so every curve from West Mirador stays golden—and just west of the terrace sits Portal del Callejón Mágico.',
+      'Follow this scenic cliff path north to Chocolatería del Acantilado, or turn west at Mirador del Café Oeste into West Wizarding Village.',
+      'On clear nights you can hear acoustic guitars drifting up from Plaza del Caldero Estelar and the lower terrace.',
     ],
     context: {
       repeat:
-        'Crossing the south cliff overlook again? Every lantern along the balustrade is burning bright for you!',
+        'Crossing the south cliff overlook again? Every lantern from the balustrade to West Wizarding Village is burning bright for you!',
       district:
-        'Mirador del Acantilado Sur winds high above the western valley between the cliff cafés.',
+        'Mirador del Acantilado Sur winds high above the western valley between the cliff cafés and the gateway to West Wizarding Village.',
       discovered:
         'A seasoned cliffside traveler! Few vistas rival this quiet stretch along the western ridge.',
       alebrije:
@@ -1868,6 +1870,142 @@ export const NPC_DIALOGUE_EN = {
         'A true connoisseur of Coco Town backstreets! These two lantern-lit alleys hold the warmest aromas in the city.',
       alebrije:
         'Look above the bakery roofs—an Alebrije just drifted over Callejón de la Panadería!',
+    },
+  },
+  'npc-gothic-viaduct-guard': {
+    lines: [
+      'Welcome to Viaducto Gótico! Keep your lantern steady as you cross these four stone arches toward Gothic Castle.',
+      'Step through Portal del Castillo straight ahead and the grand stained-glass courtyard opens before you.',
+      'From this high bridge you can watch both the summit observatory behind you and the clock spire ahead.',
+    ],
+    context: {
+      repeat:
+        'Crossing Viaducto Gótico once more? Every arch lantern is freshly lit for your return to the castle.',
+      district:
+        'Viaducto Gótico links Mirador de las Estrellas directly to the northern stronghold of Gothic Castle.',
+      discovered:
+        'You have wandered far across the city—now step across the arches into its loftiest northern wing!',
+      alebrije:
+        'Glance up above the viaduct arches—a sapphire owl Alebrije is gliding straight toward the courtyard!',
+    },
+  },
+  'npc-gothic-courtyard-violin': {
+    lines: [
+      '♪ Listen to how my violin echoes off the stained glass of Patio del Castillo!',
+      'North of this courtyard lies Salón de las Velas, and twin stone staircases climb up to the galleries.',
+      'Pause in the center of the flagstones to hear the resonance bounce between all four corner turrets.',
+    ],
+    context: {
+      repeat:
+        'Back in Patio del Castillo for an encore? The midnight stone acoustics never lose their warmth.',
+      district:
+        'Patio del Castillo is the open heart of Gothic Castle, framed by rose windows and vaulted arches.',
+      discovered:
+        'After exploring so many lively plazas, let this moonlit courtyard serenade slow down the night.',
+      alebrije:
+        'Look above the battlements—a winged owl Alebrije is circling right over Patio del Castillo!',
+    },
+  },
+  'npc-gothic-hall-keeper': {
+    lines: [
+      'Step softly into Salón de las Velas, where hundreds of golden candles warm the vaulted stone.',
+      'Rose and cobalt glass catch every flicker along the nave, turning the hall into a lantern of memory.',
+      'When you are ready to climb higher, the west and east castle stairs rise right outside our portal.',
+    ],
+    context: {
+      repeat:
+        'Returning to the stillness of Salón de las Velas? Fresh tapers are glowing along every stone alcove.',
+      district:
+        'Salón de las Velas is the candlelit ceremonial hall at the center of Gothic Castle.',
+      discovered:
+        'You have uncovered landmarks across every tier—take a quiet moment beneath these vaulted ribs.',
+      alebrije:
+        'Even from inside the hall you can see an Alebrije casting sapphire sparks past the tall windows!',
+    },
+  },
+  'npc-gothic-clock-astronomer': {
+    lines: [
+      'Welcome to Torre del Reloj y Astronomía! Up here the great clock chimes in rhythm with the turning stars.',
+      'Every gear beneath our feet keeps time for the northern galleries, ramparts, and balconies below.',
+      'Look south past the stained-glass gables and you can trace the entire glowing skyline back to Marigold Bridge.',
+    ],
+    context: {
+      repeat:
+        'Climbed back up to Torre del Reloj y Astronomía? The star charts align differently every hour.',
+      district:
+        'Torre del Reloj y Astronomía crowns the northernmost peak of Gothic Castle above Almena Norte.',
+      discovered:
+        'You have reached the highest spire in the realm—few explorers chart every landmark all the way here!',
+      alebrije:
+        'Right beside the clock face—an owl Alebrije is banking through the starlight around our spire!',
+    },
+  },
+  'npc-wizarding-portal-guide': {
+    lines: [
+      'Step right through Portal del Callejón Mágico and enter the crooked lantern lane of West Wizarding Village!',
+      'Follow the cobbles of Callejón del Encanto past eleven whimsical storefronts all the way to the cauldron square.',
+      'Keep an eye on the leaning gables—every window glows with warm amber, teal, and violet light.',
+    ],
+    context: {
+      repeat:
+        'Passing through Portal del Callejón Mágico again? The crooked rooftops always have a new shimmer to spot.',
+      district:
+        'Portal del Callejón Mágico is the enchanted stone archway linking Mirador del Café Oeste to West Wizarding Village.',
+      discovered:
+        'You have seen so much of Coco Town already—now let this western lane surprise you!',
+      alebrije:
+        'Look west past the archway—a dragonfly Alebrije is darting above the crooked chimneys!',
+    },
+  },
+  'npc-wizarding-alley-merchant': {
+    lines: [
+      'Welcome to Callejón del Encanto! Our crooked storefronts stock marigold tinctures, starlight candles, and brass lanterns.',
+      'Stroll past the timbered shopfronts and you will hear acoustic chords drifting out from Plaza del Caldero Estelar.',
+      'Each leaning facade along this cobbled lane was crafted to catch the golden glow of the hanging lamps.',
+    ],
+    context: {
+      repeat:
+        'Browsing Callejón del Encanto once more? I just arranged fresh marigold bundles by the window!',
+      district:
+        'Callejón del Encanto is the winding cobbled high street running through the heart of West Wizarding Village.',
+      discovered:
+        'An explorer with a keen eye for curiosities! Every storefront along this lane hides a story.',
+      alebrije:
+        'Watch the eaves overhead—a shimmering dragonfly Alebrije just zipped down Callejón del Encanto!',
+    },
+  },
+  'npc-wizarding-plaza-guitar': {
+    lines: [
+      '♪ Gather round Plaza del Caldero Estelar and let these warm acoustic chords carry through the twilight!',
+      'Our crystal cauldron monument glows brightest right when the evening breeze rolls in from the western cliffs.',
+      'Whether you came for curiosities or starlight tea, this square is always tuned for a midnight song.',
+    ],
+    context: {
+      repeat:
+        'Back in Plaza del Caldero Estelar for another tune? I have a fresh melody inspired by the cauldron crystals!',
+      district:
+        'Plaza del Caldero Estelar is the lively western square anchoring West Wizarding Village.',
+      discovered:
+        'You have traveled all the way to the western edge of town—let my guitar celebrate your journey!',
+      alebrije:
+        'Look above the crystal cauldron—a dragonfly Alebrije is dancing in time with my strumming!',
+    },
+  },
+  'npc-wizarding-plaza-brewer': {
+    lines: [
+      'Care for a steaming cup of starlight marigold tea here in Plaza del Caldero Estelar?',
+      'I steep cinnamon bark, citrus peel, and glowing cliffside herbs right beside the western storefronts.',
+      'After walking down Callejón del Encanto, a fragrant brew beneath the floating candles restores every step.',
+    ],
+    context: {
+      repeat:
+        'Returning to Plaza del Caldero Estelar for a second infusion? This kettle is freshly spiced with star anise!',
+      district:
+        'Plaza del Caldero Estelar gathers travelers, musicians, and tea brewers at the west end of Callejón del Encanto.',
+      discovered:
+        'You have explored far and wide across the city—sit a spell and savor our signature village blend.',
+      alebrije:
+        'Look up past the lantern posts—a dragonfly Alebrije is scattering amber sparks over the square!',
     },
   },
 };

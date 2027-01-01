@@ -3239,3 +3239,67 @@ test('feature locale scopes load on demand and setLocale reloads only active sco
     setLocale(prevLocale);
   }
 });
+
+test('all 16 Gothic Castle and West Wizarding Village region names localize cleanly and 5 gateway NPCs reference their adjacent expansion wing in EN and KO', () => {
+  const expansionRegions = [
+    ...new Set([
+      ...(district.gothicModules ?? []).map((m) => m.region).filter(Boolean),
+      ...(district.wizardingModules ?? []).map((m) => m.region).filter(Boolean),
+    ]),
+  ];
+  assert.equal(expansionRegions.length, 16, 'expected 16 named expansion regions');
+
+  for (const region of expansionRegions) {
+    const en = localizeRegion(region, 'en');
+    const ko = localizeRegion(region, 'ko');
+    assert.ok(en.location.trim().length > 0 && en.caption.trim().length > 0, `empty EN ${region}`);
+    assert.ok(
+      !HANGUL.test(en.location) && !HANGUL.test(en.caption),
+      `Hangul leaked in EN ${region}`,
+    );
+    assert.ok(
+      HANGUL.test(ko.location) && HANGUL.test(ko.caption),
+      `expected Hangul in KO ${region}`,
+    );
+  }
+
+  const gatewayExpectations = [
+    ['npc-summit-stargazer', /Gothic Castle|Viaducto Gótico/i, /고딕 성|고딕 아치교/],
+    ['npc-cafe-summit', /Gothic Castle|Viaducto Gótico/i, /고딕 성|고딕 아치교/],
+    [
+      'npc-corridor-acantilado-s',
+      /West Wizarding Village|Portal del Callejón Mágico/i,
+      /서쪽 마법 마을|마법 골목 관문/,
+    ],
+    [
+      'npc-cafe-mirador',
+      /West Wizarding Village|Callejón del Encanto/i,
+      /서쪽 마법 마을|마법 상점 골목/,
+    ],
+    [
+      'npc-mirador-w-host',
+      /West Wizarding Village|Plaza del Caldero Estelar/i,
+      /서쪽 마법 마을|별빛 가마솥 광장/,
+    ],
+  ];
+  for (const [npcId, enRe, koRe] of gatewayExpectations) {
+    const enText = [
+      ...NPC_DIALOGUE_EN[npcId].lines,
+      ...Object.values(NPC_DIALOGUE_EN[npcId].context),
+    ].join(' ');
+    const koText = [
+      ...NPC_DIALOGUE_KO[npcId].lines,
+      ...Object.values(NPC_DIALOGUE_KO[npcId].context),
+    ].join(' ');
+    assert.match(
+      enText,
+      enRe,
+      `expected ${npcId} EN dialogue to reference adjacent expansion wing`,
+    );
+    assert.match(
+      koText,
+      koRe,
+      `expected ${npcId} KO dialogue to reference adjacent expansion wing`,
+    );
+  }
+});

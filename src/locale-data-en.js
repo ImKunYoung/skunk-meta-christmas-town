@@ -358,6 +358,30 @@ export const NPC_EN = {
   'npc-corridor-suenos-panaderia': {
     role: 'Dream & Bakery Lane Baker',
   },
+  'npc-gothic-viaduct-guard': {
+    role: 'Gothic Viaduct Lantern Keeper',
+  },
+  'npc-gothic-courtyard-violin': {
+    role: 'Castle Courtyard Violinist',
+  },
+  'npc-gothic-hall-keeper': {
+    role: 'Candlelit Hall Keeper',
+  },
+  'npc-gothic-clock-astronomer': {
+    role: 'Clock Tower Astronomer',
+  },
+  'npc-wizarding-portal-guide': {
+    role: 'Magic Alley Gatekeeper',
+  },
+  'npc-wizarding-alley-merchant': {
+    role: 'Enchanted Alley Apothecary',
+  },
+  'npc-wizarding-plaza-guitar': {
+    role: 'Starlight Cauldron Guitarist',
+  },
+  'npc-wizarding-plaza-brewer': {
+    role: 'Starlight Cauldron Tea Brewer',
+  },
 };
 
 export const EVENT_EN = {
@@ -1391,5 +1415,13 @@ export const ALEBRIJE_EN = {
   'alebrije-east-hills-quetzal': {
     name: 'Turquoise East Hills Quetzal',
     lore: 'A long-tailed quetzal alebrije gliding above the East Hills terraces and hearth casas, trailing luminous turquoise ribbons.',
+  },
+  'alebrije-gothic-owl': {
+    name: 'Sapphire Gothic Owl Guardian',
+    lore: 'An owl alebrije gliding above Patio del Castillo and the clock tower, trailing stained-glass stardust.',
+  },
+  'alebrije-wizarding-dragonfly': {
+    name: 'Starlight Cauldron Dragonfly Spirit',
+    lore: 'A luminous dragonfly alebrije darting above Plaza del Caldero Estelar and the crooked storefronts, dusting the square with amber sparks.',
   },
 };

@@ -6212,8 +6212,13 @@ test('articulated musician hand spheres and violin bow stay within geometric con
 
     const agents = sys.getAgents();
     const articulatedProps = new Set(['guitar', 'violin', 'trumpet', 'accordion']);
+    const expectedArticulated = district.npcs.filter((n) => articulatedProps.has(n.prop)).length;
     const articulatedCount = agents.filter((a) => articulatedProps.has(a.def.prop)).length;
-    assert.equal(articulatedCount, 31, 'expected 31 articulated musician NPCs in district');
+    assert.equal(
+      articulatedCount,
+      expectedArticulated,
+      `expected ${expectedArticulated} articulated musician NPCs in district`,
+    );
 
     const distPointToSeg = (p, a, b) => {
       const ab = b.clone().sub(a);
@@ -6446,13 +6451,20 @@ test('all 95 prop-carrying and accordion NPCs route waves to empty left arm, hol
     const rightArmPos = new THREE.Vector3(0.23, 1.22, 0);
     const armRPropNames = new Set(['lantern', 'coffee', 'marigold', 'clipboard', 'briefcase']);
 
-    // 1. Verify arm occupancy classification across all 118 NPCs
+    // 1. Verify arm occupancy classification across all district NPCs
+    const expectedRightOnly = district.npcs.filter(
+      (n) => armRPropNames.has(n.prop) || n.prop === 'violin',
+    ).length;
     const rightOnlyCarriers = agents.filter(
       (a) => armRPropNames.has(a.def.prop) || a.def.prop === 'violin',
     );
     const maracasPlayers = agents.filter((a) => a.def.prop === 'maracas');
     const accordionPlayers = agents.filter((a) => a.def.prop === 'accordion');
-    assert.equal(rightOnlyCarriers.length, 87, 'expected 80 armRProps + 7 violinists');
+    assert.equal(
+      rightOnlyCarriers.length,
+      expectedRightOnly,
+      `expected ${expectedRightOnly} right-only prop carriers + violinists`,
+    );
     assert.equal(maracasPlayers.length, 3, 'expected 3 maracas players');
     assert.equal(accordionPlayers.length, 5, 'expected 5 accordionists');
 
@@ -6533,15 +6545,16 @@ test('all 95 prop-carrying and accordion NPCs route waves to empty left arm, hol
       npc.waveTimer = 0;
     }
 
-    // 4. All 59 lantern, coffee, and clipboard carriers maintain forward carry poses while walking, idle, and after waveTimer expires during dialogue
+    // 4. All lantern, coffee, and clipboard carriers maintain forward carry poses while walking, idle, and after waveTimer expires during dialogue
     const carryExpectations = {
-      lantern: { minRx: 0.7, maxRx: 0.94, rz: 0.14, count: 32 },
-      coffee: { minRx: 0.78, maxRx: 0.98, rz: -0.18, count: 19 },
-      clipboard: { minRx: 0.95, maxRx: 1.15, rz: -0.22, count: 8 },
+      lantern: { minRx: 0.7, maxRx: 0.94, rz: 0.14 },
+      coffee: { minRx: 0.78, maxRx: 0.98, rz: -0.18 },
+      clipboard: { minRx: 0.95, maxRx: 1.15, rz: -0.22 },
     };
     for (const [prop, spec] of Object.entries(carryExpectations)) {
+      const expectedCount = district.npcs.filter((n) => n.prop === prop).length;
       const carriers = agents.filter((a) => a.def.prop === prop);
-      assert.equal(carriers.length, spec.count, `expected ${spec.count} ${prop} carriers`);
+      assert.equal(carriers.length, expectedCount, `expected ${expectedCount} ${prop} carriers`);
       for (const npc of carriers) {
         const camera = focusCamera(npc);
         // Idle / dialogue after waveTimer expires
@@ -6581,11 +6594,18 @@ test('all 95 prop-carrying and accordion NPCs route waves to empty left arm, hol
       }
     }
 
-    // 5. All 5 briefcase and 16 marigold carriers keep lowered carry poses clear of head when not performing music
+    // 5. All briefcase and marigold carriers keep lowered carry poses clear of head when not performing music
+    const expectedLowered = district.npcs.filter(
+      (n) => n.prop === 'briefcase' || n.prop === 'marigold',
+    ).length;
     const loweredCarriers = agents.filter(
       (a) => a.def.prop === 'briefcase' || a.def.prop === 'marigold',
     );
-    assert.equal(loweredCarriers.length, 21, 'expected 5 briefcase + 16 marigold carriers');
+    assert.equal(
+      loweredCarriers.length,
+      expectedLowered,
+      `expected ${expectedLowered} briefcase + marigold carriers`,
+    );
     for (const npc of loweredCarriers) {
       const camera = focusCamera(npc);
       sys.talk(npc, npc.x, npc.north + 2.0);
@@ -6678,8 +6698,14 @@ test('EVENT_REACTION_BADGES is frozen and reactToCelebration / reactToTransitArr
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
     const agents = sys.getAgents();
+    const instrumentProps = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas']);
+    const expectedMusicians = district.npcs.filter((n) => instrumentProps.has(n.prop)).length;
     const musicians = agents.filter((a) => a.hasInstrument);
-    assert.equal(musicians.length, 34, 'expected 34 instrument-holding musicians');
+    assert.equal(
+      musicians.length,
+      expectedMusicians,
+      `expected ${expectedMusicians} instrument-holding musicians`,
+    );
 
     const musician = musicians[0];
     const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
