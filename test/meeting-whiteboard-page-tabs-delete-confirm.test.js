@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { spots } from '../shared/navigation.js';
-import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import { MEETING_SLIDE_READER_HTML as BASE_MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+
+const MEETING_SLIDE_READER_HTML = `${BASE_MEETING_SLIDE_READER_HTML}\n${whiteboardToolModule.MEETING_BOARD_BODY_HTML}`;
+
 import { createPrivateMeetingRuntime } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
+import * as whiteboardToolModule from '../src/meeting-whiteboard-tool.js';
 import { createFakeMeetingDom } from './helpers/meeting-dom-harness.js';
 
 function createBoardRuntime() {
@@ -15,6 +19,7 @@ function createBoardRuntime() {
   const sent = [];
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -79,7 +84,7 @@ test('MEETING_SLIDE_READER_HTML and hud-meeting-reader.css define pure page tabl
   );
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-page-delete-cancel"/);
 
-  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  const css = `${readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8')}\n${readFileSync(new URL('../src/meeting-whiteboard-tool.css', import.meta.url), 'utf8')}`;
   const actionBtnRule = css.match(/\.meeting-board-page-action-btn\s*\{([^}]+)\}/);
   assert.ok(actionBtnRule, 'expected .meeting-board-page-action-btn CSS rule');
   assert.match(actionBtnRule[1], /min-width:\s*var\(--target-min\)\s*;/);

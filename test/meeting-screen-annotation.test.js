@@ -14,10 +14,14 @@ import {
   validateMeetingScreenAnnotation,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
-import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import { MEETING_SLIDE_READER_HTML as BASE_MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import * as screenToolModule from '../src/meeting-screen-tool.js';
+
+const MEETING_SLIDE_READER_HTML = `${BASE_MEETING_SLIDE_READER_HTML}\n${screenToolModule.MEETING_SCREEN_BODY_HTML}`;
+
 import {
+  createPrivateZoneHudController as baseCreatePrivateZoneHudController,
   createPrivateMeetingRuntime,
-  createPrivateZoneHudController,
 } from '../src/hud-meeting-runtime.js';
 import {
   clientPointToVideoNormalized,
@@ -27,6 +31,18 @@ import {
   renderScreenPointersLayer,
 } from '../src/meeting-screen-annotation.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+
+function createPrivateZoneHudController(opts = {}) {
+  const controller = baseCreatePrivateZoneHudController(opts);
+  const screenHud = screenToolModule.createMeetingScreenHudController({
+    ...opts,
+    getPresenterLockState: (zone) => controller.getPresenterLockState(zone),
+    getActiveZone: () => controller.getActiveZone(),
+    isScreenExpanded: () => controller.isScreenExpanded(),
+  });
+  controller.attachScreenHud(screenHud);
+  return controller;
+}
 
 const CONSEJO = spots.find((s) => s.id === 'meeting-consejo');
 const SERVER_OPTIONS = {
@@ -1324,6 +1340,7 @@ test('createPrivateMeetingRuntime handles touch pointerdown/pointerup/pointercan
   let now = 5_000;
   try {
     const runtime = createPrivateMeetingRuntime({
+      screenToolModule,
       getElementById: (id) => elements.get(id) ?? null,
       getActiveZone: () => CONSEJO,
       getSelf: () => ({ id: 'self-1', name: 'Alex' }),
@@ -1836,6 +1853,7 @@ test('createPrivateMeetingRuntime supports keyboard laser pointer navigation, th
   let now = 10_000;
   try {
     const runtime = createPrivateMeetingRuntime({
+      screenToolModule,
       getElementById: (id) => elements.get(id) ?? null,
       getActiveZone: () => CONSEJO,
       getSelf: () => ({ id: 'self-1', name: 'Alex' }),
@@ -2536,6 +2554,7 @@ test('createPrivateMeetingRuntime deduplicates rAF chains, uses expiry-only time
   let now = 20_000;
   try {
     const runtime = createPrivateMeetingRuntime({
+      screenToolModule,
       getElementById: (id) => elements.get(id) ?? null,
       getActiveZone: () => CONSEJO,
       getSelf: () => ({ id: 'self-1', name: 'Alex' }),
@@ -2963,7 +2982,7 @@ test('fullscreen screen toolbar markup and CSS use shared reflow primitives for 
     'Fullscreen lock badge must use shared .reflow-pill primitive',
   );
 
-  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  const css = `${readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8')}\n${readFileSync(new URL('../src/meeting-screen-tool.css', import.meta.url), 'utf8')}`;
   for (const selector of [
     '.meeting-screen-fs-lock-badge',
     '.meeting-screen-fs-exit-btn',

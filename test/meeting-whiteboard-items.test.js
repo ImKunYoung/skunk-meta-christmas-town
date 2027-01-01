@@ -12,12 +12,14 @@ import {
   validateMeetingWhiteboardItemPatch,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
-import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
-import {
-  createPrivateMeetingRuntime,
-  exportWhiteboardToPngDataUrl,
-} from '../src/hud-meeting-runtime.js';
+import { MEETING_SLIDE_READER_HTML as BASE_MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+
+const MEETING_SLIDE_READER_HTML = `${BASE_MEETING_SLIDE_READER_HTML}\n${whiteboardToolModule.MEETING_BOARD_BODY_HTML}`;
+
+import { createPrivateMeetingRuntime } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
+import * as whiteboardToolModule from '../src/meeting-whiteboard-tool.js';
+import { exportWhiteboardToPngDataUrl } from '../src/meeting-whiteboard-tool.js';
 import { createFakeMeetingDom } from './helpers/meeting-dom-harness.js';
 import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
@@ -281,6 +283,7 @@ test('client runtime supports keyboard authoring, inline edit, drag-move, arrow 
   const sent = [];
   const announcements = [];
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -539,6 +542,7 @@ test('keyed DOM reconciliation preserves unselected drag preview, first dblclick
   const sent = [];
   let locale = 'en';
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -948,6 +952,7 @@ test('board item focus handles blur-commit without stealing focus, delete fallba
   let worldFocusedCount = 0;
   const sent = [];
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,

@@ -15,18 +15,22 @@ import {
   validateMeetingWhiteboardViewport,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
-import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import { MEETING_SLIDE_READER_HTML as BASE_MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+
+const MEETING_SLIDE_READER_HTML = `${BASE_MEETING_SLIDE_READER_HTML}\n${whiteboardToolModule.MEETING_BOARD_BODY_HTML}`;
+
+import { createPrivateMeetingRuntime } from '../src/hud-meeting-runtime.js';
+import { localizeSpot, setLocale, t } from '../src/i18n.js';
+import * as whiteboardToolModule from '../src/meeting-whiteboard-tool.js';
 import {
   clampWhiteboardCamera,
   computeFitWhiteboardCamera,
   computeWhiteboardContentBounds,
-  createPrivateMeetingRuntime,
   exportWhiteboardToPngDataUrl,
   renderWhiteboardMinimap,
   screenToWorld,
   worldToScreen,
-} from '../src/hud-meeting-runtime.js';
-import { localizeSpot, setLocale, t } from '../src/i18n.js';
+} from '../src/meeting-whiteboard-tool.js';
 import { createFakeMeetingDom, createFakeMeetingElement } from './helpers/meeting-dom-harness.js';
 import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
@@ -380,6 +384,7 @@ test('client runtime supports Hand pan, Spacebar pan, wheel zoom, Fit, minimap d
 
   const sent = [];
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -680,6 +685,7 @@ test('presenter follow syncs active page, breaks out on page click, clears on pr
   const sent = [];
   const announced = [];
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -799,6 +805,7 @@ test('stage wheel pans on vertical/diagonal scroll, zooms only on Ctrl/Cmd+scrol
   assert.ok(consejo);
   const { byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-canvas' });
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,

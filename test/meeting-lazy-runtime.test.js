@@ -404,4 +404,334 @@ test('src/hud-session.js and production dist/assets/hud-session-*.js exclude sha
       `Lazy ${meetingReaderChunk} should contain private meeting runtime marker "${marker}"`,
     );
   }
+
+  // Verify whiteboard & screen tools are split out of hud-meeting-runtime.js and dist/assets/hud-meeting-reader-*.js
+  assert.doesNotMatch(
+    meetingRuntimeSrc,
+    /from '\.\/meeting-(?:whiteboard-tool|screen-tool|screen-share|screen-annotation)\.js'/,
+    'src/hud-meeting-runtime.js must not statically import whiteboard or screen-share tool modules',
+  );
+  assert.match(
+    meetingRuntimeSrc,
+    /import\('\.\/meeting-whiteboard-tool\.js'\)/,
+    'src/hud-meeting-runtime.js must dynamically import ./meeting-whiteboard-tool.js',
+  );
+  assert.match(
+    meetingRuntimeSrc,
+    /import\('\.\/meeting-screen-tool\.js'\)/,
+    'src/hud-meeting-runtime.js must dynamically import ./meeting-screen-tool.js',
+  );
+
+  const whiteboardChunk = assetFiles.find((name) => /^meeting-whiteboard-tool-.*\.js$/.test(name));
+  const screenChunk = assetFiles.find((name) => /^meeting-screen-tool-.*\.js$/.test(name));
+  assert.ok(whiteboardChunk, 'expected dist/assets/meeting-whiteboard-tool-*.js');
+  assert.ok(screenChunk, 'expected dist/assets/meeting-screen-tool-*.js');
+
+  for (const excludedFromReader of [
+    'meeting-board-minimap-canvas',
+    'meeting-screen-annotation-canvas',
+    'meeting-screen-fs-toolbar',
+    'meeting.boardExportPng',
+    'meeting.screenFsToolbarAria',
+  ]) {
+    assert.equal(
+      meetingReaderBundle.includes(excludedFromReader),
+      false,
+      `hud-meeting-reader chunk ${meetingReaderChunk} must exclude lazy board/screen marker "${excludedFromReader}"`,
+    );
+  }
+});
+
+function createLazyToolMeetingDom() {
+  const dom = createFakeMeetingDom({ preset: 'lazy-runtime' });
+  for (const id of [
+    'meeting-board-toggle',
+    'meeting-board-body',
+    'meeting-board-summary',
+    'meeting-screen-toggle',
+    'meeting-screen-body',
+    'meeting-screen-summary',
+  ]) {
+    if (!dom.byId.has(id)) {
+      dom.byId.set(id, {
+        id,
+        hidden: id.endsWith('-body'),
+        textContent: '',
+        dataset: {},
+        attrs: new Map(),
+        setAttribute(k, v) {
+          this.attrs.set(k, String(v));
+        },
+        getAttribute(k) {
+          return this.attrs.get(k) ?? null;
+        },
+        removeAttribute(k) {
+          this.attrs.delete(k);
+        },
+        addEventListener() {},
+      });
+    }
+  }
+  return dom;
+}
+
+test('meeting-whiteboard-tool lazy loads on Board tab expand, updates pre-load summary, deduplicates in-flight loads, and replays buffered packets in order', async () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const dom = createLazyToolMeetingDom();
+  const self = {
+    id: 'self-1',
+    name: 'Elena',
+    x: consejo.x,
+    north: consejo.north,
+    floor: consejo.floor,
+  };
+  let activeZone = consejo;
+
+  const events = [];
+  let resolveLoader;
+  let loadCalls = 0;
+  const fakeWhiteboardModule = {
+    createMeetingWhiteboardRuntimeTool({ controller }) {
+      events.push({ kind: 'mount' });
+      const hud = {
+        renderBoard: () => {},
+        renderBoardCamera: () => {},
+        syncBoardCursors: () => 0,
+        syncBoardPreview: () => false,
+        invalidateBoardRects: () => {},
+        resetCache: () => {},
+        onCollapsePanels: () => {},
+        handleEscape: () => false,
+        bindElements: () => {},
+      };
+      controller.attachWhiteboardHud(hud);
+      return {
+        hudController: hud,
+        hydrateWelcome: (raw) => events.push({ kind: 'welcome', raw }),
+        applyPacket: (packet) => {
+          events.push({ kind: 'packet', action: packet.action, revision: packet.revision });
+          return true;
+        },
+        onPresentersHydrated: () => {},
+        onPresenterUpdated: () => {},
+        handlePeerBlocked: () => {},
+        onZoneExit: () => {},
+        onCollapsePanels: () => {},
+        getCamera: () => ({ centerX: 0.5, centerY: 0.5, zoom: 1 }),
+        setCamera: () => {},
+        reset: () => {},
+      };
+    },
+  };
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => dom.getElementById('meeting-slide-reader'),
+    getElementById: dom.getElementById,
+    getActiveZone: () => activeZone,
+    getSelf: () => self,
+    getOthers: () => new Map(),
+    getBlockedPeers: () => new Set(),
+    spots,
+    t,
+    localizeSpot,
+    loadWhiteboardTool: () => {
+      loadCalls += 1;
+      return new Promise((resolve) => {
+        resolveLoader = () => resolve(fakeWhiteboardModule);
+      });
+    },
+  });
+
+  runtime.setActiveZone(consejo);
+  assert.equal(loadCalls, 0, 'entering zone must not load meeting-whiteboard-tool');
+  assert.equal(runtime.isWhiteboardToolLoaded(), false);
+  assert.equal(dom.getElementById('meeting-board-summary').dataset.state, 'empty');
+
+  // Welcome snapshot + live packets arrive BEFORE Board tab is expanded
+  runtime.hydrateWelcomeSnapshot({
+    meetingWhiteboards: {
+      [consejo.id]: {
+        revision: 1,
+        pages: [{ id: 'p1', title: 'Page 1', strokes: [], items: [] }],
+        activePageId: 'p1',
+      },
+    },
+  });
+  assert.equal(dom.getElementById('meeting-board-summary').dataset.state, 'empty');
+
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    spotId: consejo.id,
+    action: 'stroke',
+    revision: 2,
+    stroke: {
+      id: 's1',
+      tool: 'pen',
+      color: '#3ce8c9',
+      width: 2,
+      points: [
+        [0.1, 0.1],
+        [0.2, 0.2],
+      ],
+    },
+  });
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    spotId: consejo.id,
+    action: 'item_add',
+    revision: 3,
+    item: { id: 'i1', type: 'sticky', x: 0.2, y: 0.2, w: 0.2, h: 0.2, text: 'Hi' },
+  });
+
+  // Pre-load summary counter updates immediately while loader remains unloaded
+  assert.equal(dom.getElementById('meeting-board-summary').dataset.state, 'present');
+  assert.equal(dom.getElementById('meeting-board-toggle').dataset.boardState, 'present');
+  assert.equal(loadCalls, 0, 'whiteboard packets alone must not trigger lazy load');
+
+  // Expand Board tab twice -> deduplicated into a single in-flight load
+  runtime.controller.setBoardExpanded(true);
+  runtime.controller.setBoardExpanded(false);
+  runtime.controller.setBoardExpanded(true);
+  assert.equal(loadCalls, 1, 'createDeferredLoader must deduplicate concurrent whiteboard loads');
+
+  resolveLoader();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(runtime.isWhiteboardToolLoaded(), true);
+  assert.deepEqual(
+    events.map((e) => (e.kind === 'packet' ? `${e.kind}:${e.action}:${e.revision}` : e.kind)),
+    ['mount', 'welcome', 'packet:stroke:2', 'packet:item_add:3'],
+    'buffered welcome snapshot and whiteboard packets must replay in order on mount',
+  );
+  activeZone = null;
+  runtime.setActiveZone(null);
+});
+
+test('meeting-screen-tool auto-loads on active screen packets, replays buffered signal/annotation packets, and cancels stale mounts on zone exit', async () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const dom = createLazyToolMeetingDom();
+  const self = {
+    id: 'self-1',
+    name: 'Elena',
+    x: consejo.x,
+    north: consejo.north,
+    floor: consejo.floor,
+  };
+  let activeZone = consejo;
+
+  const screenEvents = [];
+  let resolveScreenLoader;
+  let screenLoadCalls = 0;
+  const fakeScreenModule = {
+    createMeetingScreenRuntimeTool({ controller }) {
+      screenEvents.push('mount');
+      const hud = {
+        renderScreen: () => {},
+        toggleScreenAudioMute: () => {},
+        setScreenAudioVolume: () => {},
+        unmuteScreenAudioFromPrompt: () => {},
+        handleEscape: () => false,
+        resetCache: () => {},
+        bindElements: () => {},
+      };
+      controller.attachScreenHud(hud);
+      return {
+        hudController: hud,
+        hydrateWelcome: (spotId) => screenEvents.push(`welcome:${spotId}`),
+        applyPacket: (packet) => {
+          screenEvents.push(`packet:${packet.type}:${packet.action ?? 'none'}`);
+          return true;
+        },
+        handleSelfAfk: () => {},
+        handlePeerBlocked: () => {},
+        onPresenterLockedByOther: () => {},
+        onZoneExit: () => {},
+        onCollapsePanels: () => {},
+        reset: () => {},
+      };
+    },
+  };
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => dom.getElementById('meeting-slide-reader'),
+    getElementById: dom.getElementById,
+    getActiveZone: () => activeZone,
+    getSelf: () => self,
+    getOthers: () => new Map(),
+    getBlockedPeers: () => new Set(),
+    spots,
+    t,
+    localizeSpot,
+    loadScreenTool: () => {
+      screenLoadCalls += 1;
+      return new Promise((resolve) => {
+        resolveScreenLoader = () => resolve(fakeScreenModule);
+      });
+    },
+  });
+
+  runtime.setActiveZone(consejo);
+  assert.equal(screenLoadCalls, 0);
+  assert.equal(dom.getElementById('meeting-screen-summary').dataset.state, 'idle');
+
+  // Active meeting_screen packet triggers lazy load automatically & updates pre-load summary
+  runtime.applyPacket({
+    type: 'meeting_screen',
+    spotId: consejo.id,
+    action: 'start',
+    screen: { sessionId: 'sess-1', presenterId: 'peer-1', presenterName: 'Mateo' },
+  });
+  runtime.applyPacket({
+    type: 'meeting_screen_signal',
+    spotId: consejo.id,
+    sessionId: 'sess-1',
+    signalType: 'offer',
+  });
+  runtime.applyPacket({
+    type: 'meeting_screen_annotation',
+    spotId: consejo.id,
+    sessionId: 'sess-1',
+    action: 'pointer',
+    authorId: 'peer-1',
+    x: 0.5,
+    y: 0.5,
+  });
+
+  assert.equal(dom.getElementById('meeting-screen-summary').dataset.state, 'live');
+  assert.equal(dom.getElementById('meeting-screen-toggle').dataset.screenState, 'live');
+  assert.equal(screenLoadCalls, 1, 'concurrent screen packets must share one in-flight load');
+
+  // Test stale mount cancellation: leave zone BEFORE loader resolves
+  activeZone = null;
+  runtime.setActiveZone(null);
+  resolveScreenLoader();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.equal(
+    runtime.isScreenToolLoaded(),
+    false,
+    'leaving zone before import resolves must cancel stale screen mount',
+  );
+  assert.deepEqual(screenEvents, [], 'stale mount must not instantiate screen tool');
+
+  // Re-entering zone with active screen share resolves from cached module and replays buffered packets
+  activeZone = consejo;
+  runtime.setActiveZone(consejo);
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.equal(runtime.isScreenToolLoaded(), true);
+  assert.deepEqual(screenEvents, [
+    'mount',
+    'packet:meeting_screen:start',
+    'packet:meeting_screen_signal:none',
+    'packet:meeting_screen_annotation:pointer',
+  ]);
 });

@@ -17,13 +17,30 @@ import {
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
 import { getTransitVehicle, TROLLEY_SPECS } from '../shared/transit.js';
-import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import { MEETING_SLIDE_READER_HTML as BASE_MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import * as screenToolModule from '../src/meeting-screen-tool.js';
+
+const MEETING_SLIDE_READER_HTML = `${BASE_MEETING_SLIDE_READER_HTML}\n${screenToolModule.MEETING_SCREEN_BODY_HTML}`;
+
 import {
+  createPrivateZoneHudController as baseCreatePrivateZoneHudController,
   createPrivateMeetingRuntime,
-  createPrivateZoneHudController,
   MEETING_SCREEN_ANNOUNCE_KEY,
 } from '../src/hud-meeting-runtime.js';
 import { setLocale } from '../src/i18n.js';
+
+function createPrivateZoneHudController(opts = {}) {
+  const controller = baseCreatePrivateZoneHudController(opts);
+  const screenHud = screenToolModule.createMeetingScreenHudController({
+    ...opts,
+    getPresenterLockState: (zone) => controller.getPresenterLockState(zone),
+    getActiveZone: () => controller.getActiveZone(),
+    isScreenExpanded: () => controller.isScreenExpanded(),
+  });
+  controller.attachScreenHud(screenHud);
+  return controller;
+}
+
 import {
   createMeetingScreenShareController,
   isScreenShareSupported,
@@ -2065,6 +2082,7 @@ test('createPrivateMeetingRuntime announces peer-block teardown, track onended, 
 
   try {
     const runtime = createPrivateMeetingRuntime({
+      screenToolModule,
       getElementById: (id) => elements.get(id) ?? null,
       getActiveZone: () => CONSEJO,
       getSelf: () => ({ id: 'self-1', name: 'Alex' }),

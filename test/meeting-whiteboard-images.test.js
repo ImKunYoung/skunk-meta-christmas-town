@@ -13,14 +13,18 @@ import {
   validateMeetingWhiteboardItemPatch,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
-import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import { MEETING_SLIDE_READER_HTML as BASE_MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+
+const MEETING_SLIDE_READER_HTML = `${BASE_MEETING_SLIDE_READER_HTML}\n${whiteboardToolModule.MEETING_BOARD_BODY_HTML}`;
+
+import { createPrivateMeetingRuntime } from '../src/hud-meeting-runtime.js';
+import { localizeSpot, setLocale, t } from '../src/i18n.js';
+import * as whiteboardToolModule from '../src/meeting-whiteboard-tool.js';
 import {
   computeAspectPreservingImageResize,
   computeWhiteboardImageWorldSize,
-  createPrivateMeetingRuntime,
   exportWhiteboardToPngDataUrl,
-} from '../src/hud-meeting-runtime.js';
-import { localizeSpot, setLocale, t } from '../src/i18n.js';
+} from '../src/meeting-whiteboard-tool.js';
 import { VALID_JPEG_BYTES, VALID_PNG_BYTES, VALID_WEBP_BYTES } from './helpers/image-fixtures.js';
 import { createFakeMeetingDom } from './helpers/meeting-dom-harness.js';
 import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
@@ -622,6 +626,7 @@ test('meeting runtime handles toolbar upload, clipboard paste, and stage drag-an
   };
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => CONSEJO,
