@@ -1934,11 +1934,67 @@
   background: #3c4a46;
   margin: 0 2px;
 }
-.meeting-board-follow-btn[aria-pressed="true"] {
+.meeting-board-follow-btn[aria-pressed="true"],
+.meeting-board-cursors-btn[aria-pressed="true"] {
   background: #0e3835;
   border-color: #57f1db;
   color: #57f1db;
   box-shadow: 0 0 8px rgba(45, 212, 191, 0.25);
+}
+.meeting-board-cursors-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  overflow: hidden;
+}
+.meeting-board-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition:
+    transform 55ms linear,
+    opacity 180ms ease;
+  opacity: 1;
+}
+.meeting-board-cursor[data-fading="true"] {
+  opacity: 0.25;
+}
+.meeting-board-cursor-arrow {
+  display: block;
+  width: 18px;
+  height: 18px;
+  filter: drop-shadow(0 2px 4px rgba(7, 13, 32, 0.72));
+}
+.meeting-board-cursor-label {
+  position: absolute;
+  top: 15px;
+  left: 12px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--board-cursor-bg, #38e8c6);
+  color: var(--board-cursor-text, #00382e);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(7, 13, 32, 0.65);
+}
+.meeting-board-cursor[data-label-side="left"] .meeting-board-cursor-label {
+  left: auto;
+  right: 12px;
+}
+.meeting-board-cursor-label[hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .meeting-board-cursor {
+    transition: none;
+  }
 }
 .meeting-board-minimap {
   position: absolute;

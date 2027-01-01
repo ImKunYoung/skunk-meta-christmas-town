@@ -274,6 +274,7 @@ export const MESSAGES_KO_MEETING = {
   'meeting.boardFollowPresenting': '발표 중',
   'meeting.boardFollowing': '{name} 따라가는 중',
   'meeting.boardFollowingGeneric': '따라가는 중',
+  'meeting.boardCursors': '커서',
   'meeting.boardFollowReleasedAnnounce': '발표자가 제어를 해제했습니다. 자유 보기 모드입니다.',
   'meeting.boardStatusFollowing': '{page}에서 {name} 화면에 동기화됨.',
   'meeting.boardPagePresenterBadge': '발표자',

@@ -272,6 +272,7 @@ export const MESSAGES_EN_MEETING = {
   'meeting.boardFollowPresenting': 'Presenting',
   'meeting.boardFollowing': 'Following {name}',
   'meeting.boardFollowingGeneric': 'Following',
+  'meeting.boardCursors': 'Cursors',
   'meeting.boardFollowReleasedAnnounce': 'Presenter released control. Free view active.',
   'meeting.boardStatusFollowing': 'Synced to {name} on {page}.',
   'meeting.boardPagePresenterBadge': 'Presenter',

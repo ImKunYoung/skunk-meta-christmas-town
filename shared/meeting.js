@@ -42,6 +42,8 @@ export const MEETING_WHITEBOARD_DEFAULT_CAMERA = Object.freeze({
   zoom: 1,
 });
 export const MEETING_WHITEBOARD_VIEWPORT_SYNC_MIN_INTERVAL_MS = 250;
+export const MEETING_WHITEBOARD_CURSOR_THROTTLE_MS = 50;
+export const MEETING_WHITEBOARD_CURSOR_IDLE_MS = 2_500;
 export const MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH = 160;
 export const MEETING_WHITEBOARD_MAX_HISTORY = 50;
 export const MEETING_WHITEBOARD_MAX_PAGES = 6;
@@ -786,6 +788,34 @@ export function validateMeetingWhiteboardViewport(rawViewport, options = null) {
   return {
     ok: true,
     viewport,
+  };
+}
+
+export function validateMeetingWhiteboardCursor(rawCursor, options = null) {
+  if (!rawCursor || typeof rawCursor !== 'object') {
+    return { ok: false, error: 'cursor_invalid' };
+  }
+  const { x, y, pageId } = rawCursor;
+  if (!isValidWorldCoord(x) || !isValidWorldCoord(y)) {
+    return { ok: false, error: 'cursor_out_of_bounds' };
+  }
+  if (typeof pageId !== 'string') {
+    return { ok: false, error: 'cursor_page_invalid' };
+  }
+  const trimmedPageId = pageId.trim();
+  if (!trimmedPageId || trimmedPageId.length > 64) {
+    return { ok: false, error: 'cursor_page_invalid' };
+  }
+  if (Array.isArray(options?.pages) && !options.pages.some((page) => page?.id === trimmedPageId)) {
+    return { ok: false, error: 'cursor_page_not_found' };
+  }
+  return {
+    ok: true,
+    cursor: {
+      x: roundNormalizedCoord(x),
+      y: roundNormalizedCoord(y),
+      pageId: trimmedPageId,
+    },
   };
 }
 

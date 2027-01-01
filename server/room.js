@@ -67,6 +67,7 @@ import {
   validateMeetingScreenAnnotation,
   validateMeetingScreenSignal,
   validateMeetingWatchAction,
+  validateMeetingWhiteboardCursor,
   validateMeetingWhiteboardItem,
   validateMeetingWhiteboardItemPatch,
   validateMeetingWhiteboardStroke,
@@ -202,6 +203,8 @@ const MEETING_NOTES_INTERVAL = 600;
 const MEETING_NOTES_BURST = 4;
 const MEETING_WHITEBOARD_INTERVAL = 120;
 const MEETING_WHITEBOARD_BURST = 8;
+const MEETING_WHITEBOARD_CURSOR_INTERVAL = 40;
+const MEETING_WHITEBOARD_CURSOR_BURST = 24;
 const MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES = 32 * 1024;
 const MEETING_WHITEBOARD_SYNC_CHUNK_MAX_STROKES = 16;
 const MEETING_WHITEBOARD_SYNC_MAX_BUFFERED = 48 * 1024;
@@ -1064,6 +1067,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const meetingWhiteboardBurst = Math.max(
     1,
     options.meetingWhiteboardBurst ?? MEETING_WHITEBOARD_BURST,
+  );
+  const meetingWhiteboardCursorIntervalMs =
+    options.meetingWhiteboardCursorIntervalMs ?? MEETING_WHITEBOARD_CURSOR_INTERVAL;
+  const meetingWhiteboardCursorBurst = Math.max(
+    1,
+    options.meetingWhiteboardCursorBurst ?? MEETING_WHITEBOARD_CURSOR_BURST,
   );
   const maxConcurrentScrypt = Math.max(1, options.maxConcurrentScrypt ?? MAX_CONCURRENT_SCRYPT);
   const maxSpotlightSpeakers = Math.max(
@@ -3514,6 +3523,30 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function broadcastMeetingWhiteboardCursor(spot, authorSocket, peer, payload) {
+      if (!spot || players.size === 0) return;
+      const senderId = peer.player.id;
+      const data = Buffer.from(
+        JSON.stringify({
+          type: 'meeting_whiteboard',
+          spotId: spot.id,
+          actorId: senderId,
+          actorName: peer.player.name,
+          ...payload,
+        }),
+        'utf8',
+      );
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket === authorSocket) continue;
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        const targetId = targetPeer.player.id;
+        if (!isPeerAdmittedToMeetingSpot(spot.id, targetId)) continue;
+        if (!isPlayerInMeetingNoteRadius(targetPeer.player, spot)) continue;
+        if (peer.blockedIds.has(targetId) || targetPeer.blockedIds.has(senderId)) continue;
+        send(targetSocket, data);
+      }
+    }
+
     function buildMeetingWhiteboardSyncCacheEntry(spotId, board) {
       const current = ensureMeetingWhiteboardPages(board ?? createEmptyMeetingWhiteboard());
       const revision =
@@ -4882,6 +4915,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           meetingWhiteboard: createTokenBucket(
             meetingWhiteboardBurst,
             meetingWhiteboardIntervalMs,
+            now,
+          ),
+          meetingWhiteboardCursor: createTokenBucket(
+            meetingWhiteboardCursorBurst,
+            meetingWhiteboardCursorIntervalMs,
             now,
           ),
           meetingPointer: createTokenBucket(MEETING_POINTER_BURST, MEETING_POINTER_INTERVAL, now),
@@ -6883,6 +6921,33 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function handleMeetingWhiteboard(socket, peer, message) {
       const action = message.action;
+      if (action === 'cursor_move' || action === 'cursor_hide') {
+        if (peer.riding) return;
+        if (action === 'cursor_move' && peer.player.afk) return;
+        const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+        if (!spot) return;
+        if (!isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)) return;
+        if (action === 'cursor_hide') {
+          if (!consumeToken(peer.rateLimits.meetingWhiteboardCursor)) return;
+          broadcastMeetingWhiteboardCursor(spot, socket, peer, { action: 'cursor_hide' });
+          return;
+        }
+        const cursorBoard = ensureMeetingWhiteboardPages(
+          meetingWhiteboards[spot.id] ?? createEmptyMeetingWhiteboard(),
+        );
+        const validated = validateMeetingWhiteboardCursor(message, {
+          pages: cursorBoard.pages,
+        });
+        if (!validated.ok) return;
+        if (!consumeToken(peer.rateLimits.meetingWhiteboardCursor)) return;
+        broadcastMeetingWhiteboardCursor(spot, socket, peer, {
+          action: 'cursor_move',
+          x: validated.cursor.x,
+          y: validated.cursor.y,
+          pageId: validated.cursor.pageId,
+        });
+        return;
+      }
       if (
         action !== 'stroke' &&
         action !== 'item_add' &&

@@ -119,12 +119,14 @@ const BOARD_ITEMS_IDS = [
 
 const BOARD_VIEWPORT_IDS = [
   'meeting-board-stage',
+  'meeting-board-cursors-layer',
   'meeting-board-tool-hand',
   'meeting-board-zoom-out',
   'meeting-board-zoom-label',
   'meeting-board-zoom-in',
   'meeting-board-fit',
   'meeting-board-follow',
+  'meeting-board-cursors-toggle',
 ];
 
 const BOARD_MINIMAP_IDS = [
