@@ -805,8 +805,8 @@ test('GLB integrity auditors fail on synthetic invalid transforms, degenerate tr
 test('all Gothic castle and Wizarding village modules pass finite vertex, degenerate triangle, determinant, and coplanar ratchet audits', () => {
   assert.equal(
     district.gothicModules.length,
-    25,
-    `expected 25 gothicModules in shared/district.json, got ${district.gothicModules.length}`,
+    35,
+    `expected 35 gothicModules in shared/district.json, got ${district.gothicModules.length}`,
   );
   assert.equal(
     district.wizardingModules.length,

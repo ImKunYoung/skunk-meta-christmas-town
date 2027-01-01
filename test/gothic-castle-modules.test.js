@@ -2309,7 +2309,7 @@ test('live shared/district.json Gothic Castle near-tier BatchedMesh triangles ha
   const district = JSON.parse(
     readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
   );
-  assert.equal(district.gothicModules.length, 25);
+  assert.equal(district.gothicModules.length, 35);
 
   const scene = new THREE.Scene();
   const built = buildGothicCastleModules(scene, district.gothicModules);
@@ -2631,7 +2631,8 @@ test('far-LOD Gothic builders ground Clock Tower spire, openArcade gallery roofs
     clockBuilt.farParts.length < clockBuilt.parts.length,
     `clock tower farParts (${clockBuilt.farParts.length}) must stay below near parts (${clockBuilt.parts.length})`,
   );
-  const deckFloor = clockDef.floor + (clockDef.shaftHeight ?? 14.0);
+  const deckFloor =
+    clockDef.floor + (clockDef.shaftHeight ?? 14.0) + (clockDef.upperDeckHeight ?? 0);
   const domeBaseY = deckFloor + 3.4;
   const spireBaseY = domeBaseY + 0.24;
   const farClockIron = clockBuilt.farParts.filter(
@@ -2977,7 +2978,7 @@ test('buildGothicCastleRuntime enforces GOTHIC_MAX_CHUNKS and near/far draw-call
   const district = JSON.parse(
     readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
   );
-  assert.equal(district.gothicModules.length, 25);
+  assert.equal(district.gothicModules.length, 35);
 
   const scene = new THREE.Scene();
   const runtime = buildGothicCastleRuntime(scene, district.gothicModules);
@@ -3594,5 +3595,219 @@ test('live shared/district.json aligns Almena Norte ramparts, stair tower landin
       Math.abs(turretSouthPerimeter - balconyOuterNorth) < 1e-3,
       `${turretId} south perimeter (${turretSouthPerimeter.toFixed(3)}) must contact ${balconyId} outer north parapet (${balconyOuterNorth.toFixed(3)}) with 0.00 m gap`,
     );
+  }
+});
+
+test('deriveClockAstronomyTower and buildClockAstronomyTower support multi-tier upperDeckHeight belfry traversal, parapets, headroom, and farLod', () => {
+  const towerDef = {
+    id: 'multi-tier-clock',
+    kind: 'clock-astronomy-tower',
+    x: 0,
+    north: 40,
+    floor: 18.9,
+    foundationBase: -20.25,
+    width: 10.4,
+    shaftHeight: 10.8,
+    upperDeckHeight: 15.3,
+    spireHeight: 16,
+    entrySide: 'south',
+    entryWidth: 3.8,
+    region: 'Torre del Reloj y Astronomía',
+  };
+  assert.deepEqual(validateGothicModule(towerDef), []);
+
+  // Reject invalid upperDeckHeight or too-narrow tower width for helical stair.
+  assert.ok(
+    validateGothicModule({ ...towerDef, upperDeckHeight: -2 }).some((e) =>
+      e.includes('upperDeckHeight'),
+    ),
+  );
+  assert.ok(
+    validateGothicModule({ ...towerDef, width: 4.8 }).some((e) => e.includes('too narrow')),
+  );
+
+  const nav = createNavigation({
+    walks: [],
+    quads: [],
+    boxes: [],
+    obbs: [],
+    circles: [],
+    gothicModules: [towerDef],
+  });
+
+  // Flood-fill on 0.5 m grid from lower deck center (0, 40, 29.70) must climb helical stairs to 45.00 m.
+  const key = (x, n, f) => `${Math.round(x * 2)},${Math.round(n * 2)},${Math.round(f * 2)}`;
+  const start = [0, 40, 29.7];
+  const visited = new Map([[key(...start), start]]);
+  const queue = [start];
+  let maxY = 29.7;
+  const dirs = [
+    [0.5, 0],
+    [-0.5, 0],
+    [0, 0.5],
+    [0, -0.5],
+  ];
+  while (queue.length > 0) {
+    const [cx, cn, cf] = queue.shift();
+    if (cf > maxY) maxY = cf;
+    for (const [dx, dn] of dirs) {
+      const nx = cx + dx;
+      const nn = cn + dn;
+      const nf = nav.moveFloor(cx, cn, nx, nn, cf);
+      if (nf === undefined) continue;
+      const k = key(nx, nn, nf);
+      if (!visited.has(k)) {
+        visited.set(k, [nx, nn, nf]);
+        queue.push([nx, nn, nf]);
+      }
+    }
+  }
+  assert.ok(
+    maxY >= 45.0 - 1e-3,
+    `expected multi-tier clock tower flood-fill to reach 45.00 m, got ${maxY.toFixed(2)} m`,
+  );
+
+  // Upper 45.00 m deck perimeter parapets block falling off all 4 sides.
+  assert.equal(nav.canStand(0, 40, 45.0), true, 'center of 45.00 m belfry deck must be walkable');
+  assert.equal(nav.canStand(0, 45.0, 45.0), false, 'upper north parapet must block player');
+  assert.equal(nav.canStand(0, 35.0, 45.0), false, 'upper south parapet must block player');
+  assert.equal(nav.canStand(5.0, 40, 45.0), false, 'upper east parapet must block player');
+  assert.equal(nav.canStand(-5.0, 40, 45.0), false, 'upper west parapet must block player');
+
+  // Visual canopy and spire seat cleanly on upperDeckFloor (45.00 m) in both near and far LOD.
+  const { parts, farParts } = buildSingleModuleWithFar(towerDef);
+  const nearSpire = parts.find((p) => p.geoKey === 'conical-spire');
+  const farSpire = farParts.find((p) => p.geoKey === 'conical-spire');
+  assert.ok(nearSpire && farSpire, 'expected near and far conical spire');
+  assert.ok(
+    Math.abs(nearSpire.box.min.y - (45.0 + 3.4 + 0.24)) < 0.02,
+    `expected near spire base at 48.64 m, got ${nearSpire.box.min.y.toFixed(3)}`,
+  );
+  assert.ok(
+    Math.abs(farSpire.box.min.y - (45.0 + 3.4 + 0.24)) < 0.02,
+    `expected far spire base at 48.64 m, got ${farSpire.box.min.y.toFixed(3)}`,
+  );
+});
+
+test('live shared/district.json 1.0 m grid flood-fill reaches 45.00 m clock tower belfry and all four corner turret decks within budgets', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const validation = validateGothicModules(district.gothicModules);
+  assert.equal(
+    validation.valid,
+    true,
+    `expected valid gothicModules, got errors: ${validation.errors.join('; ')}`,
+  );
+  assert.deepEqual(validation.errors, []);
+
+  const nav = createNavigation(district);
+  const start = [0, 486, 18.9];
+  const cellKey = (x, n, f) => `${x},${n},${Math.round(f * 2)}`;
+  const visited = new Map([[cellKey(...start), start]]);
+  const queue = [start];
+  let maxY = 18.9;
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  const byId = new Map(district.gothicModules.map((m) => [m.id, m]));
+  const turrets = [
+    { id: 'gothic-turret-sw', expectedY: 32.9, expectedRegion: 'Torreón Suroeste', hits: 0 },
+    { id: 'gothic-turret-se', expectedY: 32.9, expectedRegion: 'Torreón Sureste', hits: 0 },
+    { id: 'gothic-turret-nw', expectedY: 35.4, expectedRegion: 'Torreón Noroeste', hits: 0 },
+    { id: 'gothic-turret-ne', expectedY: 35.4, expectedRegion: 'Torreón Noreste', hits: 0 },
+  ];
+  for (const t of turrets) {
+    const def = byId.get(t.id);
+    assert.ok(def, `expected ${t.id} in shared/district.json`);
+    assert.equal(def.walkableDeck, true, `${t.id} must set walkableDeck: true`);
+    assert.ok(typeof def.entrySide === 'string', `${t.id} must specify entrySide`);
+    assert.equal(def.region, t.expectedRegion, `${t.id} must specify localized region`);
+    t.def = def;
+  }
+
+  let upperBelfryHits = 0;
+  const clockDef = byId.get('gothic-clock-tower');
+  assert.ok(
+    clockDef && clockDef.upperDeckHeight > 0,
+    'gothic-clock-tower must define upperDeckHeight',
+  );
+
+  while (queue.length > 0) {
+    const [cx, cn, cf] = queue.shift();
+    if (cf > maxY) maxY = cf;
+
+    if (
+      cf >= 45.0 - 1e-3 &&
+      Math.abs(cx - clockDef.x) <= clockDef.width * 0.5 &&
+      Math.abs(cn - clockDef.north) <= clockDef.width * 0.5
+    ) {
+      upperBelfryHits += 1;
+    }
+
+    for (const t of turrets) {
+      if (
+        Math.abs(cf - t.expectedY) < 0.05 &&
+        Math.hypot(cx - t.def.x, cn - t.def.north) <= t.def.radius
+      ) {
+        t.hits += 1;
+      }
+    }
+
+    for (const [dx, dn] of dirs) {
+      const nx = cx + dx;
+      const nn = cn + dn;
+      if (nn < 484 || nn > 640 || Math.abs(nx) > 35) continue;
+      const nf = nav.moveFloor(cx, cn, nx, nn, cf);
+      if (nf === undefined) continue;
+      const k = cellKey(nx, nn, nf);
+      if (!visited.has(k)) {
+        visited.set(k, [nx, nn, nf]);
+        queue.push([nx, nn, nf]);
+      }
+    }
+  }
+
+  assert.ok(
+    maxY >= 45.0,
+    `expected 1.0 m flood-fill from Mirador de las Estrellas to reach >= 45.00 m, got ${maxY.toFixed(2)} m`,
+  );
+  assert.ok(
+    upperBelfryHits >= 20,
+    `expected >= 20 reachable 1.0 m cells on 45.00 m upper belfry deck, got ${upperBelfryHits}`,
+  );
+  for (const t of turrets) {
+    assert.ok(
+      t.hits >= 10,
+      `expected >= 10 reachable 1.0 m cells on ${t.id} (${t.expectedY} m), got ${t.hits}`,
+    );
+  }
+
+  const scene = new THREE.Scene();
+  const built = buildGothicCastleModules(scene, district.gothicModules);
+  try {
+    const stats = built.getStats();
+    assert.ok(
+      stats.triangles <= GOTHIC_TRIANGLE_CEILING,
+      `triangles (${stats.triangles}) must stay <= ${GOTHIC_TRIANGLE_CEILING}`,
+    );
+    assert.ok(
+      stats.drawCalls <= GOTHIC_DRAW_CALL_CEILING,
+      `drawCalls (${stats.drawCalls}) must stay <= ${GOTHIC_DRAW_CALL_CEILING}`,
+    );
+    assert.ok(
+      stats.sharedMaterials <= GOTHIC_MATERIAL_CEILING,
+      `sharedMaterials (${stats.sharedMaterials}) must stay <= ${GOTHIC_MATERIAL_CEILING}`,
+    );
+    assert.ok(
+      stats.chunks <= GOTHIC_MAX_CHUNKS,
+      `chunks (${stats.chunks}) must stay <= ${GOTHIC_MAX_CHUNKS}`,
+    );
+  } finally {
+    built.dispose();
   }
 });

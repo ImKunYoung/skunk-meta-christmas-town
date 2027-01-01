@@ -315,21 +315,39 @@ function deriveCrenellatedParapet(def, out) {
   const cosY = Math.cos(yaw);
   const sinY = Math.sin(yaw);
 
-  // Solid crenellated battlement wall centered at (x, north).
-  pushLocalBox(
-    out.boxes,
-    out.obbs,
-    x,
-    north,
-    cosY,
-    sinY,
-    0,
-    0,
-    length * 0.5,
-    thickness * 0.5,
-    floor,
-    floor + height,
-  );
+  // Solid crenellated battlement wall centered at (x, north), optionally split by northOpening.
+  const halfL = length * 0.5;
+  const northOpening = Math.max(0, finiteOr(def.northOpening, 0));
+  const northOpeningOffset = finiteOr(def.northOpeningOffset, 0);
+  const northOpenMin =
+    northOpening > 0 ? Math.max(-halfL, northOpeningOffset - northOpening * 0.5) : 0;
+  const northOpenMax =
+    northOpening > 0 ? Math.min(halfL, northOpeningOffset + northOpening * 0.5) : 0;
+  const northSegments =
+    northOpening > 0 && northOpenMax > northOpenMin
+      ? [
+          [-halfL, northOpenMin],
+          [northOpenMax, halfL],
+        ]
+      : [[-halfL, halfL]];
+  for (const [a, b] of northSegments) {
+    const segHalf = (b - a) * 0.5;
+    if (segHalf <= 0.05) continue;
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      (a + b) * 0.5,
+      0,
+      segHalf,
+      thickness * 0.5,
+      floor,
+      floor + height,
+    );
+  }
 
   // Optional walkable rampart ledge on the interior (-ln) side of the parapet.
   if (walkwayWidth >= GOTHIC_CLEARANCE.MIN_STAIR_WIDTH) {
@@ -343,15 +361,31 @@ function deriveCrenellatedParapet(def, out) {
       north,
       cosY,
       sinY,
-      -length * 0.5,
-      length * 0.5,
+      -halfL,
+      halfL,
       ln0,
       ln1,
       floor,
     );
 
+    if (northOpening > 0 && northOpenMax > northOpenMin) {
+      pushLocalWalkSurface(
+        out.walks,
+        out.quads,
+        region,
+        x,
+        north,
+        cosY,
+        sinY,
+        northOpenMin,
+        northOpenMax,
+        -thickness * 0.5,
+        thickness * 0.5,
+        floor,
+      );
+    }
+
     if (def.southParapet === true) {
-      const halfL = length * 0.5;
       const southH = positiveOr(def.southParapetHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
       const southT = positiveOr(def.southParapetThickness, GOTHIC_CLEARANCE.PARAPET_THICKNESS);
       const southOpening = Math.max(0, finiteOr(def.southOpening, 0));
@@ -437,6 +471,7 @@ function deriveClockAstronomyTower(def, out) {
   const sinY = Math.sin(yaw);
   const halfW = width * 0.5;
   const innerHalf = Math.max(1.4, halfW - wallT);
+  const upperDeckHeight = positiveOr(def.upperDeckHeight, 0);
 
   // Solid lower tower body from ground floor up to deckFloor.
   pushLocalBox(out.boxes, out.obbs, x, north, cosY, sinY, 0, 0, halfW, halfW, floor, deckFloor);
@@ -447,57 +482,547 @@ function deriveClockAstronomyTower(def, out) {
   const entrySide = def.entrySide ?? 'south';
   const entryWidth = positiveOr(def.entryWidth, 0);
   const railOffset = innerHalf + wallT * 0.5;
-  pushTowerDeckAndParapets(
-    out,
-    region,
-    x,
-    north,
-    cosY,
-    sinY,
-    entrySide,
-    halfW,
-    innerHalf,
-    railOffset,
-    halfW,
-    wallT,
-    deckFloor,
-    parapetH,
-  );
-  if (entryWidth > 0) {
-    const parapetTop = deckFloor + parapetH;
-    if (entrySide === 'north' || entrySide === 'south') {
-      pushSplitPerimeterWall(
-        out,
+
+  if (upperDeckHeight <= 0) {
+    pushTowerDeckAndParapets(
+      out,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      entrySide,
+      halfW,
+      innerHalf,
+      railOffset,
+      halfW,
+      wallT,
+      deckFloor,
+      parapetH,
+    );
+    if (entryWidth > 0) {
+      const parapetTop = deckFloor + parapetH;
+      if (entrySide === 'north' || entrySide === 'south') {
+        pushSplitPerimeterWall(
+          out,
+          x,
+          north,
+          cosY,
+          sinY,
+          'x',
+          entrySide === 'north' ? railOffset : -railOffset,
+          halfW,
+          entryWidth,
+          wallT,
+          deckFloor,
+          parapetTop,
+          0.4,
+        );
+      } else if (entrySide === 'east' || entrySide === 'west') {
+        pushSplitPerimeterWall(
+          out,
+          x,
+          north,
+          cosY,
+          sinY,
+          'n',
+          entrySide === 'east' ? railOffset : -railOffset,
+          halfW,
+          entryWidth,
+          wallT,
+          deckFloor,
+          parapetTop,
+          0.4,
+        );
+      }
+    }
+    return;
+  }
+
+  // Multi-tier clock & astronomy belfry: lower observatory deck at deckFloor,
+  // perimeter helical staircase climbing through an open belfry shaft, and a
+  // second walkable panoramic belfry deck at upperDeckFloor = deckFloor + upperDeckHeight.
+  const upperDeckFloor = deckFloor + upperDeckHeight;
+  const upperParapetTop = upperDeckFloor + parapetH;
+  const doorHeadroom = 3.4;
+  const stairW = Math.max(GOTHIC_CLEARANCE.MIN_STAIR_WIDTH, Math.min(2.0, innerHalf * 0.45));
+  const atriumHalf = Math.max(0.5, innerHalf - stairW);
+  const flightRun = atriumHalf * 2;
+  const flightCount = Math.max(4, Math.ceil(upperDeckHeight / (flightRun * 0.65)));
+  const risePerFlight = upperDeckHeight / flightCount;
+  const startWall = entrySide === 'west' ? 2 : 0;
+  const innerRailT = 0.24;
+  const halfWallT = wallT * 0.5;
+
+  // Lower deck walkable surface (extended flush on entrySide, excluding the strip
+  // directly beneath Flight 0 so navigation transitions cleanly onto the rising stair).
+  const walkLx0 = entrySide === 'west' ? -halfW : -innerHalf;
+  const walkLx1 = entrySide === 'east' ? halfW : innerHalf;
+  const walkLn0 = entrySide === 'south' ? -halfW : -innerHalf;
+  const walkLn1 = entrySide === 'north' ? halfW : innerHalf;
+  if (startWall === 0) {
+    // Flight 0 climbs north along the west wall from the SW corner.
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      -atriumHalf,
+      walkLx1,
+      walkLn0,
+      walkLn1,
+      deckFloor,
+    );
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      walkLx0,
+      -atriumHalf,
+      walkLn0,
+      -atriumHalf,
+      deckFloor,
+    );
+  } else {
+    // Flight 0 climbs south along the east wall from the NE corner.
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      walkLx0,
+      atriumHalf,
+      walkLn0,
+      walkLn1,
+      deckFloor,
+    );
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      atriumHalf,
+      walkLx1,
+      atriumHalf,
+      walkLn1,
+      deckFloor,
+    );
+  }
+
+  // Full-height belfry perimeter walls from deckFloor to upperDeckFloor + parapetH,
+  // with an open doorway of height doorHeadroom (>= 2.4 m) on entrySide.
+  const belfrySides = [
+    ['north', 0, railOffset, halfW, halfWallT],
+    ['south', 0, -railOffset, halfW, halfWallT],
+    ['east', railOffset, 0, halfWallT, halfW],
+    ['west', -railOffset, 0, halfWallT, halfW],
+  ];
+  for (const [sideName, lx, ln, hw, hd] of belfrySides) {
+    if (sideName !== entrySide) {
+      pushLocalBox(
+        out.boxes,
+        out.obbs,
         x,
         north,
         cosY,
         sinY,
-        'x',
-        entrySide === 'north' ? railOffset : -railOffset,
-        halfW,
-        entryWidth,
-        wallT,
+        lx,
+        ln,
+        hw,
+        hd,
         deckFloor,
-        parapetTop,
-        0.4,
+        upperParapetTop,
       );
-    } else if (entrySide === 'east' || entrySide === 'west') {
-      pushSplitPerimeterWall(
-        out,
+    } else {
+      const doorTop = Math.min(upperDeckFloor, deckFloor + doorHeadroom);
+      if (entryWidth > 0) {
+        const axis = sideName === 'north' || sideName === 'south' ? 'x' : 'n';
+        const fixedCoord = sideName === 'north' || sideName === 'east' ? railOffset : -railOffset;
+        pushSplitPerimeterWall(
+          out,
+          x,
+          north,
+          cosY,
+          sinY,
+          axis,
+          fixedCoord,
+          halfW,
+          entryWidth,
+          wallT,
+          deckFloor,
+          doorTop,
+          0.4,
+        );
+      }
+      if (upperParapetTop > doorTop) {
+        pushLocalBox(
+          out.boxes,
+          out.obbs,
+          x,
+          north,
+          cosY,
+          sinY,
+          lx,
+          ln,
+          hw,
+          hd,
+          doorTop,
+          upperParapetTop,
+        );
+      }
+    }
+  }
+
+  // Helper to push a sloped flight quad in local tower coordinates.
+  const pushFlightQuad = (axL, anL, bxL, bnL, cxL, cnL, dxL, dnL, y0, y1) => {
+    const [ax, ay] = toWorldXN(x, north, cosY, sinY, axL, anL);
+    const [bx, by] = toWorldXN(x, north, cosY, sinY, bxL, bnL);
+    const [cx, cy] = toWorldXN(x, north, cosY, sinY, cxL, cnL);
+    const [dx, dy] = toWorldXN(x, north, cosY, sinY, dxL, dnL);
+    out.quads.push([region, ax, ay, bx, by, cx, cy, dx, dy, y0, y1]);
+  };
+
+  // Perimeter helical flights and intermediate corner landings from deckFloor to upperDeckFloor.
+  const cornerBounds = [
+    [-innerHalf, -atriumHalf, atriumHalf, innerHalf], // 0: NW (end of West wall)
+    [atriumHalf, innerHalf, atriumHalf, innerHalf], // 1: NE (end of North wall)
+    [atriumHalf, innerHalf, -innerHalf, -atriumHalf], // 2: SE (end of East wall)
+    [-innerHalf, -atriumHalf, -innerHalf, -atriumHalf], // 3: SW (end of South wall)
+  ];
+  const innerRailOffset = atriumHalf - innerRailT * 0.5;
+  for (let i = 0; i < flightCount; i++) {
+    const wallIdx = (startWall + i) % 4;
+    const y0 = deckFloor + i * risePerFlight;
+    const y1 = i === flightCount - 1 ? upperDeckFloor : deckFloor + (i + 1) * risePerFlight;
+    const railBottom = i === 0 ? deckFloor : y0;
+    const railTop = y1 + parapetH;
+
+    if (wallIdx === 0) {
+      // West wall, ascending north (-atriumHalf -> +atriumHalf).
+      pushFlightQuad(
+        -innerHalf,
+        -atriumHalf,
+        -atriumHalf,
+        -atriumHalf,
+        -atriumHalf,
+        atriumHalf,
+        -innerHalf,
+        atriumHalf,
+        y0,
+        y1,
+      );
+      pushLocalBox(
+        out.boxes,
+        out.obbs,
         x,
         north,
         cosY,
         sinY,
-        'n',
-        entrySide === 'east' ? railOffset : -railOffset,
-        halfW,
-        entryWidth,
-        wallT,
-        deckFloor,
-        parapetTop,
-        0.4,
+        -innerRailOffset,
+        0,
+        innerRailT * 0.5,
+        atriumHalf,
+        railBottom,
+        railTop,
+      );
+    } else if (wallIdx === 1) {
+      // North wall, ascending east (-atriumHalf -> +atriumHalf).
+      pushFlightQuad(
+        -atriumHalf,
+        innerHalf,
+        -atriumHalf,
+        atriumHalf,
+        atriumHalf,
+        atriumHalf,
+        atriumHalf,
+        innerHalf,
+        y0,
+        y1,
+      );
+      pushLocalBox(
+        out.boxes,
+        out.obbs,
+        x,
+        north,
+        cosY,
+        sinY,
+        0,
+        innerRailOffset,
+        atriumHalf,
+        innerRailT * 0.5,
+        railBottom,
+        railTop,
+      );
+    } else if (wallIdx === 2) {
+      // East wall, ascending south (+atriumHalf -> -atriumHalf).
+      pushFlightQuad(
+        innerHalf,
+        atriumHalf,
+        atriumHalf,
+        atriumHalf,
+        atriumHalf,
+        -atriumHalf,
+        innerHalf,
+        -atriumHalf,
+        y0,
+        y1,
+      );
+      pushLocalBox(
+        out.boxes,
+        out.obbs,
+        x,
+        north,
+        cosY,
+        sinY,
+        innerRailOffset,
+        0,
+        innerRailT * 0.5,
+        atriumHalf,
+        railBottom,
+        railTop,
+      );
+    } else {
+      // South wall, ascending west (+atriumHalf -> -atriumHalf).
+      pushFlightQuad(
+        atriumHalf,
+        -innerHalf,
+        atriumHalf,
+        -atriumHalf,
+        -atriumHalf,
+        -atriumHalf,
+        -atriumHalf,
+        -innerHalf,
+        y0,
+        y1,
+      );
+      pushLocalBox(
+        out.boxes,
+        out.obbs,
+        x,
+        north,
+        cosY,
+        sinY,
+        0,
+        -innerRailOffset,
+        atriumHalf,
+        innerRailT * 0.5,
+        railBottom,
+        railTop,
       );
     }
+
+    // Intermediate corner landing connecting flight i to flight i + 1.
+    if (i < flightCount - 1) {
+      const [lx0, lx1, ln0, ln1] = cornerBounds[wallIdx];
+      pushLocalWalkSurface(
+        out.walks,
+        out.quads,
+        region,
+        x,
+        north,
+        cosY,
+        sinY,
+        lx0,
+        lx1,
+        ln0,
+        ln1,
+        y1,
+      );
+    }
+  }
+
+  // Upper belfry walkable deck at upperDeckFloor with a rectangular stairwell opening
+  // above the final flight and an inner stairwell guardrail.
+  const lastWall = (startWall + flightCount - 1) % 4;
+  if (lastWall === 0) {
+    // Arrived at NW corner along West wall -> open strip [-innerHalf, -atriumHalf] x [-innerHalf, +atriumHalf].
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      -atriumHalf,
+      innerHalf,
+      -innerHalf,
+      innerHalf,
+      upperDeckFloor,
+    );
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      -innerHalf,
+      -atriumHalf,
+      atriumHalf,
+      innerHalf,
+      upperDeckFloor,
+    );
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      -innerRailOffset,
+      (-innerHalf + atriumHalf) * 0.5,
+      innerRailT * 0.5,
+      (innerHalf + atriumHalf) * 0.5,
+      upperDeckFloor,
+      upperParapetTop,
+    );
+  } else if (lastWall === 1) {
+    // Arrived at NE corner along North wall -> open strip [-innerHalf, +atriumHalf] x [+atriumHalf, +innerHalf].
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      -innerHalf,
+      innerHalf,
+      -innerHalf,
+      atriumHalf,
+      upperDeckFloor,
+    );
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      atriumHalf,
+      innerHalf,
+      atriumHalf,
+      innerHalf,
+      upperDeckFloor,
+    );
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      (-innerHalf + atriumHalf) * 0.5,
+      innerRailOffset,
+      (innerHalf + atriumHalf) * 0.5,
+      innerRailT * 0.5,
+      upperDeckFloor,
+      upperParapetTop,
+    );
+  } else if (lastWall === 2) {
+    // Arrived at SE corner along East wall -> open strip [+atriumHalf, +innerHalf] x [-atriumHalf, +innerHalf].
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      -innerHalf,
+      atriumHalf,
+      -innerHalf,
+      innerHalf,
+      upperDeckFloor,
+    );
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      atriumHalf,
+      innerHalf,
+      -innerHalf,
+      -atriumHalf,
+      upperDeckFloor,
+    );
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      innerRailOffset,
+      (innerHalf - atriumHalf) * 0.5,
+      innerRailT * 0.5,
+      (innerHalf + atriumHalf) * 0.5,
+      upperDeckFloor,
+      upperParapetTop,
+    );
+  } else {
+    // Arrived at SW corner along South wall -> open strip [-atriumHalf, +innerHalf] x [-innerHalf, -atriumHalf].
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      -innerHalf,
+      innerHalf,
+      -atriumHalf,
+      innerHalf,
+      upperDeckFloor,
+    );
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      cosY,
+      sinY,
+      -innerHalf,
+      -atriumHalf,
+      -innerHalf,
+      -atriumHalf,
+      upperDeckFloor,
+    );
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      (innerHalf - atriumHalf) * 0.5,
+      -innerRailOffset,
+      (innerHalf + atriumHalf) * 0.5,
+      innerRailT * 0.5,
+      upperDeckFloor,
+      upperParapetTop,
+    );
   }
 }
 
@@ -1029,6 +1554,21 @@ export function validateGothicModule(def) {
       errors.push(
         `gothic module "${id}" stair slope (${(Math.abs(rise) / run).toFixed(2)}) exceeds max ${GOTHIC_CLEARANCE.MAX_STAIR_SLOPE}`,
       );
+    }
+  } else if (def.kind === 'clock-astronomy-tower') {
+    if (def.upperDeckHeight !== undefined) {
+      if (!Number.isFinite(def.upperDeckHeight) || def.upperDeckHeight <= 0) {
+        errors.push(`gothic module "${id}" upperDeckHeight must be a positive finite number`);
+      } else {
+        const width = Math.max(4.4, positiveOr(def.width, 6.4));
+        const wallT = positiveOr(def.wallThickness, 0.52);
+        const innerHalf = Math.max(1.4, width * 0.5 - wallT);
+        if (innerHalf < GOTHIC_CLEARANCE.MIN_STAIR_WIDTH + 0.5) {
+          errors.push(
+            `gothic module "${id}" width (${width}) is too narrow for an upper belfry helical stair`,
+          );
+        }
+      }
     }
   } else if (def.kind === 'gothic-balcony') {
     if (def.width !== undefined && def.width < GOTHIC_CLEARANCE.MIN_BALCONY_WIDTH) {

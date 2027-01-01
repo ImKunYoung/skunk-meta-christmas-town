@@ -3240,14 +3240,14 @@ test('feature locale scopes load on demand and setLocale reloads only active sco
   }
 });
 
-test('all 16 Gothic Castle and West Wizarding Village region names localize cleanly and 5 gateway NPCs reference their adjacent expansion wing in EN and KO', () => {
+test('all 20 Gothic Castle and West Wizarding Village region names localize cleanly and 5 gateway NPCs reference their adjacent expansion wing in EN and KO', () => {
   const expansionRegions = [
     ...new Set([
       ...(district.gothicModules ?? []).map((m) => m.region).filter(Boolean),
       ...(district.wizardingModules ?? []).map((m) => m.region).filter(Boolean),
     ]),
   ];
-  assert.equal(expansionRegions.length, 16, 'expected 16 named expansion regions');
+  assert.equal(expansionRegions.length, 20, 'expected 20 named expansion regions');
 
   for (const region of expansionRegions) {
     const en = localizeRegion(region, 'en');

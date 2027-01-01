@@ -459,6 +459,22 @@ export const REGION_LABELS = {
     en: ['Torre del Reloj y Astronomía', 'Clock & Astronomy Tower'],
     ko: ['시계 천문탑', '시계 천문탑'],
   },
+  'Torreón Suroeste': {
+    en: ['Torreón Suroeste', 'Southwest Turret'],
+    ko: ['남서쪽 첨탑', '남서쪽 첨탑'],
+  },
+  'Torreón Sureste': {
+    en: ['Torreón Sureste', 'Southeast Turret'],
+    ko: ['남동쪽 첨탑', '남동쪽 첨탑'],
+  },
+  'Torreón Noroeste': {
+    en: ['Torreón Noroeste', 'Northwest Turret'],
+    ko: ['북서쪽 첨탑', '북서쪽 첨탑'],
+  },
+  'Torreón Noreste': {
+    en: ['Torreón Noreste', 'Northeast Turret'],
+    ko: ['북동쪽 첨탑', '북동쪽 첨탑'],
+  },
   'Portal del Callejón Mágico': {
     en: ['Portal del Callejón Mágico', 'Wizarding Alley Portal'],
     ko: ['마법 골목 관문', '마법 골목 관문'],
