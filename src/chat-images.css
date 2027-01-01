@@ -193,6 +193,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.chat-file-name-mark {
+  background: rgba(245, 184, 65, 0.28);
+  color: #fff3d1;
+  border-radius: 3px;
+  padding: 0 2px;
+  font-weight: 700;
+}
 .chat-file-size {
   font-size: 11px;
   line-height: 1.25;
@@ -231,6 +238,12 @@
 .chat-file-download:disabled {
   opacity: 0.72;
   cursor: wait;
+}
+.chat-file-download[data-expired="true"] {
+  opacity: 0.65;
+  cursor: not-allowed;
+  border-color: var(--control-border);
+  color: #c2b2a4;
 }
 .chat-file-download-icon {
   width: 13px;

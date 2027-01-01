@@ -206,7 +206,7 @@ test('POST /api/rooms/:roomId/chat-assets accepts safe documents (201) and rejec
   assert.equal(jsRes.status, 415);
   await peer4.close();
 
-  // Batch 5: spoofed magic bytes, NUL bytes in text, invalid UTF-8, invalid JSON -> 415
+  // Batch 5: spoofed magic bytes -> 415; NUL bytes in text -> 422 invalid_utf8_encoding
   const peer5 = await joinRoomClient(t, origin, 'Elena');
   const spoofedPdfRes = await uploadAsset(origin, 'main', peer5.welcome.resumeToken, {
     data: Buffer.from('<html>not a pdf</html>').toString('base64'),
@@ -227,24 +227,27 @@ test('POST /api/rooms/:roomId/chat-assets accepts safe documents (201) and rejec
     mimeType: 'text/plain',
     filename: 'binary.txt',
   });
-  assert.equal(nulTextRes.status, 415);
+  assert.equal(nulTextRes.status, 422);
+  assert.equal((await nulTextRes.json()).error, 'invalid_utf8_encoding');
   await peer5.close();
 
-  // Batch 6: invalid UTF-8, invalid JSON, and oversized PDF > 2 MiB -> 415 / 413
+  // Batch 6: invalid UTF-8 -> 422 invalid_utf8_encoding, invalid JSON -> 422 invalid_json_syntax, oversized PDF -> 413
   const peer6 = await joinRoomClient(t, origin, 'Mateo');
   const badUtf8Res = await uploadAsset(origin, 'main', peer6.welcome.resumeToken, {
     data: Buffer.from([0xff, 0xfe, 0x80, 0x81]).toString('base64'),
     mimeType: 'text/markdown',
     filename: 'bad.md',
   });
-  assert.equal(badUtf8Res.status, 415);
+  assert.equal(badUtf8Res.status, 422);
+  assert.equal((await badUtf8Res.json()).error, 'invalid_utf8_encoding');
 
   const badJsonRes = await uploadAsset(origin, 'main', peer6.welcome.resumeToken, {
     data: Buffer.from('{not valid json').toString('base64'),
     mimeType: 'application/json',
     filename: 'bad.json',
   });
-  assert.equal(badJsonRes.status, 415);
+  assert.equal(badJsonRes.status, 422);
+  assert.equal((await badJsonRes.json()).error, 'invalid_json_syntax');
 
   const oversizedPdf = Buffer.concat([VALID_PDF_BYTES, Buffer.alloc(CHAT_IMAGE_MAX_BYTES + 1024)]);
   const tooLargeRes = await uploadAsset(origin, 'main', peer6.welcome.resumeToken, {
@@ -254,6 +257,27 @@ test('POST /api/rooms/:roomId/chat-assets accepts safe documents (201) and rejec
   });
   assert.equal(tooLargeRes.status, 413);
   assert.equal((await tooLargeRes.json()).error, 'image_too_large');
+  await peer6.close();
+
+  // Batch 7: CP949-encoded CSV (invalid UTF-8) and invalid UTF-8 JSON -> 422 invalid_utf8_encoding
+  const peer7 = await joinRoomClient(t, origin, 'Nora');
+  const cp949CsvRes = await uploadAsset(origin, 'main', peer7.welcome.resumeToken, {
+    // CP949-encoded Korean header ("이름,점수") which is invalid UTF-8
+    data: Buffer.from([0xc0, 0xcc, 0xb8, 0xa7, 0x2c, 0xc1, 0xa1, 0xbc, 0xf6]).toString('base64'),
+    mimeType: 'text/csv',
+    filename: 'budget-cp949.csv',
+  });
+  assert.equal(cp949CsvRes.status, 422);
+  assert.equal((await cp949CsvRes.json()).error, 'invalid_utf8_encoding');
+
+  const badUtf8JsonRes = await uploadAsset(origin, 'main', peer7.welcome.resumeToken, {
+    data: Buffer.from([0x7b, 0xff, 0xfe, 0x7d]).toString('base64'),
+    mimeType: 'application/json',
+    filename: 'bad-utf8.json',
+  });
+  assert.equal(badUtf8JsonRes.status, 422);
+  assert.equal((await badUtf8JsonRes.json()).error, 'invalid_utf8_encoding');
+  await peer7.close();
 });
 
 test('document downloads include Content-Disposition: attachment, enforce DM/Nearby audience 403, and purge on chat_delete', async (t) => {
@@ -638,11 +662,16 @@ test('chat-images controller stages non-image files without broken thumbnails, r
   // Verify EN and KO i18n parity for new document keys
   for (const key of [
     'chat.stagedFileAnnounce',
+    'chat.fileAltFallback',
+    'chat.fileInvalidUtf8',
+    'chat.fileInvalidJson',
     'chat.fileCardAria',
     'chat.fileDownload',
     'chat.fileDownloading',
     'chat.fileDownloadAria',
     'chat.fileDownloadFailed',
+    'chat.fileDownloadExpired',
+    'chat.fileUnavailable',
     'chat.fileDownloadedAnnounce',
   ]) {
     assert.equal(typeof MESSAGES_EN_HUD[key], 'string', `missing EN key ${key}`);

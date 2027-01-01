@@ -250,8 +250,8 @@ test('POST /api/rooms/:roomId/chat-assets handles large valid/invalid JSON via w
     mimeType: 'application/json',
     filename: 'broken-large.json',
   });
-  assert.equal(invalidRes.status, 415);
-  assert.equal((await invalidRes.json()).error, 'unsupported_media_type');
+  assert.equal(invalidRes.status, 422);
+  assert.equal((await invalidRes.json()).error, 'invalid_json_syntax');
 
   await peer.close();
   await server.stop();

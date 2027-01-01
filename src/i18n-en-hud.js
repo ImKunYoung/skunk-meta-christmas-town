@@ -252,12 +252,16 @@ export const MESSAGES_EN_HUD = {
   'chat.stagedFileAnnounce': 'Attached file {name} ({size})',
   'chat.stagedRemovedAnnounce': 'Removed staged attachment',
   'chat.imageAltFallback': 'Shared image',
+  'chat.fileAltFallback': 'Shared file',
   'chat.imageOpenLightboxAria': 'View image from {name} full size',
   'chat.imageOpenLightboxWithAltAria': 'View image from {name} full size: {alt}',
   'chat.lightboxAria': 'Image preview',
   'chat.lightboxCloseAria': 'Close image preview',
   'chat.imageUnsupportedType':
     'Only PNG, JPEG, WebP, PDF, TXT, MD, CSV, JSON, DOCX, XLSX, and PPTX files are supported.',
+  'chat.fileInvalidUtf8':
+    'This file must be saved as UTF-8 text. Convert it to UTF-8 and try again.',
+  'chat.fileInvalidJson': 'This JSON file has a syntax error. Fix the JSON format and try again.',
   'chat.imageTooLarge': 'Attachments must be 2 MB or smaller.',
   'chat.imageRateLimited': 'Please wait a moment before uploading another attachment.',
   'chat.imageStorageFull':
@@ -276,6 +280,8 @@ export const MESSAGES_EN_HUD = {
   'chat.fileDownloading': 'Downloading…',
   'chat.fileDownloadAria': 'Download {name} ({size})',
   'chat.fileDownloadFailed': 'Could not download {name}. Try again.',
+  'chat.fileDownloadExpired': '{name} is no longer available in this room’s file cache.',
+  'chat.fileUnavailable': 'Unavailable',
   'chat.fileDownloadedAnnounce': 'Downloaded {name}',
   'chat.rateLimited': 'Please wait a moment before sending another message.',
   'chat.dmTarget': 'Direct message to {name}',

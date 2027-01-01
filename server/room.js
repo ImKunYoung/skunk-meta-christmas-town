@@ -523,14 +523,19 @@ async function decodeValidatedChatAssetUpload(
 
   if (TEXT_DOCUMENT_MIMES.has(resolvedMime)) {
     if (buffer.includes(0)) {
-      return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+      return { ok: false, response: { status: 422, error: 'invalid_utf8_encoding' } };
     }
     if (resolvedMime === 'application/json') {
       if (jsonValidator) {
         const validation = await jsonValidator.validateJsonBuffer(buffer);
         if (!validation.ok) {
           if (validation.reason === 'invalid_json') {
-            return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+            try {
+              UTF8_FATAL_DECODER.decode(buffer);
+            } catch {
+              return { ok: false, response: { status: 422, error: 'invalid_utf8_encoding' } };
+            }
+            return { ok: false, response: { status: 422, error: 'invalid_json_syntax' } };
           }
           if (validation.reason === 'queue_full') {
             return { ok: false, response: { status: 503, error: 'validation_busy' } };
@@ -542,18 +547,23 @@ async function decodeValidatedChatAssetUpload(
         }
         return { ok: true, buffer, mimeType: resolvedMime, kind: 'file' };
       }
+      let decodedText;
       try {
-        const decodedText = UTF8_FATAL_DECODER.decode(buffer);
+        decodedText = UTF8_FATAL_DECODER.decode(buffer);
+      } catch {
+        return { ok: false, response: { status: 422, error: 'invalid_utf8_encoding' } };
+      }
+      try {
         JSON.parse(decodedText);
       } catch {
-        return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+        return { ok: false, response: { status: 422, error: 'invalid_json_syntax' } };
       }
       return { ok: true, buffer, mimeType: resolvedMime, kind: 'file' };
     }
     try {
       UTF8_FATAL_DECODER.decode(buffer);
     } catch {
-      return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+      return { ok: false, response: { status: 422, error: 'invalid_utf8_encoding' } };
     }
     return { ok: true, buffer, mimeType: resolvedMime, kind: 'file' };
   }

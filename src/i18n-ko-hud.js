@@ -253,12 +253,17 @@ export const MESSAGES_KO_HUD = {
   'chat.stagedFileAnnounce': '파일 {name} ({size}) 첨부됨',
   'chat.stagedRemovedAnnounce': '첨부 파일이 제거되었습니다',
   'chat.imageAltFallback': '공유된 이미지',
+  'chat.fileAltFallback': '공유된 파일',
   'chat.imageOpenLightboxAria': '{name}님이 보낸 이미지 크게 보기',
   'chat.imageOpenLightboxWithAltAria': '{name}님이 보낸 이미지 크게 보기: {alt}',
   'chat.lightboxAria': '이미지 미리보기',
   'chat.lightboxCloseAria': '이미지 미리보기 닫기',
   'chat.imageUnsupportedType':
     'PNG, JPEG, WebP, PDF, TXT, MD, CSV, JSON, DOCX, XLSX, PPTX 파일만 지원됩니다.',
+  'chat.fileInvalidUtf8':
+    '이 파일은 UTF-8 텍스트로 저장되어야 합니다. UTF-8로 변환한 뒤 다시 시도해 주세요.',
+  'chat.fileInvalidJson':
+    '이 JSON 파일에 구문 오류가 있습니다. JSON 형식을 수정한 뒤 다시 시도해 주세요.',
   'chat.imageTooLarge': '첨부 파일은 2MB 이하여야 합니다.',
   'chat.imageRateLimited': '잠시 후에 다시 파일을 업로드해 주세요.',
   'chat.imageStorageFull':
@@ -277,6 +282,9 @@ export const MESSAGES_KO_HUD = {
   'chat.fileDownloading': '다운로드 중…',
   'chat.fileDownloadAria': '다운로드 {name} ({size})',
   'chat.fileDownloadFailed': '{name} 파일을 다운로드할 수 없습니다. 다시 시도해 주세요.',
+  'chat.fileDownloadExpired':
+    '{name} 파일은 이 방의 파일 캐시에서 만료되어 더 이상 다운로드할 수 없습니다.',
+  'chat.fileUnavailable': '사용 불가',
   'chat.fileDownloadedAnnounce': '{name} 다운로드됨',
   'chat.rateLimited': '잠시 후에 다시 메시지를 보내 주세요.',
   'chat.dmTarget': '{name}에게 귓속말',
