@@ -2480,7 +2480,8 @@ test('opt-in clock tower entryWidth, crenellated-parapet southParapet, and candl
   assert.equal(hallSpandrelsColliders.boxes.length, hallDefaultColliders.boxes.length + 2);
   const hallDefaultBuilt = buildSingleModuleWithFar(hallDefault);
   const hallSpandrelsBuilt = buildSingleModuleWithFar(hallSpandrels);
-  assert.equal(hallSpandrelsBuilt.parts.length, hallDefaultBuilt.parts.length + 2);
+  // Adding southOpening emits 2 south spandrel walls, 1 south header lintel, and 1 south gable prism.
+  assert.equal(hallSpandrelsBuilt.parts.length, hallDefaultBuilt.parts.length + 4);
 });
 
 test('far-LOD Gothic builders ground Clock Tower spire, openArcade gallery roofs, and Candlelit Hall piers with zero vertical gaps', () => {
@@ -3144,4 +3145,195 @@ test('live shared/district.json eliminates cross-module overlaps across courtyar
   } finally {
     built.dispose();
   }
+});
+
+test('buildCandlelitHall seals north/south gables and south portal header without static dummy candles or Z-fighting', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const liveHall = district.gothicModules.find((m) => m.id === 'gothic-candlelit-hall');
+  assert.ok(liveHall, 'expected gothic-candlelit-hall in shared/district.json');
+
+  const parts = buildSingleModuleParts(liveHall);
+
+  // Zero obsolete static dummy candles (lantern-orb instances).
+  const orbs = parts.filter((p) => p.geoKey === 'lantern-orb');
+  assert.equal(orbs.length, 0, 'buildCandlelitHall must emit zero static lantern-orb instances');
+
+  // Two weathered-stone gable prisms sealing north and south gable triangles up to roof underside.
+  const gables = parts.filter((p) => p.geoKey === 'gable-prism');
+  assert.equal(gables.length, 2, 'gothic-candlelit-hall must emit north and south gable prisms');
+  const wallTopY = liveHall.floor + liveHall.height;
+  for (const gable of gables) {
+    assert.equal(gable.matKey, 'weathered-stone');
+    assert.ok(
+      Math.abs(gable.box.min.y - wallTopY) < 1e-3,
+      `gable base (${gable.box.min.y.toFixed(4)}) must sit at floor + height (${wallTopY})`,
+    );
+    assert.ok(
+      gable.box.max.y > wallTopY + 2.5 && gable.box.max.y < wallTopY + 2.9,
+      `gable apex (${gable.box.max.y.toFixed(4)}) must reach roof underside without poking through roof top`,
+    );
+  }
+
+  // South header lintel closes the 0.60 m strip above gothic-hall-portal (apex y = 26.70).
+  const southLintels = parts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.box.max.y - wallTopY) < 1e-3 &&
+      p.box.min.y > wallTopY - 0.7 &&
+      p.box.min.y <= liveHall.floor + 7.8 + 1e-3 &&
+      Math.abs(p.center.x - liveHall.x) < 1e-3,
+  );
+  assert.equal(
+    southLintels.length,
+    1,
+    'gothic-candlelit-hall must emit 1 south header lintel closing the strip above gothic-hall-portal',
+  );
+
+  // All 10 stained-glass lancets remain intact and zero cross-material coplanar box faces exist.
+  const lancets = parts.filter((p) => p.geoKey === 'unit-box' && p.matKey === 'stained-glass');
+  assert.equal(lancets.length, 10, 'gothic-candlelit-hall must preserve 10 stained-glass lancets');
+  const coplanarPairs = findCrossMaterialCoplanarBoxPairs(parts);
+  assert.equal(
+    coplanarPairs.length,
+    0,
+    `gothic-candlelit-hall: expected zero cross-material coplanar box faces, found ${JSON.stringify(coplanarPairs)}`,
+  );
+
+  // Short hall clamps south header lintel so archway clearance stays >= GOTHIC_CLEARANCE.MIN_ARCH_HEIGHT.
+  const shortHall = {
+    id: 'hall-short-opening',
+    kind: 'candlelit-hall',
+    x: 0,
+    north: 0,
+    floor: 5.0,
+    width: 8.0,
+    length: 16.0,
+    height: 3.2,
+    southOpening: 4.0,
+  };
+  const shortParts = buildSingleModuleParts(shortHall);
+  const shortHeight = Math.max(GOTHIC_CLEARANCE.MIN_CORRIDOR_HEIGHT, shortHall.height);
+  const shortTopY = shortHall.floor + shortHeight;
+  const shortLintel = shortParts.find(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      p.matKey === 'weathered-stone' &&
+      Math.abs(p.box.max.y - shortTopY) < 1e-3 &&
+      p.box.min.y > shortHall.floor + 2.5 &&
+      Math.abs(p.center.x) < 1e-3 &&
+      p.center.z > 0,
+  );
+  assert.ok(shortLintel, 'short hall with southOpening must still emit a clamped header lintel');
+  assert.ok(
+    shortLintel.box.min.y >= shortHall.floor + GOTHIC_CLEARANCE.MIN_ARCH_HEIGHT - 1e-3,
+    `short hall lintel bottom (${shortLintel.box.min.y.toFixed(4)}) must stay >= floor + MIN_ARCH_HEIGHT (${shortHall.floor + GOTHIC_CLEARANCE.MIN_ARCH_HEIGHT})`,
+  );
+
+  // Non-zero yaw rotates both gable prisms and respects closeNorth: false.
+  const rotatedHall = {
+    id: 'hall-rotated',
+    kind: 'candlelit-hall',
+    x: 12,
+    north: 40,
+    floor: 2,
+    yaw: 0.65,
+    width: 10,
+    length: 20,
+    height: 8,
+    closeNorth: false,
+    southOpening: 5,
+  };
+  const rotatedParts = buildSingleModuleParts(rotatedHall);
+  const rotatedGables = rotatedParts.filter((p) => p.geoKey === 'gable-prism');
+  assert.equal(
+    rotatedGables.length,
+    1,
+    'closeNorth: false with southOpening > 0 must emit only the south gable prism',
+  );
+  assert.equal(
+    rotatedParts.filter((p) => p.geoKey === 'lantern-orb').length,
+    0,
+    'rotated hall must emit zero lantern-orb instances',
+  );
+
+  // Full Gothic district stays well under GOTHIC_TRIANGLE_CEILING with gable-prism batched into weathered-stone.
+  const scene = new THREE.Scene();
+  const built = buildGothicCastleModules(scene, district.gothicModules);
+  try {
+    const stats = built.getStats();
+    assert.ok(
+      stats.triangles <= GOTHIC_TRIANGLE_CEILING,
+      `triangles (${stats.triangles}) must stay <= ${GOTHIC_TRIANGLE_CEILING}`,
+    );
+    assert.ok(
+      stats.sharedMaterials <= GOTHIC_MATERIAL_CEILING,
+      `sharedMaterials (${stats.sharedMaterials}) must stay <= ${GOTHIC_MATERIAL_CEILING}`,
+    );
+  } finally {
+    built.dispose();
+  }
+});
+
+test('deriveCandlelitHall emits overhead roof collider that clips upward roof and gable camera rays without blocking hall walking', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const nav = createNavigation(district);
+
+  // Player can still stand on the hall floor and through the south portal.
+  assert.equal(nav.canStand(0, 592.5, 18.9), true, 'canStand must stay true at hall center');
+  assert.equal(nav.canStand(0, 580.0, 18.9), true, 'canStand must stay true at south portal');
+
+  // Upward ceiling ray and north/south gable rays are clipped (< 1).
+  const ceilingClip = nav.clipCameraSegment(0, 592.5, 20.55, 0, 590.5, 30.0, 0.24);
+  assert.ok(
+    ceilingClip < 1,
+    `expected upward ceiling camera ray to clip (< 1), got ${ceilingClip}`,
+  );
+  const northGableClip = nav.clipCameraSegment(0, 604, 28.0, 0, 607, 28.5, 0.24);
+  assert.ok(
+    northGableClip < 1,
+    `expected north gable camera ray to clip (< 1), got ${northGableClip}`,
+  );
+  const southGableClip = nav.clipCameraSegment(0, 581, 28.0, 0, 578, 28.5, 0.24);
+  assert.ok(
+    southGableClip < 1,
+    `expected south gable camera ray to clip (< 1), got ${southGableClip}`,
+  );
+
+  // Rotated candlelit-hall emits a valid OBB roof collider that also clips upward camera rays.
+  const rotatedDef = {
+    id: 'hall-rotated-collider',
+    kind: 'candlelit-hall',
+    x: 20,
+    north: 80,
+    floor: 4,
+    yaw: 0.7,
+    width: 10,
+    length: 20,
+    height: 8,
+    southOpening: 5,
+  };
+  const rotatedColliders = deriveGothicColliders([rotatedDef]);
+  assert.ok(
+    rotatedColliders.obbs.some((obb) => Math.abs(obb[6] - 12) < 1e-3 && obb[7] > 14.5),
+    'rotated candlelit-hall must emit an OBB roof collider from floor + height to roof ridge top',
+  );
+  const rotNav = createNavigation({
+    gothicModules: [rotatedDef],
+    walks: [],
+    boxes: [],
+    obbs: [],
+    circles: [],
+    quads: [],
+  });
+  assert.equal(rotNav.canStand(20, 80, 4), true, 'canStand must stay true on rotated hall floor');
+  const rotCeilingClip = rotNav.clipCameraSegment(20, 80, 5.65, 20, 80, 15.0, 0.24);
+  assert.ok(
+    rotCeilingClip < 1,
+    `expected rotated hall upward ceiling camera ray to clip (< 1), got ${rotCeilingClip}`,
+  );
 });
