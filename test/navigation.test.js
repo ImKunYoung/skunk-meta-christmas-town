@@ -4458,3 +4458,119 @@ test('contact clamping leaves >=1.5mm quantization-safe standoff and keeps quant
     `expected contact standoff between 1.5mm and 5mm, got ${(standoff * 1000).toFixed(3)}mm`,
   );
 });
+
+test('all 21 ArchCol columns and 4 station sign posts block standing while keeping adjacent walkways and portals clear', () => {
+  const blockedColumns = [
+    // Lantern Balcony (2 bronze arch legs)
+    ['Lantern Balcony West Leg', -3.72, 56.5, 9.0],
+    ['Lantern Balcony East Leg', 3.72, 56.5, 9.0],
+    // Estación Mercado Oeste (7 iron canopy columns)
+    ['Mercado Oeste West South', -157.78, 115.0, 2.7],
+    ['Mercado Oeste West Mid', -157.78, 122.0, 2.7],
+    ['Mercado Oeste West North', -157.78, 129.0, 2.7],
+    ['Mercado Oeste East South', -142.22, 115.0, 2.7],
+    ['Mercado Oeste East Ramp-South', -142.22, 118.2, 2.7],
+    ['Mercado Oeste East Mid', -142.22, 125.5, 2.7],
+    ['Mercado Oeste East North', -142.22, 133.2, 2.7],
+    // Cenote Crystal Cave (4 basalt vault piers)
+    ['Cenote West South Pier', -91.775, 161.6, 5.4],
+    ['Cenote West North Pier', -91.775, 168.4, 5.4],
+    ['Cenote East South Pier', -72.225, 161.6, 5.4],
+    ['Cenote East North Pier', -72.225, 168.4, 5.4],
+    // Estación Panteón Norte (6 iron canopy columns)
+    ['Panteón Norte West South', 84.0, 337.62, 11.7],
+    ['Panteón Norte West North', 84.0, 352.38, 11.7],
+    ['Panteón Norte Mid South', 92.0, 337.62, 11.7],
+    ['Panteón Norte Mid North', 92.0, 352.38, 11.7],
+    ['Panteón Norte East South', 100.0, 337.62, 11.7],
+    ['Panteón Norte East North', 100.0, 352.38, 11.7],
+    // Mirador de las Estrellas (2 indigo wishing arch legs)
+    ['Mirador Estrellas West Leg', -8.875, 482.0, 18.9],
+    ['Mirador Estrellas East Leg', 8.875, 482.0, 18.9],
+  ];
+
+  const blockedSignPosts = [
+    ['ESTACION ESTE West Post', 203.6, 224.16, 8.1],
+    ['ESTACION ESTE East Post', 207.6, 224.16, 8.1],
+    ['ESTACION NORTE South Post', 76.36, 341.4, 11.7],
+    ['ESTACION NORTE North Post', 76.36, 348.6, 11.7],
+  ];
+
+  assert.equal(blockedColumns.length, 21);
+  assert.equal(blockedSignPosts.length, 4);
+
+  for (const [label, x, north, floor] of [...blockedColumns, ...blockedSignPosts]) {
+    assert.equal(
+      canStand(x, north, floor),
+      false,
+      `${label} at (${x}, ${north}, ${floor}) must block standing`,
+    );
+  }
+
+  // Adjacent walkable corridors, ramp portals, trolley platform lanes, and sign openings remain open
+  const clearPoints = [
+    ['Lantern Balcony West South Bypass', -3.72, 55.5, 9.0],
+    ['Lantern Balcony West North Bypass', -3.72, 57.5, 9.0],
+    ['Lantern Balcony East South Bypass', 3.72, 55.5, 9.0],
+    ['Lantern Balcony East North Bypass', 3.72, 57.5, 9.0],
+    ['Mercado Oeste Platform Lane', -150.0, 122.0, 2.7],
+    ['Mercado Oeste South Ramp Opening', -142.22, 121.0, 2.7],
+    ['Mercado Oeste North Ramp Opening', -142.22, 130.0, 2.7],
+    ['Cenote West Portal Center', -91.775, 165.0, 5.4],
+    ['Cenote West Portal South Margin', -91.775, 163.2, 5.4],
+    ['Cenote West Portal North Margin', -91.775, 166.8, 5.4],
+    ['Cenote East Portal Center', -72.225, 165.0, 5.4],
+    ['Cenote East Portal South Margin', -72.225, 163.2, 5.4],
+    ['Cenote East Portal North Margin', -72.225, 166.8, 5.4],
+    ['ESTACION ESTE Portal Opening', 205.6, 224.16, 8.1],
+    ['ESTACION NORTE Portal Opening', 76.36, 345.0, 11.7],
+    ['Panteón Norte Platform Lane', 92.0, 345.0, 11.7],
+    ['Mirador Estrellas Wishing Arch Center', 0.0, 482.0, 18.9],
+    ['Mirador Estrellas West Walkway', -6.0, 482.0, 18.9],
+    ['Mirador Estrellas East Walkway', 6.0, 482.0, 18.9],
+  ];
+
+  for (const [label, x, north, floor] of clearPoints) {
+    assert.equal(
+      canStand(x, north, floor),
+      true,
+      `${label} at (${x}, ${north}, ${floor}) must remain standable`,
+    );
+  }
+
+  // Continuous west-to-east traversal past both Lantern Balcony arch legs on south and north lanes
+  traverse(
+    [
+      [-8.0, 55.5],
+      [0.0, 55.5],
+      [8.0, 55.5],
+    ],
+    9.0,
+  );
+  traverse(
+    [
+      [-4.4, 57.5],
+      [0.0, 57.5],
+      [4.4, 57.5],
+    ],
+    9.0,
+  );
+
+  // Continuous passage through both station sign portals
+  traverse(
+    [
+      [205.6, 222.0],
+      [205.6, 224.16],
+      [205.6, 226.5],
+    ],
+    8.1,
+  );
+  traverse(
+    [
+      [78.5, 345.0],
+      [76.36, 345.0],
+      [82.0, 345.0],
+    ],
+    11.7,
+  );
+});

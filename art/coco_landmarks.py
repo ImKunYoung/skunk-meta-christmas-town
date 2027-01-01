@@ -36,6 +36,7 @@ from coco_geom import (
     mirrored,
     paving,
     petal,
+    place_arch_column,
     place_bench,
     place_bistro_seat,
     place_corbel,
@@ -474,7 +475,7 @@ def district(mesh, collection, inst_col, materials, archetypes):
     rail(mesh, -9.96, 54.84, 9.96, 54.84, 9.0, lamp_color='neon-gold')
     rail(mesh, -9.96, 58.16, 9.96, 58.16, 9.0, lamp_color='fuchsia')
     arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.6, 2.9, 0.24, 0.34, 'bronze', segs=12, base=9.0)
-    arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.48, 2.78, 0.08, 0.14, 'neon-gold', segs=12, base=9.0)
+    arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.48, 2.78, 0.08, 0.14, 'neon-gold', segs=12, base=9.0, collide=False)
     place_bench(inst_col, mesh.layout, archetypes, 'balcony-bridge-w', 'Lantern Sky-Bridge Bench West',
                 -5.6, 57.5, 9.0, 0.0, 'Sit & View Marigold Bridge')
     place_bench(inst_col, mesh.layout, archetypes, 'balcony-bridge-e', 'Lantern Sky-Bridge Bench East',
@@ -1359,10 +1360,7 @@ def cenote_cave(mesh, cx=-82.0, cy=165.0, z=5.4):
         px = cx + side * 9.775
         mesh.box(px, cy, z + 3.98, 1.15, 7.6, 0.44, 'basalt')
         for py in (cy - 3.4, cy + 3.4):
-            if mesh.inst_col is not None and mesh.archetypes is not None:
-                mesh.spawn(mesh.archetypes.arch_columns['basalt'], 'cvp', (px, py, z), scale=(1.15, 1.15, 3.76))
-            else:
-                mesh.box(px, py, z + 1.88, 1.15, 1.15, 3.76, 'basalt')
+            place_arch_column(mesh, px, py, z, 1.15, 1.15, 3.76, 'basalt', name='cvp')
     # Glowing crystal portal archways framing West & East side entrances
     for side in (-1, 1):
         arch(mesh, frame(cx + side * 9.5, cy, pi / 2), 0, z, 3.6, 4.2, 0.48, 0.9, 'slate', segs=10)

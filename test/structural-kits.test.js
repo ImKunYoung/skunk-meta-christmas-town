@@ -92,7 +92,7 @@ test('art scripts ground arches, equip bridges with railings/trusses, and remove
 
   assert.match(
     geomSrc,
-    /def arch\(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16, base=None\):/,
+    /def arch\(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16, base=None, collide=True\):/,
     'arch() must accept optional base elevation for grounded vertical legs',
   );
   assert.match(

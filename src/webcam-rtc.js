@@ -12,6 +12,11 @@ import {
   DEFAULT_SPOTLIGHT_VOICE_ZONES,
 } from './voice-range.js';
 import { getWebcamVideoProfile, openWebcamStream, stopWebcamStream } from './webcam.js';
+import {
+  isWebcamGalleryEligiblePeer,
+  paginateWebcamGalleryEntries,
+  sortWebcamGalleryEntries,
+} from './webcam-gallery-order.js';
 
 const DEFAULT_WEBCAM_ICE_SERVERS = Object.freeze([
   Object.freeze({ urls: 'stun:stun.l.google.com:19302' }),
@@ -98,14 +103,6 @@ export function createProximityWebcamController({
   function resolveIceServers() {
     const parsed = normalizeIceServers(getIceServers?.());
     return parsed.length > 0 ? parsed : DEFAULT_WEBCAM_ICE_SERVERS;
-  }
-
-  function getMaxRemotePeers() {
-    const narrow = Boolean(isNarrowViewport());
-    if (galleryExpanded) {
-      return narrow ? WEBCAM_MAX_REMOTE_EXPANDED_NARROW : WEBCAM_MAX_REMOTE_EXPANDED_DESKTOP;
-    }
-    return narrow ? WEBCAM_MAX_REMOTE_NARROW : WEBCAM_MAX_REMOTE_DESKTOP;
   }
 
   function emitState() {
@@ -308,11 +305,13 @@ export function createProximityWebcamController({
     const self = getSelf?.() ?? null;
     if (!self || !others || isQuietMode() || isGhostMode()) return new Set();
     let rangeOpts;
-    const candidates = [];
+    const galleryEntries = [];
+    const outboundOnlyCandidates = [];
     for (const peer of others.values()) {
       if (!peer || peer.id === self.id) continue;
       if (isPeerBlockedOrMuted(peer.id)) continue;
-      if (!enabled && peer.camera !== true) continue;
+      const galleryEligible = isWebcamGalleryEligiblePeer(peer);
+      if (!galleryEligible && !enabled) continue;
       let range = rangeByPeer?.get?.(peer.id);
       if (!range) {
         if (rangeOpts === undefined) {
@@ -326,60 +325,51 @@ export function createProximityWebcamController({
         range = computeRange(self, peer, rangeOpts);
       }
       if (!range.inRange && !range.outboundInRange) continue;
-      candidates.push({ peer, range });
-    }
-    // Keep connections for peers who have camera on (capped by viewport/expanded gallery page) or when local camera is on
-    candidates.sort((a, b) => {
-      const pinDiff = (b.peer.id === pinnedPeerId ? 1 : 0) - (a.peer.id === pinnedPeerId ? 1 : 0);
-      if (pinDiff !== 0) return pinDiff;
-      const camDiff = (b.peer.camera ? 1 : 0) - (a.peer.camera ? 1 : 0);
-      if (camDiff !== 0) return camDiff;
-      const speakDiff = (b.peer.speaking ? 1 : 0) - (a.peer.speaking ? 1 : 0);
-      if (speakDiff !== 0) return speakDiff;
-      if (a.range.distance !== b.range.distance) return a.range.distance - b.range.distance;
-      return String(a.peer.id).localeCompare(String(b.peer.id));
-    });
-    const maxPeers = getMaxRemotePeers();
-    const result = new Set();
-    const cameraCandidates = [];
-    const audioOnlyCandidates = [];
-    for (const candidate of candidates) {
-      if (candidate.peer.camera === true) {
-        cameraCandidates.push(candidate);
+      if (galleryEligible) {
+        galleryEntries.push({ peer, range });
       } else if (enabled) {
-        audioOnlyCandidates.push(candidate);
+        outboundOnlyCandidates.push({ peer, range });
       }
     }
 
-    const pinnedCamera =
-      pinnedPeerId && maxPeers > 1
-        ? cameraCandidates.find((candidate) => candidate.peer.id === pinnedPeerId)
-        : null;
-    if (pinnedCamera) {
-      result.add(pinnedCamera.peer.id);
-      const unpinnedCamera = cameraCandidates.filter(
-        (candidate) => candidate.peer.id !== pinnedPeerId,
-      );
-      const perPage = Math.max(1, maxPeers - 1);
-      const totalPages = Math.max(1, Math.ceil(unpinnedCamera.length / perPage));
-      const effectivePage = galleryExpanded ? Math.max(0, Math.min(pageIndex, totalPages - 1)) : 0;
-      const start = effectivePage * perPage;
-      for (const { peer } of unpinnedCamera.slice(start, start + perPage)) {
-        result.add(peer.id);
-      }
-    } else {
-      const totalPages = Math.max(1, Math.ceil(cameraCandidates.length / maxPeers));
-      const effectivePage = galleryExpanded ? Math.max(0, Math.min(pageIndex, totalPages - 1)) : 0;
-      const start = effectivePage * maxPeers;
-      for (const { peer } of cameraCandidates.slice(start, start + maxPeers)) {
+    const narrow = Boolean(isNarrowViewport());
+    const compactMax = narrow ? WEBCAM_MAX_REMOTE_NARROW : WEBCAM_MAX_REMOTE_DESKTOP;
+    const expandedMax = narrow
+      ? WEBCAM_MAX_REMOTE_EXPANDED_NARROW
+      : WEBCAM_MAX_REMOTE_EXPANDED_DESKTOP;
+    const maxPeers = galleryExpanded ? expandedMax : compactMax;
+
+    const sortedGalleryEntries = sortWebcamGalleryEntries(galleryEntries, { pinnedPeerId });
+    const { visibleEntries } = paginateWebcamGalleryEntries(sortedGalleryEntries, {
+      galleryExpanded,
+      pageIndex,
+      pinnedPeerId,
+      compactMax,
+      expandedMax,
+    });
+
+    const result = new Set();
+    for (const { peer } of visibleEntries) {
+      if (peer.camera === true || enabled) {
         result.add(peer.id);
       }
     }
 
     if (enabled && result.size < maxPeers) {
-      for (const { peer } of audioOnlyCandidates) {
+      for (const { peer } of sortedGalleryEntries) {
         if (result.size >= maxPeers) break;
-        result.add(peer.id);
+        if (peer.camera !== true) {
+          result.add(peer.id);
+        }
+      }
+      if (result.size < maxPeers && outboundOnlyCandidates.length > 0) {
+        const sortedOutboundOnly = sortWebcamGalleryEntries(outboundOnlyCandidates, {
+          pinnedPeerId,
+        });
+        for (const { peer } of sortedOutboundOnly) {
+          if (result.size >= maxPeers) break;
+          result.add(peer.id);
+        }
       }
     }
     return result;
