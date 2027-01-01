@@ -10127,6 +10127,7 @@ export function createHudSession(bridge) {
       meetingZoneLocks: packet.meetingZoneLocks,
       meetingPolls: packet.meetingPolls,
       meetingTimers: packet.meetingTimers,
+      meetingWatches: packet.meetingWatches,
       meetingNotes: packet.meetingNotes,
       meetingWhiteboards: packet.meetingWhiteboards,
       meetingScreens: packet.meetingScreens,
@@ -11221,6 +11222,7 @@ export function createHudSession(bridge) {
         case 'meeting_presenter':
         case 'meeting_poll':
         case 'meeting_timer':
+        case 'meeting_watch':
         case 'meeting_notes':
         case 'meeting_whiteboard':
         case 'meeting_pointer':
