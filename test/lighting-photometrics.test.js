@@ -618,10 +618,21 @@ test('dark-zone and interior fill lighting lifts shadowed bounce while preservin
     0.7152 * hemiLight.groundColor.g +
     0.0722 * hemiLight.groundColor.b;
   assert.ok(
-    Math.abs((hemiLight.intensity - 1.14) / 0.32 - INTERIOR_ZONE_FILL) < 1e-6,
+    Math.abs((hemiLight.intensity - 1.14) / 0.22 - INTERIOR_ZONE_FILL) < 1e-6,
     'interior mood applies partial zoneFill',
   );
   assert.ok(interiorGroundLum > 0.14, 'interior mood lifts upward ground bounce');
+
+  // Enclosed non-gothic interior (casa-reloj-hearth resolves to sky_carousel) lifts shadowed
+  // walls in warm-neutral tones without magenta-plum color shift
+  controller.step('sky_carousel', { floor: 3.0441 }, cameraDir, 1, bloomPass, BLOOM_CONFIG, {
+    enclosed: true,
+  });
+  assert.ok(
+    hemiLight.groundColor.r > hemiLight.groundColor.g &&
+      hemiLight.groundColor.g > hemiLight.groundColor.b,
+    'enclosed casa-reloj-hearth ground bounce stays warm-neutral without magenta-plum shift',
+  );
 
   controller.step('outdoor', { floor: 0.9 }, cameraDir, 1, bloomPass, BLOOM_CONFIG);
   assert.equal(hemiLight.intensity, 1.14, 'returning to outdoor landmark restores baseline fill');

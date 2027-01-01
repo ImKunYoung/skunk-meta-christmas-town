@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { regionAt } from '../shared/navigation.js';
 import { isEnclosedLocation, isGothicHallRegion } from '../shared/navigation-shared.js';
 import {
+  BASELINE_ATMOSPHERE,
   createZonePresetHysteresis,
   getZoneAtmospherePreset,
   isZoneAtmospherePreset,
@@ -57,6 +58,31 @@ test('ZONE_ATMOSPHERE_PRESETS covers all 9 district audio themes plus cave, tunn
       Number.isFinite(p.environmentIntensityScale) && p.environmentIntensityScale > 0,
       `preset ${key} environmentIntensityScale must be positive`,
     );
+    assert.ok(Object.isFrozen(p.lights), `preset ${key}.lights must be frozen`);
+    for (const colorKey of ['hemiSkyColor', 'hemiGroundColor', 'personalColor']) {
+      assert.ok(
+        Number.isInteger(p.lights[colorKey]) &&
+          p.lights[colorKey] >= 0 &&
+          p.lights[colorKey] <= 0xffffff,
+        `preset ${key}.lights.${colorKey} must be a valid 24-bit hex color`,
+      );
+    }
+    assert.ok(
+      Number.isFinite(p.lights.hemiIntensity) && p.lights.hemiIntensity > 0,
+      `preset ${key}.lights.hemiIntensity must be positive`,
+    );
+    assert.ok(
+      Number.isFinite(p.lights.personalIntensity) && p.lights.personalIntensity > 0,
+      `preset ${key}.lights.personalIntensity must be positive`,
+    );
+    assert.ok(
+      Number.isFinite(p.lights.personalDistance) && p.lights.personalDistance > 0,
+      `preset ${key}.lights.personalDistance must be positive`,
+    );
+    assert.ok(
+      Number.isFinite(p.lights.personalDecay) && p.lights.personalDecay > 0,
+      `preset ${key}.lights.personalDecay must be positive`,
+    );
     for (const skyKey of SKY_UNIFORM_KEYS) {
       assert.equal(typeof p.sky[skyKey], 'number', `preset ${key} missing sky uniform ${skyKey}`);
     }
@@ -73,6 +99,41 @@ test('ZONE_ATMOSPHERE_PRESETS covers all 9 district audio themes plus cave, tunn
       );
     }
   }
+
+  // Baseline plaza_fiesta preserves exact baseline fill light values
+  const plaza = ZONE_ATMOSPHERE_PRESETS.plaza_fiesta.lights;
+  assert.equal(plaza.hemiSkyColor, BASELINE_ATMOSPHERE.hemiSkyColor);
+  assert.equal(plaza.hemiGroundColor, BASELINE_ATMOSPHERE.hemiGroundColor);
+  assert.equal(plaza.hemiIntensity, 1.14);
+  assert.equal(plaza.personalColor, BASELINE_ATMOSPHERE.personalColor);
+  assert.equal(plaza.personalIntensity, 2.1);
+  assert.equal(plaza.personalDistance, 16);
+  assert.equal(plaza.personalDecay, 1.85);
+
+  // gothic_hall keeps fill intensity caps to prevent stained-glass bloom spikes
+  const gothic = ZONE_ATMOSPHERE_PRESETS.gothic_hall.lights;
+  assert.ok(gothic.hemiIntensity > 1.14 && gothic.hemiIntensity <= 1.25);
+  assert.ok(gothic.personalIntensity > 2.1 && gothic.personalIntensity <= 2.65);
+
+  // Cool presets (cave, cenote_mystic) have blue and green dominating red in hemi sky & ground fill
+  for (const coolKey of ['cave', 'cenote_mystic']) {
+    const lights = ZONE_ATMOSPHERE_PRESETS[coolKey].lights;
+    const skyColor = new THREE.Color(lights.hemiSkyColor);
+    const groundColor = new THREE.Color(lights.hemiGroundColor);
+    assert.ok(
+      skyColor.b > skyColor.r && skyColor.g > skyColor.r,
+      `${coolKey} hemiSkyColor must be cool (B & G > R)`,
+    );
+    assert.ok(
+      groundColor.b > groundColor.r && groundColor.g > groundColor.r,
+      `${coolKey} hemiGroundColor must be cool (B & G > R)`,
+    );
+  }
+  assert.ok(
+    ZONE_ATMOSPHERE_PRESETS.cave.lights.hemiIntensity <=
+      ZONE_ATMOSPHERE_PRESETS.cave.lights.keyIntensity,
+    'cave hemiIntensity must not overpower cave keyIntensity',
+  );
 });
 
 test('all 164 walkable regions in shared/district.json (151 base + 13 gothicModules) and wizardingModules resolve to valid presets, and Salón de las Velas resolves to gothic_hall', () => {
@@ -271,6 +332,9 @@ test('createMoodAtmosphereController converges monotonically across all lighting
   const targetPreset = getZoneAtmospherePreset('gothic_hall');
   const targetKeyColor = new THREE.Color(targetPreset.lights.keyColor);
   const targetAccentColor = new THREE.Color(targetPreset.lights.accentColor);
+  const targetHemiSkyColor = new THREE.Color(targetPreset.lights.hemiSkyColor);
+  const targetHemiGroundColor = new THREE.Color(targetPreset.lights.hemiGroundColor);
+  const targetPersonalColor = new THREE.Color(targetPreset.lights.personalColor);
   const targetHorizonColor = new THREE.Color(targetPreset.sky.horizon);
   const step = expSmoothingFactor(1 / 60, 3.5);
   const player = { x: 0, north: 565, floor: 18.9 };
@@ -279,6 +343,12 @@ test('createMoodAtmosphereController converges monotonically across all lighting
   const colorDist = (a, b) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
 
   let prevKeyIntErr = Math.abs(keyLight.intensity - targetPreset.lights.keyIntensity);
+  let prevHemiIntErr = Math.abs(hemiLight.intensity - targetPreset.lights.hemiIntensity);
+  let prevPersonalIntErr = Math.abs(
+    personalLight.intensity - targetPreset.lights.personalIntensity,
+  );
+  let prevPersonalDistErr = Math.abs(personalLight.distance - targetPreset.lights.personalDistance);
+  let prevPersonalDecayErr = Math.abs(personalLight.decay - targetPreset.lights.personalDecay);
   let prevExpErr = Math.abs(renderer.toneMappingExposure - targetPreset.exposure);
   let prevEnvErr = Math.abs(
     scene.environmentIntensity -
@@ -286,6 +356,9 @@ test('createMoodAtmosphereController converges monotonically across all lighting
   );
   let prevSkyHorizonErr = colorDist(sky.material.uniforms.horizon.value, targetHorizonColor);
   let prevKeyColorErr = colorDist(keyLight.color, targetKeyColor);
+  let prevHemiSkyErr = colorDist(hemiLight.color, targetHemiSkyColor);
+  let prevHemiGroundErr = colorDist(hemiLight.groundColor, targetHemiGroundColor);
+  let prevPersonalColorErr = colorDist(personalLight.color, targetPersonalColor);
   let prevAccentColorErr = colorDist(accentLight.color, targetAccentColor);
   let prevPetalOpErr = Math.abs(
     petals.material.uniforms.uOpacity.value - targetPreset.particles.petals.opacity,
@@ -301,6 +374,12 @@ test('createMoodAtmosphereController converges monotonically across all lighting
       enclosed: true,
     });
     const keyIntErr = Math.abs(keyLight.intensity - targetPreset.lights.keyIntensity);
+    const hemiIntErr = Math.abs(hemiLight.intensity - targetPreset.lights.hemiIntensity);
+    const personalIntErr = Math.abs(
+      personalLight.intensity - targetPreset.lights.personalIntensity,
+    );
+    const personalDistErr = Math.abs(personalLight.distance - targetPreset.lights.personalDistance);
+    const personalDecayErr = Math.abs(personalLight.decay - targetPreset.lights.personalDecay);
     const expErr = Math.abs(renderer.toneMappingExposure - targetPreset.exposure);
     const envErr = Math.abs(
       scene.environmentIntensity -
@@ -308,6 +387,9 @@ test('createMoodAtmosphereController converges monotonically across all lighting
     );
     const skyHorizonErr = colorDist(sky.material.uniforms.horizon.value, targetHorizonColor);
     const keyColorErr = colorDist(keyLight.color, targetKeyColor);
+    const hemiSkyErr = colorDist(hemiLight.color, targetHemiSkyColor);
+    const hemiGroundErr = colorDist(hemiLight.groundColor, targetHemiGroundColor);
+    const personalColorErr = colorDist(personalLight.color, targetPersonalColor);
     const accentColorErr = colorDist(accentLight.color, targetAccentColor);
     const petalOpErr = Math.abs(
       petals.material.uniforms.uOpacity.value - targetPreset.particles.petals.opacity,
@@ -321,6 +403,22 @@ test('createMoodAtmosphereController converges monotonically across all lighting
       keyIntErr <= prevKeyIntErr + 1e-12,
       `keyIntensity must converge monotonically at f=${f}`,
     );
+    assert.ok(
+      hemiIntErr <= prevHemiIntErr + 1e-12,
+      `hemiIntensity must converge monotonically at f=${f}`,
+    );
+    assert.ok(
+      personalIntErr <= prevPersonalIntErr + 1e-12,
+      `personalIntensity must converge monotonically at f=${f}`,
+    );
+    assert.ok(
+      personalDistErr <= prevPersonalDistErr + 1e-12,
+      `personalDistance must converge monotonically at f=${f}`,
+    );
+    assert.ok(
+      personalDecayErr <= prevPersonalDecayErr + 1e-12,
+      `personalDecay must converge monotonically at f=${f}`,
+    );
     assert.ok(expErr <= prevExpErr + 1e-12, `exposure must converge monotonically at f=${f}`);
     assert.ok(
       envErr <= prevEnvErr + 1e-12,
@@ -333,6 +431,18 @@ test('createMoodAtmosphereController converges monotonically across all lighting
     assert.ok(
       keyColorErr <= prevKeyColorErr + 1e-12,
       `keyColor must converge monotonically at f=${f}`,
+    );
+    assert.ok(
+      hemiSkyErr <= prevHemiSkyErr + 1e-12,
+      `hemiSkyColor must converge monotonically at f=${f}`,
+    );
+    assert.ok(
+      hemiGroundErr <= prevHemiGroundErr + 1e-12,
+      `hemiGroundColor must converge monotonically at f=${f}`,
+    );
+    assert.ok(
+      personalColorErr <= prevPersonalColorErr + 1e-12,
+      `personalColor must converge monotonically at f=${f}`,
     );
     assert.ok(
       accentColorErr <= prevAccentColorErr + 1e-12,
@@ -354,10 +464,17 @@ test('createMoodAtmosphereController converges monotonically across all lighting
     }
 
     prevKeyIntErr = keyIntErr;
+    prevHemiIntErr = hemiIntErr;
+    prevPersonalIntErr = personalIntErr;
+    prevPersonalDistErr = personalDistErr;
+    prevPersonalDecayErr = personalDecayErr;
     prevExpErr = expErr;
     prevEnvErr = envErr;
     prevSkyHorizonErr = skyHorizonErr;
     prevKeyColorErr = keyColorErr;
+    prevHemiSkyErr = hemiSkyErr;
+    prevHemiGroundErr = hemiGroundErr;
+    prevPersonalColorErr = personalColorErr;
     prevAccentColorErr = accentColorErr;
     prevPetalOpErr = petalOpErr;
     prevLanternOpErr = lanternOpErr;
@@ -365,6 +482,13 @@ test('createMoodAtmosphereController converges monotonically across all lighting
 
   // After 2 seconds at rate 3.5 (1 - exp(-7) = 99.91% converged), all channels match target closely
   assert.ok(prevKeyIntErr < 0.005);
+  assert.ok(prevHemiIntErr < 0.005);
+  assert.ok(prevPersonalIntErr < 0.01);
+  assert.ok(prevPersonalDistErr < 0.05);
+  assert.ok(prevPersonalDecayErr < 0.005);
+  assert.ok(prevHemiSkyErr < 0.005);
+  assert.ok(prevHemiGroundErr < 0.005);
+  assert.ok(prevPersonalColorErr < 0.005);
   assert.ok(prevExpErr < 0.002);
   assert.ok(prevEnvErr < 0.005);
   assert.ok(prevSkyHorizonErr < 0.005);
@@ -412,6 +536,54 @@ test('createMoodAtmosphereController converges monotonically across all lighting
     Math.abs(petals.geometry.drawRange.count - expectedMediumPetals) <= 2,
     `sync() must immediately multiply petals count by graphics.particleDensity (${petals.geometry.drawRange.count} vs ${expectedMediumPetals})`,
   );
+
+  // Also verify monotonic fill-light convergence across cool (cave, cenote_mystic),
+  // warm (tunnel, cafe_bolero), and baseline (plaza_fiesta) presets
+  for (const [mood, enclosed] of [
+    ['cave', true],
+    ['cenote_mystic', false],
+    ['tunnel', true],
+    ['cafe_bolero', false],
+    ['plaza_fiesta', false],
+  ]) {
+    const p = getZoneAtmospherePreset(mood);
+    const tgtSky = new THREE.Color(p.lights.hemiSkyColor);
+    const tgtGround = new THREE.Color(p.lights.hemiGroundColor);
+    const tgtPersonal = new THREE.Color(p.lights.personalColor);
+    let prevSky = colorDist(hemiLight.color, tgtSky);
+    let prevGnd = colorDist(hemiLight.groundColor, tgtGround);
+    let prevHInt = Math.abs(hemiLight.intensity - p.lights.hemiIntensity);
+    let prevPCol = colorDist(personalLight.color, tgtPersonal);
+    let prevPInt = Math.abs(personalLight.intensity - p.lights.personalIntensity);
+    for (let f = 0; f < 120; f++) {
+      controller.step(mood, { floor: 5.4 }, camDir, step, bloomPass, GRAPHICS_PRESETS.high, {
+        enclosed,
+      });
+      const skyErr = colorDist(hemiLight.color, tgtSky);
+      const gndErr = colorDist(hemiLight.groundColor, tgtGround);
+      const hIntErr = Math.abs(hemiLight.intensity - p.lights.hemiIntensity);
+      const pColErr = colorDist(personalLight.color, tgtPersonal);
+      const pIntErr = Math.abs(personalLight.intensity - p.lights.personalIntensity);
+      assert.ok(skyErr <= prevSky + 1e-12, `${mood} hemiSkyColor must converge monotonically`);
+      assert.ok(gndErr <= prevGnd + 1e-12, `${mood} hemiGroundColor must converge monotonically`);
+      assert.ok(hIntErr <= prevHInt + 1e-12, `${mood} hemiIntensity must converge monotonically`);
+      assert.ok(pColErr <= prevPCol + 1e-12, `${mood} personalColor must converge monotonically`);
+      assert.ok(
+        pIntErr <= prevPInt + 1e-12,
+        `${mood} personalIntensity must converge monotonically`,
+      );
+      prevSky = skyErr;
+      prevGnd = gndErr;
+      prevHInt = hIntErr;
+      prevPCol = pColErr;
+      prevPInt = pIntErr;
+    }
+    assert.ok(prevSky < 0.005, `${mood} hemiSkyColor failed to converge`);
+    assert.ok(prevGnd < 0.005, `${mood} hemiGroundColor failed to converge`);
+    assert.ok(prevHInt < 0.005, `${mood} hemiIntensity failed to converge`);
+    assert.ok(prevPCol < 0.005, `${mood} personalColor failed to converge`);
+    assert.ok(prevPInt < 0.01, `${mood} personalIntensity failed to converge`);
+  }
 
   // Clean up GPU geometries/materials
   sky.material.uniforms.noiseLut?.value?.dispose?.();

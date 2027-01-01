@@ -1387,13 +1387,20 @@ export function createMoodAtmosphereController({
 }) {
   const scratchColor = new THREE.Color();
   let zoneFill = 0;
-  let gothicMoodBlend = 0;
   let bloomStrengthScale = BASELINE_ATMOSPHERE.bloom.strengthScale;
   let bloomRadiusScale = BASELINE_ATMOSPHERE.bloom.radiusScale;
   let bloomThresholdOffset = BASELINE_ATMOSPHERE.bloom.thresholdOffset;
   let bloomMinThreshold = BASELINE_ATMOSPHERE.bloom.minThreshold;
   let exposure = BASELINE_ATMOSPHERE.exposure;
   let envIntensityScale = BASELINE_ATMOSPHERE.environmentIntensityScale;
+
+  const hemiSkyColor = new THREE.Color(BASELINE_ATMOSPHERE.hemiSkyColor);
+  const hemiGroundColor = new THREE.Color(BASELINE_ATMOSPHERE.hemiGroundColor);
+  let hemiIntensity = BASELINE_ATMOSPHERE.hemiIntensity;
+  const personalColor = new THREE.Color(BASELINE_ATMOSPHERE.personalColor);
+  let personalIntensity = BASELINE_ATMOSPHERE.personalIntensity;
+  let personalDistance = BASELINE_ATMOSPHERE.personalDistance;
+  let personalDecay = BASELINE_ATMOSPHERE.personalDecay;
 
   const keyColor = new THREE.Color(BASELINE_ATMOSPHERE.keyColor);
   let keyIntensity = BASELINE_ATMOSPHERE.keyIntensity;
@@ -1411,12 +1418,11 @@ export function createMoodAtmosphereController({
     PARTICLE_EMITTER_KEYS.map((k) => [k, { density: 1, opacity: 1 }]),
   );
 
-  function computeZoneFill(player, targetMood, enclosed = false) {
-    if (!player) return 0;
-    if (targetMood === 'cave' || targetMood === 'tunnel') return 1;
+  function computeZoneFill(player, targetMood, enclosed = false, preset = null) {
+    if (!player || preset?.enclosed) return 0;
     const f = player.floor;
     const depthFill = Number.isFinite(f) ? Math.min(1, Math.max(0, (-0.2 - f) / 3.4)) : 0;
-    if (targetMood === 'interior' || (enclosed && targetMood !== 'gothic_hall')) {
+    if (targetMood === 'interior' || enclosed) {
       return Math.max(INTERIOR_ZONE_FILL, depthFill);
     }
     return depthFill;
@@ -1465,7 +1471,28 @@ export function createMoodAtmosphereController({
   }
 
   function applyExtendedOutputs(bloomPass, graphics) {
-    applyMoodAtmosphereValues(hemiLight, personalLight, null, zoneFill, gothicMoodBlend, graphics);
+    const zf = Math.max(0, Math.min(1, zoneFill));
+    if (hemiLight) {
+      hemiLight.color.copy(hemiSkyColor);
+      if (zf > 0) {
+        const groundLiftScale = 1 + 0.75 * zf;
+        const neutralFloor = 0.06 * zf;
+        hemiLight.groundColor.setRGB(
+          Math.min(1, hemiGroundColor.r * groundLiftScale + neutralFloor),
+          Math.min(1, hemiGroundColor.g * groundLiftScale + neutralFloor),
+          Math.min(1, hemiGroundColor.b * groundLiftScale + neutralFloor * 0.85),
+        );
+      } else {
+        hemiLight.groundColor.copy(hemiGroundColor);
+      }
+      hemiLight.intensity = hemiIntensity + 0.22 * zf;
+    }
+    if (personalLight) {
+      personalLight.color.copy(personalColor);
+      personalLight.intensity = personalIntensity + 1.15 * zf;
+      personalLight.distance = personalDistance + 14 * zf;
+      personalLight.decay = Math.max(1.2, personalDecay - 0.5 * zf);
+    }
     applyBloom(bloomPass, graphics);
 
     if (keyLight) {
@@ -1503,13 +1530,19 @@ export function createMoodAtmosphereController({
   return {
     reset(bloomPass, graphics) {
       zoneFill = 0;
-      gothicMoodBlend = 0;
       bloomStrengthScale = BASELINE_ATMOSPHERE.bloom.strengthScale;
       bloomRadiusScale = BASELINE_ATMOSPHERE.bloom.radiusScale;
       bloomThresholdOffset = BASELINE_ATMOSPHERE.bloom.thresholdOffset;
       bloomMinThreshold = BASELINE_ATMOSPHERE.bloom.minThreshold;
       exposure = BASELINE_ATMOSPHERE.exposure;
       envIntensityScale = BASELINE_ATMOSPHERE.environmentIntensityScale;
+      hemiSkyColor.setHex(BASELINE_ATMOSPHERE.hemiSkyColor);
+      hemiGroundColor.setHex(BASELINE_ATMOSPHERE.hemiGroundColor);
+      hemiIntensity = BASELINE_ATMOSPHERE.hemiIntensity;
+      personalColor.setHex(BASELINE_ATMOSPHERE.personalColor);
+      personalIntensity = BASELINE_ATMOSPHERE.personalIntensity;
+      personalDistance = BASELINE_ATMOSPHERE.personalDistance;
+      personalDecay = BASELINE_ATMOSPHERE.personalDecay;
       keyColor.setHex(BASELINE_ATMOSPHERE.keyColor);
       keyIntensity = BASELINE_ATMOSPHERE.keyIntensity;
       rimVioletColor.setHex(BASELINE_ATMOSPHERE.rimVioletColor);
@@ -1538,8 +1571,8 @@ export function createMoodAtmosphereController({
       const fogTarget = resolveMoodFogTarget({ mood: targetMood, player, cameraDir });
       updateAtmosphericFogUniforms(sharedFogUniforms, targetMood, t, scene.fog, fogTarget.density);
       altitudeFogStrength.value += (fogTarget.altitudeStrength - altitudeFogStrength.value) * t;
-      zoneFill += (computeZoneFill(player, targetMood, Boolean(options?.enclosed)) - zoneFill) * t;
-      gothicMoodBlend += (+(targetMood === 'gothic_hall') - gothicMoodBlend) * t;
+      zoneFill +=
+        (computeZoneFill(player, targetMood, Boolean(options?.enclosed), preset) - zoneFill) * t;
 
       bloomStrengthScale += (preset.bloom.strengthScale - bloomStrengthScale) * t;
       bloomRadiusScale += (preset.bloom.radiusScale - bloomRadiusScale) * t;
@@ -1547,6 +1580,14 @@ export function createMoodAtmosphereController({
       bloomMinThreshold += (preset.bloom.minThreshold - bloomMinThreshold) * t;
       exposure += (preset.exposure - exposure) * t;
       envIntensityScale += (preset.environmentIntensityScale - envIntensityScale) * t;
+
+      hemiSkyColor.lerp(scratchColor.setHex(preset.lights.hemiSkyColor), t);
+      hemiGroundColor.lerp(scratchColor.setHex(preset.lights.hemiGroundColor), t);
+      hemiIntensity += (preset.lights.hemiIntensity - hemiIntensity) * t;
+      personalColor.lerp(scratchColor.setHex(preset.lights.personalColor), t);
+      personalIntensity += (preset.lights.personalIntensity - personalIntensity) * t;
+      personalDistance += (preset.lights.personalDistance - personalDistance) * t;
+      personalDecay += (preset.lights.personalDecay - personalDecay) * t;
 
       keyColor.lerp(scratchColor.setHex(preset.lights.keyColor), t);
       keyIntensity += (preset.lights.keyIntensity - keyIntensity) * t;

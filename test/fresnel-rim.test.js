@@ -202,77 +202,106 @@ test('shared calavera, visitor, NPC, and alebrije materials all carry determinis
 test('createMoodAtmosphereController eases zone fill smoothly between open plazas, stairways, Lower City, and enclosed moods', () => {
   const hemiLight = new THREE.HemisphereLight('#c4a0f5', '#7e3b76', 1.14);
   const personalLight = new THREE.PointLight('#ffb652', 2.1, 16, 1.85);
+  const keyLight = new THREE.DirectionalLight('#ffdba8', 1.24);
   const controller = createMoodAtmosphereController({
     scene: { fog: new THREE.FogExp2('#251858', 0.0024) },
     hemiLight,
     personalLight,
+    keyLight,
     altitudeFogStrength: { value: 0 },
     updateAtmosphericFogUniforms: () => {},
     sharedFogUniforms: {},
   });
   const cameraDir = new THREE.Vector3(0, 0, -1);
-  const sampleZoneFill = (player, mood) => {
-    controller.step(mood, player, cameraDir, 1, null, BLOOM_CONFIG);
-    return (hemiLight.intensity - 1.14) / 0.32;
+  const baselineGround = new THREE.Color(0x7e3b76);
+  const sampleOutdoorFill = (player, mood = 'outdoor', options = null) => {
+    controller.step(mood, player, cameraDir, 1, null, BLOOM_CONFIG, options);
+    return (hemiLight.intensity - 1.14) / 0.22;
   };
 
-  assert.equal(sampleZoneFill(null, 'outdoor'), 0, 'landing vista stays at baseline');
-  assert.equal(sampleZoneFill({ floor: 0.9 }, 'outdoor'), 0, 'Plaza of Memories stays at baseline');
+  assert.equal(sampleOutdoorFill(null, 'outdoor'), 0, 'landing vista stays at baseline');
+  assert.equal(
+    sampleOutdoorFill({ floor: 0.9 }, 'outdoor'),
+    0,
+    'Plaza of Memories stays at baseline',
+  );
   assert.ok(
-    Math.abs(hemiLight.groundColor.r - 0.21) < 1e-6,
+    Math.abs(hemiLight.groundColor.r - baselineGround.r) < 1e-6,
     'outdoor groundColor.r stays invariant',
   );
   assert.ok(
-    Math.abs(hemiLight.groundColor.g - 0.044) < 1e-6,
+    Math.abs(hemiLight.groundColor.g - baselineGround.g) < 1e-6,
     'outdoor groundColor.g stays invariant',
   );
   assert.ok(
-    Math.abs(hemiLight.groundColor.b - 0.18) < 1e-6,
+    Math.abs(hemiLight.groundColor.b - baselineGround.b) < 1e-6,
     'outdoor groundColor.b stays invariant',
   );
   assert.equal(personalLight.distance, 16, 'outdoor personalLight distance stays invariant');
   assert.equal(personalLight.decay, 1.85, 'outdoor personalLight decay stays invariant');
   assert.equal(personalLight.intensity, 2.1, 'outdoor personalLight intensity stays invariant');
-  assert.equal(sampleZoneFill({ floor: 8.1 }, 'outdoor'), 0, 'Crown Overlook stays at baseline');
-  assert.equal(sampleZoneFill({ floor: 0 }, 'outdoor'), 0, 'Marigold Bridge stays at baseline');
+  assert.equal(sampleOutdoorFill({ floor: 8.1 }, 'outdoor'), 0, 'Crown Overlook stays at baseline');
+  assert.equal(sampleOutdoorFill({ floor: 0 }, 'outdoor'), 0, 'Marigold Bridge stays at baseline');
   assert.ok(
-    Math.abs(sampleZoneFill({ floor: -3.6 }, 'outdoor') - 1) < 1e-12,
+    Math.abs(sampleOutdoorFill({ floor: -3.6 }, 'outdoor') - 1) < 1e-12,
     'Lower City corridor reaches full alley fill',
   );
   assert.ok(
-    Math.abs(hemiLight.groundColor.r - 0.47) < 1e-6 &&
-      Math.abs(hemiLight.groundColor.g - 0.2) < 1e-6 &&
-      Math.abs(hemiLight.groundColor.b - 0.36) < 1e-6,
+    hemiLight.groundColor.r > baselineGround.r &&
+      hemiLight.groundColor.g > baselineGround.g &&
+      hemiLight.groundColor.b > baselineGround.b,
     'full zone fill lifts hemiLight.groundColor upward bounce',
   );
   assert.ok(
-    Math.abs(hemiLight.intensity - 1.46) < 1e-6,
+    Math.abs(hemiLight.intensity - 1.36) < 1e-6,
     'full zone fill boosts hemiLight intensity',
   );
-  assert.equal(personalLight.distance, 32, 'full zone fill extends personalLight distance');
+  assert.equal(personalLight.distance, 30, 'full zone fill extends personalLight distance');
   assert.ok(
-    Math.abs(personalLight.decay - 1.3) < 1e-6,
+    Math.abs(personalLight.decay - 1.35) < 1e-6,
     'full zone fill softens personalLight decay',
   );
   assert.ok(
-    Math.abs(personalLight.intensity - 3.4) < 1e-6,
+    Math.abs(personalLight.intensity - 3.25) < 1e-6,
     'full zone fill boosts personalLight intensity',
   );
-  const midStair = sampleZoneFill({ floor: -1.9 }, 'outdoor');
+  const midStair = sampleOutdoorFill({ floor: -1.9 }, 'outdoor');
   assert.ok(midStair > 0.4 && midStair < 0.6, `expected smooth mid-stair ramp, got ${midStair}`);
   assert.ok(
-    Math.abs(sampleZoneFill({ floor: 3.0441 }, 'interior') - INTERIOR_ZONE_FILL) < 1e-6,
+    Math.abs(sampleOutdoorFill({ floor: 3.0441 }, 'interior') - INTERIOR_ZONE_FILL) < 1e-6,
     'interior mood engages partial fill on above-ground rooms',
   );
   assert.ok(
-    Math.abs(sampleZoneFill({ floor: -3.6 }, 'interior') - 1) < 1e-12,
+    Math.abs(sampleOutdoorFill({ floor: -3.6 }, 'interior') - 1) < 1e-12,
     'underground interior retains full depth fill',
   );
+
+  // Dedicated enclosed presets (tunnel, cave) apply palette-matched fill without overpowering keyLight
+  controller.step('tunnel', { floor: 5.4 }, cameraDir, 1, null, BLOOM_CONFIG, { enclosed: true });
   assert.ok(
-    Math.abs(sampleZoneFill({ floor: 2.7 }, 'tunnel') - 1) < 1e-12,
-    'tunnel mood engages fill',
+    hemiLight.color.r > hemiLight.color.b && hemiLight.groundColor.r > hemiLight.groundColor.b,
+    'tunnel applies warm amber hemisphere fill',
   );
-  assert.ok(Math.abs(sampleZoneFill({ floor: 2.7 }, 'cave') - 1) < 1e-12, 'cave mood engages fill');
+  assert.ok(
+    hemiLight.intensity <= keyLight.intensity,
+    'tunnel hemiLight intensity does not overpower keyLight',
+  );
+  assert.ok(personalLight.distance >= 24 && personalLight.intensity > 2.4);
+
+  controller.step('cave', { floor: 5.4 }, cameraDir, 1, null, BLOOM_CONFIG, { enclosed: true });
+  assert.ok(
+    hemiLight.color.b > hemiLight.color.r && hemiLight.color.g > hemiLight.color.r,
+    'cave hemiLight.color stays cool cyan-teal',
+  );
+  assert.ok(
+    hemiLight.groundColor.b > hemiLight.groundColor.r &&
+      hemiLight.groundColor.g > hemiLight.groundColor.r,
+    'cave hemiLight.groundColor stays cool cyan-teal',
+  );
+  assert.ok(
+    hemiLight.intensity <= keyLight.intensity,
+    'cave hemiLight intensity does not overpower keyLight',
+  );
 });
 
 test('applyFresnelRimToObject patches unique opaque MeshStandardMaterials across a hierarchy', () => {
