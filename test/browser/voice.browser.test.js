@@ -1954,6 +1954,392 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   assert.deepEqual(errors, []);
 });
 
+test('ghost toggle and touch ghost support click toggles, pointer-hold click suppression, blur persistence, walking without character shortcuts, Escape exit, and polite announcements', {
+  timeout: 180_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+
+  const installLivePoliteObserver = () => {
+    window.ghostProbe = { livePoliteAnnouncements: [] };
+    const recordLivePolite = () => {
+      const el = document.getElementById('hud-live-polite');
+      const text = el?.textContent?.trim();
+      if (text) window.ghostProbe.livePoliteAnnouncements.push(text);
+    };
+    document.addEventListener('DOMContentLoaded', () => {
+      const el = document.getElementById('hud-live-polite');
+      if (!el) return;
+      recordLivePolite();
+      new MutationObserver(recordLivePolite).observe(el, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    });
+  };
+
+  // 1. Desktop #ghost-toggle verification
+  const desktopContext = await browser.newContext({
+    viewport: { width: 680, height: 480 },
+    deviceScaleFactor: 0.25,
+  });
+  t.after(() => desktopContext.close());
+  const desktopPage = await desktopContext.newPage();
+  const desktopErrors = [];
+  desktopPage.on('pageerror', (error) => desktopErrors.push(error.message));
+  const desktopTraffic = { moves: 0 };
+  desktopPage.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string') return;
+      try {
+        const packet = JSON.parse(payload);
+        if (packet.type === 'move') desktopTraffic.moves++;
+      } catch {}
+    });
+  });
+  await desktopPage.addInitScript(installLivePoliteObserver);
+
+  await joinVisitor(desktopPage, {
+    origin,
+    name: 'Elena',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 90_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
+  });
+  await desktopPage.waitForFunction(
+    () =>
+      document.getElementById('hud') &&
+      !document.getElementById('hud').hidden &&
+      Boolean(document.getElementById('ghost-toggle')),
+    null,
+    { timeout: 25_000 },
+  );
+
+  const readDesktopGhostState = () =>
+    desktopPage.evaluate(() => {
+      const btn = document.getElementById('ghost-toggle');
+      const pill = document.getElementById('ghost-mode-pill');
+      const label = document.getElementById('ghost-mode-label');
+      return {
+        pressed: btn?.getAttribute('aria-pressed'),
+        state: btn?.dataset.state,
+        pillHidden: pill?.hidden,
+        pillRole: pill?.getAttribute('role'),
+        pillAriaLive: pill?.getAttribute('aria-live'),
+        pillLabel: label?.textContent?.trim(),
+        announcements: [...window.ghostProbe.livePoliteAnnouncements],
+      };
+    });
+
+  // #ghost-mode-pill stays a visual indicator without duplicate live-region semantics.
+  const initialDesktop = await readDesktopGhostState();
+  assert.equal(initialDesktop.pressed, 'false');
+  assert.equal(initialDesktop.pillHidden, true);
+  assert.equal(initialDesktop.pillRole, null);
+  assert.equal(initialDesktop.pillAriaLive, null);
+
+  // Turn Character Shortcuts off first so KeyG is unavailable; #ghost-toggle must still allow walking in Ghost mode.
+  await openSettingsPopover(desktopPage);
+  await desktopPage.evaluate(() => {
+    const shortcutsToggle = document.getElementById('shortcuts-toggle');
+    if (shortcutsToggle?.getAttribute('aria-pressed') !== 'false') {
+      shortcutsToggle.click();
+    }
+    document.getElementById('audio-settings').open = false;
+    document.getElementById('world').focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG', key: 'g', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyG', key: 'g', bubbles: true }));
+  });
+  assert.equal((await readDesktopGhostState()).pressed, 'false');
+
+  // Synthetic click toggles Ghost on, renders toggle pill copy, and announces politely.
+  const announcementsBeforeOn = (await readDesktopGhostState()).announcements.length;
+  await desktopPage.evaluate(() => {
+    const btn = document.getElementById('ghost-toggle');
+    btn.focus();
+    btn.click();
+  });
+  await desktopPage.waitForFunction(
+    () => document.getElementById('ghost-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  const afterClickOn = await readDesktopGhostState();
+  assert.equal(afterClickOn.state, 'on');
+  assert.equal(afterClickOn.pillHidden, false);
+  assert.equal(afterClickOn.pillLabel, 'Ghost pass-through · Press Ghost or Esc to resume');
+  assert.ok(
+    afterClickOn.announcements
+      .slice(announcementsBeforeOn)
+      .some((msg) => /Ghost pass-through enabled/i.test(msg)),
+    `expected Ghost enabled announcement in #hud-live-polite, got: ${JSON.stringify(afterClickOn.announcements)}`,
+  );
+
+  // Blurring #ghost-toggle to focus the canvas preserves Ghost mode and allows walking with Character Shortcuts off.
+  await desktopPage.evaluate(() => {
+    document.getElementById('ghost-toggle').blur();
+    document.getElementById('world').focus();
+  });
+  const afterBlur = await readDesktopGhostState();
+  assert.equal(afterBlur.pressed, 'true');
+  assert.equal(afterBlur.pillHidden, false);
+
+  const movesBeforeWalk = desktopTraffic.moves;
+  await desktopPage.keyboard.down('ArrowUp');
+  await until(() => desktopTraffic.moves > movesBeforeWalk, 10_000);
+  await desktopPage.keyboard.up('ArrowUp');
+  assert.equal((await readDesktopGhostState()).pressed, 'true');
+
+  // Second synthetic click toggles Ghost off and announces politely.
+  const announcementsBeforeOff = (await readDesktopGhostState()).announcements.length;
+  await desktopPage.evaluate(() => {
+    document.getElementById('ghost-toggle').click();
+  });
+  await desktopPage.waitForFunction(
+    () => document.getElementById('ghost-toggle')?.getAttribute('aria-pressed') === 'false',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  const afterClickOff = await readDesktopGhostState();
+  assert.equal(afterClickOff.state, 'off');
+  assert.equal(afterClickOff.pillHidden, true);
+  assert.ok(
+    afterClickOff.announcements
+      .slice(announcementsBeforeOff)
+      .some((msg) => /Ghost pass-through disabled/i.test(msg)),
+    `expected Ghost disabled announcement in #hud-live-polite, got: ${JSON.stringify(afterClickOff.announcements)}`,
+  );
+
+  // Native keyboard activation (Enter) on focused #ghost-toggle toggles Ghost on, and Escape cancels it.
+  await desktopPage.evaluate(() => {
+    document.getElementById('ghost-toggle').focus();
+  });
+  await desktopPage.keyboard.press('Enter');
+  await desktopPage.waitForFunction(
+    () => document.getElementById('ghost-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  await desktopPage.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }),
+    );
+  });
+  await desktopPage.waitForFunction(
+    () => document.getElementById('ghost-toggle')?.getAttribute('aria-pressed') === 'false',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.equal((await readDesktopGhostState()).pillHidden, true);
+
+  // Pointer hold on #ghost-toggle uses hold pill copy and suppresses the trailing click on release.
+  await desktopPage.evaluate(() => {
+    const btn = document.getElementById('ghost-toggle');
+    btn.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 11,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 1,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await desktopPage.waitForFunction(
+    () => document.getElementById('ghost-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.equal((await readDesktopGhostState()).pillLabel, 'Ghost pass-through · Release to resume');
+  await desktopPage.evaluate(() => {
+    const btn = document.getElementById('ghost-toggle');
+    btn.dispatchEvent(
+      new PointerEvent('pointerup', {
+        pointerId: 11,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    btn.click();
+  });
+  await desktopPage.waitForTimeout(30);
+  const afterPointerRelease = await readDesktopGhostState();
+  assert.equal(afterPointerRelease.pressed, 'false');
+  assert.equal(afterPointerRelease.pillHidden, true);
+
+  // After the zero-delay suppression reset, synthetic click toggles Ghost on again.
+  await desktopPage.evaluate(() => {
+    document.getElementById('ghost-toggle').click();
+  });
+  await desktopPage.waitForFunction(
+    () => document.getElementById('ghost-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  await desktopPage.evaluate(() => {
+    document.getElementById('leave').click();
+  });
+  assert.deepEqual(desktopErrors, []);
+  await desktopContext.close();
+
+  // 2. Mobile/touch #touch-ghost verification
+  const touchContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 0.25,
+    hasTouch: true,
+    isMobile: true,
+  });
+  t.after(() => touchContext.close());
+  const touchPage = await touchContext.newPage();
+  const touchErrors = [];
+  touchPage.on('pageerror', (error) => touchErrors.push(error.message));
+  await touchPage.addInitScript(installLivePoliteObserver);
+
+  await joinVisitor(touchPage, {
+    origin,
+    name: 'Mateo',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 90_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
+  });
+  await touchPage.waitForFunction(
+    () =>
+      document.getElementById('hud') &&
+      !document.getElementById('hud').hidden &&
+      Boolean(document.getElementById('touch-ghost')),
+    null,
+    { timeout: 25_000 },
+  );
+
+  const readTouchGhostState = () =>
+    touchPage.evaluate(() => {
+      const btn = document.getElementById('touch-ghost');
+      const pill = document.getElementById('ghost-mode-pill');
+      const label = document.getElementById('ghost-mode-label');
+      return {
+        pressed: btn?.getAttribute('aria-pressed'),
+        state: btn?.dataset.state,
+        pillHidden: pill?.hidden,
+        pillLabel: label?.textContent?.trim(),
+        announcements: [...window.ghostProbe.livePoliteAnnouncements],
+      };
+    });
+
+  // Synthetic click toggles #touch-ghost on, updates pill copy, announces politely, and persists across blur.
+  const touchAnnouncementsBeforeOn = (await readTouchGhostState()).announcements.length;
+  await touchPage.evaluate(() => {
+    document.getElementById('touch-ghost').click();
+  });
+  await touchPage.waitForFunction(
+    () => document.getElementById('touch-ghost')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  await touchPage.evaluate(() => {
+    document.getElementById('touch-ghost').blur();
+  });
+  const touchAfterOn = await readTouchGhostState();
+  assert.equal(touchAfterOn.pressed, 'true');
+  assert.equal(touchAfterOn.state, 'on');
+  assert.equal(touchAfterOn.pillHidden, false);
+  assert.equal(touchAfterOn.pillLabel, 'Ghost pass-through · Press Ghost or Esc to resume');
+  assert.ok(
+    touchAfterOn.announcements
+      .slice(touchAnnouncementsBeforeOn)
+      .some((msg) => /Ghost pass-through enabled/i.test(msg)),
+  );
+
+  // Second synthetic click toggles #touch-ghost off and announces politely.
+  const touchAnnouncementsBeforeOff = touchAfterOn.announcements.length;
+  await touchPage.evaluate(() => {
+    document.getElementById('touch-ghost').click();
+  });
+  await touchPage.waitForFunction(
+    () => document.getElementById('touch-ghost')?.getAttribute('aria-pressed') === 'false',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  const touchAfterOff = await readTouchGhostState();
+  assert.equal(touchAfterOff.state, 'off');
+  assert.equal(touchAfterOff.pillHidden, true);
+  assert.ok(
+    touchAfterOff.announcements
+      .slice(touchAnnouncementsBeforeOff)
+      .some((msg) => /Ghost pass-through disabled/i.test(msg)),
+  );
+
+  // Escape cancels an active click-toggled #touch-ghost state.
+  await touchPage.evaluate(() => {
+    document.getElementById('touch-ghost').click();
+  });
+  await touchPage.waitForFunction(
+    () => document.getElementById('touch-ghost')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  await touchPage.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }),
+    );
+  });
+  await touchPage.waitForFunction(
+    () => document.getElementById('touch-ghost')?.getAttribute('aria-pressed') === 'false',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+
+  // Pointer press-and-hold on #touch-ghost suppresses the trailing click on release.
+  await touchPage.evaluate(() => {
+    const btn = document.getElementById('touch-ghost');
+    btn.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 19,
+        pointerType: 'touch',
+        button: 0,
+        buttons: 1,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await touchPage.waitForFunction(
+    () => document.getElementById('touch-ghost')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.equal((await readTouchGhostState()).pillLabel, 'Ghost pass-through · Release to resume');
+  await touchPage.evaluate(() => {
+    const btn = document.getElementById('touch-ghost');
+    btn.dispatchEvent(
+      new PointerEvent('pointerup', {
+        pointerId: 19,
+        pointerType: 'touch',
+        button: 0,
+        buttons: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    btn.click();
+  });
+  await touchPage.waitForTimeout(30);
+  const touchAfterPointerRelease = await readTouchGhostState();
+  assert.equal(touchAfterPointerRelease.pressed, 'false');
+  assert.equal(touchAfterPointerRelease.pillHidden, true);
+
+  await touchPage.evaluate(() => document.getElementById('leave').click());
+  assert.deepEqual(touchErrors, []);
+});
+
 test('mic test surfaces recovery card for denied/missing mic, retries locally, clears on permission grant, and shows neutral timeout status', {
   timeout: 180_000,
 }, async (t) => {

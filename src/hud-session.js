@@ -1265,7 +1265,9 @@ export function createHudSession(bridge) {
   let ghostMode = false;
   let ghostKeyHeld = false;
   let ghostButtonPointerId = null;
-  let ghostButtonKeyHeld = false;
+  let ghostButtonToggled = false;
+  let suppressGhostButtonClick = false;
+  let suppressGhostButtonClickTimer = null;
   let touchGhostHeld = false;
   let savedRoomsState = loadSavedRooms(getLocalStorage());
   function recordRoomVisit(roomId) {
@@ -3879,6 +3881,24 @@ export function createHudSession(bridge) {
     settingsPopoverController?.updateDesktopAlertsUI();
   }
 
+  function clearGhostButtonClickSuppression() {
+    if (suppressGhostButtonClickTimer !== null) {
+      clearTimeout(suppressGhostButtonClickTimer);
+      suppressGhostButtonClickTimer = null;
+    }
+    suppressGhostButtonClick = false;
+  }
+
+  function scheduleGhostButtonClickSuppressionReset() {
+    if (suppressGhostButtonClickTimer !== null) {
+      clearTimeout(suppressGhostButtonClickTimer);
+    }
+    suppressGhostButtonClickTimer = setTimeout(() => {
+      suppressGhostButtonClickTimer = null;
+      suppressGhostButtonClick = false;
+    }, 0);
+  }
+
   function updateGhostModeUI() {
     if (ghostButton) {
       ghostButton.dataset.state = ghostMode ? 'on' : 'off';
@@ -3888,7 +3908,17 @@ export function createHudSession(bridge) {
       ghostModePill.hidden = !ghostMode;
     }
     if (ghostModeLabel) {
-      ghostModeLabel.textContent = t(ghostKeyHeld ? 'hud.ghostPill' : 'hud.ghostPillHold');
+      const toggledActive =
+        (ghostButtonToggled || Boolean(touchControlsController?.isTouchGhostToggled?.())) &&
+        !ghostKeyHeld &&
+        ghostButtonPointerId === null;
+      ghostModeLabel.textContent = t(
+        ghostKeyHeld
+          ? 'hud.ghostPill'
+          : toggledActive
+            ? 'hud.ghostPillToggle'
+            : 'hud.ghostPillHold',
+      );
     }
     if (ghostHint) {
       ghostHint.dataset.active = ghostMode ? 'true' : 'false';
@@ -3911,12 +3941,16 @@ export function createHudSession(bridge) {
     updateGhostModeUI();
     syncWebcamProximity();
     syncMusicDucking();
+    announcer.announcePolite(
+      t(enabled ? 'hud.ghostEnabledAnnounce' : 'hud.ghostDisabledAnnounce'),
+      { dedupeKey: 'ghost-mode' },
+    );
     return ghostMode;
   }
 
   function syncGhostModeFromHolds() {
     setGhostMode(
-      ghostKeyHeld || ghostButtonPointerId !== null || ghostButtonKeyHeld || touchGhostHeld,
+      ghostKeyHeld || ghostButtonPointerId !== null || ghostButtonToggled || touchGhostHeld,
     );
   }
 
@@ -3926,6 +3960,7 @@ export function createHudSession(bridge) {
   }
 
   function releaseGhostHolds(scope = 'all', pointerId = ghostButtonPointerId) {
+    let releasedPointer = false;
     if (scope === 'all' || scope === 'key') {
       ghostKeyHeld = false;
     }
@@ -3936,6 +3971,7 @@ export function createHudSession(bridge) {
       ) {
         const activeId = ghostButtonPointerId;
         ghostButtonPointerId = null;
+        releasedPointer = true;
         try {
           if (ghostButton?.hasPointerCapture?.(activeId)) {
             ghostButton.releasePointerCapture(activeId);
@@ -3943,14 +3979,19 @@ export function createHudSession(bridge) {
         } catch {}
       }
     }
-    if (scope === 'all' || scope === 'button-key') {
-      ghostButtonKeyHeld = false;
+    if (scope === 'all' || scope === 'toggle') {
+      ghostButtonToggled = false;
     }
     if (scope === 'all' || scope === 'touch') {
       touchGhostHeld = false;
       if (scope === 'all') {
         touchControlsController?.releaseTouchGhostHold?.('all');
       }
+    }
+    if (scope === 'all') {
+      clearGhostButtonClickSuppression();
+    } else if (releasedPointer && suppressGhostButtonClick) {
+      scheduleGhostButtonClickSuppressionReset();
     }
     syncGhostModeFromHolds();
   }
@@ -12773,6 +12814,9 @@ export function createHudSession(bridge) {
     if (!self || ghostButtonPointerId !== null || event.button !== 0) return;
     event.preventDefault();
     if (document.activeElement === chatInput) chatInput.blur();
+    clearGhostButtonClickSuppression();
+    suppressGhostButtonClick = true;
+    ghostButtonToggled = false;
     ghostButtonPointerId = event.pointerId;
     try {
       ghostButton.setPointerCapture?.(event.pointerId);
@@ -12784,22 +12828,14 @@ export function createHudSession(bridge) {
       releaseGhostHolds('pointer', event.pointerId);
     });
   }
-  ghostButton?.addEventListener('keydown', (event) => {
-    if (!self || hasShortcutModifier(event)) return;
-    if (event.code !== 'Space' && event.key !== ' ' && event.key !== 'Enter') return;
-    event.preventDefault();
-    if (event.repeat || ghostButtonKeyHeld) return;
-    ghostButtonKeyHeld = true;
+  ghostButton?.addEventListener('click', () => {
+    if (suppressGhostButtonClick) {
+      clearGhostButtonClickSuppression();
+      return;
+    }
+    if (!self || ghostButtonPointerId !== null) return;
+    ghostButtonToggled = !ghostButtonToggled;
     syncGhostModeFromHolds();
-  });
-  ghostButton?.addEventListener('keyup', (event) => {
-    if (!ghostButtonKeyHeld) return;
-    if (event.code !== 'Space' && event.key !== ' ' && event.key !== 'Enter') return;
-    event.preventDefault();
-    releaseGhostHolds('button-key');
-  });
-  ghostButton?.addEventListener('blur', () => {
-    releaseGhostHolds('button-key');
   });
   ghostButton?.addEventListener('contextmenu', (event) => {
     event.preventDefault();
