@@ -55,7 +55,7 @@ from coco_geom import (
 
 def crossing(mesh):
     """01 | The Marigold Crossing — iconic glowing marigold bridge with flanking aqueducts."""
-    aqueduct(mesh, 0, -8, 0, 37.7, -0.025, -17, 8.4, 9, ('wine', 'ochre', 'petal1'), glow_trim='neon-gold')
+    aqueduct(mesh, 0, -8, 0, 37.7, -0.025, -20, 8.4, 9, ('wine', 'ochre', 'petal1'), glow_trim='neon-gold')
     for side in (-1, 1):
         x = side * 4.15
         mesh.box(x, 14.75, 0.105, 0.24, 45.5, 0.21, 'ochre')
@@ -450,7 +450,7 @@ def district(mesh, collection, inst_col, materials, archetypes):
         # Mounted cleanly ON the outer balustrade curbs (fixes mid-road poles on Belfry Walk!)
         for a, b in [(35.65, 75.95), (35.65, 84.05), (30.72, 88.45), (30.72, 94.2)]:
             lamp(mesh, a * s, b, 2.7, 'aqua', collide=False)
-        aqueduct(mesh, 29 * s, 84.5, 29 * s, 99, 2.70, -14.5, 4, 3, ('basalt', 'bronze', 'slate'), glow_trim='fuchsia')
+        aqueduct(mesh, 29 * s, 84.5, 29 * s, 99, 2.70, -20, 4, 3, ('basalt', 'bronze', 'slate'), glow_trim='fuchsia')
         rail(mesh, s * 26.97, 100, s * 26.97, 106.89, 2.7)
         for i in range(4):
             a = s * (9.8 + i * 5.05)
@@ -482,7 +482,7 @@ def district(mesh, collection, inst_col, materials, archetypes):
 
     paving(mesh, -36, -25, 75.5, 84.5, 2.7, 1.8)
     paving(mesh, 25, 36, 75.5, 84.5, 2.7, 1.8)
-    aqueduct(mesh, -27, 98, 27, 98, 2.7, -16, 4, 8, ('basalt', 'bronze', 'slate'), glow_trim='neon-gold')
+    aqueduct(mesh, -27, 98, 27, 98, 2.7, -20, 4, 8, ('basalt', 'bronze', 'slate'), glow_trim='neon-gold')
     rail(mesh, -6.95, 95.44, 6.95, 95.44, 0.9)
     for a, b in ((-26.96, -23.8), (-21, 21), (23.8, 26.96)):
         rail(mesh, a, 96.06, b, 96.06, 2.7)
@@ -612,7 +612,7 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
     for s in (-1, 1):
         left, right = sorted((27 * s, 31 * s))
         stairs(mesh, left, right, ramp_south, ramp_north, low, plaza, 'y')
-        aqueduct(mesh, 29 * s, 99, 29 * s, 111, low - 0.13, -16, 4.0, 3, ('basalt', 'indigo', 'slate'), glow_trim='aqua')
+        aqueduct(mesh, 29 * s, 99, 29 * s, 111, low - 0.13, -20, 4.0, 3, ('basalt', 'indigo', 'slate'), glow_trim='aqua')
         rail(mesh, s * 27.035, 99, s * 27.035, 111, low, plaza, 'peach')
         rail(mesh, s * 30.965, 99, s * 30.965, 111, low, plaza, 'aqua')
         rail(mesh, s * 31.0, 111.04, s * 31.95, 111.04, plaza)
@@ -685,7 +685,7 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
                                 (-41, 125, 41, 125, plaza, 3.5, 12),
                                 (-17, 141, 17, 141, plaza, 2.8, 6),
                                 (-19, 162, 19, 162, crest, 3.0, 7)]:
-        aqueduct(mesh, a, b, c, d, h - 0.17, -18, w, n, ('basalt', 'indigo', 'bronze'), glow_trim='fuchsia')
+        aqueduct(mesh, a, b, c, d, h - 0.17, -20, w, n, ('basalt', 'indigo', 'bronze'), glow_trim='fuchsia')
     rail(mesh, -26.98, 111.04, 26.98, 111.04, plaza)
     x0, x1, y0, y1 = CROWN_BRANCH
     # Exact central north opening x ∈ [-2.7, 2.7] matching Camino del Panteón width (5.4m) with ZERO gap!
