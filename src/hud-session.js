@@ -34,7 +34,11 @@ import {
   WALK_SPEED,
   walks,
 } from '../shared/navigation.js';
-import { isEnclosedLocation, quantizeMoveCoord } from '../shared/navigation-shared.js';
+import {
+  enclosuresMatch,
+  isEnclosedLocation,
+  quantizeMoveCoord,
+} from '../shared/navigation-shared.js';
 import {
   formatStatusRemaining,
   normalizeCustomStatusEmoji,
@@ -4416,6 +4420,28 @@ export function createHudSession(bridge) {
       minGain: remote ? 0.03 : 0,
     });
     if (!spatial) return false;
+    const lookupRegion = typeof regionAt === 'function' ? regionAt : null;
+    const classifyEnclosed = typeof isEnclosedLocation === 'function' ? isEnclosedLocation : null;
+    const matchEnclosure = typeof enclosuresMatch === 'function' ? enclosuresMatch : null;
+    if (classifyEnclosed && matchEnclosure) {
+      const listenerFloor = Number.isFinite(self.floor) ? self.floor : 0;
+      const listenerRegionName =
+        lookupRegion?.(self.x, self.north, listenerFloor)?.[0] ??
+        (typeof place === 'string' ? place : '');
+      const listenerEnclosed = classifyEnclosed({ regionName: listenerRegionName });
+      const npcFloor = Number.isFinite(npcReaction.floor) ? npcReaction.floor : listenerFloor;
+      const npcRegionName =
+        typeof npcReaction.regionName === 'string'
+          ? npcReaction.regionName
+          : (lookupRegion?.(npcReaction.x, npcReaction.north, npcFloor)?.[0] ?? '');
+      const npcEnclosed =
+        typeof npcReaction.enclosed === 'boolean'
+          ? npcReaction.enclosed
+          : classifyEnclosed({ regionName: npcRegionName });
+      if (!matchEnclosure(listenerEnclosed, listenerRegionName, npcEnclosed, npcRegionName)) {
+        return false;
+      }
+    }
     const gainScale = remote ? spatial.gainScale : Math.max(0.15, spatial.gainScale);
     cocoAudio.playNpcTalkChime?.(npcReaction.soundKind, spatial.pan, gainScale);
     return true;

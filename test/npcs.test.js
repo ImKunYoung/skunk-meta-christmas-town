@@ -10,7 +10,9 @@ import {
   isIndexed,
   moveFloor,
   npcs,
+  regionAt,
 } from '../shared/navigation.js';
+import { enclosuresMatch, isEnclosedLocation } from '../shared/navigation-shared.js';
 import { withMockDom } from './helpers/mock-dom.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
@@ -3295,7 +3297,7 @@ test('reactToEmote updates nearby same-floor NPCs within 10m, ignores out-of-ran
     assert.equal(farNpc.waveTimer, 0, 'out-of-range NPC (> 10m) must not wave');
 
     // Repeated emote from another direction during reactCooldown must not snap reactYaw
-    const oppositeX = target.x - 4.0;
+    const oppositeX = target.x + 4.0;
     const oppositeNorth = target.north - 3.0;
     sys.reactToEmote('cheer', oppositeX, oppositeNorth, target.floor);
     assert.ok(
@@ -4624,11 +4626,24 @@ test('all 59 moving NPCs pause ahead of a stationary player on their longest pat
       }
       const p0 = def.path[bestSeg];
       const p1 = def.path[(bestSeg + 1) % def.path.length];
-      // Place stationary player along the longest segment so NPC starts outside cone and walks into it
+      // Place stationary player along the longest segment in the same enclosure as the approach
+      // so un-pathfound linear segments (isIndexed: false) don't place the player behind a wall.
+      const startRegion = regionAt(p0[0], p0[1], p0[2])?.[0] ?? '';
+      let sampleT = 0.5;
+      for (const candidateT of [0.5, 0.25, 0.75]) {
+        const cx = p0[0] + (p1[0] - p0[0]) * candidateT;
+        const cn = p0[1] + (p1[1] - p0[1]) * candidateT;
+        const cf = p0[2] + (p1[2] - p0[2]) * candidateT;
+        const candRegion = regionAt(cx, cn, cf)?.[0] ?? '';
+        if (candRegion === startRegion) {
+          sampleT = candidateT;
+          break;
+        }
+      }
       const player = {
-        x: (p0[0] + p1[0]) * 0.5,
-        north: (p0[1] + p1[1]) * 0.5,
-        floor: (p0[2] + p1[2]) * 0.5,
+        x: p0[0] + (p1[0] - p0[0]) * sampleT,
+        north: p0[1] + (p1[1] - p0[1]) * sampleT,
+        floor: p0[2] + (p1[2] - p0[2]) * sampleT,
       };
 
       const scene = new THREE.Scene();
@@ -6885,5 +6900,264 @@ test('aerial and transit vertical tolerances reach adjacent balconies and terrac
     }
 
     sys.dispose();
+  });
+});
+
+test('all NPCs track regionName/enclosed and enforce enclosure isolation across reactions, greetings, yielding, and gaze', () => {
+  // 1. Shared zero-allocation enclosuresMatch truth table
+  assert.equal(enclosuresMatch(false, 'Plaza of Memories', false, 'Belfry Court'), true);
+  assert.equal(enclosuresMatch(0, 'Plaza of Memories', 0, 'Belfry Court'), true);
+  assert.equal(enclosuresMatch(false, 'Plaza of Memories', true, 'Café Marigold'), false);
+  assert.equal(enclosuresMatch(true, 'Café Marigold', false, 'Plaza of Memories'), false);
+  assert.equal(enclosuresMatch(true, 'Café Marigold', true, 'Café Marigold'), true);
+  assert.equal(enclosuresMatch(1, 'Café Marigold', 1, 'Café Marigold'), true);
+  assert.equal(enclosuresMatch(true, 'Café Marigold', true, 'Palacio de los Recuerdos'), false);
+  assert.equal(enclosuresMatch(1, 'Café Marigold', 1, 'Palacio de los Recuerdos'), false);
+
+  withMockDom(({ namesContainer }) => {
+    // 2. Every district NPC (including all non-musical NPCs) exposes accurate regionName and enclosed after indexing
+    assert.notEqual(floorAt(0, 74, 0.9), undefined);
+    assert.equal(isIndexed(), true);
+    const districtScene = new THREE.Scene();
+    const districtSys = createNpcSystem(districtScene, namesContainer, {
+      planTimeBudgetMs: 1000,
+    });
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 5, 20);
+    camera.lookAt(0, 1, 0);
+    camera.updateMatrixWorld();
+
+    for (let f = 0; f < 20 && !districtSys.isPlanningComplete(); f++) {
+      districtSys.update((f + 1) * (1 / 60), 0, camera, 1440, 900);
+    }
+    const districtAgents = districtSys.getAgents();
+    assert.equal(districtAgents.length, district.npcs.length);
+    let nonMusicalCount = 0;
+    let enclosedNonMusicalCount = 0;
+    for (const a of districtAgents) {
+      const expectedRegion = regionAt(a.x, a.north, a.floor)?.[0] ?? '';
+      const expectedEnclosed = isEnclosedLocation({ regionName: expectedRegion });
+      assert.equal(
+        a.regionName,
+        expectedRegion,
+        `expected accurate regionName for ${a.id} (isMusical=${a.isMusical})`,
+      );
+      assert.equal(
+        a.enclosed,
+        expectedEnclosed,
+        `expected accurate enclosed flag for ${a.id} (isMusical=${a.isMusical})`,
+      );
+      if (!a.isMusical) {
+        nonMusicalCount += 1;
+        if (a.enclosed) enclosedNonMusicalCount += 1;
+      }
+    }
+    assert.ok(nonMusicalCount >= 74, `expected >= 74 non-musical NPCs, got ${nonMusicalCount}`);
+    assert.ok(
+      enclosedNonMusicalCount > 0,
+      `expected enclosed non-musical NPCs, got ${enclosedNonMusicalCount}`,
+    );
+    districtSys.dispose();
+
+    // 3. Synthetic cross-wall verification for applySocialReaction, peer greetings, yielding, gaze, and moving non-musical sync
+    // Layout along x at north=0, floor=0:
+    //   x < 10       -> 'Plaza of Memories' (outdoor)
+    //   10 <= x < 20 -> 'Café Marigold' (enclosed room A)
+    //   x >= 20      -> 'Palacio de los Recuerdos' (enclosed room B)
+    const mockRegionAt = (x) => {
+      if (x < 10) return ['Plaza of Memories'];
+      if (x < 20) return ['Café Marigold'];
+      return ['Palacio de los Recuerdos'];
+    };
+
+    const makeNpc = (id, path, speed = 0) => ({
+      id,
+      name: id,
+      role: 'Barista',
+      color: '#ff9d42',
+      hat: 'none',
+      prop: 'coffee',
+      sound: 'coffee',
+      floor: path[0][2],
+      speed,
+      path,
+      lines: ['Hola'],
+    });
+
+    const synthNpcs = [
+      // Stationary outdoor NPC at x=9 (1m from Cafe wall)
+      makeNpc('syn-out-static', [[9, 0, 0]]),
+      // Stationary indoor Cafe NPC at x=11 (2m across wall from syn-out-static)
+      makeNpc('syn-cafe-static', [[11, 0, 0]]),
+      // Stationary indoor Palacio NPC at x=21 (within 10m of Cafe, different room)
+      makeNpc('syn-palacio-static', [[21, 0, 0]]),
+      // Moving Cafe NPC walking east from x=11.5 to x=15 (within 2.5m of outdoor x=9)
+      makeNpc(
+        'syn-cafe-walker',
+        [
+          [11.5, 0, 0],
+          [15, 0, 0],
+        ],
+        1.2,
+      ),
+      // Moving non-musical NPC crossing from outdoor (x=8) into Cafe (x=12)
+      makeNpc(
+        'syn-border-walker',
+        [
+          [8, 40, 0],
+          [12, 40, 0],
+        ],
+        2.0,
+      ),
+    ];
+
+    const synScene = new THREE.Scene();
+    const synSys = createNpcSystem(synScene, namesContainer, {
+      isIndexed: () => false,
+      npcs: synthNpcs,
+      regionAt: mockRegionAt,
+    });
+    const outStatic = synSys.getAgentById('syn-out-static');
+    const cafeStatic = synSys.getAgentById('syn-cafe-static');
+    const palacioStatic = synSys.getAgentById('syn-palacio-static');
+    const cafeWalker = synSys.getAgentById('syn-cafe-walker');
+    const borderWalker = synSys.getAgentById('syn-border-walker');
+
+    assert.equal(outStatic.enclosed, false);
+    assert.equal(cafeStatic.enclosed, true);
+    assert.equal(cafeStatic.regionName, 'Café Marigold');
+    assert.equal(palacioStatic.enclosed, true);
+    assert.equal(palacioStatic.regionName, 'Palacio de los Recuerdos');
+    assert.equal(borderWalker.enclosed, false);
+
+    // 3a. applySocialReaction (emote, celebration, transit): outdoor origin skips indoor NPCs
+    const outdoorEmoteCount = synSys.reactToEmote('wave', 8.5, 0, 0);
+    assert.equal(outdoorEmoteCount, 1, 'outdoor emote must reach only outdoor NPC');
+    assert.ok(outStatic.reactTimer > 0);
+    assert.equal(cafeStatic.reactTimer, 0, 'indoor Cafe NPC must ignore outdoor emote');
+    assert.equal(palacioStatic.reactTimer, 0, 'indoor Palacio NPC must ignore outdoor emote');
+
+    // Reset and trigger indoor Cafe emote -> reaches Cafe NPCs only, skips outdoor & Palacio
+    for (const a of synSys.getAgents()) {
+      a.reactTimer = 0;
+      a.reactCooldown = 0;
+    }
+    const cafeEmoteCount = synSys.reactToEmote('cheer', 12, 0, 0);
+    assert.equal(cafeEmoteCount, 2, 'Cafe emote must reach only the 2 Cafe NPCs');
+    assert.equal(outStatic.reactTimer, 0, 'outdoor NPC must ignore Cafe emote');
+    assert.ok(cafeStatic.reactTimer > 0);
+    assert.ok(cafeWalker.reactTimer > 0);
+    assert.equal(palacioStatic.reactTimer, 0, 'Palacio NPC must ignore Cafe emote');
+
+    // Celebration & transit also respect enclosure boundaries
+    for (const a of synSys.getAgents()) {
+      a.reactTimer = 0;
+      a.reactCooldown = 0;
+    }
+    assert.equal(synSys.reactToCelebration('meeting_slide', 12, 0, 0), 2);
+    assert.equal(outStatic.reactTimer, 0, 'outdoor NPC must ignore indoor celebration');
+    assert.equal(palacioStatic.reactTimer, 0, 'Palacio NPC must ignore Cafe celebration');
+
+    for (const a of synSys.getAgents()) {
+      a.reactTimer = 0;
+      a.reactCooldown = 0;
+    }
+    assert.equal(synSys.reactToTransitArrival('trolley', 8.5, 0, 0), 1);
+    assert.equal(cafeStatic.reactTimer, 0, 'indoor NPC must ignore outdoor transit arrival');
+
+    // 3b. Phase 1.5 peer greetings: moving Cafe NPC within 2.5m of outdoor NPC must NOT greet across wall
+    for (const a of synSys.getAgents()) {
+      a.reactTimer = 0;
+      a.reactCooldown = 0;
+      a.greetTimer = 0;
+      a.greetCooldown = 0;
+    }
+    // Keep cafeStatic far enough so only outStatic (2.5m across wall) is within GREET_DIST (3.2m)
+    cafeStatic.x = 18;
+    cafeWalker.x = 11.5;
+    synSys.update(0.1, 0.05, camera, 1440, 900);
+    assert.equal(
+      outStatic.greetTimer,
+      0,
+      'outdoor NPC must not greet indoor Cafe walker across wall',
+    );
+    assert.equal(
+      cafeWalker.greetTimer,
+      0,
+      'indoor Cafe walker must not greet outdoor NPC across wall',
+    );
+
+    // Moving CafeStatic within 2m inside the SAME Cafe -> peer greeting MUST trigger
+    cafeStatic.x = 13.0;
+    synSys.update(0.2, 0.05, camera, 1440, 900);
+    assert.ok(cafeStatic.greetTimer > 0, 'same-room Cafe NPCs must greet each other');
+    assert.ok(cafeWalker.greetTimer > 0, 'same-room Cafe NPCs must greet each other');
+
+    // 3c. Visitor yielding: outdoor player 1.5m across wall from Cafe walker must NOT trigger yield
+    cafeStatic.x = 18;
+    cafeStatic.greetTimer = 0;
+    cafeWalker.greetTimer = 0;
+    cafeWalker.greetCooldown = 10;
+    cafeWalker.yieldTimer = 0;
+    cafeWalker.yieldCooldown = 0;
+    cafeWalker.x = 10.8;
+    cafeWalker.north = 0;
+    cafeWalker.yaw = Math.PI / 2; // facing west toward x=9.5 (outdoor)
+    const outdoorPlayer = { x: 9.5, north: 0, floor: 0 };
+    synSys.update(0.3, 0.05, camera, 1440, 900, outdoorPlayer);
+    assert.equal(
+      cafeWalker.yieldTimer,
+      0,
+      'indoor Cafe walker must not yield to outdoor visitor across wall',
+    );
+
+    // Move visitor inside the SAME Cafe right in front of cafeWalker -> MUST yield
+    const cafePlayer = { x: cafeWalker.x + 1.0, north: 0, floor: 0 };
+    cafeWalker.yaw = -Math.PI / 2; // facing east toward cafePlayer
+    synSys.update(0.4, 0.05, camera, 1440, 900, cafePlayer);
+    assert.ok(cafeWalker.yieldTimer > 0, 'indoor Cafe walker must yield to same-room visitor');
+
+    // 3d. Visitor gaze: stationary Cafe NPC must NOT track outdoor visitor across wall, but MUST track same-room visitor
+    cafeStatic.x = 11.0;
+    cafeStatic.north = 0;
+    cafeStatic.baseYaw = Math.PI / 2; // facing west toward x=9.0
+    cafeStatic.yaw = Math.PI / 2;
+    cafeStatic.headYaw = 0;
+    cafeStatic.greetTimer = 0;
+    const remoteOutdoor = new Map([['r-out', { x: 9.0, y: 0, z: -2.0 }]]);
+    for (let f = 0; f < 10; f++) {
+      synSys.update(1.0 + f * 0.05, 0.05, camera, 1440, 900, null, 0.05, remoteOutdoor);
+    }
+    assert.ok(
+      Math.abs(cafeStatic.headYaw) < 0.15,
+      `Cafe NPC must not gaze at outdoor remote visitor across wall, got headYaw=${cafeStatic.headYaw}`,
+    );
+
+    // Now place remote visitor inside the SAME Cafe to the south-west (offset so relYaw ~ 0.6 rad)
+    cafeStatic.headYaw = 0;
+    const remoteCafe = new Map([['r-cafe', { x: 10.2, y: 0, z: -1.5 }]]);
+    for (let f = 0; f < 20; f++) {
+      synSys.update(2.0 + f * 0.05, 0.05, camera, 1440, 900, null, 0.05, remoteCafe);
+    }
+    assert.ok(
+      Math.abs(cafeStatic.headYaw) > 0.25,
+      `Cafe NPC must gaze at same-room remote visitor, got headYaw=${cafeStatic.headYaw}`,
+    );
+
+    // 3e. Moving non-musical NPC updates regionName and enclosed as it crosses into Cafe
+    borderWalker.x = 8;
+    borderWalker.seg = 0;
+    borderWalker.segT = 0;
+    borderWalker.dwellTimer = 0;
+    borderWalker.yieldTimer = 0;
+    for (let f = 0; f < 40; f++) {
+      synSys.update(4.0 + f * 0.05, 0.05, camera, 1440, 900);
+      if (borderWalker.x >= 10.2) break;
+    }
+    assert.ok(borderWalker.x >= 10, 'expected non-musical borderWalker to enter Cafe');
+    assert.equal(borderWalker.regionName, 'Café Marigold');
+    assert.equal(borderWalker.enclosed, true);
+
+    synSys.dispose();
   });
 });
