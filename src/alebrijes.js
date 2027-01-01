@@ -327,7 +327,7 @@ function createAlebrijeMaterial(emissiveIntensity, textures) {
   material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
+      '#include <emissivemap_fragment>\n#if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
     );
   };
   return applyFresnelRimShader(applyAtmosphericFogShader(material), FRESNEL_RIM_PRESETS.alebrije);

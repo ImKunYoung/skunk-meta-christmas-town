@@ -336,10 +336,22 @@ test('shared alebrije materials inject per-instance emissive color hook and cach
       fragmentShader: THREE.ShaderLib.standard.fragmentShader,
     };
     mat.onBeforeCompile(mockShader, null);
-    assert.match(
+    const guardMatch = mockShader.fragmentShader.match(
+      /#include <emissivemap_fragment>\s*#if defined\( USE_COLOR \) \|\| defined\( USE_INSTANCING_COLOR \)\s*(totalEmissiveRadiance \*= vColor\.rgb;)\s*#endif/,
+    );
+    assert.ok(
+      guardMatch,
+      'expected emissive radiance to be multiplied by vColor.rgb under defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )',
+    );
+    assert.equal(
+      guardMatch[1],
+      'totalEmissiveRadiance *= vColor.rgb;',
+      'expected totalEmissiveRadiance *= vColor.rgb; to remain active after #include <emissivemap_fragment> when USE_INSTANCING_COLOR is defined',
+    );
+    assert.doesNotMatch(
       mockShader.fragmentShader,
-      /#include <emissivemap_fragment>\s*#ifdef USE_COLOR\s*totalEmissiveRadiance \*= vColor\.rgb;\s*#endif/,
-      'expected emissive radiance to be multiplied by vColor.rgb under USE_COLOR',
+      /#include <emissivemap_fragment>\s*#ifdef USE_COLOR\b/,
+      'emissive tint must not be gated exclusively by USE_COLOR',
     );
   }
 });
