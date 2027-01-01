@@ -37,13 +37,12 @@ import {
 } from '../src/calavera.js';
 import {
   computeAvatarPose,
+  computeSeatedLegAngles,
   createCharacter,
   createCharacterSystem,
   NAMEPLATE_BASE_Y,
   SIT_ARM_PITCH,
   SIT_BODY_DROP,
-  SIT_KNEE_PITCH,
-  SIT_LEG_PITCH,
 } from '../src/character.js';
 import {
   beginNameplateFrame,
@@ -1556,6 +1555,7 @@ test('createInstancedBatcher deduplicates buckets, dirty-checks uploads, culls, 
 });
 
 test('computeAvatarPose lowers torso, bends legs forward, relaxes arms, suppresses stride, and preserves emotes while seated', () => {
+  const { legPitch } = computeSeatedLegAngles(SIT_BODY_DROP);
   const pose = { bodyY: 0, bodyTilt: 0, legX: [0, 0], armX: [0, 0], armZ: [0, 0] };
   const noEmote = { elapsed: 0, env: 0 };
 
@@ -1566,15 +1566,15 @@ test('computeAvatarPose lowers torso, bends legs forward, relaxes arms, suppress
     pose,
   );
   assert.ok(Math.abs(pose.bodyY + SIT_BODY_DROP) < 1e-6, `expected bodyY -${SIT_BODY_DROP}`);
-  assert.ok(Math.abs(pose.legX[0] - SIT_LEG_PITCH) < 1e-6);
-  assert.ok(Math.abs(pose.legX[1] - SIT_LEG_PITCH) < 1e-6);
+  assert.ok(Math.abs(pose.legX[0] - legPitch) < 1e-6);
+  assert.ok(Math.abs(pose.legX[1] - legPitch) < 1e-6);
   assert.ok(Math.abs(pose.armX[0] - SIT_ARM_PITCH) < 1e-6);
   assert.ok(Math.abs(pose.armX[1] - SIT_ARM_PITCH) < 1e-6);
 
   // Mid-transition sitBlend === 0.5 blends linearly between standing and seated
   computeAvatarPose({ activeEmote: null, stride: 0, pace: 0, sitBlend: 0.5 }, noEmote, pose);
   assert.ok(Math.abs(pose.bodyY + SIT_BODY_DROP * 0.5) < 1e-6);
-  assert.ok(Math.abs(pose.legX[0] - SIT_LEG_PITCH * 0.5) < 1e-6);
+  assert.ok(Math.abs(pose.legX[0] - legPitch * 0.5) < 1e-6);
   assert.ok(Math.abs(pose.armX[0] - SIT_ARM_PITCH * 0.5) < 1e-6);
 
   // Upper-body emotes (wave, clap) remain active while seated
@@ -1582,7 +1582,7 @@ test('computeAvatarPose lowers torso, bends legs forward, relaxes arms, suppress
   computeAvatarPose({ activeEmote: 'wave', stride: 0, pace: 0, sitBlend: 1 }, fullEmote, pose);
   assert.ok(Math.abs(pose.armX[1] - 2.55) < 1e-6, 'right arm must wave while seated');
   assert.ok(Math.abs(pose.armX[0] - SIT_ARM_PITCH) < 1e-6, 'left arm stays relaxed while waving');
-  assert.ok(Math.abs(pose.legX[0] - SIT_LEG_PITCH) < 1e-6, 'legs remain seated during wave');
+  assert.ok(Math.abs(pose.legX[0] - legPitch) < 1e-6, 'legs remain seated during wave');
 
   computeAvatarPose({ activeEmote: 'clap', stride: 0, pace: 0, sitBlend: 1 }, fullEmote, pose);
   assert.ok(Math.abs(pose.armX[0] - 1.55) < 1e-6, 'left arm must clap while seated');
@@ -2769,12 +2769,13 @@ test('calavera rig grounds shoe soles at y=0.000m, closes ankle/knee seams, rest
     assert.equal(pose.kneeX[1], 0);
     assert.ok(Math.abs(pose.legX[0] + 0.58) < 1e-6);
 
+    const { kneePitch } = computeSeatedLegAngles(SIT_BODY_DROP);
     computeAvatarPose({ activeEmote: null, stride: 0, pace: 0, sitBlend: 0.5 }, noEmote, pose);
-    assert.ok(Math.abs(pose.kneeX[0] - SIT_KNEE_PITCH * 0.5) < 1e-6);
-    assert.ok(Math.abs(pose.kneeX[1] - SIT_KNEE_PITCH * 0.5) < 1e-6);
+    assert.ok(Math.abs(pose.kneeX[0] - kneePitch * 0.5) < 1e-6);
+    assert.ok(Math.abs(pose.kneeX[1] - kneePitch * 0.5) < 1e-6);
 
     computeAvatarPose({ activeEmote: null, stride: 0, pace: 0, sitBlend: 1 }, noEmote, pose);
-    assert.ok(Math.abs(pose.kneeX[0] - SIT_KNEE_PITCH) < 1e-6);
+    assert.ok(Math.abs(pose.kneeX[0] - kneePitch) < 1e-6);
     assert.ok(pose.kneeX[0] < -1.0, 'expected knees to bend downward when seated');
   } finally {
     coat.dispose();

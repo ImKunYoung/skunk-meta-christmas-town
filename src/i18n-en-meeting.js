@@ -74,6 +74,7 @@ export const MESSAGES_EN_MEETING = {
   'meeting.deckPdfCapBarAria': 'PDF slide limit warning',
   'meeting.deckPdfFileSummary': '{name} ({count} pages)',
   'meeting.deckPdfRendering': 'Rendering page {current} of {total} locally…',
+  'meeting.deckPdfUploading': 'Uploading {count} slides to room…',
   'meeting.deckPdfBytes': '{used} / {max} MB',
   'meeting.deckPdfCancel': 'Cancel',
   'meeting.deckPdfCapPrompt': 'This PDF has {total} pages. Coco supports up to {max} slides.',

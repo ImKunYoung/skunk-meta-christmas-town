@@ -4,10 +4,10 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { benches, gothicModules, overlays, wizardingModules } from '../shared/navigation.js';
 import { boneMat, cheekMat, eyeMat, pantsMat, shoeMat } from '../src/calavera.js';
+import { getCharacterPbrLifecycleRefCount } from '../src/character-pbr-lifecycle.js';
 import {
   contactShadowMat,
   disposeCharacterPbrTextures,
-  getCharacterPbrTextureRefCount,
   getCharacterPbrTextures,
   getContactShadowResources,
 } from '../src/character-pbr-textures.js';
@@ -941,7 +941,7 @@ test('world.dispose() releases all character PBR textures and contact shadow res
       const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
       const names = createFakeElement('div');
       const world1 = createWorld(canvas, names, { bloom: false });
-      assert.equal(getCharacterPbrTextureRefCount(), 1);
+      assert.equal(getCharacterPbrLifecycleRefCount(), 1);
 
       const bundle1 = getCharacterPbrTextures();
       const shadow1 = getContactShadowResources();
@@ -974,7 +974,7 @@ test('world.dispose() releases all character PBR textures and contact shadow res
       // Calling dispose() twice must be idempotent and not underflow ref-count
       world1.dispose();
 
-      assert.equal(getCharacterPbrTextureRefCount(), 0);
+      assert.equal(getCharacterPbrLifecycleRefCount(), 0);
       assert.equal(
         renderer.info.memory.geometries,
         0,
@@ -994,7 +994,7 @@ test('world.dispose() releases all character PBR textures and contact shadow res
 
       // Recreate world: textures, contact shadows, and consumer materials must rebind cleanly
       const world2 = createWorld(makeCanvas(), createFakeElement('div'), { bloom: false });
-      assert.equal(getCharacterPbrTextureRefCount(), 1);
+      assert.equal(getCharacterPbrLifecycleRefCount(), 1);
       const bundle2 = getCharacterPbrTextures();
       const shadow2 = getContactShadowResources();
       assert.notEqual(bundle2, bundle1);
@@ -1006,7 +1006,7 @@ test('world.dispose() releases all character PBR textures and contact shadow res
       assert.equal(shoeMat.roughnessMap, bundle2.leather.roughnessMap);
 
       world2.dispose();
-      assert.equal(getCharacterPbrTextureRefCount(), 0);
+      assert.equal(getCharacterPbrLifecycleRefCount(), 0);
       renderer.dispose();
     });
   } finally {
@@ -1039,7 +1039,7 @@ test('two concurrent createWorld() instances keep character PBR textures alive u
 
       const worldA = createWorld(makeCanvas(), createFakeElement('div'), { bloom: false });
       const worldB = createWorld(makeCanvas(), createFakeElement('div'), { bloom: false });
-      assert.equal(getCharacterPbrTextureRefCount(), 2);
+      assert.equal(getCharacterPbrLifecycleRefCount(), 2);
 
       const activeBundle = getCharacterPbrTextures();
       const activeShadow = getContactShadowResources();
@@ -1047,14 +1047,14 @@ test('two concurrent createWorld() instances keep character PBR textures alive u
       // Disposing worldA twice must only decrement once and keep worldB textures alive
       worldA.dispose();
       worldA.dispose();
-      assert.equal(getCharacterPbrTextureRefCount(), 1);
+      assert.equal(getCharacterPbrLifecycleRefCount(), 1);
       assert.equal(getCharacterPbrTextures(), activeBundle);
       assert.equal(boneMat.map, activeBundle.bone.map);
       assert.equal(activeShadow.mat.alphaMap, activeBundle.contactShadow);
 
       // Disposing worldB drops ref-count to 0 and releases everything
       worldB.dispose();
-      assert.equal(getCharacterPbrTextureRefCount(), 0);
+      assert.equal(getCharacterPbrLifecycleRefCount(), 0);
       assert.equal(boneMat.map, null);
       assert.equal(activeShadow.mat.alphaMap, null);
     });

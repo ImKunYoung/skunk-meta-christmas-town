@@ -13,10 +13,7 @@ import {
 } from 'three';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import {
-  acquireCharacterPbrLifecycle,
-  getCharacterPbrLifecycleRefCount,
   registerCharacterPbrLifecycle,
-  releaseCharacterPbrLifecycle,
   resetCharacterPbrLifecycleRefCount,
 } from './character-pbr-lifecycle.js';
 
@@ -320,19 +317,6 @@ export function getCharacterPbrTextures() {
 export function getContactShadowResources() {
   getCharacterPbrTextures();
   return { geo: contactShadowGeo, mat: contactShadowMat };
-}
-
-export function acquireCharacterPbrTextures() {
-  acquireCharacterPbrLifecycle();
-  return getCharacterPbrTextures();
-}
-
-export function releaseCharacterPbrTextures() {
-  return releaseCharacterPbrLifecycle();
-}
-
-export function getCharacterPbrTextureRefCount() {
-  return getCharacterPbrLifecycleRefCount();
 }
 
 export function disposeCharacterPbrTextures() {

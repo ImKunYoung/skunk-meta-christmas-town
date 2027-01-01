@@ -347,25 +347,6 @@ function createMergedBatchMaterial(
   return material;
 }
 
-export function disposeBatchedCity(root) {
-  if (!root) return;
-  const geometries = new Set();
-  const materials = new Set();
-  root.traverse((obj) => {
-    if (obj.isBatchedMesh) {
-      obj.dispose?.();
-    } else if (obj.isMesh && obj.geometry) {
-      geometries.add(obj.geometry);
-    }
-    if (obj.material) {
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const mat of mats) materials.add(mat);
-    }
-  });
-  for (const geo of geometries) geo.dispose?.();
-  for (const mat of materials) mat.dispose?.();
-}
-
 function createInstancingBucketContext(
   root,
   {

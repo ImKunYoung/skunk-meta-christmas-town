@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 
-import { disposeBatchedCity, optimizeInstancingAsync } from '../src/city-batching.js';
+import { optimizeInstancingAsync } from '../src/city-batching.js';
 import {
   applyPbrMacroVariationShader,
   applyPbrWorldSpaceShader,
@@ -178,7 +178,7 @@ test('applyPbrMacroVariationShader injects world-space box-projected UVs, analyt
   assert.match(shader.fragmentShader, /cocoMacroMod/);
 });
 
-test('preloadCity().dispose() disposes DRACOLoader workers and disposeBatchedCity cleans up GPU buffers', async () => {
+test('preloadCity().dispose() disposes DRACOLoader workers and omits unused KTX2Loader', async () => {
   const origFetch = globalThis.fetch;
   globalThis.fetch = () => new Promise(() => {});
   let preloaded;
@@ -204,25 +204,18 @@ test('preloadCity().dispose() disposes DRACOLoader workers and disposeBatchedCit
   root.add(new THREE.Mesh(box, mA), new THREE.Mesh(box, mB));
   await optimizeInstancingAsync(root, { frameBudgetMs: 12, yieldFrame: () => Promise.resolve() });
 
-  let batchDisposed = 0;
-  let matDisposed = 0;
+  let batchCount = 0;
   root.traverse((obj) => {
     if (obj.isBatchedMesh) {
-      const origB = obj.dispose.bind(obj);
-      obj.dispose = () => {
-        batchDisposed += 1;
-        origB();
-      };
-      const origM = obj.material.dispose.bind(obj.material);
-      obj.material.dispose = () => {
-        matDisposed += 1;
-        origM();
-      };
+      batchCount += 1;
+      obj.dispose();
+      obj.material?.dispose?.();
     }
   });
-  disposeBatchedCity(root);
-  assert.equal(batchDisposed, 1, 'expected BatchedMesh.dispose() to be called');
-  assert.equal(matDisposed, 1, 'expected merged batch material.dispose() to be called');
+  box.dispose();
+  mA.dispose();
+  mB.dispose();
+  assert.equal(batchCount, 1, 'expected BatchedMesh to be created and disposed');
 });
 
 test('isSoftwareWebglRenderer detects software rasterizers without matching hardware GPUs', () => {
@@ -308,7 +301,10 @@ test('createCityPbrManager softwareRenderer mode synthesizes albedo-only with 1x
   assert.equal(batches[0].material.userData.pbrWorldSpaceShaderApplied, true);
   assert.equal(batches[0].material.userData.pbrMacroShaderApplied, undefined);
   assert.match(batches[0].material.customProgramCacheKey(), /city-pbr-world-uv/);
-  disposeBatchedCity(batchRoot);
+  for (const batch of batches) {
+    batch.dispose();
+    batch.material.dispose();
+  }
 
   assert.equal(manager.setMaxAnisotropy(8), 1);
   assert.equal(stoneMat.map.anisotropy, 1);

@@ -74,6 +74,7 @@ export const MESSAGES_KO_MEETING = {
   'meeting.deckPdfCapBarAria': 'PDF 슬라이드 제한 안내',
   'meeting.deckPdfFileSummary': '{name} ({count}페이지)',
   'meeting.deckPdfRendering': '로컬에서 {total}페이지 중 {current}페이지 렌더링 중…',
+  'meeting.deckPdfUploading': '방에 슬라이드 {count}장 업로드 중…',
   'meeting.deckPdfBytes': '용량 {used} / {max} MB',
   'meeting.deckPdfCancel': '취소',
   'meeting.deckPdfCapPrompt':
