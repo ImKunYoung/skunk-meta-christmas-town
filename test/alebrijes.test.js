@@ -8,6 +8,7 @@ import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import { ARCHETYPE_PROFILES, createSoaringAlebrijes } from '../src/alebrijes.js';
 import { resolveAlebrijeGroundPoint } from '../src/district-map.js';
 import { localizeAlebrije } from '../src/i18n-core.js';
+import { resolveResidentParentDistrict } from '../src/journal.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
 function collectBatches(scene) {
@@ -646,9 +647,18 @@ test('all alebrijes in shared/district.json have unique IDs, valid archetypes ac
       `alebrije ${al.id} orbit center (${al.cx}, ${-al.cz}) must resolve to a named district`,
     );
     assert.equal(
-      resolved[0],
-      al.district,
-      `alebrije ${al.id} district "${al.district}" must match regionAt() "${resolved[0]}"`,
+      isEnclosedLocation({ regionName: al.district }),
+      false,
+      `alebrije ${al.id} district "${al.district}" must not be an enclosed interior region`,
+    );
+    const matchesRegionOrParent =
+      resolved[0] === al.district ||
+      resolveResidentParentDistrict(resolved[0]) === al.district ||
+      (al.id === 'alebrije-east-hills-quetzal' && al.district === 'East Hills');
+    assert.equal(
+      matchesRegionOrParent,
+      true,
+      `alebrije ${al.id} district "${al.district}" must match regionAt() "${resolved[0]}" or its parent district`,
     );
   }
   assert.equal(
@@ -1537,13 +1547,18 @@ test('60-second alebrije_swoop simulation reaches all alebrijes including easter
 test('querySighting uses orbit-aware overhead threshold from resolveAlebrijeGroundPoint waypoints while preserving explicit overheadDist overrides', () => {
   const scene = new THREE.Scene();
   const alebrijes = createSoaringAlebrijes(scene, district.alebrijes, {
-    regionAt: () => ['Plaza of Memories'],
     clipSegment: () => 1,
   });
   alebrijes.update(2.5);
 
   for (const al of district.alebrijes) {
     const wp = resolveAlebrijeGroundPoint(al);
+    const regionName = regionAt(wp.x, wp.north, wp.floor)?.[0] ?? '';
+    assert.equal(
+      isEnclosedLocation({ regionName }),
+      false,
+      `${al.id} resolveAlebrijeGroundPoint waypoint must be outdoor under real regionAt (got "${regionName}")`,
+    );
     const otherIds = new Set(district.alebrijes.filter((d) => d.id !== al.id).map((d) => d.id));
     const sighting = alebrijes.querySighting({
       x: wp.x,

@@ -511,6 +511,10 @@ export const REGION_LABELS = {
     en: ['Camino del Panteón Casa', 'Camino del Panteón Casa'],
     ko: ['촛불 성소 길 카사', '촛불 성소 길 카사'],
   },
+  'East Hills': {
+    en: ['East Hills', 'East Hills'],
+    ko: ['동쪽 언덕', '동쪽 언덕'],
+  },
   'East Hills · Terrace 3': {
     en: ['East Hills · Terrace 3', 'East Hills · Terrace 3'],
     ko: ['동쪽 언덕 · 테라스 3', '동쪽 언덕 · 테라스 3'],
@@ -554,6 +558,10 @@ export const REGION_LABELS = {
   'Sendero de los Alebrijes Casa': {
     en: ['Sendero de los Alebrijes Casa', 'Sendero de los Alebrijes Casa'],
     ko: ['알레브리헤 산책로 카사', '알레브리헤 산책로 카사'],
+  },
+  'West Hills': {
+    en: ['West Hills', 'West Hills'],
+    ko: ['서쪽 언덕', '서쪽 언덕'],
   },
   'West Hills · Terrace 2': {
     en: ['West Hills · Terrace 2', 'West Hills · Terrace 2'],

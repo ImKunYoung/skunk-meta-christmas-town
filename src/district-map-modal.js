@@ -1,6 +1,8 @@
+import { alebrijes } from '../shared/navigation.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
 
-export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-modal" role="dialog" aria-modal="true" aria-labelledby="district-map-title" hidden>
+export function buildDistrictMapModalHtml(alebrijeCount = alebrijes.length) {
+  return `<div id="district-map-modal" class="map-modal" role="dialog" aria-modal="true" aria-labelledby="district-map-title" hidden>
   <div id="district-map-backdrop" class="map-modal-backdrop"></div>
   <div class="map-modal-shell">
     <header class="map-modal-header">
@@ -319,7 +321,7 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
                   <span data-i18n="map.journalAlebrijes">Alebrijes</span>
                   <span id="journal-alebrije-complete-badge" class="progress-complete-badge" data-i18n="map.journalCompleteBadge" hidden>Complete</span>
                 </span>
-                <span id="journal-alebrije-count" class="progress-value-violet">0 / 10</span>
+                <span id="journal-alebrije-count" class="progress-value-violet">0 / ${alebrijeCount}</span>
               </div>
               <div class="progress-track"><div id="journal-alebrije-bar" class="progress-fill-violet"></div></div>
             </div>
@@ -330,7 +332,7 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
               <button id="journal-view-landmarks" type="button" class="journal-subtab is-active" aria-pressed="true">Landmarks (37)</button>
               <button id="journal-view-events" type="button" class="journal-subtab" aria-pressed="false">Events (82)</button>
               <button id="journal-view-npcs" type="button" class="journal-subtab" aria-pressed="false">Residents (85)</button>
-              <button id="journal-view-alebrijes" type="button" class="journal-subtab" aria-pressed="false">Alebrijes (10)</button>
+              <button id="journal-view-alebrijes" type="button" class="journal-subtab" aria-pressed="false">Alebrijes (${alebrijeCount})</button>
             </div>
             <div class="journal-filter-row reflow-row">
               <select id="journal-district-filter" class="journal-select" aria-label="Filter by district" data-i18n-aria-label="map.journalDistrictFilterAria"></select>
@@ -356,6 +358,9 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
     </div>
   </div>
 </div>`;
+}
+
+export const DISTRICT_MAP_MODAL_HTML = buildDistrictMapModalHtml(alebrijes.length);
 
 export const DISTRICT_MAP_SVG_SYMBOLS_HTML = `<defs>
 <pattern id="map-skyway-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -413,7 +418,7 @@ export function mountDistrictMapModal(container, doc = document) {
   return mountTemplateRoot({
     container,
     existingId: 'district-map-modal',
-    html: DISTRICT_MAP_MODAL_HTML,
+    html: buildDistrictMapModalHtml(alebrijes.length),
     doc,
   });
 }

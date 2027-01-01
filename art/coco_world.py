@@ -3125,7 +3125,7 @@ ALEBRIJES = [
     {
         'id': 'alebrije-terrace-hummingbird',
         'archetype': 'hummingbird',
-        'district': 'West Terrace 1 Casa',
+        'district': 'West Hills',
         'cx': -110,
         'cy': 30,
         'cz': -115,
@@ -3253,7 +3253,7 @@ ALEBRIJES = [
     {
         'id': 'alebrije-west-hills-moth',
         'archetype': 'moth',
-        'district': 'West Terrace 2 Casa',
+        'district': 'West Hills',
         'cx': -32,
         'cy': 36,
         'cz': -195,
@@ -3269,7 +3269,7 @@ ALEBRIJES = [
     {
         'id': 'alebrije-east-hills-quetzal',
         'archetype': 'quetzal',
-        'district': 'Lower City',
+        'district': 'East Hills',
         'cx': 52,
         'cy': 36,
         'cz': -195,
