@@ -1070,6 +1070,17 @@ test('armed auto-clear duration displays inline armed hint, activates on custom 
     statusExpiresAt: null,
   };
   const sent = [];
+  const politeAnnouncements = [];
+  const resetKeys = [];
+  const announcer = {
+    announcePolite(message, options) {
+      politeAnnouncements.push({ message, options });
+      return true;
+    },
+    resetKey(key) {
+      resetKeys.push(key);
+    },
+  };
 
   let controller;
   try {
@@ -1124,6 +1135,7 @@ test('armed auto-clear duration displays inline armed hint, activates on custom 
         });
       },
       announcePresenceStatus: () => {},
+      announcer,
       getSelf: () => self,
       getQuietMode: () => false,
       getStatusDuration: () => duration,
@@ -1180,7 +1192,9 @@ test('armed auto-clear duration displays inline armed hint, activates on custom 
         overlayManager: { close() {} },
       },
     });
-    // 1. Selecting 30m while Active arms the duration and shows the inline armed hint (EN + KO)
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), null);
+
+    // 1. Selecting 30m while Active arms the duration, links aria-describedby, and announces the armed hint (EN + KO)
     statusAutoClear.value = '30m';
     statusAutoClear.dispatchEvent('change');
     assert.equal(duration, '30m');
@@ -1189,6 +1203,13 @@ test('armed auto-clear duration displays inline armed hint, activates on custom 
     assert.equal(statusExpiryHint.hidden, false);
     assert.equal(statusExpiryHint.dataset.state, 'armed');
     assert.equal(statusExpiryHint.textContent, 'Starts when you set a status');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), 'status-expiry-hint');
+    assert.deepEqual(politeAnnouncements, [
+      {
+        message: 'Starts when you set a status',
+        options: { dedupeKey: 'status-auto-clear', forceRepeat: true },
+      },
+    ]);
 
     setLocale('ko');
     controller.updateStatusPickerControls({
@@ -1199,9 +1220,25 @@ test('armed auto-clear duration displays inline armed hint, activates on custom 
       remaining: '',
     });
     assert.equal(statusExpiryHint.textContent, '상태를 설정하면 시작됩니다');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), 'status-expiry-hint');
+    assert.equal(
+      politeAnnouncements.length,
+      1,
+      'direct updateStatusPickerControls should not fire polite announcements',
+    );
+    statusAutoClear.value = '1h';
+    statusAutoClear.dispatchEvent('change');
+    assert.deepEqual(politeAnnouncements.at(-1), {
+      message: '상태를 설정하면 시작됩니다',
+      options: { dedupeKey: 'status-auto-clear', forceRepeat: true },
+    });
     setLocale('en');
+    statusAutoClear.value = '30m';
+    statusAutoClear.dispatchEvent('change');
+    assert.equal(statusExpiryHint.textContent, 'Starts when you set a status');
 
     // 2. Picking an emoji activates the armed 30m expiry and transitions hint to Clears in 30m
+    const announcementsBeforeEmoji = politeAnnouncements.length;
     customStatusEmoji.value = '☕';
     customStatusEmoji.dispatchEvent('change');
     assert.equal(duration, '30m');
@@ -1213,32 +1250,81 @@ test('armed auto-clear duration displays inline armed hint, activates on custom 
     assert.equal(statusExpiryHint.hidden, false);
     assert.equal(statusExpiryHint.dataset.state, 'active');
     assert.equal(statusExpiryHint.textContent, 'Clears in 30m');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), 'status-expiry-hint');
+    assert.equal(politeAnnouncements.length, announcementsBeforeEmoji);
 
-    // 3. Explicitly clicking customStatusClear while Active resets duration to none and hides hint
+    // 2b. Changing auto-clear while active announces the new active countdown, while periodic ticks stay silent
+    statusAutoClear.value = '1h';
+    statusAutoClear.dispatchEvent('change');
+    assert.equal(statusExpiryHint.hidden, false);
+    assert.equal(statusExpiryHint.dataset.state, 'active');
+    assert.equal(statusExpiryHint.textContent, 'Clears in 1h');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), 'status-expiry-hint');
+    assert.deepEqual(politeAnnouncements.at(-1), {
+      message: 'Clears in 1h',
+      options: { dedupeKey: 'status-auto-clear', forceRepeat: true },
+    });
+
+    const announcementsBeforeTick = politeAnnouncements.length;
+    controller.updateStatusPickerControls({
+      status: self.status,
+      statusText: self.statusText,
+      statusEmoji: self.statusEmoji,
+      statusExpiresAt: self.statusExpiresAt,
+      remaining: '59m',
+    });
+    assert.equal(statusExpiryHint.textContent, 'Clears in 59m');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), 'status-expiry-hint');
+    assert.equal(
+      politeAnnouncements.length,
+      announcementsBeforeTick,
+      'periodic countdown ticks must not spam polite announcements',
+    );
+
+    // 2c. Selecting none hides the hint, clears aria-describedby, and resets the dedupe key without announcing
+    statusAutoClear.value = 'none';
+    statusAutoClear.dispatchEvent('change');
+    assert.equal(duration, 'none');
+    assert.equal(self.statusExpiresAt, null);
+    assert.equal(statusExpiryHint.hidden, true);
+    assert.equal(statusExpiryHint.textContent, '');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), null);
+    assert.equal(politeAnnouncements.length, announcementsBeforeTick);
+    assert.deepEqual(resetKeys, ['status-auto-clear']);
+
+    // Re-arm 30m so step 3 tests explicit customStatusClear reset
+    statusAutoClear.value = '30m';
+    statusAutoClear.dispatchEvent('change');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), 'status-expiry-hint');
+
+    // 3. Explicitly clicking customStatusClear while Active resets duration to none, hides hint, and clears aria-describedby
     customStatusClear.dispatchEvent('click');
     assert.equal(duration, 'none');
     assert.equal(statusAutoClear.value, 'none');
     assert.equal(self.statusExpiresAt, null);
     assert.equal(statusExpiryHint.hidden, true);
     assert.equal(statusExpiryHint.textContent, '');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), null);
 
     // 4. Arm 30m again and commit custom text via blur -> activates expiry
     statusAutoClear.value = '30m';
     statusAutoClear.dispatchEvent('change');
     assert.equal(statusExpiryHint.dataset.state, 'armed');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), 'status-expiry-hint');
     customStatusInput.value = 'Reviewing PRs';
     customStatusInput.dispatchEvent('blur');
     const blurExpiresAt = self.statusExpiresAt;
     assert.ok(blurExpiresAt > Date.now(), 'blur commit should activate armed statusExpiresAt');
     assert.equal(statusExpiryHint.dataset.state, 'active');
     assert.equal(statusExpiryHint.textContent, 'Clears in 30m');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), 'status-expiry-hint');
 
     // 5. Editing text again via Enter preserves the already-active expiry timestamp
     customStatusInput.value = 'Reviewing PRs quickly';
     customStatusInput.dispatchEvent({ type: 'keydown', key: 'Enter' });
     assert.equal(self.statusExpiresAt, blurExpiresAt);
 
-    // 6. Switching back to plain Active via statusPicker resets duration to none
+    // 6. Switching back to plain Active via statusPicker resets duration to none and clears aria-describedby
     statusPicker.dispatchEvent({
       type: 'click',
       target: { closest: () => activeBtn },
@@ -1246,6 +1332,7 @@ test('armed auto-clear duration displays inline armed hint, activates on custom 
     assert.equal(duration, 'none');
     assert.equal(self.statusExpiresAt, null);
     assert.equal(statusExpiryHint.hidden, true);
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), null);
 
     // 7. Arm 1h and commit via debounced input
     customStatusInput.value = '';
@@ -1255,6 +1342,7 @@ test('armed auto-clear duration displays inline armed hint, activates on custom 
     statusAutoClear.value = '1h';
     statusAutoClear.dispatchEvent('change');
     assert.equal(statusExpiryHint.dataset.state, 'armed');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), 'status-expiry-hint');
     customStatusInput.value = 'Deep work';
     customStatusInput.dispatchEvent('input');
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -1264,6 +1352,7 @@ test('armed auto-clear duration displays inline armed hint, activates on custom 
     );
     assert.equal(statusExpiryHint.dataset.state, 'active');
     assert.equal(statusExpiryHint.textContent, 'Clears in 1h');
+    assert.equal(statusAutoClear.getAttribute('aria-describedby'), 'status-expiry-hint');
   } finally {
     controller?.clearCustomStatusDebounce();
     setLocale('en');
