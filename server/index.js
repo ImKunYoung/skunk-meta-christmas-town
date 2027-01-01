@@ -3,10 +3,13 @@ import { isIPv4 } from 'node:net';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import {
+  CHAT_IMAGE_MAX_BYTES,
   formatContentDispositionAttachment,
   isAllowedChatImageMime,
 } from '../shared/chat-attachments.js';
+import { MEETING_DECK_MAX_SLIDES, MEETING_DECK_MAX_TOTAL_BYTES } from '../shared/meeting.js';
 import { listenerAuthorities } from './addresses.js';
+import { createMultipartBodyParserMiddleware, isMultipartFormData } from './multipart.js';
 import {
   attachRoom,
   createIpRateLimiter,
@@ -18,6 +21,14 @@ import { createStaticMiddleware } from './static.js';
 const DECK_UPLOAD_IP_RATE_INTERVAL_MS = 1_500;
 const DECK_UPLOAD_IP_RATE_BURST = 12;
 const MAX_DECK_UPLOAD_IP_RATE_ENTRIES = 1_024;
+
+function parseOptionalDimension(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
 
 function createJsonBodyParserMiddleware(parser, { tooLargeError, invalidError }) {
   return function parseJsonBody(req, res, next) {
@@ -92,8 +103,29 @@ export function createCityServer(publicOrigin = null, options = {}) {
     return proxied || direct;
   }
 
-  const deckJsonParser = express.json({ limit: '8mb' });
-  const chatAssetJsonParser = express.json({ limit: '4mb' });
+  const deckJsonParser = express.json({ limit: '256kb' });
+  const deckMultipartParser = createMultipartBodyParserMiddleware({
+    maxFiles: MEETING_DECK_MAX_SLIDES,
+    maxFileBytes: MEETING_DECK_MAX_TOTAL_BYTES,
+    maxTotalFileBytes: MEETING_DECK_MAX_TOTAL_BYTES,
+    maxFields: 8,
+    maxFieldBytes: 64 * 1024,
+    maxTotalFieldBytes: 64 * 1024,
+    fileFieldNames: new Set(['slides', 'slide']),
+    tooLargeError: 'deck_too_large',
+    invalidError: 'deck_invalid',
+  });
+  const chatAssetMultipartParser = createMultipartBodyParserMiddleware({
+    maxFiles: 1,
+    maxFileBytes: CHAT_IMAGE_MAX_BYTES,
+    maxTotalFileBytes: CHAT_IMAGE_MAX_BYTES,
+    maxFields: 16,
+    maxFieldBytes: 16 * 1024,
+    maxTotalFieldBytes: 32 * 1024,
+    fileFieldNames: new Set(['file']),
+    tooLargeError: 'image_too_large',
+    invalidError: 'image_invalid',
+  });
 
   app.get('/api/rooms', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -124,10 +156,71 @@ export function createCityServer(publicOrigin = null, options = {}) {
     requireSameOriginDeckOrigin(req, res, () => requireDeckSessionToken(req, res, next));
   }
 
-  const parseMeetingDeckBody = createJsonBodyParserMiddleware(deckJsonParser, {
+  const parseMeetingDeckJsonBody = createJsonBodyParserMiddleware(deckJsonParser, {
     tooLargeError: 'deck_too_large',
     invalidError: 'deck_invalid',
   });
+
+  function parseMeetingDeckBody(req, res, next) {
+    if (!isMultipartFormData(req.headers['content-type'])) {
+      parseMeetingDeckJsonBody(req, res, next);
+      return;
+    }
+    deckMultipartParser(req, res, () => {
+      const fields = req.multipart?.fields ?? Object.create(null);
+      const files = req.multipart?.files ?? [];
+      req.multipart = null;
+      const manifestRaw = fields.manifest;
+      if (typeof manifestRaw !== 'string' || !manifestRaw.trim()) {
+        files.length = 0;
+        res.status(400).json({ error: 'deck_invalid' });
+        return;
+      }
+      let manifest;
+      try {
+        manifest = JSON.parse(manifestRaw);
+      } catch {
+        files.length = 0;
+        res.status(400).json({ error: 'deck_invalid' });
+        return;
+      }
+      if (!manifest || typeof manifest !== 'object' || !Array.isArray(manifest.slides)) {
+        files.length = 0;
+        res.status(400).json({ error: 'deck_invalid' });
+        return;
+      }
+      if (manifest.slides.length === 0 && files.length === 0) {
+        req.body = { title: manifest.title, slides: [] };
+        next();
+        return;
+      }
+      if (manifest.slides.length !== files.length) {
+        files.length = 0;
+        res.status(400).json({ error: 'deck_invalid' });
+        return;
+      }
+      req.body = {
+        title: manifest.title,
+        slides: manifest.slides.map((meta, index) => {
+          const file = files[index];
+          const metaObj = meta && typeof meta === 'object' ? meta : null;
+          const declaredMime =
+            typeof metaObj?.mimeType === 'string' && metaObj.mimeType.trim()
+              ? metaObj.mimeType
+              : file.mimeType && file.mimeType !== 'application/octet-stream'
+                ? file.mimeType
+                : '';
+          return {
+            ...(metaObj ?? {}),
+            kind: metaObj && metaObj.kind !== undefined ? metaObj.kind : 'image',
+            mimeType: declaredMime,
+            buffer: file.buffer,
+          };
+        }),
+      };
+      next();
+    });
+  }
 
   function sendMeetingDeckResult(res, result) {
     res.status(result.status).json(
@@ -219,10 +312,38 @@ export function createCityServer(publicOrigin = null, options = {}) {
     res.send(result.asset.buffer);
   });
 
-  const parseChatAssetBody = createJsonBodyParserMiddleware(chatAssetJsonParser, {
-    tooLargeError: 'image_too_large',
-    invalidError: 'image_invalid',
-  });
+  function parseChatAssetBody(req, res, next) {
+    chatAssetMultipartParser(req, res, () => {
+      const fields = req.multipart?.fields ?? Object.create(null);
+      const files = req.multipart?.files ?? [];
+      req.multipart = null;
+      if (files.length !== 1 || files[0].fieldName !== 'file') {
+        files.length = 0;
+        res.status(400).json({ error: 'image_invalid' });
+        return;
+      }
+      const file = files[0];
+      const mimeType =
+        typeof fields.mimeType === 'string' && fields.mimeType.trim()
+          ? fields.mimeType
+          : file.mimeType && file.mimeType !== 'application/octet-stream'
+            ? file.mimeType
+            : '';
+      const filename =
+        typeof fields.filename === 'string' && fields.filename.trim()
+          ? fields.filename
+          : file.filename;
+      req.body = {
+        buffer: file.buffer,
+        mimeType,
+        filename,
+        width: parseOptionalDimension(fields.width),
+        height: parseOptionalDimension(fields.height),
+        alt: typeof fields.alt === 'string' ? fields.alt : '',
+      };
+      next();
+    });
+  }
 
   function gateChatAssetUpload(req, res, next) {
     const auth = authorizeChatAssetUpload({

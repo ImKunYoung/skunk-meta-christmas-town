@@ -269,7 +269,9 @@ test('rasterizePdfDeck renders pages within bounds, reports progress, and steps 
   for (const slide of result.payload.slides) {
     assert.equal(slide.kind, 'image');
     assert.equal(slide.mimeType, 'image/webp');
-    assert.equal(detectImageMimeFromMagicBytes(Buffer.from(slide.data, 'base64')), 'image/webp');
+    assert.ok(slide.bytes instanceof Uint8Array);
+    assert.equal(slide.data, undefined);
+    assert.equal(detectImageMimeFromMagicBytes(slide.bytes), 'image/webp');
   }
 });
 

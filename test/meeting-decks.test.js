@@ -23,6 +23,7 @@ import {
 import { t as translateHud } from '../src/i18n.js';
 import { createSlideImageLoader } from '../src/slide-image-loader.js';
 import { VALID_JPEG_BYTES, VALID_PNG_BYTES, VALID_WEBP_BYTES } from './helpers/image-fixtures.js';
+import { buildMeetingDeckFormData } from './helpers/multipart-fixtures.js';
 import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
 const CONSEJO = spots.find((s) => s.id === 'meeting-consejo');
@@ -177,19 +178,18 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
   await teleportToSpot(presenter, CONSEJO.id, { matchSpotId: true });
 
   // Reject SVG even if declared as image/png — WS stays open.
-  const svgBase64 = Buffer.from(
+  const svgBytes = Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
-  ).toString('base64');
+  );
   const svgRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
       Origin: origin,
       'X-Coco-Session-Token': presenter.welcome.resumeToken,
     },
-    body: JSON.stringify({
+    body: buildMeetingDeckFormData({
       title: 'SVG Attack',
-      slides: [{ kind: 'image', title: 'Bad', mimeType: 'image/png', data: svgBase64 }],
+      slides: [{ kind: 'image', title: 'Bad', mimeType: 'image/png', bytes: svgBytes }],
     }),
   });
   assert.equal(svgRes.status, 415);
@@ -202,15 +202,12 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
   const bigRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
       Origin: origin,
       'X-Coco-Session-Token': presenter.welcome.resumeToken,
     },
-    body: JSON.stringify({
+    body: buildMeetingDeckFormData({
       title: 'Too Big',
-      slides: [
-        { kind: 'image', title: 'Big', mimeType: 'image/png', data: oversized.toString('base64') },
-      ],
+      slides: [{ kind: 'image', title: 'Big', mimeType: 'image/png', bytes: oversized }],
     }),
   });
   assert.equal(bigRes.status, 413);
@@ -221,11 +218,10 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
   const imgRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
       Origin: origin,
       'X-Coco-Session-Token': presenter.welcome.resumeToken,
     },
-    body: JSON.stringify({
+    body: buildMeetingDeckFormData({
       title: 'Visual Deck',
       slides: [
         {
@@ -233,14 +229,14 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
           title: 'Slide One',
           alt: 'Architecture diagram',
           mimeType: 'image/png',
-          data: VALID_PNG_BYTES.toString('base64'),
+          bytes: VALID_PNG_BYTES,
         },
         {
           kind: 'image',
           title: 'Slide Two',
           alt: 'Timeline chart',
           mimeType: 'image/webp',
-          data: VALID_WEBP_BYTES.toString('base64'),
+          bytes: VALID_WEBP_BYTES,
         },
       ],
     }),
@@ -269,7 +265,21 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
   const fetchedBytes = Buffer.from(await assetRes.arrayBuffer());
   assert.deepEqual(fetchedBytes, VALID_PNG_BYTES);
 
-  // Presenter exhausted burst=3 (SVG + oversized + valid upload), so next rapid call hits 429 without closing WS.
+  // Consume the 3rd burst token (bigRes was aborted at the streaming parser before consuming peer quota).
+  const mismatchRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': presenter.welcome.resumeToken,
+    },
+    body: buildMeetingDeckFormData({
+      title: 'Mismatched MIME',
+      slides: [{ kind: 'image', title: 'Bad', mimeType: 'image/jpeg', bytes: VALID_PNG_BYTES }],
+    }),
+  });
+  assert.equal(mismatchRes.status, 415);
+
+  // Presenter exhausted burst=3 (SVG + valid upload + mismatched MIME), so next rapid call hits 429 without closing WS.
   const rateLimited = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
     method: 'DELETE',
     headers: {
@@ -313,11 +323,10 @@ test('meeting deck asset downloads require active room session token, same-origi
     {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
         Origin: origin,
         'X-Coco-Session-Token': host.welcome.resumeToken,
       },
-      body: JSON.stringify({
+      body: buildMeetingDeckFormData({
         title: 'Private Slides',
         slides: [
           {
@@ -325,7 +334,7 @@ test('meeting deck asset downloads require active room session token, same-origi
             title: 'Confidential',
             alt: 'Private room diagram',
             mimeType: 'image/png',
-            data: VALID_PNG_BYTES.toString('base64'),
+            bytes: VALID_PNG_BYTES,
           },
         ],
       }),
@@ -1125,11 +1134,10 @@ test('24-client deck upload and slide flips fan out only to nearby peers and sil
   const uploadRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
       Origin: origin,
       'X-Coco-Session-Token': presenter.welcome.resumeToken,
     },
-    body: JSON.stringify({
+    body: buildMeetingDeckFormData({
       title: 'Scoped Visual Deck',
       slides: [
         {
@@ -1137,14 +1145,14 @@ test('24-client deck upload and slide flips fan out only to nearby peers and sil
           title: 'Image 1',
           alt: 'First diagram',
           mimeType: 'image/png',
-          data: VALID_PNG_BYTES.toString('base64'),
+          bytes: VALID_PNG_BYTES,
         },
         {
           kind: 'image',
           title: 'Image 2',
           alt: 'Second diagram',
           mimeType: 'image/webp',
-          data: VALID_WEBP_BYTES.toString('base64'),
+          bytes: VALID_WEBP_BYTES,
         },
       ],
     }),
@@ -2394,11 +2402,10 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
   const uploadRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
       Origin: origin,
       'X-Coco-Session-Token': presenter.welcome.resumeToken,
     },
-    body: JSON.stringify({
+    body: buildMeetingDeckFormData({
       title: 'Charts',
       slides: [
         {
@@ -2406,14 +2413,14 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
           title: 'Revenue',
           alt: '',
           mimeType: 'image/png',
-          data: VALID_PNG_BYTES.toString('base64'),
+          bytes: VALID_PNG_BYTES,
         },
         {
           kind: 'image',
           title: 'Latency',
           alt: '',
           mimeType: 'image/webp',
-          data: VALID_WEBP_BYTES.toString('base64'),
+          bytes: VALID_WEBP_BYTES,
         },
       ],
     }),
@@ -2515,7 +2522,7 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
   assert.match(announcements[0], /P95 latency/);
 });
 
-test('meeting deck upload validates omitted MIME, disallowed MIME, invalid base64, multi-slide cleanup, and JSON parser limits', async (t) => {
+test('meeting deck upload validates omitted MIME, disallowed MIME, empty slide, multi-slide cleanup, and JSON/multipart parser limits', async (t) => {
   const { server, origin } = await startRoomServer(t);
   const p1 = await joinRoomClient(t, origin, 'P1');
   const p2 = await joinRoomClient(t, origin, 'P2');
@@ -2524,7 +2531,7 @@ test('meeting deck upload validates omitted MIME, disallowed MIME, invalid base6
   await teleportToSpot(p2, CONSEJO.id, { matchSpotId: true });
   await teleportToSpot(p3, CONSEJO.id, { matchSpotId: true });
 
-  const postDeck = (peer, rawBody) =>
+  const postDeckJson = (peer, rawBody) =>
     fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
       method: 'POST',
       headers: {
@@ -2535,62 +2542,80 @@ test('meeting deck upload validates omitted MIME, disallowed MIME, invalid base6
       body: typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody),
     });
 
+  const postDeckMultipart = (peer, payload) =>
+    fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        'X-Coco-Session-Token': peer.welcome.resumeToken,
+      },
+      body: buildMeetingDeckFormData(payload),
+    });
+
   // Malformed JSON -> 400 deck_invalid from JSON body parser middleware.
-  const malformedRes = await postDeck(p1, '{not-valid-json');
+  const malformedRes = await postDeckJson(p1, '{not-valid-json');
   assert.equal(malformedRes.status, 400);
   assert.deepEqual(await malformedRes.json(), { error: 'deck_invalid' });
 
-  // Oversized JSON body (> 8 MB) -> 413 deck_too_large from JSON body parser middleware.
-  const oversizedJson = `{"markdown":"${'a'.repeat(8 * 1024 * 1024 + 64)}"}`;
-  const parserTooLargeRes = await postDeck(p1, oversizedJson);
+  // Oversized JSON body (> 256 KB) -> 413 deck_too_large from JSON body parser middleware.
+  const oversizedJson = `{"markdown":"${'a'.repeat(256 * 1024 + 64)}"}`;
+  const parserTooLargeRes = await postDeckJson(p1, oversizedJson);
   assert.equal(parserTooLargeRes.status, 413);
   assert.deepEqual(await parserTooLargeRes.json(), { error: 'deck_too_large' });
 
   // Disallowed declared MIME -> 415 unsupported_media_type.
-  const disallowedMimeRes = await postDeck(p1, {
+  const disallowedMimeRes = await postDeckMultipart(p1, {
     title: 'Bad MIME',
     slides: [
       {
         kind: 'image',
         title: 'SVG',
         mimeType: 'image/svg+xml',
-        data: VALID_PNG_BYTES.toString('base64'),
+        bytes: VALID_PNG_BYTES,
       },
     ],
   });
   assert.equal(disallowedMimeRes.status, 415);
   assert.deepEqual(await disallowedMimeRes.json(), { error: 'unsupported_media_type' });
 
-  // Empty data and zero-byte base64 -> 400 deck_invalid.
-  const emptyDataRes = await postDeck(p1, {
+  // Empty slide bytes -> 400 deck_invalid.
+  const emptyDataRes = await postDeckMultipart(p1, {
     title: 'Empty',
-    slides: [{ kind: 'image', title: 'Blank', mimeType: 'image/png', data: '   ' }],
+    slides: [{ kind: 'image', title: 'Blank', mimeType: 'image/png', bytes: Buffer.alloc(0) }],
   });
   assert.equal(emptyDataRes.status, 400);
   assert.deepEqual(await emptyDataRes.json(), { error: 'deck_invalid' });
 
-  const zeroBytesRes = await postDeck(p1, {
-    title: 'Zero',
-    slides: [{ kind: 'image', title: 'Zero', mimeType: 'image/png', data: '====' }],
+  // Base64 image slide over JSON is no longer accepted -> 400 deck_invalid.
+  const jsonImageRes = await postDeckJson(p1, {
+    title: 'Legacy JSON Image',
+    slides: [
+      {
+        kind: 'image',
+        title: 'Legacy',
+        mimeType: 'image/png',
+        data: VALID_PNG_BYTES.toString('base64'),
+      },
+    ],
   });
-  assert.equal(zeroBytesRes.status, 400);
-  assert.deepEqual(await zeroBytesRes.json(), { error: 'deck_invalid' });
+  assert.equal(jsonImageRes.status, 400);
+  assert.deepEqual(await jsonImageRes.json(), { error: 'deck_invalid' });
 
   // Multi-slide failure on slide 2 (mismatched magic bytes) clears slide 1 assets -> 415 and 0 bytes retained.
-  const mismatchSlide2Res = await postDeck(p2, {
+  const mismatchSlide2Res = await postDeckMultipart(p2, {
     title: 'Partial Fail',
     slides: [
       {
         kind: 'image',
         title: 'Valid Slide',
         mimeType: 'image/png',
-        data: VALID_PNG_BYTES.toString('base64'),
+        bytes: VALID_PNG_BYTES,
       },
       {
         kind: 'image',
         title: 'Mismatched Slide',
         mimeType: 'image/jpeg',
-        data: VALID_PNG_BYTES.toString('base64'),
+        bytes: VALID_PNG_BYTES,
       },
     ],
   });
@@ -2598,14 +2623,14 @@ test('meeting deck upload validates omitted MIME, disallowed MIME, invalid base6
   assert.deepEqual(await mismatchSlide2Res.json(), { error: 'unsupported_media_type' });
   assert.equal(server.getMeetingDeckMemoryBytes(), 0);
 
-  // Omitted mimeType relies on magic bytes detection and strips data: URL prefix -> 200.
-  const omittedMimeRes = await postDeck(p3, {
+  // Omitted mimeType relies on magic bytes detection -> 200.
+  const omittedMimeRes = await postDeckMultipart(p3, {
     title: 'Magic Detect',
     slides: [
       {
         kind: 'image',
         title: 'Auto PNG',
-        data: `data:image/png;base64,${VALID_PNG_BYTES.toString('base64')}`,
+        bytes: VALID_PNG_BYTES,
       },
     ],
   });

@@ -358,19 +358,8 @@ function decodeValidatedImageUpload(
   if (declaredMime && !isAllowedMime(declaredMime)) {
     return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
   }
-  if (typeof input.data !== 'string' || !input.data.trim()) {
-    return { ok: false, response: { status: 400, error: invalidError } };
-  }
-  const rawData = input.data.trim();
-  const commaIdx = rawData.indexOf(',');
-  const base64Payload =
-    rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
-  const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
-  if (estimatedBytes > maxBytes + 16) {
-    return { ok: false, response: { status: 413, error: tooLargeError } };
-  }
-  const buffer = Buffer.from(base64Payload, 'base64');
-  if (buffer.length === 0) {
+  const buffer = input.buffer;
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     return { ok: false, response: { status: 400, error: invalidError } };
   }
   if (buffer.length > maxBytes) {
@@ -429,19 +418,8 @@ async function decodeValidatedChatAssetUpload(
   if (rawDeclaredMime && !resolvedMime) {
     return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
   }
-  if (typeof input.data !== 'string' || !input.data.trim()) {
-    return { ok: false, response: { status: 400, error: invalidError } };
-  }
-  const rawData = input.data.trim();
-  const commaIdx = rawData.indexOf(',');
-  const base64Payload =
-    rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
-  const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
-  if (estimatedBytes > maxBytes + 16) {
-    return { ok: false, response: { status: 413, error: tooLargeError } };
-  }
-  const buffer = Buffer.from(base64Payload, 'base64');
-  if (buffer.length === 0) {
+  const buffer = input.buffer;
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     return { ok: false, response: { status: 400, error: invalidError } };
   }
   if (buffer.length > maxBytes) {

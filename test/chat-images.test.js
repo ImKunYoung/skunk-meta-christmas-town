@@ -15,18 +15,18 @@ import { createHudOverlayManager } from '../src/hud-controls.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
 import { VALID_JPEG_BYTES, VALID_PNG_BYTES, VALID_WEBP_BYTES } from './helpers/image-fixtures.js';
+import { buildChatAssetFormData } from './helpers/multipart-fixtures.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 async function uploadImage(origin, roomId, sessionToken, body, extraHeaders = {}) {
   return fetch(`${origin}/api/rooms/${encodeURIComponent(roomId)}/chat-assets`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
       Origin: origin,
       ...(sessionToken ? { 'X-Coco-Session-Token': sessionToken } : {}),
       ...extraHeaders,
     },
-    body: JSON.stringify(body),
+    body: buildChatAssetFormData(body),
   });
 }
 
@@ -675,54 +675,57 @@ test('per-IP rate limiting throttles repeated unauthenticated chat asset upload 
   assert.deepEqual(await throttled.json(), { error: 'rate_limited' });
 });
 
-test('chat asset upload validates omitted MIME, disallowed MIME, invalid base64, exact byte limit, and 4 MB JSON parser cap', async (t) => {
+test('chat asset upload validates omitted MIME, disallowed MIME, empty file, exact byte limit, and streaming multipart cap', async (t) => {
   const { origin } = await startRoomServer(t);
   const p1 = await joinRoomClient(t, origin, 'P1');
   const p2 = await joinRoomClient(t, origin, 'P2');
 
-  // Oversized JSON body (> 4 MB) -> 413 image_too_large from JSON body parser middleware.
-  const parserTooLargeRes = await fetch(`${origin}/api/rooms/main/chat-assets`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Origin: origin,
-      'X-Coco-Session-Token': p1.welcome.resumeToken,
-    },
-    body: `{"data":"${'a'.repeat(4 * 1024 * 1024 + 64)}"}`,
+  // Oversized multipart upload (> 2 MiB + metadata budget) -> 413 image_too_large from streaming multipart parser.
+  const parserTooLargeRes = await uploadImage(origin, 'main', p1.welcome.resumeToken, {
+    bytes: Buffer.alloc(CHAT_IMAGE_MAX_BYTES + 128 * 1024, 0x41),
+    mimeType: 'image/png',
+    filename: 'huge.png',
   });
   assert.equal(parserTooLargeRes.status, 413);
   assert.deepEqual(await parserTooLargeRes.json(), { error: 'image_too_large' });
 
   // Disallowed declared MIME -> 415 unsupported_media_type.
   const disallowedMimeRes = await uploadImage(origin, 'main', p1.welcome.resumeToken, {
-    data: VALID_PNG_BYTES.toString('base64'),
+    bytes: VALID_PNG_BYTES,
     mimeType: 'image/svg+xml',
   });
   assert.equal(disallowedMimeRes.status, 415);
   assert.deepEqual(await disallowedMimeRes.json(), { error: 'unsupported_media_type' });
 
-  // Empty data and zero-byte base64 -> 400 image_invalid.
+  // Empty file part -> 400 image_invalid.
   const emptyDataRes = await uploadImage(origin, 'main', p1.welcome.resumeToken, {
-    data: '   ',
+    bytes: Buffer.alloc(0),
     mimeType: 'image/png',
   });
   assert.equal(emptyDataRes.status, 400);
   assert.deepEqual(await emptyDataRes.json(), { error: 'image_invalid' });
 
-  const zeroBytesRes = await uploadImage(origin, 'main', p1.welcome.resumeToken, {
-    data: '====',
-    mimeType: 'image/png',
+  // Missing file part -> 400 image_invalid.
+  const missingFileForm = new FormData();
+  missingFileForm.append('mimeType', 'image/png');
+  const zeroBytesRes = await fetch(`${origin}/api/rooms/main/chat-assets`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': p1.welcome.resumeToken,
+    },
+    body: missingFileForm,
   });
   assert.equal(zeroBytesRes.status, 400);
   assert.deepEqual(await zeroBytesRes.json(), { error: 'image_invalid' });
 
-  // Exact post-decode size check (CHAT_IMAGE_MAX_BYTES + 1 passes +16 pre-check slack, fails buffer.length > maxBytes) -> 413.
+  // Exact byte limit check (CHAT_IMAGE_MAX_BYTES + 1) -> 413 image_too_large.
   const nearLimit = Buffer.concat([
     VALID_PNG_BYTES,
     Buffer.alloc(CHAT_IMAGE_MAX_BYTES + 1 - VALID_PNG_BYTES.length, 0x41),
   ]);
   const exactCapRes = await uploadImage(origin, 'main', p2.welcome.resumeToken, {
-    data: nearLimit.toString('base64'),
+    bytes: nearLimit,
     mimeType: 'image/png',
   });
   assert.equal(exactCapRes.status, 413);
@@ -730,7 +733,7 @@ test('chat asset upload validates omitted MIME, disallowed MIME, invalid base64,
 
   // Omitted mimeType falls back to magic-byte detection -> 201 image/png.
   const omittedMimeRes = await uploadImage(origin, 'main', p2.welcome.resumeToken, {
-    data: VALID_PNG_BYTES.toString('base64'),
+    bytes: VALID_PNG_BYTES,
   });
   assert.equal(omittedMimeRes.status, 201);
   const omittedBody = await omittedMimeRes.json();
@@ -2215,7 +2218,14 @@ test('staged chat image alt text input renders accessible markup, omits filename
     wireFocusTrap: null,
     IntersectionObserverCtor: null,
     fetchFn: async (_url, opts) => {
-      const parsed = JSON.parse(opts.body);
+      const formData = opts.body;
+      assert.ok(formData instanceof FormData);
+      const parsed = {
+        alt: formData.get('alt'),
+        filename: formData.get('filename'),
+        mimeType: formData.get('mimeType'),
+        file: formData.get('file'),
+      };
       uploadedBodies.push(parsed);
       if (releaseUpload) {
         disabledDuringUpload = stagedAltInput.disabled === true;
@@ -2237,11 +2247,7 @@ test('staged chat image alt text input renders accessible markup, omits filename
     },
   });
 
-  const sampleFile = {
-    name: 'IMG_1234.png',
-    type: 'image/png',
-    size: VALID_PNG_BYTES.length,
-  };
+  const sampleFile = new File([VALID_PNG_BYTES], 'IMG_1234.png', { type: 'image/png' });
   assert.equal(controller.stageFile(sampleFile), true);
   assert.equal(stagedThumb.alt, '');
   assert.equal(stagedAltInput.value, '');
@@ -2455,11 +2461,9 @@ test('uploadStaged and submitStaged map HTTP 507 chat_storage_full to localized 
       }),
     });
 
-    const sampleFile = {
-      name: `plaza-${locale}.png`,
+    const sampleFile = new File([VALID_PNG_BYTES], `plaza-${locale}.png`, {
       type: 'image/png',
-      size: VALID_PNG_BYTES.length,
-    };
+    });
     assert.equal(controller.stageFile(sampleFile), true);
     stagedAltInput.value = 'Marigold lantern arch';
 
