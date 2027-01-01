@@ -362,7 +362,7 @@ test('mountHudShell is idempotent and mounts post-entry icons and #hud without o
   const postEntrySymbols = [...HUD_SVG_SYMBOLS_HTML.matchAll(/<symbol\s+id="([^"]+)"/g)].map(
     (m) => m[1],
   );
-  assert.equal(postEntrySymbols.length, 40, 'expected 40 post-entry SVG symbols in hud-shell.js');
+  assert.equal(postEntrySymbols.length, 33, 'expected 33 post-entry SVG symbols in hud-shell.js');
 
   const mounted = new Map();
   const iconLibrary = {
@@ -414,11 +414,7 @@ test('mountHudShell is idempotent and mounts post-entry icons and #hud without o
   assert.equal(first.hudRoot, second.hudRoot, 'mountHudShell must be idempotent for #hud');
   assert.equal(first.photoRoot, undefined, 'mountHudShell must not eagerly mount #photo-bar');
   assert.equal(iconLibrary.dataset.hudIconsMounted, 'true');
-  assert.equal(
-    iconLibrary.children.length,
-    41,
-    'expected 40 symbols + 1 defs appended to .icon-library',
-  );
+  assert.equal(iconLibrary.children.length, 33, 'expected 33 symbols appended to .icon-library');
 });
 
 test('Korean HUD load skips en HUD catalog and switching ko -> en updates static HUD text after en HUD resolves', async () => {

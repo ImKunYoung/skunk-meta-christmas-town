@@ -1,6 +1,39 @@
 import { formatToastAnnouncement } from './announcer.js';
+import { mountTemplateRoot } from './hud-template-mount.js';
 
 export const MAX_INTERACTIVE_TOAST_QUEUE = 5;
+
+export const HUD_TOAST_SLOT_HTML = `<div id="hud-toast-slot" class="hud-toast-slot">
+<div id="interactive-toast" class="event-toast event-toast-interactive plaque" hidden></div>
+<div id="event-toast" class="event-toast plaque" hidden></div>
+</div>`;
+
+export function mountHudToastSlot(hud = null, doc = document) {
+  const slot = mountTemplateRoot({
+    container: hud,
+    containerId: 'hud',
+    existingId: 'hud-toast-slot',
+    html: HUD_TOAST_SLOT_HTML,
+    doc,
+  });
+  const container = hud ?? doc.getElementById('hud');
+  const bottomCenter = container?.querySelector?.('.hud-bottom-center') ?? null;
+  if (
+    slot &&
+    container &&
+    bottomCenter &&
+    bottomCenter.parentNode === container &&
+    slot.nextSibling !== bottomCenter &&
+    typeof container.insertBefore === 'function'
+  ) {
+    container.insertBefore(slot, bottomCenter);
+  }
+  return {
+    slot,
+    interactiveToast: doc.getElementById('interactive-toast'),
+    eventToast: doc.getElementById('event-toast'),
+  };
+}
 
 function normalizeScope(scope) {
   return scope === 'session' ? 'session' : 'room';

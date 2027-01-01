@@ -4664,7 +4664,10 @@ test('hud-session wires presenceAlertQueue with quietMode, photoMode, blockedPee
   assert.match(hudSessionSrc, /cocoAudio\.playNpcTalkChime\(soundKind,\s*pan\);/);
   assert.match(hudSessionSrc, /cocoAudio\.onNpcPhrase\?\.\(/);
   assert.match(hudSessionSrc, /durationMs:\s*3600/);
-  assert.match(hudSessionSrc, /if \(!eventToast\.hidden && !presenceToastActive\)/);
+  assert.match(
+    hudSessionSrc,
+    /if \((?:eventToast && )?!eventToast\.hidden && !presenceToastActive\)/,
+  );
   const resetMatches = hudSessionSrc.match(/presenceAlertQueue\.reset\(\)/g) ?? [];
   assert.ok(
     resetMatches.length >= 2,

@@ -104,6 +104,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'i18n-en-captions',
       'i18n-en-webcam',
       'i18n-en-wayfinding',
+      'i18n-en-moderation',
+      'i18n-en-toast',
+      'i18n-en-room',
+      'i18n-en-roster',
       'i18n-ko-startup',
       'i18n-ko-hud',
       'i18n-ko-meeting',
@@ -116,6 +120,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'i18n-ko-captions',
       'i18n-ko-webcam',
       'i18n-ko-wayfinding',
+      'i18n-ko-moderation',
+      'i18n-ko-toast',
+      'i18n-ko-room',
+      'i18n-ko-roster',
       'locale-data-shared',
       'locale-data-en',
       'locale-data-ko',
@@ -225,13 +233,23 @@ test('production build emits a pruned district JSON asset and excludes district.
       hudSessionBytes <= Math.floor(290_000 * 0.9),
       `hud-session bundle (${hudSessionBytes} B) must keep at least 10% free headroom below 290,000 B`,
     );
+    const hudShellJsBytes = Buffer.byteLength(hudShellJs, 'utf8');
     assert.ok(
-      Buffer.byteLength(hudShellJs, 'utf8') < 36_400,
-      `hud-shell JS (${Buffer.byteLength(hudShellJs, 'utf8')} B) exceeds 36,400 B post-split budget`,
+      hudShellJsBytes < 36_400,
+      `hud-shell JS (${hudShellJsBytes} B) exceeds 36,400 B post-split budget`,
     );
     assert.ok(
-      Buffer.byteLength(hudShellCss, 'utf8') < 60_000,
-      `hud-shell CSS (${Buffer.byteLength(hudShellCss, 'utf8')} B) exceeds 60,000 B post-split budget`,
+      hudShellJsBytes <= Math.floor(36_400 * 0.9),
+      `hud-shell JS (${hudShellJsBytes} B) must keep at least 10% free headroom below 36,400 B`,
+    );
+    const hudShellCssBytes = Buffer.byteLength(hudShellCss, 'utf8');
+    assert.ok(
+      hudShellCssBytes < 60_000,
+      `hud-shell CSS (${hudShellCssBytes} B) exceeds 60,000 B post-split budget`,
+    );
+    assert.ok(
+      hudShellCssBytes <= Math.floor(60_000 * 0.9),
+      `hud-shell CSS (${hudShellCssBytes} B) must keep at least 10% free headroom below 60,000 B`,
     );
     for (const deferredId of [
       'room-presence-panel-visitors',
@@ -245,6 +263,18 @@ test('production build emits a pruned district JSON asset and excludes district.
       'chat-mention-popover',
       'wayfinding-pill',
       'waypoint-edge-arrow',
+      'webcam-blur-gate',
+      'camera-recovery',
+      'hud-toast-slot',
+      'active-speaker-pill',
+      'map-skyway-hatch',
+      'map-pin-trolley',
+      'map-pin-cable',
+      'map-pin-landmark-undiscovered',
+      'map-pin-landmark-discovered',
+      'map-pin-visitor',
+      'map-pin-npc',
+      'map-pin-alebrije',
     ]) {
       assert.equal(
         hudShellJs.includes(`id="${deferredId}"`),
@@ -264,6 +294,15 @@ test('production build emits a pruned district JSON asset and excludes district.
       '.mic-recovery',
       '.connection-banner',
       '.chat-mention-popover',
+      '.event-toast',
+      '.hud-toast-slot',
+      '.active-speaker',
+      '.chat-react-bar',
+      '.chat-reaction-pill',
+      '.chat-edit-form',
+      '.chat-delete-confirm',
+      '.chat-code-block',
+      '.chat-link-preview',
     ]) {
       assert.equal(
         hudShellCss.includes(hiddenSelector),
@@ -429,6 +468,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'i18n-en-captions-',
       'i18n-en-webcam-',
       'i18n-en-wayfinding-',
+      'i18n-en-moderation-',
+      'i18n-en-toast-',
+      'i18n-en-room-',
+      'i18n-en-roster-',
       'i18n-ko-startup-',
       'i18n-ko-hud-',
       'i18n-ko-meeting-',
@@ -441,6 +484,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'i18n-ko-captions-',
       'i18n-ko-webcam-',
       'i18n-ko-wayfinding-',
+      'i18n-ko-moderation-',
+      'i18n-ko-toast-',
+      'i18n-ko-room-',
+      'i18n-ko-roster-',
       'locale-data-shared-',
       'locale-data-en-',
       'locale-data-ko-',
@@ -514,13 +561,23 @@ test('production build emits a pruned district JSON asset and excludes district.
     const enHudJs = await readFile(path.join(assetsDir, enHudChunkName), 'utf8');
     const koStartupJs = await readFile(path.join(assetsDir, koStartupChunkName), 'utf8');
     const koHudJs = await readFile(path.join(assetsDir, koHudChunkName), 'utf8');
+    const enHudBytes = Buffer.byteLength(enHudJs, 'utf8');
     assert.ok(
-      Buffer.byteLength(enHudJs, 'utf8') < 60_500,
-      `i18n-en-hud (${Buffer.byteLength(enHudJs, 'utf8')} B) exceeds 60,500 B post-split budget`,
+      enHudBytes < 60_000,
+      `i18n-en-hud (${enHudBytes} B) exceeds 60,000 B post-split budget`,
     );
     assert.ok(
-      Buffer.byteLength(koHudJs, 'utf8') < 72_500,
-      `i18n-ko-hud (${Buffer.byteLength(koHudJs, 'utf8')} B) exceeds 72,500 B post-split budget`,
+      enHudBytes <= Math.floor(60_000 * 0.9),
+      `i18n-en-hud (${enHudBytes} B) must keep at least 10% free headroom below 60,000 B`,
+    );
+    const koHudBytes = Buffer.byteLength(koHudJs, 'utf8');
+    assert.ok(
+      koHudBytes < 72_000,
+      `i18n-ko-hud (${koHudBytes} B) exceeds 72,000 B post-split budget`,
+    );
+    assert.ok(
+      koHudBytes <= Math.floor(72_000 * 0.9),
+      `i18n-ko-hud (${koHudBytes} B) must keep at least 10% free headroom below 72,000 B`,
     );
     assert.ok(
       Buffer.byteLength(koStartupJs, 'utf8') < Buffer.byteLength(koHudJs, 'utf8') / 3,

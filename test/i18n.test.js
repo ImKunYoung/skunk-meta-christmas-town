@@ -2975,6 +2975,9 @@ test('core HUD locale catalogs exclude deferred feature namespaces while retaini
     'webcam.recoveryRegionAria',
     'webcam.retry',
     'photo.selfieOrbit',
+    'room.loadingPopover',
+    'room.retryLoadAria',
+    'moderation.cameraLockedTitle',
   ]);
   const deferredSet = new Set(FEATURE_LOCALE_SCOPES);
 
@@ -3065,6 +3068,34 @@ test('core HUD locale catalogs exclude deferred feature namespaces while retaini
       '../src/i18n-ko-wayfinding.js',
       'MESSAGES_EN_WAYFINDING',
       'MESSAGES_KO_WAYFINDING',
+    ],
+    [
+      'moderation',
+      '../src/i18n-en-moderation.js',
+      '../src/i18n-ko-moderation.js',
+      'MESSAGES_EN_MODERATION',
+      'MESSAGES_KO_MODERATION',
+    ],
+    [
+      'toast',
+      '../src/i18n-en-toast.js',
+      '../src/i18n-ko-toast.js',
+      'MESSAGES_EN_TOAST',
+      'MESSAGES_KO_TOAST',
+    ],
+    [
+      'room',
+      '../src/i18n-en-room.js',
+      '../src/i18n-ko-room.js',
+      'MESSAGES_EN_ROOM',
+      'MESSAGES_KO_ROOM',
+    ],
+    [
+      'roster',
+      '../src/i18n-en-roster.js',
+      '../src/i18n-ko-roster.js',
+      'MESSAGES_EN_ROSTER',
+      'MESSAGES_KO_ROSTER',
     ],
   ];
 

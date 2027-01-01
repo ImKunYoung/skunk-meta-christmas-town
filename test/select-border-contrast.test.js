@@ -1217,8 +1217,8 @@ const INTERACTIVE_BORDER_ALLOWLIST = new Map([
     'inactive tab inside bordered .settings-tabs container',
   ],
   ['src/hud-shell.css::.chat-tab', 'inactive tab inside bordered chat tab header'],
-  ['src/hud-shell.css::.chat-react-btn', 'borderless emoji reaction icon button'],
-  ['src/hud-shell.css::.chat-edit-input', 'legacy violet alpha-hex inline edit input'],
+  ['src/chat-rich-ui.css::.chat-react-btn', 'borderless emoji reaction icon button'],
+  ['src/chat-rich-ui.css::.chat-edit-input', 'legacy violet alpha-hex inline edit input'],
   ['src/hud-shell.css::.chat-scope-btn', 'inactive scope tab inside bordered .chat-scope-pills'],
   ['src/offline-chat-outbox.css::.chat-outbox-btn', 'legacy accent alpha-hex outbox retry button'],
   [
@@ -1226,10 +1226,10 @@ const INTERACTIVE_BORDER_ALLOWLIST = new Map([
     'legacy borderless chat emoji button',
   ],
   [
-    'src/hud-shell.css::.event-toast-action-secondary',
+    'src/hud-toasts.css::.event-toast-action-secondary',
     'legacy accent alpha-hex toast secondary action',
   ],
-  ['src/hud-shell.css::.event-toast-dismiss', 'legacy accent alpha-hex toast dismiss button'],
+  ['src/hud-toasts.css::.event-toast-dismiss', 'legacy accent alpha-hex toast dismiss button'],
   ['src/style.css::.entry-switch', 'forced-colors border placeholder for toggle switch'],
 ]);
 

@@ -2148,9 +2148,12 @@ test('self-bubble uses native .webcam-bubble-hit disclosure button with ARIA sta
 });
 
 test('blur gate restores focus on dismiss/auto-hide/mode transitions, labels progressbar, and announces preflight once in EN and KO', async () => {
-  const hudShellSource = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
-  const progressMatch = hudShellSource.match(/<div id="webcam-blur-gate-progress"[^>]*>/);
-  assert.ok(progressMatch, '#webcam-blur-gate-progress must exist in src/hud-shell.js');
+  const webcamRuntimeSource = readFileSync(
+    new URL('../src/webcam-runtime.js', import.meta.url),
+    'utf8',
+  );
+  const progressMatch = webcamRuntimeSource.match(/<div id="webcam-blur-gate-progress"[^>]*>/);
+  assert.ok(progressMatch, '#webcam-blur-gate-progress must exist in src/webcam-runtime.js');
   assert.match(progressMatch[0], /role="progressbar"/);
   assert.match(progressMatch[0], /aria-labelledby="webcam-blur-gate-title"/);
   assert.match(progressMatch[0], /aria-valuemin="0"/);
@@ -2160,8 +2163,8 @@ test('blur gate restores focus on dismiss/auto-hide/mode transitions, labels pro
     /aria-valuenow=/,
     'indeterminate CSS timer progressbar must not set aria-valuenow',
   );
-  const gateMatch = hudShellSource.match(/<div id="webcam-blur-gate"[^>]*>/);
-  assert.ok(gateMatch, '#webcam-blur-gate must exist in src/hud-shell.js');
+  const gateMatch = webcamRuntimeSource.match(/<div id="webcam-blur-gate"[^>]*>/);
+  assert.ok(gateMatch, '#webcam-blur-gate must exist in src/webcam-runtime.js');
   assert.match(gateMatch[0], /role="region"/);
   assert.doesNotMatch(gateMatch[0], /aria-live=/);
 

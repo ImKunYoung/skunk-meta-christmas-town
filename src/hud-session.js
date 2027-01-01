@@ -766,22 +766,13 @@ export function createHudSession(bridge) {
   const cameraButton = get('camera-toggle');
   const cameraLabel = get('camera-label');
   const webcamBubbleStrip = get('webcam-bubble-strip');
-  const cameraRecovery = get('camera-recovery');
-  const cameraRecoveryTitle = get('camera-recovery-title');
-  const cameraRecoverySteps = get('camera-recovery-steps');
-  const cameraRetryButton = get('camera-retry');
-  const cameraDismissButton = get('camera-dismiss');
-  const webcamBlurGate = {
-    root: get('webcam-blur-gate'),
-    titleEl: get('webcam-blur-gate-title'),
-    bodyEl: get('webcam-blur-gate-body'),
-    videoEl: get('webcam-blur-gate-video'),
-    badgeEl: get('webcam-blur-gate-badge'),
-    progressEl: get('webcam-blur-gate-progress'),
-    keepOffBtn: get('webcam-blur-gate-keep-off'),
-    streamRawBtn: get('webcam-blur-gate-stream-raw'),
-    closeBtn: get('webcam-blur-gate-close'),
-  };
+  let cameraRecovery = null;
+  let cameraRecoveryTitle = null;
+  let cameraRecoverySteps = null;
+  let cameraRetryButton = null;
+  let cameraDismissButton = null;
+  let webcamBlurGate = null;
+  let cameraRecoveryListenersBound = false;
   let webcamDeviceSelect = null;
   let settingsWebcamPreviewSubscriber = null;
   let unsubscribeSettingsWebcamPreview = null;
@@ -805,7 +796,7 @@ export function createHudSession(bridge) {
   const privateZoneLabel = get('private-zone-label');
   const spotlightZoneBadge = get('spotlight-zone-badge');
   const spotlightZoneLabel = get('spotlight-zone-label');
-  const activeSpeakerPill = get('active-speaker-pill');
+  let activeSpeakerPill = null;
   const walkHint = get('walk-hint');
   const micHint = get('mic-hint');
   const charShortcutHints = Array.from(
@@ -873,8 +864,8 @@ export function createHudSession(bridge) {
     renderMicStatus({ announce: false });
     controlsHelpModal.getInstance()?.syncPttKey?.();
   }
-  const interactiveToast = get('interactive-toast');
-  const eventToast = get('event-toast');
+  let interactiveToast = null;
+  let eventToast = null;
   const promptStatus = get('prompt-status');
   const promptBar = get('prompt-bar');
   const spotAction = get('spot-action');
@@ -1003,6 +994,7 @@ export function createHudSession(bridge) {
   privateZoneHud.refreshLocale();
 
   const loadFeatureLocale = (scope) => loadLocaleMessages(getLocale(), scope);
+  void loadFeatureLocale('toast');
   const appliedFeatureStaticLocales = new Map();
   function syncFeatureStaticLocale(scope, ...roots) {
     const mounted = roots.filter(Boolean);
@@ -1167,52 +1159,58 @@ export function createHudSession(bridge) {
   let activeSpeakerHudCtrl = null;
   const ensureActiveSpeakerHud = createDeferredLoader(
     () =>
-      import('./active-speaker-hud.js').then(({ createActiveSpeakerHudController }) => {
-        if (!activeSpeakerHudCtrl) {
-          activeSpeakerHudCtrl = createActiveSpeakerHudController({
-            pill: activeSpeakerPill,
-            getSelf: () => self,
-            others,
-            getVoice: () => getVoice(),
-            blockedPeers,
-            isQuietMode: () => quietMode,
-            isVoiceMuted: () => !isIncomingVoiceAudible(),
-            isNarrowViewport: () => Boolean(narrowActiveSpeakerQuery?.matches),
-            getSpotlightSpeakerIds: () => getSpotlightSpeakerIds(),
-            isPeerModerator: (id) => isPlayerRoomHost(id) || isPlayerRoomCoHost(id),
-            onLocateVisitor: (id, chipEl) => {
-              locateVisitor(id);
-              if (isPlayerSpotlighted(id)) {
-                openVisitorCard(id, {
-                  anchorRect: chipEl?.getBoundingClientRect?.() ?? null,
-                  opener: chipEl ?? null,
-                });
-              }
-            },
-            onOpenRoster: (opener) => {
-              overlayManager.open('room-switcher', { opener });
-              void ensureHudRoomSwitcher().then(() => {
-                roomPopoverController?.selectTab('visitors');
-                const rosterEl = roomPopoverController?.getRoster?.();
-                if (rosterEl) {
-                  if (!rosterEl.hasAttribute?.('tabindex')) rosterEl.tabIndex = -1;
-                  rosterEl.focus?.({ preventScroll: true });
+      Promise.all([import('./active-speaker-hud.css'), import('./active-speaker-hud.js')]).then(
+        ([, { createActiveSpeakerHudController, mountActiveSpeakerPill }]) => {
+          if (!activeSpeakerHudCtrl) {
+            activeSpeakerPill = mountActiveSpeakerPill(hudStack);
+            if (activeSpeakerPill && getLocale() !== 'en') {
+              applyStaticLocale(activeSpeakerPill);
+            }
+            activeSpeakerHudCtrl = createActiveSpeakerHudController({
+              pill: activeSpeakerPill,
+              getSelf: () => self,
+              others,
+              getVoice: () => getVoice(),
+              blockedPeers,
+              isQuietMode: () => quietMode,
+              isVoiceMuted: () => !isIncomingVoiceAudible(),
+              isNarrowViewport: () => Boolean(narrowActiveSpeakerQuery?.matches),
+              getSpotlightSpeakerIds: () => getSpotlightSpeakerIds(),
+              isPeerModerator: (id) => isPlayerRoomHost(id) || isPlayerRoomCoHost(id),
+              onLocateVisitor: (id, chipEl) => {
+                locateVisitor(id);
+                if (isPlayerSpotlighted(id)) {
+                  openVisitorCard(id, {
+                    anchorRect: chipEl?.getBoundingClientRect?.() ?? null,
+                    opener: chipEl ?? null,
+                  });
                 }
-              });
-            },
-            onActiveSpeakersChange: (active) => {
-              hasAudibleRemoteSpeakers = Boolean(active);
-              syncMusicDucking();
-            },
-            onRestoreFocus: focusWorld,
-            t,
-            getLocale,
-            localizeSpot,
-            doc: document,
-          });
-        }
-        return activeSpeakerHudCtrl;
-      }),
+              },
+              onOpenRoster: (opener) => {
+                overlayManager.open('room-switcher', { opener });
+                void ensureHudRoomSwitcher().then(() => {
+                  roomPopoverController?.selectTab('visitors');
+                  const rosterEl = roomPopoverController?.getRoster?.();
+                  if (rosterEl) {
+                    if (!rosterEl.hasAttribute?.('tabindex')) rosterEl.tabIndex = -1;
+                    rosterEl.focus?.({ preventScroll: true });
+                  }
+                });
+              },
+              onActiveSpeakersChange: (active) => {
+                hasAudibleRemoteSpeakers = Boolean(active);
+                syncMusicDucking();
+              },
+              onRestoreFocus: focusWorld,
+              t,
+              getLocale,
+              localizeSpot,
+              doc: document,
+            });
+          }
+          return activeSpeakerHudCtrl;
+        },
+      ),
     { fallback: null, logLabel: 'active speaker hud' },
   );
   const activeSpeakerHud = {
@@ -1300,6 +1298,39 @@ export function createHudSession(bridge) {
     ])
       .then(([, , mod]) => {
         if (webcamRuntime) return webcamRuntime;
+        const mountedWebcam = mod.mountWebcamHud(hudStack);
+        cameraRecovery = mountedWebcam.cameraRecovery;
+        cameraRecoveryTitle = get('camera-recovery-title');
+        cameraRecoverySteps = get('camera-recovery-steps');
+        cameraRetryButton = get('camera-retry');
+        cameraDismissButton = get('camera-dismiss');
+        webcamBlurGate = {
+          root: mountedWebcam.blurGateRoot,
+          titleEl: get('webcam-blur-gate-title'),
+          bodyEl: get('webcam-blur-gate-body'),
+          videoEl: get('webcam-blur-gate-video'),
+          badgeEl: get('webcam-blur-gate-badge'),
+          progressEl: get('webcam-blur-gate-progress'),
+          keepOffBtn: get('webcam-blur-gate-keep-off'),
+          streamRawBtn: get('webcam-blur-gate-stream-raw'),
+          closeBtn: get('webcam-blur-gate-close'),
+        };
+        if (getLocale() !== 'en') {
+          if (mountedWebcam.blurGateRoot) applyStaticLocale(mountedWebcam.blurGateRoot);
+          if (cameraRecovery) applyStaticLocale(cameraRecovery);
+        }
+        if (!cameraRecoveryListenersBound) {
+          cameraRecoveryListenersBound = true;
+          cameraDismissButton?.addEventListener('click', (event) => {
+            webcamRuntime?.hideRecovery();
+            releaseHudFocus(event);
+          });
+          cameraRetryButton?.addEventListener('click', (event) => {
+            webcamRuntime?.hideRecovery();
+            void ensureWebcamRuntime().then((rt) => rt.rtc.enable());
+            releaseHudFocus(event);
+          });
+        }
         webcamRuntime = mod.createWebcamRuntime({
           strip: webcamBubbleStrip,
           cameraButton,
@@ -1373,15 +1404,6 @@ export function createHudSession(bridge) {
   bindBlurPrefetchIntent(cameraButton);
   cameraButton?.addEventListener('click', (event) => {
     if (self) void ensureWebcamRuntime().then((rt) => rt.toggleCamera());
-    releaseHudFocus(event);
-  });
-  cameraDismissButton?.addEventListener('click', (event) => {
-    webcamRuntime?.hideRecovery();
-    releaseHudFocus(event);
-  });
-  cameraRetryButton?.addEventListener('click', (event) => {
-    webcamRuntime?.hideRecovery();
-    void ensureWebcamRuntime().then((rt) => rt.rtc.enable());
     releaseHudFocus(event);
   });
   let liveCaptionsEnabled = readStorage(AUDIO_STORAGE_KEYS.liveCaptions) === 'on';
@@ -2024,6 +2046,11 @@ export function createHudSession(bridge) {
     }
   }
 
+  const ensureChatRichUiCss = createDeferredLoader(() => import('./chat-rich-ui.css'), {
+    fallback: null,
+    logLabel: 'chat rich ui css',
+  });
+
   function renderChatLogForActiveTab() {
     chatLogDirty = false;
     const query = typeof chatQuery === 'string' ? chatQuery : '';
@@ -2051,6 +2078,7 @@ export function createHudSession(bridge) {
       }
       clearRenderedChatLines();
     } else {
+      if (typeof ensureChatRichUiCss === 'function') void ensureChatRichUiCss();
       if (typeof chatImageController !== 'undefined') {
         chatImageController?.unobserveContainer?.(chatLog);
       }
@@ -2922,13 +2950,20 @@ export function createHudSession(bridge) {
   }
 
   function notifyRoomLock(titleKey, detailKey, iconId, key, announceWithTitle = false) {
-    const title = t(titleKey);
-    const detail = t(detailKey);
-    showToast(title, detail, { iconId, key, scope: 'room' });
-    announcer.announcePolite(announceWithTitle ? `${title}. ${detail}` : detail, {
-      dedupeKey: key,
-      forceRepeat: true,
-    });
+    const emit = () => {
+      const title = t(titleKey);
+      const detail = t(detailKey);
+      showToast(title, detail, { iconId, key, scope: 'room' });
+      announcer.announcePolite(announceWithTitle ? `${title}. ${detail}` : detail, {
+        dedupeKey: key,
+        forceRepeat: true,
+      });
+    };
+    if (hasLocaleMessages(getLocale(), 'moderation')) {
+      emit();
+    } else {
+      void loadFeatureLocale('moderation').then(emit);
+    }
   }
 
   function notifyCameraLockedByHost() {
@@ -3056,225 +3091,226 @@ export function createHudSession(bridge) {
 
   const ensureHudRoomSwitcher = createDeferredLoader(
     () =>
-      Promise.all([import('./hud-room-switcher.css'), import('./hud-room-switcher.js')]).then(
-        ([, { createHudRoomModerationController, createHudRoomPopoverController }]) => {
-          if (!roomPopoverController) {
-            roomModerationController = createHudRoomModerationController({
-              doc: document,
-              maxCoHosts: MAX_COHOSTS,
-              maxSpotlightSpeakers: MAX_SPOTLIGHT_SPEAKERS,
-              hudStack,
-              spotlightZoneBadge,
-              activeSpeakerPill,
-              chatBody,
-              chatOutboxBar,
-              chatForm,
-              micButton,
-              touchPttButton: touchControlsController?.getTouchPttButton?.() ?? null,
-              voiceButton,
-              audioButton,
-              hudTitle,
-              blockedPeers,
+      Promise.all([
+        import('./hud-room-switcher.css'),
+        import('./hud-room-switcher.js'),
+        loadFeatureLocale('room'),
+        loadFeatureLocale('roster'),
+        loadFeatureLocale('moderation'),
+      ]).then(([, { createHudRoomModerationController, createHudRoomPopoverController }]) => {
+        if (!roomPopoverController) {
+          roomModerationController = createHudRoomModerationController({
+            doc: document,
+            maxCoHosts: MAX_COHOSTS,
+            maxSpotlightSpeakers: MAX_SPOTLIGHT_SPEAKERS,
+            hudStack,
+            spotlightZoneBadge,
+            activeSpeakerPill: activeSpeakerPill ?? get('active-speaker-pill'),
+            chatBody,
+            chatOutboxBar,
+            chatForm,
+            micButton,
+            touchPttButton: touchControlsController?.getTouchPttButton?.() ?? null,
+            voiceButton,
+            audioButton,
+            hudTitle,
+            blockedPeers,
+            getSelf: () => self,
+            getSocket: () => socket,
+            getRoomSettings: () => roomSettings,
+            getActiveRoomId,
+            getQuietMode: () => quietMode,
+            getMicState: () => micState,
+            getVoice,
+            isHostInCustomRoom,
+            isModeratorInCustomRoom,
+            isRoomMicsLockedForSelf,
+            formatRoomName,
+            markLocalActivity,
+            stopLocalMicForHostLock,
+            notifyMicLockedByHost,
+            stopLocalCameraForHostLock,
+            notifyCameraLockedByHost,
+            isRoomCamerasLockedForSelf,
+            updateCameraButton,
+            getWebcamRuntime: () => webcamRuntime,
+            showToast,
+            toastController,
+            announcer,
+            cocoAudio,
+            roomTopicNotice,
+            getHudRoomController: () => hudRoomController,
+            getMeetingRuntime: () => meetingRuntime,
+            inviteShareModal,
+            refreshVisibleChatControls,
+            renderPinnedMessagesBar,
+            refreshHostModerationUI,
+            pendingKnocksById,
+            onSpotlightSpeakersChanged: () => {
+              refreshHostModerationUI();
+              refreshVoiceZoneHud();
+            },
+          });
+
+          roomPopoverController = createHudRoomPopoverController({
+            doc: document,
+            get,
+            hudRoomSwitcher,
+            hudRoomSummary,
+            hudRoomLabel,
+            presenceSummary,
+            mapToggle,
+            connectionPoorBadge,
+            applyStaticLocale,
+            overlayManager,
+            privateZoneHud,
+            handleInviteClick,
+            focusWorld,
+            onDismissCustomStatusFocus: restoreFocusBeforeHide,
+            clearInput,
+            markLocalActivity,
+            sendPresenceStatus,
+            sendProfileUpdate,
+            clearProfileSaveState: () => {
+              if (profileSaveState !== 'pending') {
+                profileSaveState = null;
+              }
+            },
+            announcePresenceStatus,
+            announceProfileSaved,
+            getSelf: () => self,
+            getQuietMode: () => quietMode,
+            getStatusDuration: () => selectedStatusDuration,
+            setStatusDuration: (value) => {
+              selectedStatusDuration = value || 'none';
+            },
+            rosterBridge: {
               getSelf: () => self,
-              getSocket: () => socket,
-              getRoomSettings: () => roomSettings,
-              getActiveRoomId,
-              getQuietMode: () => quietMode,
-              getMicState: () => micState,
+              getOthers: () => others,
+              blockedPeers,
               getVoice,
+              getWayfinding: () => wayfinding,
+              getMicState: () => micState,
+              t,
+              getRosterLocaleKey,
+              presenceLabelFor,
+              districtOf,
+              localizeRegion,
+              areaFor,
+              createVoiceIcon,
+              createVoiceIconGroup,
+              isPlayerRoomHost,
+              isPlayerRoomCoHost,
               isHostInCustomRoom,
               isModeratorInCustomRoom,
-              isRoomMicsLockedForSelf,
-              formatRoomName,
-              markLocalActivity,
-              stopLocalMicForHostLock,
-              notifyMicLockedByHost,
-              stopLocalCameraForHostLock,
-              notifyCameraLockedByHost,
-              isRoomCamerasLockedForSelf,
-              updateCameraButton,
-              getWebcamRuntime: () => webcamRuntime,
-              showToast,
-              toastController,
-              announcer,
-              cocoAudio,
-              roomTopicNotice,
-              getHudRoomController: () => hudRoomController,
-              getMeetingRuntime: () => meetingRuntime,
-              inviteShareModal,
-              refreshVisibleChatControls,
-              renderPinnedMessagesBar,
-              refreshHostModerationUI,
-              pendingKnocksById,
-              onSpotlightSpeakersChanged: () => {
-                refreshHostModerationUI();
-                refreshVoiceZoneHud();
-              },
-            });
-
-            roomPopoverController = createHudRoomPopoverController({
-              doc: document,
-              get,
-              hudRoomSwitcher,
-              hudRoomSummary,
-              hudRoomLabel,
-              presenceSummary,
-              mapToggle,
-              connectionPoorBadge,
-              applyStaticLocale,
-              overlayManager,
-              privateZoneHud,
-              handleInviteClick,
+              getCoHostCount,
+              isPlayerSpotlighted,
+              getSpotlightSpeakerIds,
+              getSpotlightCount,
+              isPeerModerator: (id) => isPlayerRoomHost(id) || isPlayerRoomCoHost(id),
               focusWorld,
-              onDismissCustomStatusFocus: restoreFocusBeforeHide,
               clearInput,
-              markLocalActivity,
-              sendPresenceStatus,
-              sendProfileUpdate,
-              clearProfileSaveState: () => {
-                if (profileSaveState !== 'pending') {
-                  profileSaveState = null;
+              announcer,
+              onOpenDistrictMap: ({ focusVisitorId }) => {
+                overlayManager.open('district-map', {
+                  focusVisitorId,
+                  tab: 'visitors',
+                  opener: mapToggle,
+                });
+              },
+              onUpdatePresenceHandBadge: updatePresenceHandBadge,
+              onRenderChatScope: (opts) => renderChatScope(opts),
+              onRenderMicStatus: (opts) => renderMicStatus(opts),
+              onSyncActiveSpeakerHud: (opts) => activeSpeakerHud.sync(opts),
+              onSyncOpenVisitorCard: (id) => syncOpenVisitorCard(id),
+              locateVisitor,
+              toggleFollowVisitor,
+              requestFollowInvite,
+              getFollowInviteCooldownRemaining,
+              requestTeleport,
+              startDirectMessage,
+              requestRing,
+              syncVisitorMute,
+              setPeerBlocked,
+              requestHostMutePeer,
+              requestHostSetSpotlight,
+              requestHostLowerHand,
+              requestHostTransfer,
+              requestHostSetCoHost,
+              requestHostKickPeer,
+              requestHostBanPeer,
+            },
+            switcherBridge: {
+              formatRoomName,
+              findNextOpenOverflowRoom,
+              onCancelReconnect: () => reconnect.cancel(),
+              onSwitchFailed: () => {
+                if (self && (!socket || socket.readyState !== WebSocket.OPEN)) {
+                  reconnect.handleDisconnect();
                 }
               },
-              announcePresenceStatus,
-              announceProfileSaved,
-              getSelf: () => self,
-              getQuietMode: () => quietMode,
-              getStatusDuration: () => selectedStatusDuration,
-              setStatusDuration: (value) => {
-                selectedStatusDuration = value || 'none';
+              onClosePopover: () =>
+                overlayManager.close('room-switcher', { reason: 'programmatic' }),
+              onPromoteSocket: promoteRoomSocket,
+              onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
+              onUpdateRoomSettings: (patch) => {
+                if (socket?.readyState === WebSocket.OPEN && patch && typeof patch === 'object') {
+                  socket.send(JSON.stringify({ type: 'room_settings', ...patch }));
+                }
               },
-              rosterBridge: {
-                getSelf: () => self,
-                getOthers: () => others,
-                blockedPeers,
-                getVoice,
-                getWayfinding: () => wayfinding,
-                getMicState: () => micState,
-                t,
-                getRosterLocaleKey,
-                presenceLabelFor,
-                districtOf,
-                localizeRegion,
-                areaFor,
-                createVoiceIcon,
-                createVoiceIconGroup,
-                isPlayerRoomHost,
-                isPlayerRoomCoHost,
-                isHostInCustomRoom,
-                isModeratorInCustomRoom,
-                getCoHostCount,
-                isPlayerSpotlighted,
-                getSpotlightSpeakerIds,
-                getSpotlightCount,
-                isPeerModerator: (id) => isPlayerRoomHost(id) || isPlayerRoomCoHost(id),
-                focusWorld,
-                clearInput,
-                announcer,
-                onOpenDistrictMap: ({ focusVisitorId }) => {
-                  overlayManager.open('district-map', {
-                    focusVisitorId,
-                    tab: 'visitors',
-                    opener: mapToggle,
-                  });
-                },
-                onUpdatePresenceHandBadge: updatePresenceHandBadge,
-                onRenderChatScope: (opts) => renderChatScope(opts),
-                onRenderMicStatus: (opts) => renderMicStatus(opts),
-                onSyncActiveSpeakerHud: (opts) => activeSpeakerHud.sync(opts),
-                onSyncOpenVisitorCard: (id) => syncOpenVisitorCard(id),
-                locateVisitor,
-                toggleFollowVisitor,
-                requestFollowInvite,
-                getFollowInviteCooldownRemaining,
-                requestTeleport,
-                startDirectMessage,
-                requestRing,
-                syncVisitorMute,
-                setPeerBlocked,
-                requestHostMutePeer,
-                requestHostSetSpotlight,
-                requestHostLowerHand,
-                requestHostTransfer,
-                requestHostSetCoHost,
-                requestHostKickPeer,
-                requestHostBanPeer,
+              onGatherAll: requestHostGatherAll,
+              onSetMegaphone: requestHostSetMegaphone,
+              onMuteAll: requestHostMuteAll,
+              onLowerAllHands: requestHostLowerAllHands,
+              onRemoveCoHost: (targetId) => requestHostSetCoHost(targetId, false),
+              onUnbanPeer: requestHostUnbanPeer,
+              onKnockDecision: runRoomMod('sendKnockDecision'),
+              pendingKnocksById,
+              onToggleFavoriteRoom: toggleFavoriteRoom,
+              onRemoveSavedRoom: removeSavedRoom,
+              onShowToast: showToast,
+              onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
+              announcer,
+              getState: () => {
+                savedRoomsState = loadSavedRooms(getLocalStorage());
+                return {
+                  hasSelf: Boolean(self),
+                  selfId: self?.id ?? null,
+                  sessionName,
+                  activeRoomId: getActiveRoomId(),
+                  roomSummary: getRoomSummary(),
+                  roomFetchFailed: getRoomFetchFailed(),
+                  roomSettings,
+                  coHosts: getConnectedCoHosts(),
+                  favoriteRooms: savedRoomsState.favoriteRooms,
+                  recentRooms: savedRoomsState.recentRooms,
+                  quietMode: Boolean(quietMode || self?.quietMode),
+                  selfStatus: self?.status ?? 'active',
+                  selfProfile: getLocalProfilePayload(),
+                  localOccupancy: self
+                    ? {
+                        players: 1 + others.size,
+                        occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
+                          .filter((name) => typeof name === 'string' && name.trim())
+                          .slice(0, 4),
+                      }
+                    : null,
+                };
               },
-              switcherBridge: {
-                formatRoomName,
-                findNextOpenOverflowRoom,
-                onCancelReconnect: () => reconnect.cancel(),
-                onSwitchFailed: () => {
-                  if (self && (!socket || socket.readyState !== WebSocket.OPEN)) {
-                    reconnect.handleDisconnect();
-                  }
-                },
-                onClosePopover: () =>
-                  overlayManager.close('room-switcher', { reason: 'programmatic' }),
-                onPromoteSocket: promoteRoomSocket,
-                onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
-                onUpdateRoomSettings: (patch) => {
-                  if (socket?.readyState === WebSocket.OPEN && patch && typeof patch === 'object') {
-                    socket.send(JSON.stringify({ type: 'room_settings', ...patch }));
-                  }
-                },
-                onGatherAll: requestHostGatherAll,
-                onSetMegaphone: requestHostSetMegaphone,
-                onMuteAll: requestHostMuteAll,
-                onLowerAllHands: requestHostLowerAllHands,
-                onRemoveCoHost: (targetId) => requestHostSetCoHost(targetId, false),
-                onUnbanPeer: requestHostUnbanPeer,
-                onKnockDecision: runRoomMod('sendKnockDecision'),
-                pendingKnocksById,
-                onToggleFavoriteRoom: toggleFavoriteRoom,
-                onRemoveSavedRoom: removeSavedRoom,
-                onShowToast: showToast,
-                onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
-                announcer,
-                getState: () => {
-                  savedRoomsState = loadSavedRooms(getLocalStorage());
-                  return {
-                    hasSelf: Boolean(self),
-                    selfId: self?.id ?? null,
-                    sessionName,
-                    activeRoomId: getActiveRoomId(),
-                    roomSummary: getRoomSummary(),
-                    roomFetchFailed: getRoomFetchFailed(),
-                    roomSettings,
-                    coHosts: getConnectedCoHosts(),
-                    favoriteRooms: savedRoomsState.favoriteRooms,
-                    recentRooms: savedRoomsState.recentRooms,
-                    quietMode: Boolean(quietMode || self?.quietMode),
-                    selfStatus: self?.status ?? 'active',
-                    selfProfile: getLocalProfilePayload(),
-                    localOccupancy: self
-                      ? {
-                          players: 1 + others.size,
-                          occupantPreview: [
-                            self.name,
-                            ...Array.from(others.values(), (p) => p.name),
-                          ]
-                            .filter((name) => typeof name === 'string' && name.trim())
-                            .slice(0, 4),
-                        }
-                      : null,
-                  };
-                },
-              },
-            });
+            },
+          });
 
-            rosterUi = roomPopoverController.rosterUi;
-            hudRoomController = roomPopoverController.hudRoomController;
-            rosterSoloInvite = roomPopoverController.getRosterSoloInvite();
-            updateStatusPickerUI();
-            updateProfileEditorUI();
-            updateQuietModeUI();
-            renderConnectionQuality();
-          }
-          roomStatus.remove();
-          return hudRoomController;
-        },
-      ),
+          rosterUi = roomPopoverController.rosterUi;
+          hudRoomController = roomPopoverController.hudRoomController;
+          rosterSoloInvite = roomPopoverController.getRosterSoloInvite();
+          updateStatusPickerUI();
+          updateProfileEditorUI();
+          updateQuietModeUI();
+          renderConnectionQuality();
+        }
+        roomStatus.remove();
+        return hudRoomController;
+      }),
     {
       fallback: null,
       triggers: () => [hudRoomSummary].filter(Boolean),
@@ -4208,17 +4244,24 @@ export function createHudSession(bridge) {
       el !== document.body &&
       el !== document.documentElement &&
       el !== interactiveToast &&
-      !interactiveToast.contains(el) &&
+      !interactiveToast?.contains?.(el) &&
       el !== eventToast &&
-      !eventToast.contains(el)
+      !eventToast?.contains?.(el)
     );
   }
 
   let toastCtrl = null;
   const ensureToastController = createDeferredLoader(
     () =>
-      import('./hud-toasts.js').then(({ createHudToastController }) => {
+      Promise.all([
+        import('./hud-toasts.css'),
+        import('./hud-toasts.js'),
+        loadFeatureLocale('toast'),
+      ]).then(([, { createHudToastController, mountHudToastSlot }]) => {
         if (!toastCtrl) {
+          const mounted = mountHudToastSlot(hud);
+          interactiveToast = mounted.interactiveToast;
+          eventToast = mounted.eventToast;
           toastCtrl = createHudToastController({
             statusToast: eventToast,
             interactiveToast,
@@ -5691,7 +5734,7 @@ export function createHudSession(bridge) {
       title = formatPresenceAlertSegment('leave', visibleLeft);
     }
 
-    if (!eventToast.hidden && !presenceToastActive) {
+    if (eventToast && !eventToast.hidden && !presenceToastActive) {
       announcer.announcePolite(formatToastAnnouncement({ title, detail }));
     } else {
       const shown = showToast(title, detail, {
@@ -6210,6 +6253,7 @@ export function createHudSession(bridge) {
     return chatImageControllerPromise;
   }
   function renderChatAttachment(container, payload, doc) {
+    if (typeof ensureChatRichUiCss === 'function') void ensureChatRichUiCss();
     if (chatImageController) {
       chatImageController.renderAttachment(container, payload, doc);
       return;
@@ -6796,7 +6840,12 @@ export function createHudSession(bridge) {
 
   const ensureVisitorCard = createDeferredLoader(
     () =>
-      Promise.all([import('./visitor-card.css'), import('./visitor-card.js')]).then(([, mod]) => {
+      Promise.all([
+        import('./visitor-card.css'),
+        import('./visitor-card.js'),
+        loadFeatureLocale('moderation'),
+        loadFeatureLocale('roster'),
+      ]).then(([, mod]) => {
         if (!visitorCardController) {
           visitorCardController = mod.createHudVisitorCardController({
             doc: document,
@@ -8629,6 +8678,7 @@ export function createHudSession(bridge) {
       if (chatReplyTargetSnippet) chatReplyTargetSnippet.textContent = '';
       return;
     }
+    if (typeof ensureChatRichUiCss === 'function') void ensureChatRichUiCss();
     ensureReplyTargetDom();
     if (!chatReplyTargetBar) return;
     chatReplyTargetBar.hidden = false;
@@ -9092,6 +9142,7 @@ export function createHudSession(bridge) {
     },
     { fromHistory = false } = {},
   ) {
+    if (typeof ensureChatRichUiCss === 'function') void ensureChatRichUiCss();
     const timestamp = Number.isFinite(ts) ? ts : Date.now();
     const normalizedScope = !dm && scope === 'nearby' ? 'nearby' : 'room';
     if (!dm && normalizedScope !== 'nearby') {

@@ -6,6 +6,7 @@ import {
 } from '../shared/webcam.js';
 import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import { setElementHidden } from './focus.js';
+import { mountTemplateRoot } from './hud-template-mount.js';
 import {
   computePeerVoiceRange,
   DEFAULT_PRIVATE_VOICE_ZONES,
@@ -18,6 +19,58 @@ import { createWebcamPreviewBlurController } from './webcam-preview-blur.js';
 import { createProximityWebcamController } from './webcam-rtc.js';
 
 export { openWebcamStream, stopWebcamStream };
+
+export const WEBCAM_BLUR_GATE_HTML = `<div id="webcam-blur-gate" class="webcam-blur-gate plaque" role="region" aria-label="Background blur privacy check" data-i18n-aria-label="webcam.blurGateRegionAria" data-mode="preparing" hidden>
+<div class="webcam-blur-gate-head">
+<p id="webcam-blur-gate-title" class="webcam-blur-gate-title" data-i18n="webcam.blurGatePreparingTitle">Preparing background blur</p>
+<button id="webcam-blur-gate-close" type="button" class="button-quiet webcam-blur-gate-close target-min" aria-label="Close preview and keep camera off" data-i18n-aria-label="webcam.blurGateCloseAria"><span aria-hidden="true">&times;</span></button>
+</div>
+<div class="webcam-blur-gate-preview">
+<video id="webcam-blur-gate-video" class="webcam-blur-gate-video is-mirrored" autoplay muted playsinline aria-label="Your webcam preview" data-i18n-aria-label="webcam.selfPreviewAria"></video>
+<span id="webcam-blur-gate-badge" class="webcam-blur-gate-badge" data-i18n="webcam.blurGateNotShared">Not shared yet</span>
+</div>
+<div id="webcam-blur-gate-progress" class="webcam-blur-gate-progress" role="progressbar" aria-labelledby="webcam-blur-gate-title" aria-valuemin="0" aria-valuemax="100" hidden>
+<span class="webcam-blur-gate-progress-bar"></span>
+</div>
+<p id="webcam-blur-gate-body" class="webcam-blur-gate-body" data-i18n="webcam.blurGatePreparingBody">Preparing background blur… Your camera stays private until blur is ready.</p>
+<div id="webcam-blur-gate-actions" class="webcam-blur-gate-actions">
+<button id="webcam-blur-gate-keep-off" type="button" class="webcam-blur-gate-primary" data-i18n="webcam.blurGateKeepOff">Keep camera off</button>
+<button id="webcam-blur-gate-stream-raw" type="button" class="button-quiet webcam-blur-gate-secondary" data-i18n="webcam.blurGateStreamWithoutBlur" hidden>Stream without blur</button>
+</div>
+</div>`;
+
+export const CAMERA_RECOVERY_HTML = `<div id="camera-recovery" class="mic-recovery plaque" role="region" aria-label="Camera recovery" data-i18n-aria-label="webcam.recoveryRegionAria" hidden>
+<div class="mic-recovery-copy">
+<p id="camera-recovery-title" class="mic-recovery-title"></p>
+<p id="camera-recovery-steps" class="mic-recovery-steps"></p>
+</div>
+<div class="mic-recovery-actions">
+<button id="camera-dismiss" type="button" class="button-quiet mic-dismiss" data-i18n="voice.dismiss">Dismiss</button>
+<button id="camera-retry" type="button" class="mic-retry" data-i18n="webcam.retry">Retry camera</button>
+</div>
+</div>`;
+
+export function mountWebcamHud(hudStack = null, doc = document) {
+  const blurGateRoot = mountTemplateRoot({
+    container: hudStack,
+    containerId: 'hud-stack',
+    existingId: 'webcam-blur-gate',
+    html: WEBCAM_BLUR_GATE_HTML,
+    anchorId: 'private-zone-badge',
+    fallbackAnchorIds: ['spotlight-zone-badge', 'active-speaker-pill', 'mic-status'],
+    doc,
+  });
+  const cameraRecovery = mountTemplateRoot({
+    container: hudStack,
+    containerId: 'hud-stack',
+    existingId: 'camera-recovery',
+    html: CAMERA_RECOVERY_HTML,
+    anchorId: 'mic-recovery',
+    fallbackAnchorIds: ['connection-banner'],
+    doc,
+  });
+  return { blurGateRoot, cameraRecovery };
+}
 
 const WEBCAM_ERROR_KEYS = {
   denied: 'webcam.errorDenied',

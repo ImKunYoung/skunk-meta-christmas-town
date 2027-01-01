@@ -357,7 +357,59 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
   </div>
 </div>`;
 
+export const DISTRICT_MAP_SVG_SYMBOLS_HTML = `<defs>
+<pattern id="map-skyway-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+<rect width="6" height="6" fill="#45e3ce" fill-opacity="0.22"/>
+<path d="M0 0 L0 6" fill="none" stroke="#45e3ce" stroke-opacity="0.72" stroke-width="1.4"/>
+</pattern>
+</defs>
+<symbol id="map-pin-trolley" viewBox="-10 -10 20 20">
+<polygon points="0,-6.5 6.5,0 0,6.5 -6.5,0"/>
+</symbol>
+<symbol id="map-pin-cable" viewBox="-10 -10 20 20">
+<rect x="-5.5" y="-5.5" width="11" height="11" rx="1.2"/>
+</symbol>
+<symbol id="map-pin-landmark-undiscovered" viewBox="-10 -10 20 20">
+<circle cx="0" cy="0" r="5"/>
+</symbol>
+<symbol id="map-pin-landmark-discovered" viewBox="-10 -10 20 20">
+<circle cx="0" cy="0" r="6"/>
+<path d="M-2.6 0.2 L-0.7 2.2 L2.9 -2.1" fill="none" stroke="#120b1a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</symbol>
+<symbol id="map-pin-visitor" viewBox="-10 -10 20 20">
+<circle cx="0" cy="0" r="6.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.9"/>
+<circle cx="0" cy="0" r="3.6" fill="currentColor"/>
+</symbol>
+<symbol id="map-pin-npc" viewBox="-10 -10 20 20">
+<circle cx="0" cy="-3.2" r="2.6"/>
+<path d="M-5.2 6.2 C-5.2 2.4 -2.8 0.8 0 0.8 C2.8 0.8 5.2 2.4 5.2 6.2 Z"/>
+</symbol>
+<symbol id="map-pin-alebrije" viewBox="-10 -10 20 20">
+<path d="M0 -7.2 L2.2 -2.2 L7.6 -3.4 L3.4 0.8 L5.6 6.4 L0 3.2 L-5.6 6.4 L-3.4 0.8 L-7.6 -3.4 L-2.2 -2.2 Z"/>
+</symbol>`;
+
+export function mountDistrictMapSymbols(doc = document) {
+  const iconLibrary = doc.querySelector?.('.icon-library') ?? null;
+  if (!iconLibrary) return false;
+  if (iconLibrary.dataset?.mapSymbolsMounted === 'true' || doc.getElementById('map-pin-trolley')) {
+    return false;
+  }
+  const svgWrap =
+    typeof doc.createElementNS === 'function'
+      ? doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      : doc.createElement('svg');
+  svgWrap.innerHTML = DISTRICT_MAP_SVG_SYMBOLS_HTML;
+  while (svgWrap.firstChild) {
+    iconLibrary.append(svgWrap.firstChild);
+  }
+  if (iconLibrary.dataset) {
+    iconLibrary.dataset.mapSymbolsMounted = 'true';
+  }
+  return true;
+}
+
 export function mountDistrictMapModal(container, doc = document) {
+  mountDistrictMapSymbols(doc);
   return mountTemplateRoot({
     container,
     existingId: 'district-map-modal',

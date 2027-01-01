@@ -5,9 +5,11 @@ import {
   createHudRoomSwitcherController,
   HOST_MODERATION_CONTROLS_HTML,
 } from '../src/hud-room-switcher.js';
-import { setLocale, t } from '../src/i18n.js';
-import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
-import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
+import { MESSAGES, setLocale, t } from '../src/i18n.js';
+
+const MESSAGES_EN_HUD = MESSAGES.en;
+const MESSAGES_KO_HUD = MESSAGES.ko;
+
 import { createOfflineChatOutboxController } from '../src/offline-chat-outbox.js';
 import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
