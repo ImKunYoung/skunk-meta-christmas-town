@@ -111,6 +111,7 @@ import {
 import { createRttProbe } from './connection-quality.js';
 import { formatCooldownClock } from './cooldown-clock.js';
 import { createDeferredLoader, showDeferredLoadError } from './deferred-loader.js';
+import { computeEmotePickerPosition } from './emote-picker-position.js';
 import { setFieldErrorState } from './field-error.js';
 import {
   createBackgroundInertController,
@@ -8085,6 +8086,42 @@ export function createHudSession(bridge) {
     syncEmoteControlsState();
   }
 
+  function positionEmotePickerPopover() {
+    if (!emotePickerPopover || emotePickerPopover.hidden) return;
+    const anchorEl = emotePickerToggle ?? emoteBar;
+    const anchorRect = anchorEl?.getBoundingClientRect?.();
+    if (!anchorRect) return;
+    const popoverRect = emotePickerPopover.getBoundingClientRect?.();
+    const popoverWidth = popoverRect?.width || emotePickerPopover.offsetWidth || 0;
+    const popoverHeight = popoverRect?.height || emotePickerPopover.offsetHeight || 0;
+    const viewportWidth = window.innerWidth || document.documentElement?.clientWidth || 0;
+    const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
+    let topBoundary = 8;
+    const promptStackEl = document.getElementById('prompt-stack');
+    const promptRect = promptStackEl?.getBoundingClientRect?.();
+    if (
+      promptRect &&
+      promptRect.height > 0 &&
+      promptRect.width > 0 &&
+      promptRect.bottom <= anchorRect.top + 4
+    ) {
+      topBoundary = Math.max(topBoundary, promptRect.bottom + 6);
+    }
+    const { left, top, placement } = computeEmotePickerPosition({
+      anchorRect,
+      popoverWidth,
+      popoverHeight,
+      viewportWidth,
+      viewportHeight,
+      margin: 8,
+      gap: 6,
+      topBoundary,
+    });
+    emotePickerPopover.style.left = `${left}px`;
+    emotePickerPopover.style.top = `${top}px`;
+    emotePickerPopover.dataset.placement = placement;
+  }
+
   function applyEmotePickerState(open) {
     if (!emotePickerPopover || !emotePickerToggle) return;
     const next = Boolean(open);
@@ -8101,8 +8138,17 @@ export function createHudSession(bridge) {
       else delete emoteBar.dataset.pickerOpen;
     }
     if (next) {
+      positionEmotePickerPopover();
+      window.addEventListener('resize', positionEmotePickerPopover);
+      emoteBar?.addEventListener('scroll', positionEmotePickerPopover, { passive: true });
       const [firstItem] = getFocusableWithin(emotePickerPopover);
       firstItem?.focus({ preventScroll: true });
+    } else {
+      window.removeEventListener('resize', positionEmotePickerPopover);
+      emoteBar?.removeEventListener('scroll', positionEmotePickerPopover);
+      emotePickerPopover.style.left = '';
+      emotePickerPopover.style.top = '';
+      delete emotePickerPopover.dataset.placement;
     }
   }
 
@@ -8644,10 +8690,11 @@ export function createHudSession(bridge) {
 
   function setChatOpen(open) {
     const isOpen = Boolean(open);
-    const isNarrowCoarse =
-      Boolean(coarsePointer?.matches) &&
-      (window.matchMedia?.('(max-width: 420px)')?.matches ?? window.innerWidth <= 420);
-    if (isOpen && isNarrowCoarse && typeof meetingRuntime !== 'undefined') {
+    const isNarrowHud =
+      (Boolean(coarsePointer?.matches) &&
+        (window.matchMedia?.('(max-width: 420px)')?.matches ?? window.innerWidth <= 420)) ||
+      (window.matchMedia?.('(max-width: 650px)')?.matches ?? window.innerWidth <= 650);
+    if (isOpen && isNarrowHud && typeof meetingRuntime !== 'undefined') {
       meetingRuntime?.collapsePanels?.({ restoreFocusTo: [chatToggle] });
     }
     if (!isOpen && !chatBody.hidden && typeof restoreFocusBeforeHide === 'function') {
@@ -10502,7 +10549,10 @@ export function createHudSession(bridge) {
           t('toast.overflowJoinedDetail'),
         );
       }
-      setChatOpen(!coarsePointer.matches);
+      const isNarrowHud =
+        coarsePointer.matches ||
+        (window.matchMedia?.('(max-width: 650px)')?.matches ?? window.innerWidth <= 650);
+      setChatOpen(!isNarrowHud);
       settingsPopoverController?.attachMotionButton();
       arrival.hidden = true;
       arrivalBackgroundInert.setActive(false);

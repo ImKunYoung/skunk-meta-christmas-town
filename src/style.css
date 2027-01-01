@@ -541,9 +541,6 @@ button.avatar-name[aria-expanded="true"] {
 #emote-bar {
   position: relative;
 }
-#emote-bar[data-picker-open="true"] {
-  overflow: visible;
-}
 #emote-bar .emote-picker-toggle svg {
   width: 17px;
   height: 17px;
@@ -555,12 +552,11 @@ button.avatar-name[aria-expanded="true"] {
   color: #ffd99a;
 }
 .emote-picker-popover {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 6px);
-  transform: translateX(-50%);
+  position: fixed;
+  left: 0;
+  top: 0;
   z-index: 25;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - 16px);
   padding: 6px;
   border-radius: 10px;
   background: #1c132b;
