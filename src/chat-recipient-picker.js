@@ -29,6 +29,7 @@ export function createChatRecipientPickerController({
     popover.className = 'chat-recipient-popover';
     popover.setAttribute('role', 'dialog');
     popover.setAttribute('aria-label', t('chat.dmPickerAria'));
+    popover.setAttribute('data-world-wheel-ignore', 'true');
     popover.hidden = true;
 
     const header = document.createElement('div');

@@ -116,6 +116,7 @@
   border-top: 1px solid #b89af533;
   max-height: 112px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: var(--target-gap);

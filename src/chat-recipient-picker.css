@@ -145,6 +145,7 @@
   flex-direction: column;
   gap: 2px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   max-height: 162px;
   scrollbar-width: thin;
 }

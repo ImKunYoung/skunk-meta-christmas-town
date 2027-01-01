@@ -368,6 +368,7 @@ export function createWebcamBubblesHudController({
     }
     if (stripState.expanded !== 'false') {
       strip.dataset.expanded = 'false';
+      delete strip.dataset.worldWheelIgnore;
       stripState.expanded = 'false';
     }
     stripState.privateZone = null;
@@ -842,6 +843,11 @@ export function createWebcamBubblesHudController({
     }
     if (stripState.expanded !== expandedStr) {
       strip.dataset.expanded = expandedStr;
+      if (galleryExpanded) {
+        strip.dataset.worldWheelIgnore = 'true';
+      } else {
+        delete strip.dataset.worldWheelIgnore;
+      }
       stripState.expanded = expandedStr;
     }
     if (stripState.privateZone !== privateZoneStr) {
