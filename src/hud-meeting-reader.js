@@ -473,6 +473,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <div id="meeting-board-stage" class="meeting-board-stage">
       <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria" aria-describedby="meeting-board-hint"></canvas>
       <div id="meeting-board-items-layer" class="meeting-board-items-layer" role="group" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
+      <div id="meeting-board-cursors-layer" class="meeting-board-cursors-layer" aria-hidden="true"></div>
       <div id="meeting-board-viewport-controls" class="meeting-board-viewport-controls" role="group" aria-label="Whiteboard viewport controls" data-i18n-aria-label="meeting.boardViewportAria">
         <button id="meeting-board-zoom-out" type="button" class="meeting-board-viewport-btn target-min" aria-label="Zoom out" data-i18n-aria-label="meeting.boardZoomOutAria">−</button>
         <span id="meeting-board-zoom-label" class="meeting-board-zoom-label">100%</span>
@@ -480,6 +481,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button id="meeting-board-fit" type="button" class="meeting-board-viewport-btn meeting-board-fit-btn target-min" data-i18n="meeting.boardFit">Fit</button>
         <span class="meeting-board-viewport-divider" aria-hidden="true"></span>
         <button id="meeting-board-follow" type="button" class="meeting-board-viewport-btn meeting-board-follow-btn target-min" aria-pressed="false" data-i18n="meeting.boardFollowNoPresenter" disabled>No presenter</button>
+        <button id="meeting-board-cursors-toggle" type="button" class="meeting-board-viewport-btn meeting-board-cursors-btn target-min" aria-pressed="true" data-i18n="meeting.boardCursors">Cursors</button>
       </div>
       <div id="meeting-board-minimap" class="meeting-board-minimap" role="region" aria-label="Whiteboard minimap" data-i18n-aria-label="meeting.boardMinimapAria">
         <canvas id="meeting-board-minimap-canvas" class="meeting-board-minimap-canvas" width="160" height="96" tabindex="0" role="img" aria-label="Whiteboard minimap viewport navigator" data-i18n-aria-label="meeting.boardMinimapCanvasAria" aria-describedby="meeting-board-hint"></canvas>
