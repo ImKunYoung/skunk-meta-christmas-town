@@ -43,6 +43,7 @@ import {
   NAMEPLATE_BASE_Y,
   SIT_ARM_PITCH,
   SIT_BODY_DROP,
+  stepAvatarMotion,
 } from '../src/character.js';
 import {
   beginNameplateFrame,
@@ -3025,4 +3026,266 @@ test('clap and heart emotes clear the torso across their full cycle and floor ri
     );
     local.dispose();
   });
+});
+
+test('createCharacterSystem local avatar binds x, y, z, rotY directly in one frame while remote actors smooth at rate 17/16', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+    camera.position.set(0, 2.5, 6);
+    camera.lookAt(0, 1.2, -12);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    const sys = createCharacterSystem(scene, namesContainer, { initialCapacity: 4 });
+    const remote = sys.add({
+      id: 'remote-smooth',
+      name: 'Remote',
+      color: '#33aaff',
+      x: 0,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    const local = sys.createLocalAvatar({
+      id: 'local-direct',
+      name: 'Local',
+      color: '#ff9900',
+      x: 0,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    local.setVisible(true, { showNameplate: false });
+
+    const meshes = scene.children.filter((c) => c.isInstancedMesh);
+    const ringMesh = meshes.find((m) => m.geometry.type === 'RingGeometry');
+    assert.ok(ringMesh, 'expected root RingGeometry InstancedMesh bucket');
+
+    // Advance both local and remote by the same target delta across 30, 60, 120, and 240 Hz
+    const dtValues = [1 / 30, 1 / 60, 1 / 120, 1 / 240];
+    let targetX = 0;
+    let targetNorth = 8;
+    let targetFloor = 0;
+    let targetAngle = 0;
+    const mat = new Matrix4();
+
+    for (const dt of dtValues) {
+      const prevRemoteX = remote.x;
+      const prevRemoteY = remote.y;
+      const prevRemoteZ = remote.z;
+      const prevRemoteRotY = remote.rotY;
+
+      targetX += 5.1 * dt;
+      targetNorth += 1.5 * dt;
+      targetFloor += 0.25 * dt;
+      targetAngle += 0.35;
+
+      sys.update({
+        id: 'remote-smooth',
+        x: targetX,
+        north: targetNorth,
+        floor: targetFloor,
+        angle: targetAngle,
+        sitting: false,
+      });
+      local.update({
+        x: targetX,
+        north: targetNorth,
+        floor: targetFloor,
+        angle: targetAngle,
+        sitting: false,
+        riding: false,
+      });
+
+      sys.animate(camera, 1280, 720, dt, false);
+
+      // Local avatar is packed at index 1 (after remote at index 0)
+      ringMesh.getMatrixAt(1, mat);
+      const localX = mat.elements[12];
+      const localY = mat.elements[13] - 0.027;
+      const localZ = mat.elements[14];
+      const localRotY = Math.atan2(-mat.elements[2], mat.elements[0]);
+      const expectedRotY = Math.atan2(Math.sin(-targetAngle), Math.cos(-targetAngle));
+
+      assert.ok(
+        Math.abs(localX - targetX) < 1e-6,
+        `dt=${dt}: expected local x=${targetX}, got ${localX}`,
+      );
+      assert.ok(
+        Math.abs(localY - targetFloor) < 1e-4,
+        `dt=${dt}: expected local y=${targetFloor}, got ${localY}`,
+      );
+      assert.ok(
+        Math.abs(localZ - -targetNorth) < 1e-6,
+        `dt=${dt}: expected local z=${-targetNorth}, got ${localZ}`,
+      );
+      assert.ok(
+        Math.abs(
+          Math.atan2(Math.sin(localRotY - expectedRotY), Math.cos(localRotY - expectedRotY)),
+        ) < 1e-5,
+        `dt=${dt}: expected local rotY=${expectedRotY}, got ${localRotY}`,
+      );
+
+      // Remote actor must still smooth at rate = 17 (position) and rate = 16 (turn)
+      const expectedFollow = 1 - Math.exp(-dt * 17);
+      const expectedTurnFollow = 1 - Math.exp(-dt * 16);
+      const expectedRemoteX = prevRemoteX + (targetX - prevRemoteX) * expectedFollow;
+      const expectedRemoteY = prevRemoteY + (targetFloor - prevRemoteY) * expectedFollow;
+      const expectedRemoteZ = prevRemoteZ + (-targetNorth - prevRemoteZ) * expectedFollow;
+      const da = -targetAngle - prevRemoteRotY;
+      const shortestDa = Math.atan2(Math.sin(da), Math.cos(da));
+      const expectedRemoteRotY = prevRemoteRotY + shortestDa * expectedTurnFollow;
+
+      assert.ok(
+        Math.abs(remote.x - expectedRemoteX) < 1e-6,
+        `dt=${dt}: expected remote x=${expectedRemoteX}, got ${remote.x}`,
+      );
+      assert.ok(
+        Math.abs(remote.y - expectedRemoteY) < 1e-6,
+        `dt=${dt}: expected remote y=${expectedRemoteY}, got ${remote.y}`,
+      );
+      assert.ok(
+        Math.abs(remote.z - expectedRemoteZ) < 1e-6,
+        `dt=${dt}: expected remote z=${expectedRemoteZ}, got ${remote.z}`,
+      );
+      assert.ok(
+        Math.abs(remote.rotY - expectedRemoteRotY) < 1e-6,
+        `dt=${dt}: expected remote rotY=${expectedRemoteRotY}, got ${remote.rotY}`,
+      );
+    }
+
+    // Standalone createCharacter fallback: { isLocal: true } binds directly, default smooths at rate 17
+    const localScene = new Scene();
+    const soloLocal = createCharacter(
+      localScene,
+      namesContainer,
+      { id: 'solo-local', name: 'SoloLocal', color: '#ff9900', x: 0, north: 8, floor: 0, angle: 0 },
+      { isLocal: true },
+    );
+    const soloRemoteScene = new Scene();
+    const soloRemote = createCharacter(soloRemoteScene, namesContainer, {
+      id: 'solo-remote',
+      name: 'SoloRemote',
+      color: '#33aaff',
+      x: 0,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    const dt = 1 / 60;
+    soloLocal.update({
+      x: 2.5,
+      north: 10.5,
+      floor: 0.75,
+      angle: 0.6,
+      sitting: false,
+      riding: false,
+    });
+    soloRemote.update({
+      x: 2.5,
+      north: 10.5,
+      floor: 0.75,
+      angle: 0.6,
+      sitting: false,
+      riding: false,
+    });
+    soloLocal.animate(camera, 1280, 720, dt, false);
+    soloRemote.animate(camera, 1280, 720, dt, false);
+
+    const localRoot = localScene.children[0];
+    assert.equal(localRoot.position.x, 2.5);
+    assert.equal(localRoot.position.y, 0.75);
+    assert.equal(localRoot.position.z, -10.5);
+    assert.equal(localRoot.rotation.y, -0.6);
+
+    const remoteRoot = soloRemoteScene.children[0];
+    const follow17 = 1 - Math.exp(-dt * 17);
+    assert.ok(Math.abs(remoteRoot.position.x - 2.5 * follow17) < 1e-6);
+    assert.ok(Math.abs(remoteRoot.position.y - 0.75 * follow17) < 1e-6);
+
+    soloLocal.dispose();
+    soloRemote.dispose();
+    sys.dispose();
+  });
+});
+
+test('riding: true suppresses gait pace during 12.0 m/s transit travel and produces idle computeAvatarPose angles', () => {
+  const dt = 1 / 60;
+  const paceFollow = 1 - Math.exp(-dt * 13);
+  const sitFollow = 1 - Math.exp(-dt * 10);
+  const emoteScratch = { elapsed: 0, env: 0 };
+  const pose = {
+    bodyY: 0,
+    emoteBounce: 0,
+    bodyTilt: 0,
+    legX: [0, 0],
+    kneeX: [0, 0],
+    armX: [0, 0],
+    armZ: [0, 0],
+  };
+
+  // Starting idle and boarding a trolley moving at 12.0 m/s keeps pace === 0 and idle limb angles
+  const state = {
+    x: 0,
+    y: 0.5,
+    z: 0,
+    rotY: 0,
+    targetX: 0,
+    targetY: 0.5,
+    targetZ: 0,
+    targetAngle: 0,
+    sitting: false,
+    riding: true,
+    sitBlend: 0,
+    sitDrop: SIT_BODY_DROP,
+    stride: 0,
+    pace: 0,
+    handRaised: false,
+    activeEmote: null,
+    emoteStartAt: 0,
+  };
+
+  for (let frame = 1; frame <= 60; frame++) {
+    state.targetX = 12.0 * dt * frame;
+    stepAvatarMotion(state, dt, frame * 16.67, 1, 1, paceFollow, sitFollow, false, emoteScratch);
+    assert.equal(state.x, state.targetX, 'direct local binding must have 0m trolley lag');
+    assert.equal(state.pace, 0, 'pace must remain 0 while riding at 12.0 m/s');
+
+    computeAvatarPose(state, emoteScratch, pose);
+    assert.equal(pose.bodyY, 0);
+    assert.equal(pose.legX[0], 0);
+    assert.equal(pose.legX[1], 0);
+    assert.equal(pose.kneeX[0], 0);
+    assert.equal(pose.kneeX[1], 0);
+    assert.equal(pose.armX[0], 0);
+    assert.equal(pose.armX[1], 0);
+    assert.ok(Math.abs(pose.armZ[0] - -0.12) < 1e-6);
+    assert.ok(Math.abs(pose.armZ[1] - 0.12) < 1e-6);
+  }
+
+  // Boarding while running (pace = 1) decays pace smoothly to 0 via paceFollow while keeping emotes active
+  state.pace = 1;
+  state.activeEmote = 'wave';
+  state.emoteStartAt = 1000;
+  for (let frame = 1; frame <= 60; frame++) {
+    state.targetX += 12.0 * dt;
+    stepAvatarMotion(
+      state,
+      dt,
+      1000 + frame * 16.67,
+      1,
+      1,
+      paceFollow,
+      sitFollow,
+      false,
+      emoteScratch,
+    );
+  }
+  assert.equal(state.pace, 0, 'pace must decay smoothly to 0 while riding');
+  assert.ok(emoteScratch.env > 0, 'active emote must remain active while riding');
+  computeAvatarPose(state, emoteScratch, pose);
+  assert.equal(pose.legX[0], 0);
+  assert.equal(pose.legX[1], 0);
+  assert.ok(pose.armX[1] > 2.0, 'wave emote right arm raise must remain active while riding');
 });

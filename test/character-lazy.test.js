@@ -634,3 +634,66 @@ test('createLazyCharacterController routes localAvatar through actors.createLoca
     globalThis.document = prevDocument;
   }
 });
+
+test('animateLocal forwards riding and visualFloor to localAvatar.update and passes isLocal to createCharacter fallback', async () => {
+  const { mod, calls } = createSpyCharacterModule();
+  const createCharOptions = [];
+  const origCreateCharacter = mod.createCharacter;
+  mod.createCharacter = (scene, names, player, options) => {
+    createCharOptions.push(options);
+    return origCreateCharacter(scene, names, player, options);
+  };
+
+  const controller = createLazyCharacterController(null, null, {
+    loadModule: async () => mod,
+    getCameraMode: () => 'third-person',
+  });
+
+  const player = {
+    id: 'local-rider',
+    name: 'Miguel',
+    color: '#ff9900',
+    x: 4,
+    north: 12,
+    floor: 1.5,
+    angle: 0.75,
+  };
+  controller.setLocalPlayer(player);
+  await controller.whenPendingLoad();
+  assert.deepEqual(
+    createCharOptions,
+    [{ isLocal: true }],
+    'standalone createCharacter fallback must receive { isLocal: true }',
+  );
+
+  calls.length = 0;
+  const localUpdate = {
+    x: 0,
+    north: 0,
+    floor: 0,
+    angle: 0,
+    sitting: false,
+    sitDrop: null,
+    riding: true,
+  };
+  controller.animateLocal(null, 1280, 720, 1 / 60, false, player, true, localUpdate, 1.28);
+
+  const updateCall = calls.find(([name]) => name === 'local.update');
+  assert.ok(updateCall, 'expected local.update call');
+  assert.equal(updateCall[1].riding, true, 'animateLocal must forward riding flag');
+  assert.equal(updateCall[1].floor, 1.28, 'animateLocal must forward visualFloor as floor');
+  assert.equal(updateCall[1].x, 4);
+  assert.equal(updateCall[1].north, 12);
+  assert.equal(updateCall[1].angle, 0.75);
+
+  // Omitting visualFloor falls back to player.floor
+  calls.length = 0;
+  localUpdate.riding = false;
+  controller.animateLocal(null, 1280, 720, 1 / 60, false, player, true, localUpdate);
+  const fallbackCall = calls.find(([name]) => name === 'local.update');
+  assert.ok(fallbackCall, 'expected local.update call');
+  assert.equal(fallbackCall[1].riding, false);
+  assert.equal(fallbackCall[1].floor, 1.5, 'omitting visualFloor must fall back to player.floor');
+
+  controller.clear();
+});
