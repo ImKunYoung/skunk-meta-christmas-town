@@ -60,6 +60,8 @@ import {
   applyObjectTextureFiltering,
   clampAnisotropy,
   getRendererMaxAnisotropy,
+  setRuntimePbrAnisotropy,
+  setRuntimeSoftwareRenderer,
 } from './texture-filtering.js';
 import { createTwilightEnvironmentController } from './twilight-env.js';
 import {
@@ -1312,7 +1314,15 @@ export function createWorld(canvas, names, initialGraphics) {
   const softwareRenderer = isSoftwareWebglRenderer(readWebglRendererInfo(renderer.getContext?.()));
   const effectiveMaxAnisotropy = softwareRenderer ? 1 : maxAnisotropy;
   let effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, effectiveMaxAnisotropy);
+  setRuntimeSoftwareRenderer(softwareRenderer);
+  setRuntimePbrAnisotropy(effectiveAnisotropy, effectiveMaxAnisotropy);
   const surfaceTextureTargets = new Set();
+  const registerSurfaceTextureTarget = (target) => {
+    if (!target) return;
+    surfaceTextureTargets.add(target);
+    applyObjectTextureFiltering(target, effectiveAnisotropy, effectiveMaxAnisotropy);
+  };
+  let disposeSharedCityPbr = null;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   let cityStats = { batches: 0, nodes: 0 };
@@ -1507,10 +1517,14 @@ export function createWorld(canvas, names, initialGraphics) {
   };
   const mountRuntimeBenches = (defs = benchDefs) => {
     if (disposed || !expansionOverlaysModule) return null;
+    if (runtimeBenches?.mesh) surfaceTextureTargets.delete(runtimeBenches.mesh);
     runtimeBenches?.dispose();
     runtimeBenches = expansionOverlaysModule.createRuntimeBenches(scene, defs);
-    if (runtimeBenches?.mesh && applyAltitudeFog) {
-      applyAltitudeFog(runtimeBenches.mesh, altitudeFogStrength);
+    if (runtimeBenches?.mesh) {
+      if (applyAltitudeFog) {
+        applyAltitudeFog(runtimeBenches.mesh, altitudeFogStrength);
+      }
+      registerSurfaceTextureTarget(runtimeBenches.mesh);
     }
     return runtimeBenches;
   };
@@ -1545,12 +1559,15 @@ export function createWorld(canvas, names, initialGraphics) {
       };
       const disposeOverlays = overlays.dispose.bind(overlays);
       overlays.dispose = () => {
+        if (runtimeBenches?.mesh) surfaceTextureTargets.delete(runtimeBenches.mesh);
         runtimeBenches?.dispose();
         runtimeBenches = null;
+        surfaceTextureTargets.delete(overlays.group);
         disposeOverlays();
       };
       lastDistrictDefs.ov = initialDefs;
       expansionOverlays = overlays;
+      registerSurfaceTextureTarget(expansionOverlays.group);
       expansionOverlays.updateLod?.(camera.position, graphics);
       mountRuntimeBenches(benchDefs);
       return expansionOverlays;
@@ -1570,6 +1587,7 @@ export function createWorld(canvas, names, initialGraphics) {
       assign(rt);
       lastDistrictDefs[key] = initialDefs;
       wrapAltitudeFogMount(rt, applyAltitudeFogToCity);
+      registerSurfaceTextureTarget(rt.group);
       rt.updateLod(camera.position, graphics);
       return rt;
     });
@@ -1652,6 +1670,9 @@ export function createWorld(canvas, names, initialGraphics) {
     getParticleDensity: () => graphics.particleDensity,
     onTransit: (system) => {
       transitSystem = system;
+      if (system?.textureTargets) {
+        registerSurfaceTextureTarget(system.textureTargets);
+      }
     },
     onNpcs: (system) => {
       npcSystem = system;
@@ -1678,6 +1699,8 @@ export function createWorld(canvas, names, initialGraphics) {
 
   function applyTextureFiltering() {
     effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, effectiveMaxAnisotropy);
+    setRuntimePbrAnisotropy(effectiveAnisotropy, effectiveMaxAnisotropy);
+    cityPbr?.setMaxAnisotropy(effectiveAnisotropy);
     screens.setAnisotropy(effectiveAnisotropy);
     alebrijes?.setAnisotropy?.(effectiveAnisotropy, effectiveMaxAnisotropy);
     for (const target of surfaceTextureTargets) {
@@ -2081,7 +2104,6 @@ export function createWorld(canvas, names, initialGraphics) {
       applyPixelRatio();
       applyParticleDensity();
       applyTextureFiltering();
-      cityPbr?.setMaxAnisotropy(effectiveAnisotropy);
       if (camera.far !== graphics.drawDistance) {
         camera.far = graphics.drawDistance;
         camera.updateProjectionMatrix();
@@ -2414,8 +2436,9 @@ export function createWorld(canvas, names, initialGraphics) {
             createCityFarLodController,
             createMoodAtmosphereController,
           },
-          { createCityPbrManager },
+          { createCityPbrManager, disposeSharedCityPbrSets },
         ] = await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
+        disposeSharedCityPbr = disposeSharedCityPbrSets;
         cityTriplanarHelpers = {
           applyCityTriplanarShader,
           getCityTriplanarLutsAsync,
@@ -2686,6 +2709,9 @@ export function createWorld(canvas, names, initialGraphics) {
 
       cityPbr?.dispose();
       cityPbr = null;
+      disposeSharedCityPbr?.();
+      disposeSharedCityPbr = null;
+      surfaceTextureTargets.clear();
       disposeCityTriplanarLuts();
 
       twilightEnv.dispose();

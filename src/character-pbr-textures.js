@@ -16,8 +16,14 @@ import {
   registerCharacterPbrLifecycle,
   resetCharacterPbrLifecycleRefCount,
 } from './character-pbr-lifecycle.js';
+import {
+  clampAnisotropy,
+  getRuntimePbrAnisotropy,
+  registerRuntimePbrAnisotropyListener,
+} from './texture-filtering.js';
 
 const TEX_SIZE = 64;
+let activeAnisotropy = getRuntimePbrAnisotropy();
 
 function clampByte(value) {
   return value <= 0 ? 0 : value >= 255 ? 255 : Math.round(value);
@@ -37,6 +43,7 @@ function createDataTexture(data, size, { colorSpace = NoColorSpace, wrap = Repea
   tex.generateMipmaps = true;
   tex.minFilter = LinearMipmapLinearFilter;
   tex.magFilter = LinearFilter;
+  tex.anisotropy = activeAnisotropy;
   tex.needsUpdate = true;
   return tex;
 }
@@ -291,6 +298,57 @@ export function registerCharacterPbrRebindListener(listener) {
   };
 }
 
+function getAllCachedCharacterPbrTextures(bundle) {
+  if (!bundle) return [];
+  const textures = [];
+  const groups = [
+    bundle.fabric,
+    bundle.bone,
+    bundle.leather,
+    bundle.straw,
+    bundle.wood,
+    bundle.brushedMetal,
+  ];
+  for (const group of groups) {
+    if (group?.map) textures.push(group.map);
+    if (group?.roughnessMap) textures.push(group.roughnessMap);
+    if (group?.bumpMap) textures.push(group.bumpMap);
+  }
+  if (bundle.contactShadow) {
+    textures.push(bundle.contactShadow);
+  }
+  return textures;
+}
+
+function syncCachedTexturesAnisotropy(bundle, anisotropy) {
+  if (!bundle) return 0;
+  let updated = 0;
+  for (const tex of getAllCachedCharacterPbrTextures(bundle)) {
+    if (tex.anisotropy !== anisotropy) {
+      tex.anisotropy = anisotropy;
+      tex.needsUpdate = true;
+      updated += 1;
+    }
+  }
+  return updated;
+}
+
+export function getCharacterPbrAnisotropy() {
+  return activeAnisotropy;
+}
+
+export function setCharacterPbrAnisotropy(anisotropy = 1, maxAnisotropy) {
+  const next =
+    maxAnisotropy !== undefined
+      ? clampAnisotropy(anisotropy, maxAnisotropy)
+      : Number.isFinite(anisotropy)
+        ? Math.max(1, anisotropy)
+        : 1;
+  activeAnisotropy = next;
+  syncCachedTexturesAnisotropy(cachedTextures, activeAnisotropy);
+  return activeAnisotropy;
+}
+
 export function getCharacterPbrTextures() {
   if (!cachedTextures) {
     if (contactShadowDisposed) {
@@ -307,6 +365,7 @@ export function getCharacterPbrTextures() {
       brushedMetal: buildBrushedMetalTextures(),
       contactShadow: buildContactShadowTexture(),
     };
+    syncCachedTexturesAnisotropy(cachedTextures, activeAnisotropy);
     contactShadowMat.alphaMap = cachedTextures.contactShadow;
     contactShadowMat.needsUpdate = true;
     notifyRebindListeners(cachedTextures);
@@ -355,4 +414,8 @@ export function disposeCharacterPbrTextures() {
 registerCharacterPbrLifecycle({
   ensureActive: getCharacterPbrTextures,
   dispose: disposeCharacterPbrTextures,
+});
+
+registerRuntimePbrAnisotropyListener((anisotropy) => {
+  setCharacterPbrAnisotropy(anisotropy);
 });

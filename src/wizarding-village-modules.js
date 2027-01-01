@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
-import { getCharacterPbrTextures } from './character-pbr-textures.js';
+import { applySharedCityPbrToMaterial } from './city-pbr.js';
 import { GRAPHICS_PRESETS, scaleParticleCount } from './graphics.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
@@ -99,26 +99,27 @@ function resolveWizardingLodDistances(graphicsSettings) {
   return { lodDist, nearCullDist, farCullDist };
 }
 
+const WIZARDING_MATERIAL_PBR_SETS = Object.freeze({
+  'cobble-stone': 'paving',
+  'aged-brick': 'masonry',
+  'dark-timber': 'wood',
+  'slate-roof': 'masonry',
+  'wrought-iron': 'metal',
+});
+
 function getWizardingMaterialPreset(key) {
-  const { bone: stonePbr, brushedMetal: ironPbr } = getCharacterPbrTextures();
   switch (key) {
     case 'cobble-stone':
       return {
         color: 0x736b7b,
         roughness: 0.86,
         metalness: 0.04,
-        roughnessMap: stonePbr.roughnessMap,
-        bumpMap: stonePbr.bumpMap,
-        bumpScale: 0.026,
       };
     case 'aged-brick':
       return {
         color: 0xffffff,
         roughness: 0.82,
         metalness: 0.03,
-        roughnessMap: stonePbr.roughnessMap,
-        bumpMap: stonePbr.bumpMap,
-        bumpScale: 0.022,
       };
     case 'dark-timber':
       return {
@@ -131,18 +132,12 @@ function getWizardingMaterialPreset(key) {
         color: 0x262e42,
         roughness: 0.66,
         metalness: 0.14,
-        roughnessMap: stonePbr.roughnessMap,
-        bumpMap: stonePbr.bumpMap,
-        bumpScale: 0.018,
       };
     case 'wrought-iron':
       return {
         color: 0x1b1e28,
         roughness: 0.42,
         metalness: 0.74,
-        roughnessMap: ironPbr.roughnessMap,
-        bumpMap: ironPbr.bumpMap,
-        bumpScale: 0.015,
       };
     case 'bay-window-glow':
       return {
@@ -1637,6 +1632,10 @@ export function buildWizardingVillageModules(scene, moduleDefs = [], options = {
     castShadow: false,
     receiveShadow: false,
     onCreateMaterial(material, key) {
+      const pbrSet = WIZARDING_MATERIAL_PBR_SETS[key];
+      if (pbrSet) {
+        applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true });
+      }
       if (WIZARDING_EMISSIVE_MATERIALS.has(key)) {
         material.userData.altitudeFogEmissive = true;
       }

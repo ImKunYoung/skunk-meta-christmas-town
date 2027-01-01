@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  getRuntimePbrAnisotropy,
+  isRuntimeSoftwareRenderer,
+  registerRuntimePbrAnisotropyListener,
+} from './texture-filtering.js';
 
 export const CITY_PBR_SETS = Object.freeze({
   plaster: Object.freeze({
@@ -862,3 +867,158 @@ export function createCityPbrManager({
     },
   };
 }
+
+const sharedRuntimeBundles = new Map();
+const sharedRuntimeTextures = new Set();
+let sharedRuntimeAnisotropy = getRuntimePbrAnisotropy();
+let sharedRuntimeSoftwareRenderer = isRuntimeSoftwareRenderer();
+
+export function getSharedCityPbrAnisotropy() {
+  return sharedRuntimeSoftwareRenderer ? 1 : sharedRuntimeAnisotropy;
+}
+
+export function setSharedCityPbrAnisotropy(requested, renderer = null) {
+  sharedRuntimeAnisotropy = clampTextureAnisotropy(requested, renderer);
+  const effective = getSharedCityPbrAnisotropy();
+  for (const bundle of sharedRuntimeBundles.values()) {
+    const targetAniso = bundle.softwareRenderer ? 1 : effective;
+    for (const tex of [bundle.albedo, bundle.normal, bundle.orm]) {
+      if (tex && tex.anisotropy !== targetAniso) {
+        tex.anisotropy = targetAniso;
+        tex.needsUpdate = true;
+      }
+    }
+  }
+  return effective;
+}
+
+export function getSharedCityPbrSet(
+  setId,
+  { softwareRenderer = sharedRuntimeSoftwareRenderer, size = CITY_PBR_TEXTURE_SIZE } = {},
+) {
+  const spec = CITY_PBR_SETS[setId];
+  if (!spec) return null;
+  const isSw = Boolean(softwareRenderer);
+  const key = `${setId}|${isSw ? 'sw' : 'hw'}|${size}`;
+  const existing = sharedRuntimeBundles.get(key);
+  if (existing) return existing;
+
+  const generated = synthesizeCityPbrSet(setId, {
+    size,
+    includePbrMaps: !isSw,
+  });
+  if (!generated?.albedo) return null;
+
+  const targetAniso = isSw ? 1 : getSharedCityPbrAnisotropy();
+  const { albedo, normal = null, orm = null } = generated;
+  configurePbrTexture(albedo, {
+    colorSpace: THREE.SRGBColorSpace,
+    anisotropy: targetAniso,
+    channel: 0,
+  });
+  albedo.name = `CocoRuntimePBR_${setId}_albedo`;
+  sharedRuntimeTextures.add(albedo);
+
+  if (normal) {
+    configurePbrTexture(normal, {
+      colorSpace: THREE.NoColorSpace,
+      anisotropy: targetAniso,
+      channel: 0,
+    });
+    normal.name = `CocoRuntimePBR_${setId}_normal`;
+    sharedRuntimeTextures.add(normal);
+  }
+  if (orm) {
+    configurePbrTexture(orm, {
+      colorSpace: THREE.NoColorSpace,
+      anisotropy: targetAniso,
+      channel: 0,
+    });
+    orm.name = `CocoRuntimePBR_${setId}_orm`;
+    sharedRuntimeTextures.add(orm);
+  }
+
+  const bundle = { spec, albedo, normal, orm, softwareRenderer: isSw };
+  sharedRuntimeBundles.set(key, bundle);
+  return bundle;
+}
+
+export function getSharedCityPbrTextures() {
+  return [...sharedRuntimeTextures];
+}
+
+export function applySharedCityPbrToMaterial(
+  material,
+  setId,
+  {
+    worldSpace = true,
+    macroVariation = true,
+    preserveRoughness = false,
+    softwareRenderer = sharedRuntimeSoftwareRenderer,
+  } = {},
+) {
+  if (!material?.isMeshStandardMaterial) return material;
+  const isSw = Boolean(softwareRenderer);
+  const bundle = getSharedCityPbrSet(setId, { softwareRenderer: isSw });
+  if (!bundle) return material;
+
+  const { spec, albedo, normal, orm } = bundle;
+  material.map = albedo;
+  if (!isSw) {
+    const baseRoughness =
+      typeof material.userData?.pbrBaseRoughness === 'number'
+        ? material.userData.pbrBaseRoughness
+        : material.roughness;
+    const baseMetalness =
+      typeof material.userData?.pbrBaseMetalness === 'number'
+        ? material.userData.pbrBaseMetalness
+        : material.metalness;
+    material.normalMap = normal;
+    material.normalScale = new THREE.Vector2(spec.normalScale, spec.normalScale);
+    material.roughnessMap = orm;
+    if (!preserveRoughness && Number.isFinite(baseRoughness) && spec.roughnessMapMean > 0) {
+      material.roughness = Math.min(1, baseRoughness / spec.roughnessMapMean);
+    }
+    if (spec.useMetalnessMap) {
+      material.metalnessMap = orm;
+      if (Number.isFinite(baseMetalness) && spec.metalnessMapMean > 0) {
+        material.metalness = Math.min(1, baseMetalness / spec.metalnessMapMean);
+      }
+    }
+    material.aoMap = orm;
+    material.aoMapIntensity = spec.aoIntensity;
+    if (worldSpace) {
+      applyPbrWorldSpaceShader(material, { macroVariation });
+    }
+    material.userData = {
+      ...material.userData,
+      pbrSet: setId,
+      pbrBaseRoughness: baseRoughness,
+      pbrBaseMetalness: baseMetalness,
+    };
+  } else {
+    material.normalMap = null;
+    material.roughnessMap = null;
+    material.metalnessMap = null;
+    material.aoMap = null;
+    if (worldSpace) {
+      applyPbrWorldSpaceShader(material, { macroVariation: false });
+    }
+    material.userData = { ...material.userData, pbrSet: setId };
+  }
+  material.needsUpdate = true;
+  return material;
+}
+
+export function disposeSharedCityPbrSets() {
+  for (const tex of sharedRuntimeTextures) {
+    tex?.dispose?.();
+  }
+  sharedRuntimeTextures.clear();
+  sharedRuntimeBundles.clear();
+}
+
+registerRuntimePbrAnisotropyListener((anisotropy, softwareRenderer) => {
+  sharedRuntimeSoftwareRenderer = Boolean(softwareRenderer);
+  setSharedCityPbrAnisotropy(anisotropy);
+});
