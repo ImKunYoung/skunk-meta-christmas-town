@@ -144,6 +144,7 @@ import {
   validateWebcamRtcSignal,
 } from '../shared/webcam.js';
 import { listenerAuthorities } from './addresses.js';
+import { createJsonValidator } from './json-validator.js';
 import { createLinkPreviewService } from './link-preview.js';
 
 const CHAT_INTERVAL = 420;
@@ -415,7 +416,10 @@ function hasZipMagicBytes(buffer) {
   );
 }
 
-function decodeValidatedChatAssetUpload(input, { maxBytes, invalidError, tooLargeError }) {
+async function decodeValidatedChatAssetUpload(
+  input,
+  { maxBytes, invalidError, tooLargeError, jsonValidator = null },
+) {
   const rawDeclaredMime = typeof input.mimeType === 'string' ? input.mimeType.trim() : '';
   const rawFilename = typeof input.filename === 'string' ? input.filename.trim() : '';
   const resolvedMime = resolveChatAttachmentMime(rawDeclaredMime, rawFilename);
@@ -470,18 +474,35 @@ function decodeValidatedChatAssetUpload(input, { maxBytes, invalidError, tooLarg
     if (buffer.includes(0)) {
       return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
     }
-    let decodedText = '';
-    try {
-      decodedText = UTF8_FATAL_DECODER.decode(buffer);
-    } catch {
-      return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
-    }
     if (resolvedMime === 'application/json') {
+      if (jsonValidator) {
+        const validation = await jsonValidator.validateJsonBuffer(buffer);
+        if (!validation.ok) {
+          if (validation.reason === 'invalid_json') {
+            return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+          }
+          if (validation.reason === 'queue_full') {
+            return { ok: false, response: { status: 503, error: 'validation_busy' } };
+          }
+          if (validation.reason === 'timeout') {
+            return { ok: false, response: { status: 503, error: 'validation_timeout' } };
+          }
+          return { ok: false, response: { status: 503, error: 'unavailable' } };
+        }
+        return { ok: true, buffer, mimeType: resolvedMime, kind: 'file' };
+      }
       try {
+        const decodedText = UTF8_FATAL_DECODER.decode(buffer);
         JSON.parse(decodedText);
       } catch {
         return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
       }
+      return { ok: true, buffer, mimeType: resolvedMime, kind: 'file' };
+    }
+    try {
+      UTF8_FATAL_DECODER.decode(buffer);
+    } catch {
+      return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
     }
     return { ok: true, buffer, mimeType: resolvedMime, kind: 'file' };
   }
@@ -959,6 +980,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const ownedLinkPreviewService = !options.linkPreviewService;
   const linkPreviewService =
     options.linkPreviewService ?? createLinkPreviewService(options.linkPreviewOptions);
+  const ownedJsonValidator = !options.jsonValidator;
+  const jsonValidator = options.jsonValidator ?? createJsonValidator(options.jsonValidatorOptions);
   const knownSameOrigins = new Set();
   if (publicOrigin?.origin) {
     knownSameOrigins.add(publicOrigin.origin.toLowerCase());
@@ -6400,7 +6423,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return { status: 200 };
     }
 
-    function uploadChatAsset(sessionToken, body) {
+    async function uploadChatAsset(sessionToken, body) {
       const entry = findPeerBySessionToken(sessionToken);
       if (!entry) return { status: 401, error: 'unauthorized' };
       const { peer } = entry;
@@ -6410,13 +6433,21 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!body || typeof body !== 'object') {
         return { status: 400, error: 'image_invalid' };
       }
-      const decoded = decodeValidatedChatAssetUpload(body, {
+      const decoded = await decodeValidatedChatAssetUpload(body, {
         maxBytes: CHAT_IMAGE_MAX_BYTES,
         invalidError: 'image_invalid',
         tooLargeError: 'image_too_large',
+        jsonValidator,
       });
       if (!decoded.ok) {
         return decoded.response;
+      }
+      if (closed || disposed) {
+        return { status: 503, error: 'unavailable' };
+      }
+      const currentEntry = findPeerBySessionToken(sessionToken);
+      if (!currentEntry || currentEntry.peer.player.id !== peer.player.id) {
+        return { status: 401, error: 'unauthorized' };
       }
       const { buffer, mimeType: detectedMime, kind } = decoded;
       const isImage = kind === 'image';
@@ -10806,8 +10837,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
     if (ownedLinkPreviewService) {
       linkPreviewService.close?.();
     }
+    const jsonValidatorClose = ownedJsonValidator
+      ? Promise.resolve(jsonValidator.close?.())
+      : Promise.resolve();
     for (const socket of wss.clients) socket.terminate();
     wss.close();
+    return jsonValidatorClose;
   }
 
   function resolveMeetingDeckRoom(roomId) {
@@ -10871,7 +10906,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return resolved.room.authorizeChatAssetUpload(sessionToken);
   }
 
-  function uploadChatAsset({ roomId, sessionToken, body }) {
+  async function uploadChatAsset({ roomId, sessionToken, body }) {
     const resolved = resolveMeetingDeckRoom(roomId);
     if (!resolved.ok) return resolved.response;
     return resolved.room.uploadChatAsset(sessionToken, body);
