@@ -673,8 +673,8 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
     'expected all primitives in ciudad.glb to use KHR_draco_mesh_compression',
   );
   assert.ok(
-    stats.rawBytes < 1_750_000,
-    `expected raw GLB size under 1,750,000 B (world-space PBR without TEXCOORD_0), got ${stats.rawBytes} B`,
+    stats.rawBytes < 1_680_000,
+    `expected raw GLB size under 1,680,000 B (world-space PBR without TEXCOORD_0), got ${stats.rawBytes} B`,
   );
   assert.ok(
     stats.jsonBytes < 813_152,
@@ -704,14 +704,14 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
   );
 });
 
-test('public/assets/ciudad.glb omits instanced node names, rounds TRS floats to 4 decimals, omits identity TRS, and keeps unit quaternions', () => {
+test('public/assets/ciudad.glb omits instanced node names, rounds translation/scale to 3 decimals and rotation to 4 decimals, omits identity TRS, and keeps unit quaternions', () => {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const stats = inspectGlb(buf);
   const { gltf } = parseGlb(buf);
 
   assert.ok(
-    stats.rawBytes < 1_750_000,
-    `expected compact world-space PBR ciudad.glb raw size < 1,750,000 B, got ${stats.rawBytes} B`,
+    stats.rawBytes < 1_680_000,
+    `expected compact world-space PBR ciudad.glb raw size < 1,680,000 B, got ${stats.rawBytes} B`,
   );
 
   const consolidatedNodes = [];
@@ -733,14 +733,15 @@ test('public/assets/ciudad.glb omits instanced node names, rounds TRS floats to 
     for (const field of ['translation', 'rotation', 'scale']) {
       const values = node[field];
       if (!values) continue;
+      const maxFracDigits = field === 'rotation' ? 4 : 3;
       for (const value of values) {
         assert.ok(!Object.is(value, -0), `expected ${field} to normalize -0 to 0`);
         const str = String(value);
         const dotIdx = str.indexOf('.');
         const fracDigits = dotIdx === -1 ? 0 : str.length - dotIdx - 1;
         assert.ok(
-          fracDigits <= 4,
-          `expected ${field} value ${value} to have at most 4 fractional digits, got ${fracDigits}`,
+          fracDigits <= maxFracDigits,
+          `expected ${field} value ${value} to have at most ${maxFracDigits} fractional digits, got ${fracDigits}`,
         );
       }
     }
@@ -1104,7 +1105,7 @@ test('optimizeCityGlbBuffer handles instanced pass-through with bufferView dedup
   assert.equal(Buffer.compare(outBytes, encoded.bytes), 0);
 });
 
-test('optimizeCityGlbBuffer omits instanced node names, rounds TRS to 4 decimals, omits identity TRS, and preserves unit-length quaternions idempotently', async () => {
+test('optimizeCityGlbBuffer omits instanced node names, rounds translation/scale to 3 decimals and rotation to 4 decimals, omits identity TRS, and preserves unit-length quaternions idempotently', async () => {
   const encModule = await draco3d.createEncoderModule({});
   const triPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
   const triNorm = new Float32Array([0, 0, 1, 0.3, 0, 0.9539392, 0, 0.3, 0.9539392]);
@@ -1159,8 +1160,8 @@ test('optimizeCityGlbBuffer omits instanced node names, rounds TRS to 4 decimals
   assert.equal(gltf.nodes.length, 2);
   assert.deepEqual(gltf.nodes[0], { mesh: 0 });
   assert.equal(gltf.nodes[1].name, undefined);
-  assert.deepEqual(gltf.nodes[1].translation, [-3.82, 0, 6.1235]);
-  assert.deepEqual(gltf.nodes[1].scale, [0.57, 1.2346, 0.57]);
+  assert.deepEqual(gltf.nodes[1].translation, [-3.82, 0, 6.123]);
+  assert.deepEqual(gltf.nodes[1].scale, [0.57, 1.235, 0.57]);
   assert.deepEqual(gltf.nodes[1].rotation, [0, 0.5, 0, 0.866]);
   assert.ok(!Object.is(gltf.nodes[1].translation[1], -0));
   const norm = Math.hypot(...gltf.nodes[1].rotation);
@@ -4357,12 +4358,12 @@ test('optimizeCityGlbBuffer bakes low-vertex high-count archetypes within vertex
   assert.equal(gltf.meshes.length, 8, `expected 8 output meshes, got ${gltf.meshes.length}`);
 });
 
-test('public/assets/ciudad.glb stays under 1,750,000 B with smooth curved normals and art scripts instance station gallery rails with 6 CocoSpire archetypes', () => {
+test('public/assets/ciudad.glb stays under 1,680,000 B with smooth curved normals and art scripts instance station gallery rails with 6 CocoSpire archetypes', () => {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const stats = inspectGlb(buf);
   assert.ok(
-    stats.rawBytes < 1_750_000,
-    `expected public/assets/ciudad.glb rawBytes < 1,750,000 B, got ${stats.rawBytes} B`,
+    stats.rawBytes < 1_680_000,
+    `expected public/assets/ciudad.glb rawBytes < 1,680,000 B, got ${stats.rawBytes} B`,
   );
   assert.ok(
     stats.brotliBytes < 1_150_000,

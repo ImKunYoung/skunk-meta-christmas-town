@@ -1,3 +1,7 @@
+import { performance } from 'node:perf_hooks';
+import { createDistrictMap } from '../../src/district-map.js';
+import { buildMapGeometry } from '../../src/map-geometry.js';
+
 /**
  * Builds a lightweight mock DOM with operation counters for exercising
  * createDistrictMap visitor pin updates without a browser.
@@ -5,15 +9,49 @@
 export function createDistrictMapMockDom() {
   const counters = {
     createElementNS: 0,
+    createElement: 0,
+    addEventListener: 0,
+    replaceChildren: 0,
     setAttribute: 0,
+    removeAttribute: 0,
+    classListToggle: 0,
     modalAriaWrites: 0,
     modalTransformWrites: 0,
-    classListToggle: 0,
-    replaceChildren: 0,
+    modalPinSetAttribute: new Map(),
+    modalPinRemoveAttribute: new Map(),
+    modalPinClassListToggle: 0,
+    sidebarReplaceChildren: 0,
+    detailMetaReplaceChildren: 0,
+    waypointReplaceChildren: 0,
+    detailCardOffsetHeightReads: 0,
+    detailCardHeightWrites: 0,
   };
-  const byId = new Map();
 
-  function makeClassList() {
+  function resetCounters() {
+    counters.createElementNS = 0;
+    counters.createElement = 0;
+    counters.addEventListener = 0;
+    counters.replaceChildren = 0;
+    counters.setAttribute = 0;
+    counters.removeAttribute = 0;
+    counters.classListToggle = 0;
+    counters.modalAriaWrites = 0;
+    counters.modalTransformWrites = 0;
+    counters.modalPinSetAttribute.clear();
+    counters.modalPinRemoveAttribute.clear();
+    counters.modalPinClassListToggle = 0;
+    counters.sidebarReplaceChildren = 0;
+    counters.detailMetaReplaceChildren = 0;
+    counters.waypointReplaceChildren = 0;
+    counters.detailCardOffsetHeightReads = 0;
+    counters.detailCardHeightWrites = 0;
+  }
+
+  const byId = new Map();
+  const docListeners = new Map();
+  const docState = { activeElement: null };
+
+  function makeClassList(el) {
     const set = new Set();
     return {
       add(...names) {
@@ -24,6 +62,9 @@ export function createDistrictMapMockDom() {
       },
       toggle(name, force) {
         counters.classListToggle += 1;
+        if (el.classList.contains('visitor-pin')) {
+          counters.modalPinClassListToggle += 1;
+        }
         if (force === undefined) {
           if (set.has(name)) {
             set.delete(name);
@@ -46,13 +87,15 @@ export function createDistrictMapMockDom() {
         set.clear();
         for (const part of String(str).split(/\s+/).filter(Boolean)) set.add(part);
       },
+      _el: el,
     };
   }
 
   function createEl(tag, ns = null) {
     const attrs = new Map();
-    const children = [];
+    const listeners = new Map();
     const styleProps = new Map();
+    const children = [];
     const el = {
       tagName: tag.toUpperCase(),
       namespaceURI: ns,
@@ -65,12 +108,17 @@ export function createDistrictMapMockDom() {
       dataset: {},
       parentElement: null,
       children,
+      removedCount: 0,
       get offsetHeight() {
+        if (el.id === 'map-detail-card') counters.detailCardOffsetHeightReads += 1;
         return el.hidden ? 0 : 120;
       },
       style: {
         width: '',
         setProperty(k, v) {
+          if (el.id === 'district-map-stage' && k === '--detail-card-height') {
+            counters.detailCardHeightWrites += 1;
+          }
           styleProps.set(k, String(v));
         },
         removeProperty(k) {
@@ -80,7 +128,7 @@ export function createDistrictMapMockDom() {
           return styleProps.get(k) ?? '';
         },
       },
-      classList: makeClassList(),
+      classList: null,
       get className() {
         return el.classList.value;
       },
@@ -92,6 +140,10 @@ export function createDistrictMapMockDom() {
         if (el.classList.contains('visitor-pin')) {
           if (name === 'aria-label') counters.modalAriaWrites += 1;
           if (name === 'transform') counters.modalTransformWrites += 1;
+          counters.modalPinSetAttribute.set(
+            name,
+            (counters.modalPinSetAttribute.get(name) ?? 0) + 1,
+          );
         }
         const str = String(val);
         attrs.set(name, str);
@@ -108,6 +160,13 @@ export function createDistrictMapMockDom() {
         return attrs.has(name);
       },
       removeAttribute(name) {
+        counters.removeAttribute += 1;
+        if (el.classList.contains('visitor-pin')) {
+          counters.modalPinRemoveAttribute.set(
+            name,
+            (counters.modalPinRemoveAttribute.get(name) ?? 0) + 1,
+          );
+        }
         attrs.delete(name);
       },
       append(...nodes) {
@@ -119,28 +178,68 @@ export function createDistrictMapMockDom() {
       },
       replaceChildren(...nodes) {
         counters.replaceChildren += 1;
-        for (const c of children) c.parentElement = null;
+        if (el.id === 'modal-visitors-list') counters.sidebarReplaceChildren += 1;
+        if (el.id === 'map-detail-meta') counters.detailMetaReplaceChildren += 1;
+        if (el.id === 'modal-map-waypoint' || el.id === 'map-waypoint') {
+          counters.waypointReplaceChildren += 1;
+        }
+        for (const child of children) {
+          child.parentElement = null;
+          child.removedCount += 1;
+          if (docState.activeElement === child) docState.activeElement = doc.body;
+        }
         children.length = 0;
         if (nodes.length) el.append(...nodes);
       },
       remove() {
         if (!el.parentElement) return;
-        const idx = el.parentElement.children.indexOf(el);
-        if (idx >= 0) el.parentElement.children.splice(idx, 1);
+        const siblings = el.parentElement.children;
+        const idx = siblings.indexOf(el);
+        if (idx >= 0) siblings.splice(idx, 1);
         el.parentElement = null;
+        el.removedCount += 1;
+        if (docState.activeElement === el) docState.activeElement = doc.body;
       },
-      addEventListener() {},
-      focus() {},
+      addEventListener(type, fn) {
+        counters.addEventListener += 1;
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      dispatchEvent(type, event = {}) {
+        const evt = {
+          type,
+          target: el,
+          stopPropagation() {},
+          preventDefault() {},
+          ...event,
+        };
+        for (const fn of listeners.get(type) ?? []) fn(evt);
+      },
+      click() {
+        el.dispatchEvent('click', { detail: 1 });
+      },
+      focus() {
+        docState.activeElement = el;
+      },
       contains(target) {
-        return target === el || children.some((c) => c.contains(target));
+        if (!target) return false;
+        if (target === el) return true;
+        return children.some((c) => c.contains(target));
       },
-      closest() {
+      closest(selector) {
+        let cur = el;
+        while (cur) {
+          if (selector.includes('[hidden]') && cur.hidden) return cur;
+          if (selector.includes('[inert]') && cur.inert) return cur;
+          cur = cur.parentElement;
+        }
         return null;
       },
-      querySelector(sel) {
-        return sel === '.self-arrow'
-          ? (children.find((c) => c.classList.contains('self-arrow')) ?? null)
-          : null;
+      querySelector(selector) {
+        if (selector === '.self-arrow') {
+          return children.find((c) => c.classList.contains('self-arrow')) ?? null;
+        }
+        return null;
       },
       querySelectorAll() {
         return [];
@@ -149,22 +248,38 @@ export function createDistrictMapMockDom() {
         return { width: 400, height: 300 };
       },
     };
+    el.classList = makeClassList(el);
     return el;
   }
 
   const body = createEl('body');
+  const documentElement = createEl('html');
+  docState.activeElement = body;
+
   const doc = {
     body,
-    documentElement: createEl('html'),
-    activeElement: body,
-    getElementById: (id) => byId.get(id) ?? null,
-    createElement: (tag) => createEl(tag),
-    createElementNS: (ns, tag) => {
+    documentElement,
+    get activeElement() {
+      return docState.activeElement;
+    },
+    getElementById(id) {
+      return byId.get(id) ?? null;
+    },
+    createElement(tag) {
+      counters.createElement += 1;
+      return createEl(tag);
+    },
+    createElementNS(ns, tag) {
       counters.createElementNS += 1;
       return createEl(tag, ns);
     },
-    contains: (target) => body.contains(target),
-    addEventListener() {},
+    contains(target) {
+      return body.contains(target);
+    },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
   };
 
   const requiredIds = [
@@ -221,5 +336,83 @@ export function createDistrictMapMockDom() {
   arrow.classList.add('self-arrow');
   byId.get('modal-map-self').append(arrow);
 
-  return { doc, counters };
+  resetCounters();
+  return { doc, byId, counters, resetCounters };
+}
+
+/**
+ * Runs the steady-state 23-visitor modal pin flush scenario with warmup,
+ * counter reset, and timing around the measured flush loop.
+ */
+export function runDistrictMapVisitorFlushScenario({
+  visitorCount = 23,
+  warmupFrames = 20,
+  frames = 200,
+} = {}) {
+  const { doc, counters, resetCounters } = createDistrictMapMockDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const self = {
+      id: 'self',
+      name: 'Self',
+      color: '#ffcb47',
+      x: 0,
+      north: 74,
+      floor: 0.9,
+      angle: 0,
+    };
+    const others = new Map();
+    for (let i = 1; i <= visitorCount; i += 1) {
+      others.set(`v${i}`, {
+        id: `v${i}`,
+        name: `Visitor ${i}`,
+        color: '#aabbcc',
+        x: -10 + (i % 5) * 2,
+        north: 70 + Math.floor(i / 5) * 2,
+        floor: 0.9,
+        angle: 0,
+      });
+    }
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+    map.syncVisitors();
+    map.open({ tab: 'visitors' });
+
+    const ids = Array.from(others.keys());
+    for (let f = 0; f < warmupFrames; f += 1) {
+      const delta = f % 2 === 0 ? 0.05 : -0.05;
+      for (const id of ids) {
+        const p = others.get(id);
+        p.x += delta;
+        p.north += delta;
+        map.markVisitorDirty(id);
+      }
+      map.flushVisitorMoves();
+    }
+
+    resetCounters();
+
+    const t0 = performance.now();
+    for (let f = 0; f < frames; f += 1) {
+      const delta = f % 2 === 0 ? 0.05 : -0.05;
+      for (const id of ids) {
+        const p = others.get(id);
+        p.x += delta;
+        p.north += delta;
+        map.markVisitorDirty(id);
+      }
+      map.flushVisitorMoves();
+    }
+    const elapsedMs = performance.now() - t0;
+
+    return { counters, elapsedMs, frames, visitorCount };
+  } finally {
+    globalThis.document = prevDoc;
+  }
 }

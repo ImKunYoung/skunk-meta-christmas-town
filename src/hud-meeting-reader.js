@@ -79,6 +79,10 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <span class="meeting-section-toggle-label" data-i18n="meeting.screenTabLabel">Screen</span>
       <span id="meeting-screen-summary" class="meeting-screen-summary sr-only" data-state="idle" data-i18n="meeting.screenSummaryIdle">Idle</span>
     </button>
+    <button id="meeting-watch-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" role="tab" aria-selected="false" aria-controls="meeting-watch-body" tabindex="-1">
+      <span class="meeting-section-toggle-label" data-i18n="meeting.watchTabLabel">Watch</span>
+      <span id="meeting-watch-summary" class="meeting-watch-summary sr-only" data-state="idle" data-i18n="meeting.watchSummaryIdle">Idle</span>
+    </button>
     <button id="meeting-timer-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" role="tab" aria-selected="false" aria-controls="meeting-timer-body" tabindex="-1">
       <span class="meeting-section-toggle-label" data-i18n="meeting.timerLabel">Timer</span>
       <span id="meeting-timer-display" class="meeting-timer-display">05:00</span>
@@ -256,6 +260,46 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button id="meeting-screen-fullscreen-btn" type="button" class="meeting-tool-btn meeting-screen-view-btn target-min reflow-btn" data-i18n="meeting.screenFullscreen" disabled>Fullscreen</button>
         <button id="meeting-screen-pip-btn" type="button" class="meeting-tool-btn meeting-screen-view-btn target-min reflow-btn" data-i18n="meeting.screenPip" disabled>Picture-in-Picture</button>
       </div>
+    </div>
+  </div>
+  <div id="meeting-watch-body" class="meeting-watch-body" role="tabpanel" aria-labelledby="meeting-watch-toggle" hidden>
+    <form id="meeting-watch-form" class="meeting-watch-bar reflow-row" novalidate>
+      <input id="meeting-watch-url-input" class="meeting-watch-url-input" type="url" autocomplete="off" spellcheck="false" aria-label="YouTube video URL or ID" data-i18n-aria-label="meeting.watchUrlLabel" placeholder="Paste a YouTube link or video ID" data-i18n-placeholder="meeting.watchUrlPlaceholder" />
+      <button id="meeting-watch-load-btn" type="submit" class="meeting-tool-btn meeting-tool-btn-primary meeting-watch-load-btn target-min reflow-btn" data-i18n="meeting.watchLoadBtn">Load video</button>
+      <button id="meeting-watch-clear-btn" type="button" class="meeting-tool-btn meeting-watch-clear-btn target-min reflow-btn" data-i18n="meeting.watchClearBtn" disabled>Clear</button>
+    </form>
+    <p id="meeting-watch-error" class="meeting-watch-error" hidden></p>
+    <div id="meeting-watch-stage" class="meeting-watch-stage" data-state="idle">
+      <iframe id="meeting-watch-iframe" class="meeting-watch-iframe" title="Synchronized YouTube video player" data-i18n-title="meeting.watchIframeTitle" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen hidden></iframe>
+      <div id="meeting-watch-empty" class="meeting-watch-empty">
+        <p id="meeting-watch-empty-title" class="meeting-watch-empty-title" data-i18n="meeting.watchEmptyTitle">Watch a YouTube video together</p>
+        <p id="meeting-watch-empty-detail" class="meeting-watch-empty-detail" data-i18n="meeting.watchEmptyDetail">Paste a YouTube link or video ID above to start synchronized playback for everyone in this spot.</p>
+      </div>
+      <div id="meeting-watch-overlay-top" class="meeting-watch-overlay-top" hidden>
+        <span id="meeting-watch-title-pill" class="meeting-watch-title-pill" data-i18n="meeting.watchDefaultTitle">YouTube video</span>
+        <span id="meeting-watch-status-pill" class="meeting-watch-status-pill" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
+          <span class="meeting-watch-status-dot" aria-hidden="true"></span>
+          <span id="meeting-watch-status-label"></span>
+        </span>
+      </div>
+      <div id="meeting-watch-autoplay-prompt" class="meeting-watch-autoplay-prompt" hidden>
+        <button id="meeting-watch-unmute-play-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary meeting-watch-unmute-btn target-min reflow-btn" data-i18n="meeting.watchUnmuteAndPlay" aria-label="Unmute and Play synchronized video locally" data-i18n-aria-label="meeting.watchUnmuteAndPlayAria">Unmute and Play</button>
+      </div>
+    </div>
+    <div id="meeting-watch-transport" class="meeting-watch-transport reflow-row">
+      <button id="meeting-watch-play-btn" type="button" class="meeting-watch-play-btn target-min" aria-label="Play video for everyone" data-i18n-aria-label="meeting.watchPlayAria" data-playing="false" disabled>
+        <svg class="meeting-watch-icon-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.14v14l11-7-11-7Z"/></svg>
+        <svg class="meeting-watch-icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6V5Zm8 0h4v14h-4V5Z"/></svg>
+      </button>
+      <span id="meeting-watch-time" class="meeting-watch-time">00:00 / 00:00</span>
+      <input id="meeting-watch-seek" class="meeting-watch-seek" type="range" min="0" max="100" step="1" value="0" aria-label="Seek video timeline" data-i18n-aria-label="meeting.watchSeekAria" disabled />
+      <div class="meeting-watch-audio-controls">
+        <button id="meeting-watch-mute-btn" type="button" class="meeting-watch-mute-btn target-min" aria-pressed="false" aria-label="Mute video audio locally" data-i18n-aria-label="meeting.watchMuteAria">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-voice"/><path class="meeting-watch-mute-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <input id="meeting-watch-volume" class="meeting-watch-volume" type="range" min="0" max="100" step="1" value="75" aria-label="Local video volume" data-i18n-aria-label="meeting.watchVolumeAria" aria-valuetext="75%" />
+      </div>
+      <span id="meeting-watch-source" class="meeting-watch-source" data-i18n="meeting.watchSourceCaption">YouTube</span>
     </div>
   </div>
   <div id="meeting-timer-body" class="meeting-timer-body" role="tabpanel" aria-labelledby="meeting-timer-toggle" hidden>

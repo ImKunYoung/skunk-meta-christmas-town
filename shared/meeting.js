@@ -1314,3 +1314,238 @@ export function parseIceServersConfig(raw) {
     ? sanitized
     : DEFAULT_MEETING_ICE_SERVERS.map((entry) => ({ ...entry }));
 }
+
+export const MEETING_WATCH_ORIGIN = 'https://www.youtube-nocookie.com';
+export const MEETING_WATCH_DRIFT_THRESHOLD_SEC = 1.5;
+export const MEETING_WATCH_MAX_POSITION_SEC = 86_400;
+export const MEETING_WATCH_TITLE_MAX_LENGTH = 140;
+export const MEETING_WATCH_ACTIONS = Object.freeze(['load', 'play', 'pause', 'seek', 'clear']);
+export const MEETING_WATCH_STATUSES = Object.freeze(['idle', 'playing', 'paused']);
+
+const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const YOUTUBE_WATCH_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com']);
+const YOUTUBE_SHORT_HOSTS = new Set(['youtu.be', 'www.youtu.be']);
+const YOUTUBE_NOCOOKIE_HOSTS = new Set(['youtube-nocookie.com', 'www.youtube-nocookie.com']);
+const MEETING_WATCH_ACTION_SET = new Set(MEETING_WATCH_ACTIONS);
+
+export function isValidYouTubeVideoId(value) {
+  return typeof value === 'string' && YOUTUBE_VIDEO_ID_RE.test(value);
+}
+
+export function parseYouTubeVideoId(input) {
+  if (typeof input !== 'string') {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.length > 512) {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+  if (YOUTUBE_VIDEO_ID_RE.test(trimmed)) {
+    return {
+      ok: true,
+      videoId: trimmed,
+      canonicalUrl: `https://youtu.be/${trimmed}`,
+    };
+  }
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+  if (url.username || url.password) {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+  const host = url.hostname.toLowerCase();
+  const segments = url.pathname.split('/').filter(Boolean);
+  let candidateId = null;
+
+  if (YOUTUBE_SHORT_HOSTS.has(host)) {
+    if (segments.length === 1) {
+      candidateId = segments[0];
+    }
+  } else if (YOUTUBE_WATCH_HOSTS.has(host)) {
+    if (url.pathname === '/watch' || url.pathname === '/watch/') {
+      candidateId = url.searchParams.get('v');
+    } else if (segments.length === 2 && segments[0] === 'embed') {
+      candidateId = segments[1];
+    }
+  } else if (YOUTUBE_NOCOOKIE_HOSTS.has(host)) {
+    if (segments.length === 2 && segments[0] === 'embed') {
+      candidateId = segments[1];
+    }
+  }
+
+  if (!isValidYouTubeVideoId(candidateId)) {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+  return {
+    ok: true,
+    videoId: candidateId,
+    canonicalUrl: `https://youtu.be/${candidateId}`,
+  };
+}
+
+export function buildYouTubeEmbedUrl(videoId, { origin = null } = {}) {
+  if (!isValidYouTubeVideoId(videoId)) return null;
+  const params = new URLSearchParams({
+    enablejsapi: '1',
+    rel: '0',
+    modestbranding: '1',
+    playsinline: '1',
+  });
+  if (typeof origin === 'string' && /^https?:\/\/[^/\s]+$/i.test(origin.trim())) {
+    params.set('origin', origin.trim());
+  }
+  return `${MEETING_WATCH_ORIGIN}/embed/${videoId}?${params.toString()}`;
+}
+
+export function clampMeetingWatchPositionSec(value, maxSec = MEETING_WATCH_MAX_POSITION_SEC) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return null;
+  const upper =
+    Number.isFinite(maxSec) && maxSec > 0
+      ? Math.min(MEETING_WATCH_MAX_POSITION_SEC, maxSec)
+      : MEETING_WATCH_MAX_POSITION_SEC;
+  return Math.round(Math.min(upper, num) * 1000) / 1000;
+}
+
+export function normalizeMeetingWatchTitle(value) {
+  return normalizePollText(value, MEETING_WATCH_TITLE_MAX_LENGTH);
+}
+
+export function createIdleMeetingWatch() {
+  return {
+    status: 'idle',
+    videoId: null,
+    title: '',
+    positionSec: 0,
+    durationSec: 0,
+    updatedAtMs: null,
+    updatedById: null,
+    updatedByName: '',
+  };
+}
+
+export function computeMeetingWatchPositionSec(watch, nowMs = Date.now()) {
+  if (!watch || watch.status === 'idle' || !isValidYouTubeVideoId(watch.videoId)) {
+    return 0;
+  }
+  const basePos = clampMeetingWatchPositionSec(watch.positionSec) ?? 0;
+  const durationSec = clampMeetingWatchPositionSec(watch.durationSec) ?? 0;
+  if (watch.status === 'playing' && Number.isFinite(watch.updatedAtMs) && Number.isFinite(nowMs)) {
+    const elapsedSec = Math.max(0, (nowMs - watch.updatedAtMs) / 1000);
+    const livePos = basePos + elapsedSec;
+    return durationSec > 0
+      ? Math.min(durationSec, Math.round(livePos * 1000) / 1000)
+      : Math.min(MEETING_WATCH_MAX_POSITION_SEC, Math.round(livePos * 1000) / 1000);
+  }
+  return durationSec > 0 ? Math.min(durationSec, basePos) : basePos;
+}
+
+export function formatMeetingWatchTime(seconds) {
+  const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  const mm = String(mins).padStart(2, '0');
+  const ss = String(secs).padStart(2, '0');
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+export function normalizeMeetingWatch(raw, { serverNow = null, localNow = Date.now() } = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createIdleMeetingWatch();
+  }
+  const videoId = isValidYouTubeVideoId(raw.videoId) ? raw.videoId : null;
+  if (!videoId || raw.status === 'idle') {
+    return createIdleMeetingWatch();
+  }
+  const status = raw.status === 'playing' ? 'playing' : 'paused';
+  const positionSec = clampMeetingWatchPositionSec(raw.positionSec) ?? 0;
+  const durationSec = clampMeetingWatchPositionSec(raw.durationSec) ?? 0;
+  const clockOffset =
+    Number.isFinite(serverNow) && Number.isFinite(localNow) ? localNow - serverNow : 0;
+  const updatedAtMs = Number.isFinite(raw.updatedAtMs)
+    ? Math.round(raw.updatedAtMs + clockOffset)
+    : localNow;
+  return {
+    status,
+    videoId,
+    title: normalizeMeetingWatchTitle(raw.title),
+    positionSec,
+    durationSec,
+    updatedAtMs,
+    updatedById: normalizeBoundedId(raw.updatedById) ?? null,
+    updatedByName: typeof raw.updatedByName === 'string' ? raw.updatedByName.trim() : '',
+  };
+}
+
+export function validateMeetingWatchAction(message) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) {
+    return { ok: false, error: 'watch_invalid' };
+  }
+  const action = message.action;
+  if (typeof action !== 'string' || !MEETING_WATCH_ACTION_SET.has(action)) {
+    return { ok: false, error: 'watch_action_invalid' };
+  }
+  if (action === 'clear') {
+    return { ok: true, action: 'clear' };
+  }
+  if (action === 'load') {
+    const rawInput =
+      typeof message.url === 'string' && message.url.trim() ? message.url : message.videoId;
+    const parsed = parseYouTubeVideoId(rawInput);
+    if (!parsed.ok) {
+      return { ok: false, error: 'watch_url_invalid' };
+    }
+    let positionSec = 0;
+    if (message.positionSec !== undefined) {
+      const clamped = clampMeetingWatchPositionSec(message.positionSec);
+      if (clamped === null) return { ok: false, error: 'watch_position_invalid' };
+      positionSec = clamped;
+    }
+    let durationSec = 0;
+    if (message.durationSec !== undefined) {
+      const clampedDuration = clampMeetingWatchPositionSec(message.durationSec);
+      if (clampedDuration === null) return { ok: false, error: 'watch_duration_invalid' };
+      durationSec = clampedDuration;
+    }
+    return {
+      ok: true,
+      action: 'load',
+      videoId: parsed.videoId,
+      canonicalUrl: parsed.canonicalUrl,
+      title: normalizeMeetingWatchTitle(message.title),
+      positionSec,
+      durationSec,
+    };
+  }
+  let positionSec = null;
+  if (message.positionSec !== undefined) {
+    positionSec = clampMeetingWatchPositionSec(message.positionSec);
+    if (positionSec === null) {
+      return { ok: false, error: 'watch_position_invalid' };
+    }
+  } else if (action === 'seek') {
+    return { ok: false, error: 'watch_position_invalid' };
+  }
+  let durationSec = null;
+  if (message.durationSec !== undefined) {
+    durationSec = clampMeetingWatchPositionSec(message.durationSec);
+    if (durationSec === null) {
+      return { ok: false, error: 'watch_duration_invalid' };
+    }
+  }
+  const title = message.title !== undefined ? normalizeMeetingWatchTitle(message.title) : null;
+  return {
+    ok: true,
+    action,
+    positionSec,
+    durationSec,
+    title,
+  };
+}

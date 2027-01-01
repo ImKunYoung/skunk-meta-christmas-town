@@ -61,7 +61,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
         : `ws://${listenerAuthorities(req.socket).join(' ws://')}`;
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' blob:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ${roomSources}`,
+      `default-src 'self'; frame-ancestors 'none'; object-src 'none'; frame-src https://www.youtube-nocookie.com; img-src 'self' blob:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ${roomSources}`,
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();

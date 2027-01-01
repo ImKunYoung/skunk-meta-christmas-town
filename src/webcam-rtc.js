@@ -907,14 +907,48 @@ export function createProximityWebcamController({
     }
     const myGen = generation;
     const myBlurGen = ++blurGeneration;
+    const wasPaused = blurState === 'blur_failed_paused';
 
-    if (!enabled || !rawStream) {
-      blurMode = normalized;
-      if (blurState !== 'blur_failed_paused') {
+    if (wasPaused) {
+      if (normalized === 'off') {
+        blurMode = 'off';
+        pending = false;
         blurPending = false;
         blurState = 'idle';
         blurFailureReason = null;
+        stopBlurProcessorOnly();
+        if (rawStream) {
+          stopWebcamStream(rawStream);
+          rawStream = null;
+        }
+        localStream = null;
+        enabled = false;
+        emitState();
+        return { ok: true, blurMode };
       }
+      if (!rawStream) {
+        blurMode = normalized;
+        pending = false;
+        blurPending = false;
+        blurState = 'idle';
+        blurFailureReason = null;
+        emitState();
+        return { ok: true, blurMode };
+      }
+    }
+
+    if (!wasPaused && (!enabled || !rawStream)) {
+      blurMode = normalized;
+      if (normalized === 'off' && !enabled && rawStream) {
+        stopBlurProcessorOnly();
+        stopWebcamStream(rawStream);
+        rawStream = null;
+        localStream = null;
+        pending = false;
+      }
+      blurPending = false;
+      blurState = 'idle';
+      blurFailureReason = null;
       emitState();
       return { ok: true, blurMode };
     }
@@ -941,7 +975,13 @@ export function createProximityWebcamController({
       return { ok: true, blurMode };
     }
 
-    // Do not emit active blurMode before createStartedBlurProcessor succeeds.
+    // Do not emit active blurMode before createStartedBlurProcessor succeeds when live-streaming;
+    // when retrying from blur_failed_paused, update blurMode so the privacy gate names the retried effect.
+    const wasEnabled = enabled;
+    if (wasPaused) {
+      blurMode = normalized;
+      pending = true;
+    }
     blurPending = true;
     blurState = 'preparing';
     blurFailureReason = null;
@@ -953,7 +993,7 @@ export function createProximityWebcamController({
       return { ok: false, reason: 'cancelled', blurMode };
     }
     if (!blurRes.ok || !blurRes.stream) {
-      pauseOutboundForBlurFailure(blurRes.reason || 'blur_init_failed', { wasEnabled: true });
+      pauseOutboundForBlurFailure(blurRes.reason || 'blur_init_failed', { wasEnabled });
       return {
         ok: false,
         reason: 'blur_failed_paused',
@@ -965,11 +1005,17 @@ export function createProximityWebcamController({
     const oldProcessor = blurProcessor;
     blurProcessor = blurRes.processor;
     blurMode = normalized;
+    pending = false;
     blurPending = false;
     blurState = 'active';
     blurFailureReason = null;
     localStream = blurRes.stream;
+    enabled = true;
     syncLocalTrackToAllPeers();
+    if (!wasEnabled) {
+      sendCameraState(true);
+      reconcilePeers();
+    }
     if (oldProcessor && oldProcessor !== blurProcessor) {
       oldProcessor.stop();
     }

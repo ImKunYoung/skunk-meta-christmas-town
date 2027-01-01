@@ -1,3 +1,4 @@
+import { isWebcamBackgroundPreset } from '../shared/webcam.js';
 import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import {
   getWebcamVideoProfile,
@@ -5,6 +6,7 @@ import {
   openWebcamStream,
   stopWebcamStream,
 } from './webcam.js';
+import { createWebcamPreviewBlurController } from './webcam-preview-blur.js';
 
 const WEBCAM_ERROR_KEYS = {
   denied: 'webcam.errorDenied',
@@ -39,11 +41,37 @@ export function createArrivalCameraPreviewController({
   loadBlurModule = () => import('./webcam-blur.js'),
 }) {
   let rawStream = null;
-  let blurProcessor = null;
   let activeStream = null;
   let previewGen = 0;
   let previewState = 'off';
   let errorKey = null;
+
+  function attachPreviewVideoStream(stream) {
+    activeStream = stream ?? null;
+    if (arrivalCameraPreviewVideo) {
+      arrivalCameraPreviewVideo.srcObject = activeStream;
+      if (activeStream) {
+        void arrivalCameraPreviewVideo.play?.().catch(() => {});
+      }
+    }
+  }
+
+  const previewBlur = createWebcamPreviewBlurController({
+    loadCreateProcessor: async () => {
+      const mod = await loadBlurModule();
+      return mod?.createWebcamBlurProcessor;
+    },
+    getProfile: getWebcamVideoProfile,
+    onStreamChange: (stream) => {
+      attachPreviewVideoStream(stream);
+    },
+    onFallback: ({ mode, rawStream: fallbackRawStream }) => {
+      setSavedWebcamBlur('off');
+      attachPreviewVideoStream(fallbackRawStream);
+      errorKey = isWebcamBackgroundPreset(mode) ? 'webcam.presetFallback' : 'webcam.blurFallback';
+      renderUI({ announce: true });
+    },
+  });
 
   bindBlurPrefetchIntent(arrivalCameraTestToggle, { loadBlurModule });
   bindBlurPrefetchIntent(arrivalCameraDeviceSelect, { loadBlurModule });
@@ -99,16 +127,9 @@ export function createArrivalCameraPreviewController({
     }
   }
 
-  function stopBlur() {
-    if (blurProcessor) {
-      blurProcessor.stop();
-      blurProcessor = null;
-    }
-  }
-
   function stop({ clearError = false } = {}) {
     previewGen += 1;
-    stopBlur();
+    previewBlur.stop();
     if (rawStream) {
       stopStream(rawStream);
       rawStream = null;
@@ -126,63 +147,12 @@ export function createArrivalCameraPreviewController({
 
   async function applyBlur(myGen = previewGen) {
     if (!rawStream || previewState !== 'on') return;
-    const blurMode = getSavedWebcamBlur();
-    if (blurMode === 'off') {
-      stopBlur();
-      activeStream = rawStream;
-      if (arrivalCameraPreviewVideo) {
-        arrivalCameraPreviewVideo.srcObject = activeStream;
-        void arrivalCameraPreviewVideo.play?.().catch(() => {});
-      }
-      return;
-    }
-    if (blurProcessor && !blurProcessor.stopped) {
-      blurProcessor.setBlurMode(blurMode);
-      return;
-    }
-    try {
-      const { createWebcamBlurProcessor } = await loadBlurModule();
-      if (myGen !== previewGen || !rawStream) return;
-      const lowBandwidth = getSavedWebcamLowBandwidth();
-      const processor = createWebcamBlurProcessor({
-        rawStream,
-        blurMode,
-        lowBandwidth,
-        profile: getWebcamVideoProfile({ lowBandwidth }),
-        onError: () => {
-          if (myGen !== previewGen) return;
-          stopBlur();
-          setSavedWebcamBlur('off');
-          activeStream = rawStream;
-          if (arrivalCameraPreviewVideo) {
-            arrivalCameraPreviewVideo.srcObject = activeStream;
-          }
-          errorKey = 'webcam.blurFallback';
-          renderUI({ announce: true });
-        },
-      });
-      const processedStream = await processor.start();
-      if (myGen !== previewGen || !rawStream) {
-        processor.stop();
-        return;
-      }
-      blurProcessor = processor;
-      activeStream = processedStream;
-      if (arrivalCameraPreviewVideo) {
-        arrivalCameraPreviewVideo.srcObject = processedStream;
-        void arrivalCameraPreviewVideo.play?.().catch(() => {});
-      }
-    } catch {
-      if (myGen !== previewGen) return;
-      stopBlur();
-      setSavedWebcamBlur('off');
-      activeStream = rawStream;
-      if (arrivalCameraPreviewVideo) {
-        arrivalCameraPreviewVideo.srcObject = activeStream;
-      }
-      errorKey = 'webcam.blurFallback';
-      renderUI({ announce: true });
-    }
+    await previewBlur.apply({
+      rawStream,
+      blurMode: getSavedWebcamBlur(),
+      lowBandwidth: getSavedWebcamLowBandwidth(),
+      isStale: () => myGen !== previewGen || !rawStream || previewState !== 'on',
+    });
   }
 
   async function refreshCameraDevices() {

@@ -32,9 +32,11 @@ import { sanitizeInvitePayload } from '../shared/invite.js';
 import {
   clampMeetingTimerDurationMs,
   computeMeetingTimerRemainingMs,
+  computeMeetingWatchPositionSec,
   createEmptyMeetingNotes,
   createEmptyMeetingWhiteboard,
   createIdleMeetingTimer,
+  createIdleMeetingWatch,
   createMeetingWhiteboardPage,
   detectImageMimeFromMagicBytes,
   isAllowedMeetingDeckImageMime,
@@ -64,6 +66,7 @@ import {
   validateMeetingScreenAction,
   validateMeetingScreenAnnotation,
   validateMeetingScreenSignal,
+  validateMeetingWatchAction,
   validateMeetingWhiteboardItem,
   validateMeetingWhiteboardItemPatch,
   validateMeetingWhiteboardStroke,
@@ -192,6 +195,8 @@ const MEETING_POLL_INTERVAL = 400;
 const MEETING_POLL_BURST = 4;
 const MEETING_TIMER_INTERVAL = 400;
 const MEETING_TIMER_BURST = 4;
+const MEETING_WATCH_INTERVAL = 400;
+const MEETING_WATCH_BURST = 6;
 const MEETING_NOTES_INTERVAL = 600;
 const MEETING_NOTES_BURST = 4;
 const MEETING_WHITEBOARD_INTERVAL = 120;
@@ -1862,6 +1867,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const meetingTimers = Object.fromEntries(
       MEETING_SPOTS.map((spot) => [spot.id, createIdleMeetingTimer()]),
     );
+    const meetingWatches = Object.fromEntries(
+      MEETING_SPOTS.map((spot) => [spot.id, createIdleMeetingWatch()]),
+    );
     const meetingNotes = Object.fromEntries(
       MEETING_SPOTS.map((spot) => [spot.id, createEmptyMeetingNotes()]),
     );
@@ -2138,6 +2146,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
           }),
         );
       }
+      const activeWatch = meetingWatches[spotId];
+      if (activeWatch?.videoId) {
+        const nowMs = Date.now();
+        send(
+          socket,
+          JSON.stringify({
+            type: 'meeting_watch',
+            action: 'sync',
+            spotId,
+            watch: serializeMeetingWatch(activeWatch, nowMs),
+            serverNow: nowMs,
+          }),
+        );
+      }
     }
 
     function unlockMeetingZone(spotId, { actor = null, reason = 'unlocked' } = {}) {
@@ -2339,6 +2361,33 @@ export function attachRoom(http, publicOrigin, options = {}) {
         isPeerAdmittedToMeetingSpot(spotId, peerId)
           ? serializeMeetingTimer(meetingTimers[spotId], nowMs)
           : serializeMeetingTimer(null, nowMs),
+      );
+    }
+
+    function serializeMeetingWatch(watch, nowMs = Date.now()) {
+      const current = watch ?? createIdleMeetingWatch();
+      if (!current.videoId || current.status === 'idle') {
+        return createIdleMeetingWatch();
+      }
+      const positionSec = computeMeetingWatchPositionSec(current, nowMs);
+      return {
+        status: current.status === 'playing' ? 'playing' : 'paused',
+        videoId: current.videoId,
+        title: current.title ?? '',
+        positionSec,
+        durationSec: Number.isFinite(current.durationSec) ? current.durationSec : 0,
+        updatedAtMs: nowMs,
+        updatedById: current.updatedById ?? null,
+        updatedByName: current.updatedByName ?? '',
+      };
+    }
+
+    function serializeMeetingWatchesForPeer(peer, nowMs = Date.now()) {
+      const peerId = peer?.player?.id ?? null;
+      return serializeMeetingSpotMap((spotId) =>
+        isPeerAdmittedToMeetingSpot(spotId, peerId)
+          ? serializeMeetingWatch(meetingWatches[spotId], nowMs)
+          : serializeMeetingWatch(null, nowMs),
       );
     }
 
@@ -2782,6 +2831,43 @@ export function attachRoom(http, publicOrigin, options = {}) {
         actorId: peer.player.id,
         actorName: peer.player.name,
         timer: serializeMeetingTimer(nextTimer, nowMs),
+        serverNow: nowMs,
+      };
+      if (!meetingZoneLocks[spotId]) {
+        broadcast(payload);
+        return;
+      }
+      const encoded = Buffer.from(JSON.stringify(payload), 'utf8');
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        if (!isPeerAdmittedToMeetingSpot(spotId, targetPeer.player.id)) continue;
+        send(targetSocket, encoded);
+      }
+    }
+
+    function commitMeetingWatch(action, spotId, peer, nowMs, nextState) {
+      const nextWatch =
+        nextState.status === 'idle'
+          ? {
+              ...createIdleMeetingWatch(),
+              updatedAtMs: nowMs,
+              updatedById: peer.player.id,
+              updatedByName: peer.player.name,
+            }
+          : {
+              ...nextState,
+              updatedAtMs: nowMs,
+              updatedById: peer.player.id,
+              updatedByName: peer.player.name,
+            };
+      meetingWatches[spotId] = nextWatch;
+      const payload = {
+        type: 'meeting_watch',
+        action,
+        spotId,
+        actorId: peer.player.id,
+        actorName: peer.player.name,
+        watch: serializeMeetingWatch(nextWatch, nowMs),
         serverNow: nowMs,
       };
       if (!meetingZoneLocks[spotId]) {
@@ -4739,6 +4825,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           meetingDeck: createTokenBucket(MEETING_DECK_BURST, MEETING_DECK_INTERVAL, now),
           meetingPoll: createTokenBucket(MEETING_POLL_BURST, MEETING_POLL_INTERVAL, now),
           meetingTimer: createTokenBucket(MEETING_TIMER_BURST, MEETING_TIMER_INTERVAL, now),
+          meetingWatch: createTokenBucket(MEETING_WATCH_BURST, MEETING_WATCH_INTERVAL, now),
           meetingNotes: createTokenBucket(MEETING_NOTES_BURST, MEETING_NOTES_INTERVAL, now),
           meetingWhiteboard: createTokenBucket(
             meetingWhiteboardBurst,
@@ -4860,6 +4947,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           meetingZoneLocks: serializeMeetingZoneLocksForPeer(peer),
           meetingPolls: serializeMeetingPollsForPeer(peer),
           meetingTimers: serializeMeetingTimersForPeer(peer, welcomeNow),
+          meetingWatches: serializeMeetingWatchesForPeer(peer, welcomeNow),
           meetingNotes: serializeMeetingNotesForPeer(peer),
           meetingWhiteboards: serializeMeetingWhiteboardMetadatasForPeer(peer),
           meetingScreens: serializeMeetingScreensForPeer(peer),
@@ -6571,6 +6659,87 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function handleMeetingWatch(peer, message) {
+      const validated = validateMeetingWatchAction(message);
+      if (!validated.ok) return;
+      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId, {
+        checkLock: true,
+        allowHostBypass: true,
+      });
+      if (!spot) return;
+
+      const current = meetingWatches[spot.id] ?? createIdleMeetingWatch();
+      const nowMs = Date.now();
+
+      if (validated.action === 'load') {
+        if (!consumeToken(peer.rateLimits.meetingWatch)) return;
+        commitMeetingWatch('load', spot.id, peer, nowMs, {
+          status: 'playing',
+          videoId: validated.videoId,
+          title: validated.title,
+          positionSec: validated.positionSec,
+          durationSec: validated.durationSec,
+        });
+        return;
+      }
+
+      if (validated.action === 'clear') {
+        if (!current.videoId) return;
+        if (!consumeToken(peer.rateLimits.meetingWatch)) return;
+        commitMeetingWatch('clear', spot.id, peer, nowMs, createIdleMeetingWatch());
+        return;
+      }
+
+      if (!current.videoId) return;
+      const livePos = computeMeetingWatchPositionSec(current, nowMs);
+      const nextDurationSec =
+        validated.durationSec !== null && validated.durationSec > 0
+          ? validated.durationSec
+          : current.durationSec;
+      const nextTitle = validated.title ? validated.title : current.title;
+
+      if (validated.action === 'play') {
+        const nextPos = validated.positionSec !== null ? validated.positionSec : livePos;
+        if (!consumeToken(peer.rateLimits.meetingWatch)) return;
+        commitMeetingWatch('play', spot.id, peer, nowMs, {
+          status: 'playing',
+          videoId: current.videoId,
+          title: nextTitle,
+          positionSec: nextDurationSec > 0 ? Math.min(nextDurationSec, nextPos) : nextPos,
+          durationSec: nextDurationSec,
+        });
+        return;
+      }
+
+      if (validated.action === 'pause') {
+        const nextPos = validated.positionSec !== null ? validated.positionSec : livePos;
+        if (!consumeToken(peer.rateLimits.meetingWatch)) return;
+        commitMeetingWatch('pause', spot.id, peer, nowMs, {
+          status: 'paused',
+          videoId: current.videoId,
+          title: nextTitle,
+          positionSec: nextDurationSec > 0 ? Math.min(nextDurationSec, nextPos) : nextPos,
+          durationSec: nextDurationSec,
+        });
+        return;
+      }
+
+      if (validated.action === 'seek') {
+        const nextPos =
+          nextDurationSec > 0
+            ? Math.min(nextDurationSec, validated.positionSec)
+            : validated.positionSec;
+        if (!consumeToken(peer.rateLimits.meetingWatch)) return;
+        commitMeetingWatch('seek', spot.id, peer, nowMs, {
+          status: current.status === 'playing' ? 'playing' : 'paused',
+          videoId: current.videoId,
+          title: nextTitle,
+          positionSec: nextPos,
+          durationSec: nextDurationSec,
+        });
+      }
+    }
+
     function handleMeetingNotes(socket, peer, message) {
       const action = message.action;
       if (action !== 'update' && action !== 'clear') return;
@@ -8145,6 +8314,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'meeting_deck') handleMeetingDeck(socket, peer, message);
       if (message.type === 'meeting_poll') handleMeetingPoll(peer, message);
       if (message.type === 'meeting_timer') handleMeetingTimer(peer, message);
+      if (message.type === 'meeting_watch') handleMeetingWatch(peer, message);
       if (message.type === 'meeting_notes') handleMeetingNotes(socket, peer, message);
       if (message.type === 'meeting_whiteboard') handleMeetingWhiteboard(socket, peer, message);
       if (message.type === 'meeting_pointer') handleMeetingPointer(socket, peer, message);

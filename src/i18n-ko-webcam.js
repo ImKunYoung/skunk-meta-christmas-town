@@ -11,6 +11,8 @@ export const MESSAGES_KO_WEBCAM = {
   'webcam.errorFailed': '카메라를 시작할 수 없습니다. 다른 장치를 선택하거나 다시 시도해 주세요.',
   'webcam.blurFallback':
     '이 기기에서 배경 흐림을 시작할 수 없습니다. 계속할 방법을 선택할 때까지 비디오 공유가 일시 중지됩니다.',
+  'webcam.presetFallback':
+    '이 기기에서 가상 배경을 시작할 수 없습니다. 계속할 방법을 선택할 때까지 비디오 공유가 일시 중지됩니다.',
   'webcam.selfPreviewAria': '내 웹캠 미리보기',
   'webcam.selfControlsToggleAria': '내 카메라 컨트롤',
   'webcam.youLabel': '나',
@@ -20,17 +22,27 @@ export const MESSAGES_KO_WEBCAM = {
   'webcam.presetToggleOn': '가상 배경 켜기: {name}',
   'webcam.presetToggleOff': '가상 배경 끄기: {name}',
   'webcam.blurPreparing': '배경 흐림 준비 중…',
+  'webcam.presetPreparing': '가상 배경 준비 중: {name}…',
   'webcam.blurPaused': '배경 흐림 일시 중지됨 — 비디오 공유 안 함',
+  'webcam.presetPaused': '가상 배경 일시 중지됨 — 비디오 공유 안 함',
   'webcam.blurGateRegionAria': '배경 흐림 개인정보 확인',
+  'webcam.presetGateRegionAria': '가상 배경 개인정보 확인',
   'webcam.blurGateNotShared': '아직 공유되지 않음',
   'webcam.blurGatePreparingTitle': '배경 흐림 준비 중',
+  'webcam.presetGatePreparingTitle': '가상 배경 준비 중',
   'webcam.blurGatePreparingBody':
     '배경 흐림을 준비하고 있습니다… 흐림이 적용될 때까지 카메라는 비공개로 유지됩니다.',
+  'webcam.presetGatePreparingBody':
+    '{name} 배경을 준비하고 있습니다… 가상 배경이 적용될 때까지 카메라는 비공개로 유지됩니다.',
   'webcam.blurGateUnavailableTitle': '배경 흐림을 사용할 수 없음',
+  'webcam.presetGateUnavailableTitle': '가상 배경을 사용할 수 없음',
   'webcam.blurGateUnavailableBody':
     '이 기기에서 배경 흐림을 시작할 수 없습니다. 주변 방문자와 비디오를 공유하기 전에 계속할 방법을 선택하세요.',
+  'webcam.presetGateUnavailableBody':
+    '이 기기에서 {name} 배경을 시작할 수 없습니다. 끄기나 다른 프리셋을 선택하거나 배경 없이 공유하세요.',
   'webcam.blurGateKeepOff': '카메라 끄기 유지',
   'webcam.blurGateStreamWithoutBlur': '흐림 없이 공유',
+  'webcam.presetGateStreamWithoutBackground': '배경 없이 공유',
   'webcam.blurGateCloseAria': '미리보기 닫고 카메라 끄기 유지',
   'webcam.blurOnAnnounce': '배경 흐림을 켰습니다.',
   'webcam.blurOffAnnounce': '배경 흐림을 껐습니다.',
