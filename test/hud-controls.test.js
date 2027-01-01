@@ -6428,6 +6428,133 @@ test('hud-session playNpcEmoteAudio dispatches panned playNpcTalkChime with atte
   assert.match(worldSrc, /npcSystem\?\.getLastEmoteReaction\?\.\(\)/);
 });
 
+test('hud-session playNpcEmoteAudio suppresses cross-wall chimes for local and remote emotes while allowing same-enclosure chimes', async () => {
+  const { computeReactionAudio } = await import('../shared/chat-reactions.js');
+  const { enclosuresMatch, isEnclosedLocation } = await import('../shared/navigation-shared.js');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  const rangeMatch = hudSrc.match(/const REMOTE_NPC_REACTION_AUDIBLE_RANGE = \d+;/);
+  const fnMatch = hudSrc.match(/function playNpcEmoteAudio\([\s\S]*?\n {2}\}/);
+  assert.ok(rangeMatch, 'expected REMOTE_NPC_REACTION_AUDIBLE_RANGE in src/hud-session.js');
+  assert.ok(fnMatch, 'expected playNpcEmoteAudio in src/hud-session.js');
+
+  const mockRegionAt = (x) => {
+    if (x < 10) return ['Plaza of Memories'];
+    if (x < 20) return ['Café Marigold'];
+    return ['Palacio de los Recuerdos'];
+  };
+
+  const chimeCalls = [];
+  const sandbox = {
+    self: { id: 'me', x: 8, north: 50, floor: 0 },
+    place: 'Plaza of Memories',
+    regionAt: mockRegionAt,
+    isEnclosedLocation,
+    enclosuresMatch,
+    world: { yaw: 0 },
+    cocoAudio: {
+      playNpcTalkChime: (soundKind, pan, gainScale) =>
+        chimeCalls.push({ soundKind, pan, gainScale }),
+    },
+    computeReactionAudio,
+    Number,
+    Math,
+  };
+
+  const playNpcEmoteAudio = vm.runInNewContext(
+    `(() => {\n${rangeMatch[0]}\n${fnMatch[0]}\nreturn playNpcEmoteAudio;\n})()`,
+    sandbox,
+  );
+
+  // Outdoor listener (x=8) + enclosed Cafe NPC (x=12) -> suppressed for both local and remote emotes
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-cafe', soundKind: 'coffee', x: 12, north: 50, floor: 0, count: 1, emote: 'wave' },
+      false,
+    ),
+    false,
+  );
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-cafe', soundKind: 'coffee', x: 12, north: 50, floor: 0, count: 1, emote: 'wave' },
+      true,
+    ),
+    false,
+  );
+  assert.equal(chimeCalls.length, 0);
+
+  // Outdoor listener (x=8) + outdoor NPC (x=5) -> plays normally for local and remote emotes
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-out', soundKind: 'guitar', x: 5, north: 50, floor: 0, count: 1, emote: 'wave' },
+      false,
+    ),
+    true,
+  );
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-out', soundKind: 'guitar', x: 5, north: 50, floor: 0, count: 1, emote: 'cheer' },
+      true,
+    ),
+    true,
+  );
+  assert.equal(chimeCalls.length, 2);
+
+  // Indoor Cafe listener (x=12) + outdoor NPC (x=8) -> suppressed for both local and remote
+  sandbox.self = { id: 'me', x: 12, north: 50, floor: 0 };
+  sandbox.place = 'Café Marigold';
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-out', soundKind: 'guitar', x: 8, north: 50, floor: 0, count: 1, emote: 'wave' },
+      false,
+    ),
+    false,
+  );
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-out', soundKind: 'guitar', x: 8, north: 50, floor: 0, count: 1, emote: 'wave' },
+      true,
+    ),
+    false,
+  );
+  assert.equal(chimeCalls.length, 2);
+
+  // Indoor Cafe listener (x=12) + distinct indoor Palacio NPC (x=22) -> suppressed
+  assert.equal(
+    playNpcEmoteAudio(
+      {
+        id: 'npc-palacio',
+        soundKind: 'violin',
+        x: 22,
+        north: 50,
+        floor: 0,
+        count: 1,
+        emote: 'clap',
+      },
+      true,
+    ),
+    false,
+  );
+  assert.equal(chimeCalls.length, 2);
+
+  // Indoor Cafe listener (x=12) + same-room Cafe NPC (x=15) -> plays normally
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-cafe', soundKind: 'coffee', x: 15, north: 50, floor: 0, count: 1, emote: 'heart' },
+      false,
+    ),
+    true,
+  );
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-cafe', soundKind: 'coffee', x: 15, north: 50, floor: 0, count: 1, emote: 'heart' },
+      true,
+    ),
+    true,
+  );
+  assert.equal(chimeCalls.length, 4);
+});
+
 test('overlayManager programmatic close restores modal focus after clearing background inert', () => {
   const order = [];
 

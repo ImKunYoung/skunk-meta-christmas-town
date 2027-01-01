@@ -11,7 +11,7 @@ import {
   spots as defaultSpots,
   npcs as npcDefs,
 } from '../shared/navigation.js';
-import { isEnclosedLocation } from '../shared/navigation-shared.js';
+import { enclosuresMatch, isEnclosedLocation } from '../shared/navigation-shared.js';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import {
   boneMat,
@@ -690,8 +690,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     };
     agents.push(agent);
     agentsById.set(agent.id, agent);
+    syncAgentRegion(agent);
     if (isMusical) {
-      syncAgentRegion(agent);
       musicalAgents.push(agent);
     }
   }
@@ -718,8 +718,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         if (visitedMusical[j]) continue;
         const candSpace = musicalCentroidRegions[j];
         if (
-          currSpace.enclosed !== candSpace.enclosed ||
-          (currSpace.enclosed && currSpace.regionName !== candSpace.regionName)
+          !enclosuresMatch(
+            currSpace.enclosed,
+            currSpace.regionName,
+            candSpace.enclosed,
+            candSpace.regionName,
+          )
         ) {
           continue;
         }
@@ -922,21 +926,32 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const polySample = { x: 0, n: 0, f: 0, dx: 0, dn: 0 };
   const slotMats = Array.from({ length: SLOT_ROOT + 1 }, () => new THREE.Matrix4());
   let visitorCoords = new Float32Array(32 * 3);
+  let visitorEnclosed = new Uint8Array(32);
+  const visitorRegions = new Array(32).fill('');
   let visitorCount = 0;
 
   function packVisitor(x, north, floor) {
-    const needed = (visitorCount + 1) * 3;
-    if (needed > visitorCoords.length) {
-      let nextLen = visitorCoords.length;
-      while (nextLen < needed) nextLen *= 2;
-      const next = new Float32Array(nextLen);
-      next.set(visitorCoords);
-      visitorCoords = next;
+    const cap = visitorEnclosed.length;
+    if (visitorCount >= cap) {
+      let nextCap = cap;
+      while (nextCap <= visitorCount) nextCap *= 2;
+      const nextCoords = new Float32Array(nextCap * 3);
+      nextCoords.set(visitorCoords);
+      visitorCoords = nextCoords;
+      const nextEnclosed = new Uint8Array(nextCap);
+      nextEnclosed.set(visitorEnclosed);
+      visitorEnclosed = nextEnclosed;
+      visitorRegions.length = nextCap;
+      for (let i = cap; i < nextCap; i++) visitorRegions[i] = '';
     }
     const off = visitorCount * 3;
     visitorCoords[off] = x;
     visitorCoords[off + 1] = north;
     visitorCoords[off + 2] = floor;
+    const regionName = regionAt(x, north, floor)?.[0] ?? '';
+    regionLookupScratch.regionName = regionName;
+    visitorRegions[visitorCount] = regionName;
+    visitorEnclosed[visitorCount] = isEnclosedLocation(regionLookupScratch) ? 1 : 0;
     visitorCount += 1;
   }
 
@@ -997,9 +1012,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         [a.x, a.north, a.floor] = sp0;
         if (!a.isMoving && a.isMusical) stationaryMusicalDirty = true;
       }
-      if (a.isMusical) {
-        syncAgentRegion(a);
-      }
+      syncAgentRegion(a);
       if (!a.isMoving) {
         const { x, north, floor } = a;
         const spotYaw = findNearestSpotYaw(x, north, floor);
@@ -1270,6 +1283,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
               for (let v = 0; v < visitorCount; v++) {
                 const off = v * 3;
                 if (abs(visitorCoords[off + 2] - a.floor) > YIELD_FLOOR_TOL) continue;
+                if (
+                  !enclosuresMatch(a.enclosed, a.regionName, visitorEnclosed[v], visitorRegions[v])
+                ) {
+                  continue;
+                }
                 const pdx = visitorCoords[off] - a.x;
                 const pdn = visitorCoords[off + 1] - a.north;
                 const pdSq = pdx * pdx + pdn * pdn;
@@ -1296,6 +1314,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
               for (let v = 0; v < visitorCount; v++) {
                 const off = v * 3;
                 if (abs(visitorCoords[off + 2] - a.floor) > YIELD_FLOOR_TOL) continue;
+                if (
+                  !enclosuresMatch(a.enclosed, a.regionName, visitorEnclosed[v], visitorRegions[v])
+                ) {
+                  continue;
+                }
                 const pdx = visitorCoords[off] - a.x;
                 const pdn = visitorCoords[off + 1] - a.north;
                 const pdSq = pdx * pdx + pdn * pdn;
@@ -1387,12 +1410,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
                 }
               }
 
-              if (
-                a.isMusical &&
-                (a.x !== prevX || a.north !== prevNorth || a.floor !== prevFloor)
-              ) {
+              if (a.x !== prevX || a.north !== prevNorth || a.floor !== prevFloor) {
                 syncAgentRegion(a);
-                movingMusicalMoved = true;
+                if (a.isMusical) movingMusicalMoved = true;
               }
 
               const moveDx = a.x - prevX;
@@ -1427,6 +1447,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             const b = agents[j];
             if (isBusy(b) || (!a.isMoving && !b.isMoving)) continue;
             if (abs(a.floor - b.floor) > GREET_FLOOR_TOL) continue;
+            if (!enclosuresMatch(a.enclosed, a.regionName, b.enclosed, b.regionName)) continue;
             const dx = b.x - a.x;
             const dn = b.north - a.north;
             if (dx * dx + dn * dn > GREET_DIST_SQ) continue;
@@ -1523,6 +1544,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
                 const off = v * 3;
                 const floorDiff = visitorCoords[off + 2] - a.floor;
                 if (abs(floorDiff) > 1.6) continue;
+                if (
+                  !enclosuresMatch(a.enclosed, a.regionName, visitorEnclosed[v], visitorRegions[v])
+                ) {
+                  continue;
+                }
                 const pdx = visitorCoords[off] - a.x;
                 const pdn = visitorCoords[off + 1] - a.north;
                 const pdSq = pdx * pdx + pdn * pdn;
@@ -1922,11 +1948,15 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     badge = '',
     emoteKey = null,
     floorTol = REACT_FLOOR_TOL,
+    forceOutdoorOrigin = false,
   ) {
     if (!Number.isFinite(x + north + floor)) {
       if (emoteKey !== null) lastEmoteReaction = null;
       return 0;
     }
+    const originRegionName = forceOutdoorOrigin ? '' : (regionAt(x, north, floor)?.[0] ?? '');
+    regionLookupScratch.regionName = originRegionName;
+    const originEnclosed = forceOutdoorOrigin ? false : isEnclosedLocation(regionLookupScratch);
     let count = 0;
     let nearest = null;
     let nearestDistSq = Infinity;
@@ -1934,6 +1964,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       const a = agents[i];
       if (a.talkTimer > 0 || a.reactCooldown > 0) continue;
       if (abs(floor - a.floor) > floorTol) continue;
+      if (!enclosuresMatch(originEnclosed, originRegionName, a.enclosed, a.regionName)) continue;
       const dx = x - a.x;
       const dn = north - a.north;
       const dSq = dx * dx + dn * dn;
@@ -2062,6 +2093,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       badge,
       null,
       floorTol,
+      kind === 'alebrije_swoop',
     );
   }
 

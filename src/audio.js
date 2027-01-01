@@ -5,7 +5,11 @@ import {
   speakers as speakerDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
-import { isEnclosedLocation, isGothicHallRegion } from '../shared/navigation-shared.js';
+import {
+  enclosuresMatch,
+  isEnclosedLocation,
+  isGothicHallRegion,
+} from '../shared/navigation-shared.js';
 import { resolveDistrictAmbientTheme } from './atmosphere-presets.js';
 import { safeDisconnect } from './audio-node.js';
 import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
@@ -2090,9 +2094,7 @@ export function createCocoAudio() {
       agentRegionScratch.regionName = agentRegionName;
       agentEnclosed = isEnclosedLocation(agentRegionScratch);
     }
-    if (agentEnclosed !== listenerEnclosed) return false;
-    if (listenerEnclosed && agentRegionName !== listenerRegionName) return false;
-    return true;
+    return enclosuresMatch(agentEnclosed, agentRegionName, listenerEnclosed, listenerRegionName);
   }
 
   function updateNpcs(listener, agents, now, listenerEnclosed = false, listenerRegionName = '') {
@@ -2195,18 +2197,15 @@ export function createCocoAudio() {
         if (a.talkTimer > 0) continue;
         if (activeEnsembleId && a.ensembleId === activeEnsembleId) continue;
         const isEnsemble = Boolean(a.ensembleId);
-        if (
-          isEnsemble &&
-          !isEnsembleAgentEligible(a, lfloor, listenerEnclosed, listenerRegionName)
-        ) {
-          continue;
-        }
         const dx = a.x - lx;
         const dn = a.north - lnorth;
         const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
         const distSq = dx * dx + dn * dn + df * df;
         const maxDistSq = isEnsemble ? NPC_ENSEMBLE_AUDIO_MAX_DIST_SQ : NPC_AUDIO_MAX_DIST_SQ;
         if (!(distSq < maxDistSq)) continue;
+        if (!isEnsembleAgentEligible(a, lfloor, listenerEnclosed, listenerRegionName)) {
+          continue;
+        }
 
         const d = Math.sqrt(distSq);
         const atten = isEnsemble

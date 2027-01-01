@@ -5117,3 +5117,131 @@ test('ensemble audio isolates across enclosures, distinct indoor rooms, and >= 1
     unsub();
   });
 });
+
+test('solo NPC proximity audio enforces enclosure isolation for enclosed cafes and distinct indoor rooms', () => {
+  const miradorDef = district.npcs.find((n) => n.id === 'npc-cafe-mirador');
+  const acantiladoDef = district.npcs.find((n) => n.id === 'npc-cafe-acantilado');
+  assert.ok(miradorDef && acantiladoDef, 'expected npc-cafe-mirador and npc-cafe-acantilado');
+
+  const makeSoloAgent = (def) => {
+    const [x, north, floor] = def.path[0];
+    const regionName = regionAt(x, north, floor)?.[0] ?? '';
+    return {
+      def,
+      x,
+      north,
+      floor,
+      talkTimer: 0,
+      ensembleId: null,
+      ensembleCentroid: null,
+      regionName,
+      enclosed: isEnclosedLocation({ regionName }),
+    };
+  };
+
+  const miradorAgent = makeSoloAgent(miradorDef);
+  const acantiladoAgent = makeSoloAgent(acantiladoDef);
+  assert.equal(miradorAgent.enclosed, true, 'npc-cafe-mirador must be enclosed');
+  assert.equal(acantiladoAgent.enclosed, true, 'npc-cafe-acantilado must be enclosed');
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ advanceTo, trackStartedSources }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const heard = [];
+    const unsub = audio.onNpcPhrase((agent, kind, gain) => {
+      heard.push({ id: agent.def.id, kind, gain });
+    });
+
+    let t = 1.0;
+    const stepAudio = (listener, agents, steps = 5, dtStep = 0.6) => {
+      heard.length = 0;
+      for (let s = 0; s < steps; s++) {
+        t += dtStep;
+        advanceTo(t, { fireEnded: true });
+        audio.update(0.1, listener, agents);
+        trackStartedSources();
+      }
+    };
+
+    // 1. Outdoor listener 0.5m from npc-cafe-mirador -> 0 solo audio slots
+    const miradorOutdoor = { x: -198, north: 216.5, floor: 8.1, yaw: 0 };
+    const miradorOutdoorRegion = regionAt(
+      miradorOutdoor.x,
+      miradorOutdoor.north,
+      miradorOutdoor.floor,
+    )?.[0];
+    assert.equal(isEnclosedLocation({ regionName: miradorOutdoorRegion }), false);
+    assert.ok(
+      Math.hypot(miradorOutdoor.x - miradorAgent.x, miradorOutdoor.north - miradorAgent.north) <=
+        0.5 + 1e-6,
+    );
+    stepAudio(miradorOutdoor, [miradorAgent]);
+    assert.equal(
+      heard.length,
+      0,
+      `expected 0 solo audio slots outside npc-cafe-mirador, got ${JSON.stringify(heard)}`,
+    );
+
+    // 2. Step inside Café del Mirador (same room) -> npc-cafe-mirador plays normally
+    stepAudio({ x: miradorAgent.x, north: miradorAgent.north, floor: miradorAgent.floor, yaw: 0 }, [
+      miradorAgent,
+    ]);
+    assert.ok(
+      heard.some((e) => e.id === 'npc-cafe-mirador'),
+      'expected npc-cafe-mirador to play when listener is inside the same cafe',
+    );
+
+    // 3. Outdoor listener 1.5m from npc-cafe-acantilado -> 0 solo audio slots
+    const acantiladoOutdoor = { x: -166, north: 286.5, floor: 10.2, yaw: 0 };
+    const acantiladoOutdoorRegion = regionAt(
+      acantiladoOutdoor.x,
+      acantiladoOutdoor.north,
+      acantiladoOutdoor.floor,
+    )?.[0];
+    assert.equal(isEnclosedLocation({ regionName: acantiladoOutdoorRegion }), false);
+    assert.ok(
+      Math.hypot(
+        acantiladoOutdoor.x - acantiladoAgent.x,
+        acantiladoOutdoor.north - acantiladoAgent.north,
+      ) <=
+        1.5 + 1e-6,
+    );
+    stepAudio(acantiladoOutdoor, [acantiladoAgent]);
+    assert.equal(
+      heard.length,
+      0,
+      `expected 0 solo audio slots outside npc-cafe-acantilado, got ${JSON.stringify(heard)}`,
+    );
+
+    // 4. Step inside Chocolatería del Acantilado -> npc-cafe-acantilado plays normally
+    stepAudio(
+      { x: acantiladoAgent.x, north: acantiladoAgent.north, floor: acantiladoAgent.floor, yaw: 0 },
+      [acantiladoAgent],
+    );
+    assert.ok(
+      heard.some((e) => e.id === 'npc-cafe-acantilado'),
+      'expected npc-cafe-acantilado to play when listener is inside the same cafe',
+    );
+
+    // 5. Distinct enclosed rooms within 2m -> 0 solo audio slots
+    const otherRoomSolo = {
+      def: { id: 'npc-other-room', prop: 'coffee', sound: 'coffee', role: 'Barista' },
+      x: miradorAgent.x + 1.0,
+      north: miradorAgent.north,
+      floor: miradorAgent.floor,
+      talkTimer: 0,
+      ensembleId: null,
+      ensembleCentroid: null,
+      regionName: 'Palacio de los Recuerdos',
+      enclosed: true,
+    };
+    stepAudio({ x: miradorAgent.x, north: miradorAgent.north, floor: miradorAgent.floor, yaw: 0 }, [
+      otherRoomSolo,
+    ]);
+    assert.equal(heard.length, 0, 'expected solo NPC in a distinct enclosed room to remain silent');
+
+    unsub();
+  });
+});

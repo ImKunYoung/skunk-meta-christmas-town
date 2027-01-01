@@ -266,3 +266,15 @@ export function isEnclosedLocation({ regionName = '', mood = 'outdoor', spotKind
   if (OUTDOOR_PREFIX_REGION_RE.test(name)) return false;
   return ENCLOSED_BUILDING_REGION_RE.test(name);
 }
+
+/**
+ * Zero-allocation enclosure parity check shared across NPC audio, reactions, and interactions.
+ * Two actors share an enclosure only when their `enclosed` flags match and, when enclosed,
+ * their `regionName` values match.
+ */
+export function enclosuresMatch(enclosedA, regionNameA, enclosedB, regionNameB) {
+  const aEnclosed = Boolean(enclosedA);
+  const bEnclosed = Boolean(enclosedB);
+  if (aEnclosed !== bEnclosed) return false;
+  return !aEnclosed || (regionNameA || '') === (regionNameB || '');
+}
