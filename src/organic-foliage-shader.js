@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { detectSharedWorldPosVarying } from './shader-world-pos.js';
 
 export const ORGANIC_PETAL_CACHE_KEY = 'organic-petal-v1';
 export const ORGANIC_FOLIAGE_CACHE_KEY = 'organic-foliage-v1';
@@ -15,21 +16,6 @@ const FOLIAGE_MATERIAL_PATTERNS = [
   /^(?:Coco \| )?VCol_PBR_Front_plaster_r84_m0$/,
   /^Coco \| leaf$/,
 ];
-
-const SHARED_WORLD_POS_VARYINGS = ['vCocoWorldPos', 'vTriWorldPos'];
-
-function detectSharedWorldPosVarying(vertexShader, fragmentShader) {
-  if (typeof vertexShader !== 'string' || typeof fragmentShader !== 'string') {
-    return null;
-  }
-  for (const name of SHARED_WORLD_POS_VARYINGS) {
-    const decl = `varying vec3 ${name};`;
-    if (vertexShader.includes(decl) && fragmentShader.includes(decl)) {
-      return name;
-    }
-  }
-  return null;
-}
 
 /**
  * Classifies a Three.js material as `'petal'`, `'foliage'`, or `null`.
