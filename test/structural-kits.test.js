@@ -39,6 +39,52 @@ test('public/assets/ciudad.glb includes instanced structural archetypes for brid
   }
 });
 
+test('public/assets/ciudad.glb grounds all canyon PierPlinth_basalt and PierPlinth_wine nodes at canyon floor elevation (y <= -19.95)', () => {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const { gltf } = parseGlb(buf);
+
+  const plinthArchetypes = new Set([
+    'Archetype | PierPlinth_basalt',
+    'Archetype | PierPlinth_wine',
+  ]);
+  const groundedCounts = new Map([
+    ['Archetype | PierPlinth_basalt', 0],
+    ['Archetype | PierPlinth_wine', 0],
+  ]);
+  const floatingCanyonPlinths = [];
+
+  for (const [nodeIndex, node] of (gltf.nodes ?? []).entries()) {
+    if (node.mesh === undefined) continue;
+    const meshName = gltf.meshes?.[node.mesh]?.name ?? '';
+    if (!plinthArchetypes.has(meshName)) continue;
+
+    const y = node.translation?.[1] ?? 0;
+    // Deck/stage/signpost plinths placed via place_pier_plinth() sit on elevated decks (y >= 0).
+    // All canyon aqueduct and hillside pier plinths (y < 0) must seat on the abyss floor at y = -20.
+    if (y >= 0) continue;
+
+    if (y <= -19.95) {
+      groundedCounts.set(meshName, (groundedCounts.get(meshName) ?? 0) + 1);
+    } else {
+      floatingCanyonPlinths.push({ nodeIndex, meshName, y });
+    }
+  }
+
+  assert.deepEqual(
+    floatingCanyonPlinths,
+    [],
+    `expected zero floating canyon PierPlinth nodes above y = -19.95, found ${floatingCanyonPlinths.length}: ${JSON.stringify(floatingCanyonPlinths.slice(0, 10))}`,
+  );
+  assert.ok(
+    (groundedCounts.get('Archetype | PierPlinth_wine') ?? 0) >= 50,
+    `expected at least 50 grounded canyon PierPlinth_wine nodes at y <= -19.95, got ${groundedCounts.get('Archetype | PierPlinth_wine') ?? 0}`,
+  );
+  assert.ok(
+    (groundedCounts.get('Archetype | PierPlinth_basalt') ?? 0) >= 461,
+    `expected at least 461 grounded canyon PierPlinth_basalt nodes at y <= -19.95, got ${groundedCounts.get('Archetype | PierPlinth_basalt') ?? 0}`,
+  );
+});
+
 test('art scripts ground arches, equip bridges with railings/trusses, and remove overlapping clock footbridge slab', () => {
   const geomSrc = readFileSync(new URL('art/coco_geom.py', rootDir), 'utf8');
   const landmarksSrc = readFileSync(new URL('art/coco_landmarks.py', rootDir), 'utf8');

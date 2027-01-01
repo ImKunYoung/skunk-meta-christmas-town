@@ -327,6 +327,8 @@ export function createLinkPreviewService({
   const cache = new Map();
   const hostCache = new Map();
   const inFlight = new Map();
+  const inFlightHosts = new Map();
+  const idleResolvers = [];
   const activeControllers = new Set();
   let closed = false;
 
@@ -403,15 +405,20 @@ export function createLinkPreviewService({
   }
 
   async function resolveHostRecordsWithResolver(host, signal) {
-    if (signal?.aborted) return null;
-    let resolver;
-    try {
-      resolver = createResolver();
-    } catch {
-      return null;
+    if (closed || signal?.aborted) return null;
+    let resolver = idleResolvers.pop();
+    if (!resolver) {
+      try {
+        resolver = createResolver();
+      } catch {
+        return null;
+      }
     }
 
+    let aborted = false;
+    let healthy = false;
     const onAbort = () => {
+      aborted = true;
       try {
         resolver.cancel();
       } catch {
@@ -431,7 +438,7 @@ export function createLinkPreviewService({
           signal,
         ),
       ]);
-      if (signal?.aborted) return null;
+      if (closed || aborted || signal?.aborted) return null;
 
       const records = [];
       for (const [result, family] of [
@@ -453,9 +460,19 @@ export function createLinkPreviewService({
           }
         }
       }
+      healthy = true;
       return records;
     } finally {
       signal?.removeEventListener('abort', onAbort);
+      if (
+        healthy &&
+        !closed &&
+        !aborted &&
+        !signal?.aborted &&
+        idleResolvers.length < concurrencyLimit
+      ) {
+        idleResolvers.push(resolver);
+      }
     }
   }
 
@@ -483,30 +500,81 @@ export function createLinkPreviewService({
     if (isIP(host)) {
       return { address: host, family: isIPv6(host) ? 6 : 4 };
     }
-    if (signal?.aborted) return null;
+    if (closed || signal?.aborted) return null;
 
     const hostKey = host.toLowerCase().replace(/\.$/, '');
     const cachedTarget = getCachedHost(hostKey);
     if (cachedTarget) return cachedTarget;
 
-    const records =
-      typeof lookup === 'function'
-        ? await resolveHostRecordsWithLookup(host, signal)
-        : await resolveHostRecordsWithResolver(host, signal);
-
-    if (signal?.aborted || !Array.isArray(records) || records.length === 0) return null;
-    for (const addr of records) {
-      if (!addr?.address || isBlockedIp(addr.address)) {
-        return null;
-      }
+    let entry = inFlightHosts.get(hostKey);
+    if (entry?.controller.signal.aborted) {
+      entry = undefined;
     }
-    const first = records[0];
-    const target = {
-      address: first.address,
-      family: first.family === 6 || isIPv6(first.address) ? 6 : 4,
+    if (!entry) {
+      const controller = new AbortController();
+      const nextEntry = { controller, promise: null, waiters: 0, settled: false };
+      inFlightHosts.set(hostKey, nextEntry);
+      nextEntry.promise = (async () => {
+        try {
+          const records =
+            typeof lookup === 'function'
+              ? await resolveHostRecordsWithLookup(host, controller.signal)
+              : await resolveHostRecordsWithResolver(host, controller.signal);
+
+          if (
+            closed ||
+            controller.signal.aborted ||
+            !Array.isArray(records) ||
+            records.length === 0
+          ) {
+            return null;
+          }
+          for (const addr of records) {
+            if (!addr?.address || isBlockedIp(addr.address)) {
+              return null;
+            }
+          }
+          const first = records[0];
+          const target = {
+            address: first.address,
+            family: first.family === 6 || isIPv6(first.address) ? 6 : 4,
+          };
+          setCachedHost(hostKey, target, computeHostCacheTtlMs(records));
+          return target;
+        } finally {
+          nextEntry.settled = true;
+          if (inFlightHosts.get(hostKey) === nextEntry) {
+            inFlightHosts.delete(hostKey);
+          }
+        }
+      })();
+      entry = nextEntry;
+    }
+
+    entry.waiters += 1;
+    let released = false;
+    const releaseWaiter = () => {
+      if (released) return;
+      released = true;
+      signal?.removeEventListener('abort', onWaiterAbort);
+      entry.waiters -= 1;
+      if (entry.waiters === 0 && !entry.settled) {
+        if (inFlightHosts.get(hostKey) === entry) {
+          inFlightHosts.delete(hostKey);
+        }
+        entry.controller.abort();
+      }
     };
-    setCachedHost(hostKey, target, computeHostCacheTtlMs(records));
-    return target;
+    const onWaiterAbort = () => {
+      releaseWaiter();
+    };
+    signal?.addEventListener('abort', onWaiterAbort, { once: true });
+
+    try {
+      return await raceWithAbort(entry.promise, signal);
+    } finally {
+      releaseWaiter();
+    }
   }
 
   function requestSingleHop(urlObj, resolvedTarget, deadlineMs, signal) {
@@ -749,6 +817,11 @@ export function createLinkPreviewService({
       controller.abort();
     }
     activeControllers.clear();
+    for (const entry of inFlightHosts.values()) {
+      entry.controller.abort();
+    }
+    inFlightHosts.clear();
+    idleResolvers.length = 0;
     inFlight.clear();
     cache.clear();
     hostCache.clear();
