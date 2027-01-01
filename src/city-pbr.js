@@ -668,6 +668,14 @@ function createPbrDataTexture(data, size) {
 }
 
 /**
+ * Clears cached CPU-side procedural PBR buffers so subsequent synthesis calls
+ * perform a full cold procedural pass (used by startup benchmarks and tests).
+ */
+export function clearCityPbrBufferCache() {
+  cachedPbrBuffers.clear();
+}
+
+/**
  * Synthesizes (or retrieves from session cache) procedural PBR DataTextures for a city set.
  */
 export function synthesizeCityPbrSet(

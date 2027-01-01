@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join as joinPath, resolve as resolvePath } from 'node:path';
 import test from 'node:test';
+import { canStand, floorAt } from '../shared/navigation.js';
 import { GRAPHICS_STORAGE_KEYS } from '../src/graphics.js';
 import {
   createAuditContext,
@@ -14,7 +15,11 @@ import {
   runWorkerShardedBatch,
   waitForAnimationFrames,
 } from './browser/audit-harness.js';
-import { parseCloseupCliArgs } from './browser/geometry-closeups.js';
+import {
+  CLOSEUP_VIEWS,
+  parseCloseupCliArgs,
+  selectCloseupViews,
+} from './browser/geometry-closeups.js';
 import { parseCliArgs as parseLightingCliArgs } from './browser/lighting-capture.js';
 import { compareAuditDirectories, parseVisualAuditCliArgs } from './browser/visual-audit.js';
 import { encodePngRgba } from './helpers/image-diff.js';
@@ -131,15 +136,66 @@ test('per-script CLI parsers preserve exact flag subsets, env defaults, and erro
   assert.throws(() => parseVisualAuditCliArgs(['--before='], {}), /Missing argument for --before/);
 
   // Geometry closeups parser
-  const cu = parseCloseupCliArgs(['--views=ramp-a, bench-b'], { EVIDENCE_DIR: '/tmp/ev' });
+  const cu = parseCloseupCliArgs(['--views=ramp-a, bench-b', '--categories', 'materials, ramp'], {
+    EVIDENCE_DIR: '/tmp/ev',
+  });
   assert.equal(cu.outDir, resolvePath('/tmp/ev'));
   assert.deepEqual(cu.views, ['ramp-a', 'bench-b']);
+  assert.deepEqual(cu.categories, ['materials', 'ramp']);
+  const cuInlineCat = parseCloseupCliArgs(['--categories=materials'], {});
+  assert.deepEqual(cuInlineCat.categories, ['materials']);
+  assert.equal(cuInlineCat.views, null);
   assert.throws(() => parseCloseupCliArgs(['--out'], {}), /Missing directory argument for --out/);
   assert.throws(
     () => parseCloseupCliArgs(['--views'], {}),
     /Missing comma-separated view list for --views/,
   );
+  assert.throws(
+    () => parseCloseupCliArgs(['--categories'], {}),
+    /Missing comma-separated category list for --categories/,
+  );
   assert.throws(() => parseCloseupCliArgs(['--before', '/tmp/b'], {}), /Unknown CLI argument/);
+
+  // Geometry closeups view selection and standability
+  const materialViews = selectCloseupViews({ categories: ['materials'] });
+  assert.equal(materialViews.length, 4);
+  assert.ok(materialViews.every((v) => v.category === 'materials'));
+  assert.deepEqual(
+    materialViews.map((v) => v.name),
+    [
+      'material-paving-plaza',
+      'material-wall-plaster',
+      'material-trim-palacio',
+      'material-foliage-cypress',
+    ],
+  );
+  assert.equal(
+    selectCloseupViews({ categories: ['materials'], views: ['material-paving-plaza'] }).length,
+    1,
+  );
+  assert.equal(selectCloseupViews({}).length, CLOSEUP_VIEWS.length);
+
+  for (const view of CLOSEUP_VIEWS) {
+    const params = new URLSearchParams(view.query);
+    const x = Number(params.get('x'));
+    const z = Number(params.get('z'));
+    const floor = Number(params.get('floor'));
+    const resolvedFloor = floorAt(x, z, floor);
+    assert.notEqual(
+      resolvedFloor,
+      undefined,
+      `Expected closeup view "${view.name}" at (${x}, ${z}, floor=${floor}) to have a walkable floor`,
+    );
+    assert.ok(
+      Math.abs(resolvedFloor - floor) <= 0.25,
+      `Expected closeup view "${view.name}" floor=${floor} near walkable floor=${resolvedFloor}`,
+    );
+    assert.equal(
+      canStand(x, z, resolvedFloor),
+      true,
+      `Expected closeup view "${view.name}" at (${x}, ${z}, floor=${resolvedFloor}) to be standable`,
+    );
+  }
 
   // Lighting capture parser
   const lc = parseLightingCliArgs(['--out', '/tmp/l-out', '--no-assert']);
