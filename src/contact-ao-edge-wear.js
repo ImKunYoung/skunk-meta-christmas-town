@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getCityTriplanarLuts, SHARED_CITY_TRIPLANAR_UNIFORMS } from './city-triplanar.js';
+import { detectSharedWorldPosVarying, SHARED_WORLD_POS_VARYINGS } from './shader-world-pos.js';
 
 export const CONTACT_AO_EDGE_WEAR_CACHE_KEY = 'coco-contact-ao-wear-v1';
 
@@ -60,21 +61,6 @@ export function isEligibleContactAoMaterial(material, { allowAccentEmissive = fa
     return false;
   }
   return true;
-}
-
-const SHARED_WORLD_POS_VARYINGS = ['vCocoWorldPos', 'vTriWorldPos', 'vContactWorldPos'];
-
-function detectSharedWorldPosVarying(vertexShader, fragmentShader) {
-  if (typeof vertexShader !== 'string' || typeof fragmentShader !== 'string') {
-    return null;
-  }
-  for (const name of SHARED_WORLD_POS_VARYINGS) {
-    const decl = `varying vec3 ${name};`;
-    if (vertexShader.includes(decl) && fragmentShader.includes(decl)) {
-      return name;
-    }
-  }
-  return null;
 }
 
 function hasSharedTriWorldNormal(vertexShader, fragmentShader) {
@@ -289,7 +275,10 @@ export function applyContactAoEdgeWearShader(
       shader.uniforms.uContactTerraceYs = SHARED_CONTACT_AO_TERRACE_UNIFORM;
     }
 
-    const sharedWorldPos = detectSharedWorldPosVarying(shader.vertexShader, shader.fragmentShader);
+    const sharedWorldPos = detectSharedWorldPosVarying(shader.vertexShader, shader.fragmentShader, [
+      ...SHARED_WORLD_POS_VARYINGS,
+      'vContactWorldPos',
+    ]);
     const hasTriNormal = hasSharedTriWorldNormal(shader.vertexShader, shader.fragmentShader);
     const worldPosExpr = sharedWorldPos ?? 'vContactWorldPos';
     const needWorldPosVarying = !sharedWorldPos;

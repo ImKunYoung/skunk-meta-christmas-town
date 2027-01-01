@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SHARED_ATMOSPHERIC_FOG_UNIFORMS } from './atmospheric-fog.js';
 import { registerDirectDitherMaterial } from './direct-dithering.js';
+import { detectSharedWorldPosVarying } from './shader-world-pos.js';
 
 const ATMOSPHERIC_FOG_CACHE_KEY = 'coco-atmospheric-fog-v1';
 
@@ -23,21 +24,6 @@ const ATMOSPHERIC_FOG_VERTEX = /* glsl */ `
   fogWorldPos = modelMatrix * fogWorldPos;
   vFogWorldY = fogWorldPos.y;
 #endif`;
-
-const SHARED_WORLD_POS_VARYINGS = ['vCocoWorldPos', 'vTriWorldPos'];
-
-function detectSharedWorldPosVarying(vertexShader, fragmentShader) {
-  if (typeof vertexShader !== 'string' || typeof fragmentShader !== 'string') {
-    return null;
-  }
-  for (const name of SHARED_WORLD_POS_VARYINGS) {
-    const decl = `varying vec3 ${name};`;
-    if (vertexShader.includes(decl) && fragmentShader.includes(decl)) {
-      return name;
-    }
-  }
-  return null;
-}
 
 const ATMOSPHERIC_FOG_PARS_FRAGMENT_SHARED = /* glsl */ `
 #include <fog_pars_fragment>
