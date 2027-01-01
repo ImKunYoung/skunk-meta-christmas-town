@@ -140,7 +140,14 @@ export function shouldFailLightingCapture({ assertBudgets = true, evaluation, er
   return !evaluation?.passed || (Array.isArray(errors) && errors.length > 0);
 }
 
+async function keepVisitorActive(page) {
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('pointermove'));
+  });
+}
+
 async function waitForSceneStability(page, settleMs = FOG_SETTLE_MS) {
+  await keepVisitorActive(page);
   if (settleMs > 0) {
     await page.waitForTimeout(settleMs);
   }
@@ -148,6 +155,7 @@ async function waitForSceneStability(page, settleMs = FOG_SETTLE_MS) {
 }
 
 async function toggleBloomInSettings(page, enabled) {
+  await keepVisitorActive(page);
   await page.evaluate(() => {
     const details = document.querySelector('#audio-settings');
     if (!details) throw new Error('#audio-settings not found');
@@ -175,6 +183,7 @@ async function toggleBloomInSettings(page, enabled) {
 }
 
 async function setGraphicsPresetInSettings(page, preset) {
+  await keepVisitorActive(page);
   await page.evaluate(() => {
     const details = document.querySelector('#audio-settings');
     if (!details) throw new Error('#audio-settings not found');
@@ -202,6 +211,7 @@ async function setGraphicsPresetInSettings(page, preset) {
 }
 
 async function activateWaypointBeaconOverlay(page, searchQuery = UI_OVERLAY_WAYPOINT_QUERY) {
+  await keepVisitorActive(page);
   await page.evaluate(() => {
     const btn = document.querySelector(
       '#map-toggle, #route-map-toggle, [aria-controls="district-map-modal"]',
@@ -253,6 +263,7 @@ async function activateWaypointBeaconOverlay(page, searchQuery = UI_OVERLAY_WAYP
 }
 
 async function clearWaypointBeaconOverlay(page) {
+  await keepVisitorActive(page);
   await page.evaluate(() => {
     const clearBtn = document.querySelector('#wayfinding-action');
     if (clearBtn) clearBtn.click();
