@@ -952,6 +952,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
           tz: chosen.length > 1 ? tz + (k === 0 ? -2.5 : 2.5) : tz,
           clearanceLift: 0,
           burstEmitted: false,
+          fromWorldEvent: true,
         };
         ensureSwoopSpeedLimit(f);
         ensureSwoopClearance(f);
@@ -1105,14 +1106,15 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       const dy = f.y - eyeY;
       const dz = f.z - tz;
       const horiz = Math.hypot(dx, dz);
-      if (horiz > maxHorizDist && !f.swoop) continue;
+      const isPlayerSwoop = Boolean(f.swoop && !f.swoop.fromWorldEvent);
+      if (horiz > maxHorizDist && !isPlayerSwoop) continue;
       const dist = Math.hypot(dx, dy, dz) || 1e-4;
       const effectiveOverhead = hasExplicitOverhead
         ? baseOverhead
         : Math.max(baseOverhead, Math.max(f.s.rx || 0, f.s.rz || 0) + 2);
       const isOverhead = requireLook
         ? false
-        : horiz <= effectiveOverhead || Boolean(f.swoop && horiz <= maxHorizDist);
+        : horiz <= effectiveOverhead || Boolean(isPlayerSwoop && horiz <= maxHorizDist);
       let isLookedAt = false;
       if (!isOverhead && hasLook) {
         const dot = (dx * fx + dy * fy + dz * fz) / dist;

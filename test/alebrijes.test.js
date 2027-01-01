@@ -3592,6 +3592,77 @@ test('reactToWorldEvent enforces enclosure, per-source cooldown, slot bounds, st
   assert.equal(retryRes?.type, 'stardust', 'sourceId must unlock after cooldown expires');
 });
 
+test('reactToWorldEvent swoops do not trigger distant or behind-camera querySighting swoop bypass', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  alebrijes.update(1.0);
+
+  const transitRes = alebrijes.reactToWorldEvent('trolley', 0, 315, 0, {
+    sourceId: 'trolley:panteon-sighting-test',
+  });
+  assert.equal(transitRes?.type, 'swoop');
+  assert.equal(transitRes.ids.length, 1);
+  alebrijes.update(1.5, 0.5);
+
+  const swoopId = transitRes.ids[0];
+  const swoopPos = alebrijes.getPositionById(swoopId);
+  assert.ok(swoopPos, 'expected active world-event swoop position');
+  const otherIds = new Set(district.alebrijes.map((d) => d.id).filter((id) => id !== swoopId));
+
+  // Beyond maxHorizDist (even directly in the look cone) must not bypass maxHorizDist
+  const farNorth = swoopPos.north - 140;
+  const fdx = swoopPos.x - swoopPos.x;
+  const fdy = swoopPos.floor - 1.65;
+  const fdz = -swoopPos.north - -farNorth;
+  const farYaw = Math.atan2(fdx, -fdz);
+  const farPitch = Math.atan2(fdy, Math.hypot(fdx, fdz));
+  assert.equal(
+    alebrijes.querySighting({
+      x: swoopPos.x,
+      north: farNorth,
+      floor: 0,
+      yaw: farYaw,
+      pitch: farPitch,
+      maxHorizDist: 85,
+      spottedIds: otherIds,
+      enclosed: false,
+    }),
+    null,
+    'world-event swoop beyond maxHorizDist must not bypass range limit',
+  );
+
+  // Within maxHorizDist but behind camera and outside overhead radius must not auto-spot
+  const behindNorth = swoopPos.north - 60;
+  assert.equal(
+    alebrijes.querySighting({
+      x: swoopPos.x,
+      north: behindNorth,
+      floor: 0,
+      yaw: Math.PI,
+      pitch: 0,
+      overheadDist: 0,
+      maxHorizDist: 85,
+      spottedIds: otherIds,
+      enclosed: false,
+    }),
+    null,
+    'world-event swoop behind camera must not trigger ambient swoop bypass',
+  );
+
+  // Genuinely overhead world-event swoop still spots normally
+  assert.equal(
+    alebrijes.querySighting({
+      x: swoopPos.x,
+      north: swoopPos.north,
+      floor: 0,
+      spottedIds: otherIds,
+      enclosed: false,
+    })?.id,
+    swoopId,
+    'world-event swoop directly overhead must still be spotted',
+  );
+});
+
 test('src/world.js wires major sky celebrations and transit arrivals to alebrijes.reactToWorldEvent', () => {
   const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
   assert.match(
