@@ -50,18 +50,6 @@ export function computePdfPageRenderDimensions(
   return { width, height, scale };
 }
 
-function bytesToBase64(bytes) {
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(bytes).toString('base64');
-  }
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
-
 function stripPdfExtension(filename) {
   return String(filename ?? '')
     .replace(/\.[^./\\]+$/, '')
@@ -407,7 +395,7 @@ export async function rasterizePdfDeck(
           title: slideTitle,
           alt: '',
           mimeType: encoded.mimeType,
-          data: bytesToBase64(encoded.bytes),
+          bytes: encoded.bytes,
         });
 
         onProgress?.({

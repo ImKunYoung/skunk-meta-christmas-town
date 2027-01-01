@@ -3,6 +3,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import { createJsonValidator } from '../../server/json-validator.js';
 import { CHAT_IMAGE_MAX_BYTES } from '../../shared/chat-attachments.js';
+import { buildChatAssetFormData } from '../helpers/multipart-fixtures.js';
 import { joinRoomClient, startRoomServer } from '../helpers/room-ws-harness.js';
 
 function buildDenseJsonPayload(targetBytes = Math.floor(CHAT_IMAGE_MAX_BYTES * 0.96)) {
@@ -28,15 +29,18 @@ function buildDenseJsonPayload(targetBytes = Math.floor(CHAT_IMAGE_MAX_BYTES * 0
   return buf;
 }
 
-function uploadPrebuiltJsonAsset(origin, sessionToken, serializedBody) {
+function uploadPrebuiltJsonAsset(origin, sessionToken, payload, filename) {
   return fetch(`${origin}/api/rooms/main/chat-assets`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
       Origin: origin,
       'X-Coco-Session-Token': sessionToken,
     },
-    body: serializedBody,
+    body: buildChatAssetFormData({
+      bytes: payload,
+      mimeType: 'application/json',
+      filename,
+    }),
   });
 }
 
@@ -110,26 +114,19 @@ test('2 MiB dense JSON HTTP upload and 3-upload burst keep event-loop delay and 
   const peer = await joinRoomClient(t, origin, 'BenchPlayer');
   const peer2 = await joinRoomClient(t, origin, 'BurstPlayer');
   const payload = buildDenseJsonPayload();
-  const base64Data = payload.toString('base64');
-  const singleBody = JSON.stringify({
-    data: base64Data,
-    mimeType: 'application/json',
-    filename: 'single.json',
-  });
-  const burstBodies = [1, 2, 3].map((n) =>
-    JSON.stringify({
-      data: base64Data,
-      mimeType: 'application/json',
-      filename: `burst-${n}.json`,
-    }),
-  );
+  const burstFilenames = [1, 2, 3].map((n) => `burst-${n}.json`);
 
   // Warm up worker thread once before measuring steady-state uploads.
-  const warmupRes = await uploadPrebuiltJsonAsset(origin, peer.welcome.resumeToken, singleBody);
+  const warmupRes = await uploadPrebuiltJsonAsset(
+    origin,
+    peer.welcome.resumeToken,
+    payload,
+    'single.json',
+  );
   assert.equal(warmupRes.status, 201);
 
   const single = await measureEventLoopWindow(() =>
-    uploadPrebuiltJsonAsset(origin, peer.welcome.resumeToken, singleBody),
+    uploadPrebuiltJsonAsset(origin, peer.welcome.resumeToken, payload, 'single.json'),
   );
   assert.equal(single.result.status, 201);
   assert.ok(
@@ -139,7 +136,9 @@ test('2 MiB dense JSON HTTP upload and 3-upload burst keep event-loop delay and 
 
   const burst = await measureEventLoopWindow(() =>
     Promise.all(
-      burstBodies.map((body) => uploadPrebuiltJsonAsset(origin, peer2.welcome.resumeToken, body)),
+      burstFilenames.map((filename) =>
+        uploadPrebuiltJsonAsset(origin, peer2.welcome.resumeToken, payload, filename),
+      ),
     ),
   );
   for (const res of burst.result) {

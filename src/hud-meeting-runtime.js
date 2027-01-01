@@ -7644,16 +7644,40 @@ function isPdfDeckFile(file) {
   return type === 'application/pdf' || type === 'application/x-pdf' || name.endsWith('.pdf');
 }
 
-function bytesToBase64(bytes) {
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(bytes).toString('base64');
+export function buildMeetingDeckUploadRequest(payload) {
+  const hasImageSlide =
+    Array.isArray(payload?.slides) && payload.slides.some((slide) => slide?.kind === 'image');
+  if (!hasImageSlide) {
+    return {
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    };
   }
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  const formData = new FormData();
+  const manifest = {
+    title: typeof payload.title === 'string' ? payload.title : '',
+    slides: payload.slides.map((slide) => ({
+      kind: slide.kind,
+      title: slide.title ?? '',
+      alt: slide.alt ?? '',
+      mimeType: slide.mimeType ?? '',
+    })),
+  };
+  formData.append('manifest', JSON.stringify(manifest));
+  for (let i = 0; i < payload.slides.length; i++) {
+    const slide = payload.slides[i];
+    const mimeType = slide.mimeType || 'application/octet-stream';
+    const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
+    const blob =
+      slide.bytes instanceof Blob ? slide.bytes : new Blob([slide.bytes], { type: mimeType });
+    formData.append('slides', blob, `slide-${i + 1}.${ext}`);
   }
-  return btoa(binary);
+  return {
+    headers: {},
+    body: formData,
+  };
 }
 
 async function downscaleImageFileForDeck(file) {
@@ -7828,7 +7852,7 @@ export async function prepareCustomSlideDeckUpload(
       title: baseName || `Slide ${i + 1}`,
       alt,
       mimeType: processed.mimeType,
-      data: bytesToBase64(processed.bytes),
+      bytes: processed.bytes,
     });
   }
   return {
@@ -11090,13 +11114,14 @@ export function createPrivateMeetingRuntime({
         return;
       }
       const url = `/api/rooms/${encodeURIComponent(roomId)}/meeting-spots/${encodeURIComponent(activeZone.id)}/deck`;
+      const uploadReq = buildMeetingDeckUploadRequest(prepared.payload);
       const response = await fetchFn(url, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
+          ...uploadReq.headers,
           'X-Coco-Session-Token': sessionToken,
         },
-        body: JSON.stringify(prepared.payload),
+        body: uploadReq.body,
       });
       if (!response.ok) {
         let errorCode = 'deck_failed';

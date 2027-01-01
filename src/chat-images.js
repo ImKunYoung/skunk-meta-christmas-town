@@ -16,15 +16,6 @@ import {
   setElementHidden,
 } from './focus.js';
 
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(new Error('read_failed'));
-    reader.readAsDataURL(file);
-  });
-}
-
 export const DEFAULT_CHAT_IMAGE_BLOB_CACHE_LIMIT = 24;
 export const DEFAULT_CHAT_IMAGE_OBSERVER_ROOT_MARGIN = '120px 0px';
 
@@ -789,20 +780,11 @@ export function createChatImageController({
 
   async function uploadStaged() {
     const staged = stagedChatImage;
-    if (!staged) return { ok: false, errorKey: 'chat.imageUploadFailed' };
+    if (!staged?.file) return { ok: false, errorKey: 'chat.imageUploadFailed' };
     const roomId = getActiveRoomId?.();
     const token = getSessionToken?.();
     if (!roomId || !token || !fetchFn) {
       return { ok: false, errorKey: 'chat.imageOfflineRejected' };
-    }
-    let dataUrl = '';
-    try {
-      dataUrl = await readFileAsDataUrl(staged.file);
-    } catch {
-      return { ok: false, errorKey: 'chat.imageUploadFailed' };
-    }
-    if (!dataUrl) {
-      return { ok: false, errorKey: 'chat.imageUploadFailed' };
     }
     try {
       const isImage = staged.kind === 'image';
@@ -811,20 +793,23 @@ export function createChatImageController({
           ? stagedAltInput.value
           : staged.alt
         : '';
+      const formData = new FormData();
+      formData.append('file', staged.file, staged.filename);
+      formData.append('filename', staged.filename);
+      formData.append('mimeType', staged.mimeType);
+      if (isImage && staged.width !== null && staged.width !== undefined) {
+        formData.append('width', String(staged.width));
+      }
+      if (isImage && staged.height !== null && staged.height !== undefined) {
+        formData.append('height', String(staged.height));
+      }
+      formData.append('alt', normalizeChatAttachmentAlt(altSource));
       const response = await fetchFn(`/api/rooms/${encodeURIComponent(roomId)}/chat-assets`, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
           'X-Coco-Session-Token': token,
         },
-        body: JSON.stringify({
-          data: dataUrl,
-          mimeType: staged.mimeType,
-          filename: staged.filename,
-          width: isImage ? staged.width : null,
-          height: isImage ? staged.height : null,
-          alt: normalizeChatAttachmentAlt(altSource),
-        }),
+        body: formData,
       });
       if (!response.ok) {
         let errorCode = '';

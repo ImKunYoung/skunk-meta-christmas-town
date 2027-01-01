@@ -16,6 +16,7 @@ import { createChatImageController } from '../src/chat-images.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
 import { VALID_PNG_BYTES } from './helpers/image-fixtures.js';
+import { buildChatAssetFormData } from './helpers/multipart-fixtures.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const VALID_PDF_BYTES = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
@@ -31,12 +32,11 @@ async function uploadAsset(origin, roomId, sessionToken, body, extraHeaders = {}
   return fetch(`${origin}/api/rooms/${encodeURIComponent(roomId)}/chat-assets`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
       Origin: origin,
       ...(sessionToken ? { 'X-Coco-Session-Token': sessionToken } : {}),
       ...extraHeaders,
     },
-    body: JSON.stringify(body),
+    body: buildChatAssetFormData(body),
   });
 }
 
@@ -530,19 +530,12 @@ test('chat-images controller stages non-image files without broken thumbnails, r
 
   const origCreateObjUrl = URL.createObjectURL;
   const origRevokeObjUrl = URL.revokeObjectURL;
-  const origFileReader = globalThis.FileReader;
   let createObjectUrlCalls = 0;
   URL.createObjectURL = () => {
     createObjectUrlCalls += 1;
     return `blob:doc-${createObjectUrlCalls}`;
   };
   URL.revokeObjectURL = () => {};
-  globalThis.FileReader = class {
-    readAsDataURL() {
-      this.result = `data:text/csv;base64,${Buffer.from('a,b\n1,2\n').toString('base64')}`;
-      queueMicrotask(() => this.onload?.());
-    }
-  };
 
   const statusMessages = [];
   const fetchCalls = [];
@@ -567,7 +560,8 @@ test('chat-images controller stages non-image files without broken thumbnails, r
       fetchFn: async (url, opts) => {
         fetchCalls.push({ url, opts });
         if (opts?.method === 'POST') {
-          const parsed = JSON.parse(opts.body);
+          const formData = opts.body;
+          assert.ok(formData instanceof FormData);
           return {
             ok: true,
             async json() {
@@ -575,9 +569,9 @@ test('chat-images controller stages non-image files without broken thumbnails, r
                 attachment: {
                   assetId: 'csv-1',
                   url: '/api/rooms/main/chat-assets/csv-1',
-                  mimeType: parsed.mimeType,
+                  mimeType: formData.get('mimeType'),
                   kind: 'file',
-                  filename: parsed.filename,
+                  filename: formData.get('filename'),
                   bytes: 42,
                   alt: '',
                 },
@@ -610,10 +604,8 @@ test('chat-images controller stages non-image files without broken thumbnails, r
     assert.equal(statusMessages.at(-1), 'chat.imageTooLarge');
 
     // Stage valid CSV file (even with empty browser MIME type)
-    assert.equal(
-      controller.stageFile({ name: 'sprint-metrics.csv', type: '', size: 42 * 1024 }),
-      true,
-    );
+    const csvFile = new File([Buffer.alloc(42 * 1024, 0x61)], 'sprint-metrics.csv', { type: '' });
+    assert.equal(controller.stageFile(csvFile), true);
     assert.equal(stagedEl.hidden, false);
     assert.equal(stagedEl.dataset.kind, 'file');
     assert.equal(stagedThumb.hidden, true);
@@ -624,14 +616,16 @@ test('chat-images controller stages non-image files without broken thumbnails, r
     assert.equal(stagedMeta.textContent, 'sprint-metrics.csv (42 KB)');
     assert.equal(createObjectUrlCalls, 0);
 
-    // Upload sends filename & resolved MIME
+    // Upload sends filename & resolved MIME via multipart FormData
     const uploaded = await controller.uploadStaged();
     assert.equal(uploaded.ok, true);
-    const postBody = JSON.parse(fetchCalls[0].opts.body);
-    assert.equal(postBody.mimeType, 'text/csv');
-    assert.equal(postBody.filename, 'sprint-metrics.csv');
-    assert.equal(postBody.width, null);
-    assert.equal(postBody.height, null);
+    const postForm = fetchCalls[0].opts.body;
+    assert.ok(postForm instanceof FormData);
+    assert.equal(postForm.get('mimeType'), 'text/csv');
+    assert.equal(postForm.get('filename'), 'sprint-metrics.csv');
+    assert.equal(postForm.get('width'), null);
+    assert.equal(postForm.get('height'), null);
+    assert.ok(postForm.get('file') instanceof Blob);
 
     // Render file card and trigger authenticated one-click download
     const li = makeEl('li');
@@ -688,7 +682,6 @@ test('chat-images controller stages non-image files without broken thumbnails, r
   } finally {
     URL.createObjectURL = origCreateObjUrl;
     URL.revokeObjectURL = origRevokeObjUrl;
-    globalThis.FileReader = origFileReader;
   }
 
   // Verify EN and KO i18n parity for new document keys

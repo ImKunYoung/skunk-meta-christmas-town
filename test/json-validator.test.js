@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createJsonValidator } from '../server/json-validator.js';
 import { CHAT_IMAGE_MAX_BYTES } from '../shared/chat-attachments.js';
+import { buildChatAssetFormData } from './helpers/multipart-fixtures.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 function createLargeJsonBuffer(targetBytes) {
@@ -28,11 +29,10 @@ async function uploadAsset(origin, roomId, sessionToken, body) {
   return fetch(`${origin}/api/rooms/${encodeURIComponent(roomId)}/chat-assets`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
       Origin: origin,
       ...(sessionToken ? { 'X-Coco-Session-Token': sessionToken } : {}),
     },
-    body: JSON.stringify(body),
+    body: buildChatAssetFormData(body),
   });
 }
 
@@ -220,7 +220,7 @@ test('POST /api/rooms/:roomId/chat-assets handles large valid/invalid JSON via w
   assert.ok(largeJson.length > 64 * 1024 && largeJson.length <= CHAT_IMAGE_MAX_BYTES);
 
   const validRes = await uploadAsset(origin, 'main', peer.welcome.resumeToken, {
-    data: largeJson.toString('base64'),
+    bytes: largeJson,
     mimeType: 'application/json',
     filename: 'large-export.json',
   });
@@ -246,7 +246,7 @@ test('POST /api/rooms/:roomId/chat-assets handles large valid/invalid JSON via w
     Buffer.from('{"unterminated": [1, 2'),
   ]);
   const invalidRes = await uploadAsset(origin, 'main', peer.welcome.resumeToken, {
-    data: invalidLargeJson.toString('base64'),
+    bytes: invalidLargeJson,
     mimeType: 'application/json',
     filename: 'broken-large.json',
   });
@@ -289,11 +289,11 @@ test('POST /api/rooms/:roomId/chat-assets returns 503 validation_busy on queue o
   const peer1 = await joinRoomClient(t, origin, 'Miguel');
   const peer2 = await joinRoomClient(t, origin, 'Rosa');
 
-  const payload = Buffer.from(JSON.stringify({ ok: true }), 'utf8').toString('base64');
+  const payload = Buffer.from(JSON.stringify({ ok: true }), 'utf8');
 
   // Start peer1's upload; it pauses inside controlledValidator.
   const upload1Promise = uploadAsset(origin, 'main', peer1.welcome.resumeToken, {
-    data: payload,
+    bytes: payload,
     mimeType: 'application/json',
     filename: 'first.json',
   });
@@ -301,7 +301,7 @@ test('POST /api/rooms/:roomId/chat-assets returns 503 validation_busy on queue o
 
   // Concurrent upload from peer2 hits queue_full backpressure -> 503 validation_busy.
   const upload2Res = await uploadAsset(origin, 'main', peer2.welcome.resumeToken, {
-    data: payload,
+    bytes: payload,
     mimeType: 'application/json',
     filename: 'second.json',
   });
