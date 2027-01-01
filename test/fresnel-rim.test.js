@@ -37,15 +37,21 @@ test('applyFresnelRimShader sets deterministic customProgramCacheKey, is idempot
   applyPbrMacroVariationShader(mat);
 
   const prevKey = mat.customProgramCacheKey();
-  assert.equal(prevKey, 'city-pbr-macro');
+  assert.equal(prevKey, 'city-pbr-macro|coco-contact-ao-wear-v1:world-terrace');
 
   applyFresnelRimShader(mat, FRESNEL_RIM_PRESETS.architecture);
   const expectedRimKey = buildFresnelRimCacheKey(FRESNEL_RIM_PRESETS.architecture);
-  assert.equal(mat.customProgramCacheKey(), `city-pbr-macro|${expectedRimKey}`);
+  assert.equal(
+    mat.customProgramCacheKey(),
+    `city-pbr-macro|coco-contact-ao-wear-v1:world-terrace|${expectedRimKey}`,
+  );
 
   // Idempotent on repeated application
   applyFresnelRimShader(mat, FRESNEL_RIM_PRESETS.architecture);
-  assert.equal(mat.customProgramCacheKey(), `city-pbr-macro|${expectedRimKey}`);
+  assert.equal(
+    mat.customProgramCacheKey(),
+    `city-pbr-macro|coco-contact-ao-wear-v1:world-terrace|${expectedRimKey}`,
+  );
 
   const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
   mat.onBeforeCompile(shader, null);
@@ -454,7 +460,7 @@ test('expansion overlays, runtime benches, Gothic castle, and transit materials 
     assertFogAndRimCompile(mat, `gothic(${key})`);
   }
   assert.deepEqual([...gothicKeys].sort(), [
-    `city-pbr-macro|coco-atmospheric-fog-v1|${archKey}`,
+    `city-pbr-macro|coco-contact-ao-wear-v1:object-base|coco-atmospheric-fog-v1|${archKey}`,
     `gothic-batched-emissive-vcolor|coco-atmospheric-fog-v1|${archKey}`,
   ]);
   gothic.dispose();

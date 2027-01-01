@@ -15,6 +15,7 @@ import {
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
 import { applySharedCityPbrToMaterial } from './city-pbr.js';
+import { applyContactAoEdgeWearShader } from './contact-ao-edge-wear.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { GRAPHICS_PRESETS } from './graphics.js';
 import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
@@ -1745,7 +1746,11 @@ export function buildExpansionOverlays(
     onCreateMaterial(material, key) {
       const pbrSet = OVERLAY_MATERIAL_PBR_SETS[key];
       if (pbrSet) {
-        applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true });
+        applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true, contactAo: false });
+        applyContactAoEdgeWearShader(material, {
+          mode: 'object-base',
+          allowAccentEmissive: key === 'trim',
+        });
       }
     },
     beforeMount(defs) {

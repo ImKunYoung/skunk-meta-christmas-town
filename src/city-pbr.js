@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyContactAoEdgeWearShader } from './contact-ao-edge-wear.js';
 import {
   getRuntimePbrAnisotropy,
   isRuntimeSoftwareRenderer,
@@ -237,7 +238,10 @@ const PBR_WORLD_AO_FRAGMENT = /* glsl */ `#ifdef USE_AOMAP
  * analytic axis-aligned tangent frame, eliminating vertex TEXCOORD_0 quantization
  * collapse while optionally adding subtle macro-scale albedo variation.
  */
-export function applyPbrWorldSpaceShader(material, { macroVariation = true } = {}) {
+export function applyPbrWorldSpaceShader(
+  material,
+  { macroVariation = true, contactAo = true } = {},
+) {
   if (!material || material.userData?.pbrWorldSpaceShaderApplied) return material;
   const cacheToken = macroVariation ? 'city-pbr-macro' : 'city-pbr-world-uv';
   const prevBeforeCompile = material.onBeforeCompile;
@@ -276,6 +280,9 @@ export function applyPbrWorldSpaceShader(material, { macroVariation = true } = {
     pbrWorldSpaceShaderApplied: true,
     ...(macroVariation ? { pbrMacroShaderApplied: true } : {}),
   };
+  if (contactAo) {
+    applyContactAoEdgeWearShader(material, { mode: 'world-terrace' });
+  }
   return material;
 }
 
@@ -1172,6 +1179,7 @@ export function applySharedCityPbrToMaterial(
   {
     worldSpace = true,
     macroVariation = true,
+    contactAo = true,
     preserveRoughness = false,
     softwareRenderer = sharedRuntimeSoftwareRenderer,
   } = {},
@@ -1207,7 +1215,7 @@ export function applySharedCityPbrToMaterial(
     material.aoMap = orm;
     material.aoMapIntensity = spec.aoIntensity;
     if (worldSpace) {
-      applyPbrWorldSpaceShader(material, { macroVariation });
+      applyPbrWorldSpaceShader(material, { macroVariation, contactAo });
     }
     material.userData = {
       ...material.userData,
@@ -1221,7 +1229,7 @@ export function applySharedCityPbrToMaterial(
     material.metalnessMap = null;
     material.aoMap = null;
     if (worldSpace) {
-      applyPbrWorldSpaceShader(material, { macroVariation: false });
+      applyPbrWorldSpaceShader(material, { macroVariation: false, contactAo });
     }
     material.userData = { ...material.userData, pbrSet: setId };
   }

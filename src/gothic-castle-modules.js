@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
 import { applySharedCityPbrToMaterial } from './city-pbr.js';
+import { applyContactAoEdgeWearShader } from './contact-ao-edge-wear.js';
 import { createGothicHallCandles } from './gothic-hall-candles.js';
 import { GRAPHICS_PRESETS } from './graphics.js';
 import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
@@ -2779,7 +2780,8 @@ export function buildGothicCastleModules(
     onCreateMaterial(material, key) {
       const pbrSet = GOTHIC_MATERIAL_PBR_SETS[key];
       if (pbrSet) {
-        applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true });
+        applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true, contactAo: false });
+        applyContactAoEdgeWearShader(material, { mode: 'object-base' });
       }
     },
   });
