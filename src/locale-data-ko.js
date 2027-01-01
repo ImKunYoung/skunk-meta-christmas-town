@@ -358,6 +358,30 @@ export const NPC_KO = {
   'npc-corridor-suenos-panaderia': {
     role: '꿈의 골목·빵집 골목 제빵사',
   },
+  'npc-gothic-viaduct-guard': {
+    role: '고딕 다리 등불지기',
+  },
+  'npc-gothic-courtyard-violin': {
+    role: '성 안뜰 바이올리니스트',
+  },
+  'npc-gothic-hall-keeper': {
+    role: '촛불의 전당 지킴이',
+  },
+  'npc-gothic-clock-astronomer': {
+    role: '시계 천문탑 학자',
+  },
+  'npc-wizarding-portal-guide': {
+    role: '마법 골목 관문 안내원',
+  },
+  'npc-wizarding-alley-merchant': {
+    role: '마법 골목 상점 주인',
+  },
+  'npc-wizarding-plaza-guitar': {
+    role: '별빛 가마솥 광장 기타리스트',
+  },
+  'npc-wizarding-plaza-brewer': {
+    role: '별빛 가마솥 광장 차 제조사',
+  },
 };
 
 export const EVENT_KO_TITLE = {

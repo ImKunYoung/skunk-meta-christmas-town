@@ -346,6 +346,8 @@ const FALLBACK_ALEBRIJE_ORBITS = [
   ['xolo', 184, 35, -212, 40, 34, 0.21, 4.9, 0xff5ca8, 0x45ffcb],
   ['moth', -32, 36, -195, 46, 48, 0.2, 5.5, 0xffaa00, 0x45fff4],
   ['quetzal', 52, 36, -195, 46, 52, 0.21, 6.0, 0x45fff4, 0xff5e8a],
+  ['owl', 0, 48, -563, 36, 30, 0.21, 4.0, 0x5c8cff, 0xd9487b],
+  ['dragonfly', -298, 32, -236, 34, 28, 0.24, 6.6, 0x7ce8ff, 0xffbe55],
 ];
 
 /**

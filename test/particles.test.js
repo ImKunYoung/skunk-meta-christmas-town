@@ -599,7 +599,7 @@ test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-b
 
   const activeLow = stardust.setDensity(0.25);
   assert.equal(stardust.points.geometry.drawRange.count, activeLow);
-  assert.equal(activeLow, 104);
+  assert.equal(activeLow, Math.round((worldCounts.alebrijes * 24 + 128) * 0.25));
 
   stardust.setScale(480);
   assert.equal(stardust.points.material.uniforms.uScale.value, 480);
@@ -621,7 +621,9 @@ test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-b
 
   // Second 16-particle burst occupies tier 1 without overwriting tier 0
   stardust.burst(14, 24, -82, 0x35fff4, 0xff42cc, 16);
-  assert.deepEqual(position.updateRanges, [{ start: 52 * 3, count: 16 * 3 }]);
+  assert.deepEqual(position.updateRanges, [
+    { start: Math.floor(activeLow / 2) * 3, count: 16 * 3 },
+  ]);
 
   // Steady ticks at same or advancing time must not re-upload VBOs
   stardust.update(4.0);

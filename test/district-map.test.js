@@ -3918,7 +3918,7 @@ test('District Map keeps all 12 alebrijes stably on Summit tier across full live
 
     filterBar.dispatchEvent({ type: 'click', target: alebrijesChip });
     elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
-    assert.equal(alebrijesLayer.children.length, 12);
+    assert.equal(alebrijesLayer.children.length, alebrijes.length);
 
     // Advance across full orbit (8 steps around 2*PI) and verify zero flicker or tier drops
     for (let step = 1; step <= 8; step += 1) {
@@ -3926,8 +3926,8 @@ test('District Map keeps all 12 alebrijes stably on Summit tier across full live
       map.flushVisitorMoves(step * 1000);
       assert.equal(
         alebrijesLayer.children.length,
-        12,
-        `all 12 alebrijes must stay rendered on Summit tier at orbit step ${step}`,
+        alebrijes.length,
+        `all ${alebrijes.length} alebrijes must stay rendered on Summit tier at orbit step ${step}`,
       );
       for (const pin of alebrijesLayer.children) {
         assert.equal(pin.classList.contains('is-dimmed'), false);
@@ -4110,15 +4110,15 @@ test('matchesNpcSearch indexes all 6 musical instruments and EN/KO performer key
       };
     });
     const expectedCounts = [
-      ['guitar', 14],
+      ['guitar', 15],
       ['maracas', 9],
-      ['violin', 7],
+      ['violin', 8],
       ['trumpet', 5],
       ['accordion', 5],
       ['singer', 4],
-      ['performer', 44],
-      ['바이올린', 7],
-      ['음악가', 44],
+      ['performer', 46],
+      ['바이올린', 8],
+      ['음악가', 46],
     ];
     for (const [query, expected] of expectedCounts) {
       const matches = enriched.filter((npc) => matchesNpcSearch(npc, query));
@@ -4187,18 +4187,18 @@ test('Residents Performers filter, grouped district dropdown, and met resident q
       'expected grouped fallback bucket in Residents district dropdown',
     );
 
-    // Selecting Performers isolates exactly the 44 musical performers
+    // Selecting Performers isolates exactly the musical performers
     performersCheckbox.checked = true;
     performersCheckbox.dispatchEvent({ type: 'change' });
     const performerRows = byId.get('journal-list').querySelectorAll('.journal-item-btn');
-    assert.equal(performerRows.length, 44, 'Performers toggle must show exactly 44 performers');
+    assert.equal(performerRows.length, 46, 'Performers toggle must show exactly 46 performers');
 
-    // Combines cleanly with Undiscovered (Héctor is met, so 43 remain)
+    // Combines cleanly with Undiscovered (Héctor is met, so 45 remain)
     undiscoveredCheckbox.checked = true;
     undiscoveredCheckbox.dispatchEvent({ type: 'change' });
     assert.equal(
       byId.get('journal-list').querySelectorAll('.journal-item-btn').length,
-      43,
+      45,
       'Performers + Undiscovered must exclude met Héctor',
     );
 

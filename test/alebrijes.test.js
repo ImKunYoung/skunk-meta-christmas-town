@@ -43,7 +43,11 @@ test('createSoaringAlebrijes builds 3 InstancedMesh batches, 2 shared materials,
   assert.equal(groups, 0, 'expected 0 THREE.Group objects');
 
   const counts = instancedMeshes.map((m) => m.count).sort((a, b) => a - b);
-  assert.deepEqual(counts, [12, 12, 24], 'expected 12 bodies, 12 tails, and 24 wings');
+  assert.deepEqual(
+    counts,
+    [worldCounts.alebrijes, worldCounts.alebrijes, worldCounts.alebrijes * 2],
+    `expected ${worldCounts.alebrijes} bodies, ${worldCounts.alebrijes} tails, and ${worldCounts.alebrijes * 2} wings`,
+  );
 
   const uniqueGeometries = new Set(instancedMeshes.map((m) => m.geometry));
   const uniqueMaterials = new Set(instancedMeshes.map((m) => m.material));
@@ -82,11 +86,11 @@ test('shared alebrije materials attach deterministic folk-art PBR and selective 
   const alebrijesA = createSoaringAlebrijes(sceneA);
   const batchesA = collectBatches(sceneA).instancedMeshes;
   const bodyMatA = batchesA.find(
-    (m) => m.count === 12 && m.material.emissiveIntensity === 1.25,
+    (m) => m.count === worldCounts.alebrijes && m.material.emissiveIntensity === 1.25,
   )?.material;
-  const wingMatA = batchesA.find((m) => m.count === 24)?.material;
+  const wingMatA = batchesA.find((m) => m.count === worldCounts.alebrijes * 2)?.material;
   const tailMatA = batchesA.find(
-    (m) => m.count === 12 && m.material.emissiveIntensity === 1.4,
+    (m) => m.count === worldCounts.alebrijes && m.material.emissiveIntensity === 1.4,
   )?.material;
 
   assert.ok(bodyMatA && wingMatA && tailMatA);
@@ -194,9 +198,9 @@ test('shared alebrije materials attach deterministic folk-art PBR and selective 
   const alebrijesB = createSoaringAlebrijes(sceneB);
   const batchesB = collectBatches(sceneB).instancedMeshes;
   const bodyMatB = batchesB.find(
-    (m) => m.count === 12 && m.material.emissiveIntensity === 1.25,
+    (m) => m.count === worldCounts.alebrijes && m.material.emissiveIntensity === 1.25,
   )?.material;
-  const wingMatB = batchesB.find((m) => m.count === 24)?.material;
+  const wingMatB = batchesB.find((m) => m.count === worldCounts.alebrijes * 2)?.material;
 
   for (const [slot] of slots) {
     assert.deepEqual(
@@ -345,11 +349,13 @@ test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulat
   const alebrijes = createSoaringAlebrijes(scene);
 
   const { instancedMeshes } = collectBatches(scene);
-  const wings = instancedMeshes.find((m) => m.count === 24);
+  const wings = instancedMeshes.find((m) => m.count === worldCounts.alebrijes * 2);
   const bodies = instancedMeshes.find(
-    (m) => m.count === 12 && m.material.emissiveIntensity === 1.25,
+    (m) => m.count === worldCounts.alebrijes && m.material.emissiveIntensity === 1.25,
   );
-  const tails = instancedMeshes.find((m) => m.count === 12 && m.material.emissiveIntensity === 1.4);
+  const tails = instancedMeshes.find(
+    (m) => m.count === worldCounts.alebrijes && m.material.emissiveIntensity === 1.4,
+  );
   assert.ok(bodies && wings && tails);
 
   const m = new THREE.Matrix4();
@@ -395,7 +401,7 @@ test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulat
   let sawTailUndulation = false;
   const wingFlapAngles = new Set();
 
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < worldCounts.alebrijes; i++) {
     bodies.getMatrixAt(i, m);
     tails.getMatrixAt(i, mTail);
     assert.ok(m.determinant() > 0, `body[${i}] matrix determinant must be positive`);
@@ -605,7 +611,7 @@ test('triggerSwoop dives nearest 1-2 alebrijes with stardust burst and returns t
   assert.equal(alebrijes.stardust.points.material.uniforms.uScale.value, 512);
 });
 
-test('all 12 alebrijes in shared/district.json have unique IDs, valid archetypes across all 10 profiles, and valid named districts via regionAt()', () => {
+test('all alebrijes in shared/district.json have unique IDs, valid archetypes across all 10 profiles, and valid named districts via regionAt()', () => {
   assert.equal(Array.isArray(district.alebrijes), true);
   assert.equal(district.alebrijes.length, worldCounts.alebrijes);
   const ids = new Set();
@@ -1088,7 +1094,7 @@ test('stardust syncs active swoop uniforms with zero VBO uploads and matches CPU
   const alebrijes = createSoaringAlebrijes(scene);
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === 12 && m.material.emissiveIntensity === 1.25,
+    (m) => m.count === worldCounts.alebrijes && m.material.emissiveIntensity === 1.25,
   );
   const { geometry, material } = alebrijes.stardust.points;
   const { position, aOrbit, aTrail } = geometry.attributes;

@@ -407,6 +407,70 @@ export const REGION_LABELS = {
     en: ['Subida del Panteón Este', 'East Sanctuary Ascent'],
     ko: ['동쪽 성소 오르막길', '동쪽 성소 오르막길'],
   },
+  'Viaducto Gótico': {
+    en: ['Viaducto Gótico', 'Gothic Viaduct'],
+    ko: ['고딕 아치교', '고딕 아치교'],
+  },
+  'Portal del Castillo': {
+    en: ['Portal del Castillo', 'Castle Gate'],
+    ko: ['고딕 성 관문', '고딕 성 관문'],
+  },
+  'Patio del Castillo': {
+    en: ['Patio del Castillo', 'Castle Courtyard'],
+    ko: ['고딕 성 안뜰', '고딕 성 안뜰'],
+  },
+  'Salón de las Velas': {
+    en: ['Salón de las Velas', 'Candlelit Hall'],
+    ko: ['촛불의 전당', '촛불의 전당'],
+  },
+  'Escalera Oeste': {
+    en: ['Escalera Oeste', 'West Castle Stair'],
+    ko: ['성 서쪽 계단', '성 서쪽 계단'],
+  },
+  'Escalera Este': {
+    en: ['Escalera Este', 'East Castle Stair'],
+    ko: ['성 동쪽 계단', '성 동쪽 계단'],
+  },
+  'Galería Oeste': {
+    en: ['Galería Oeste', 'West Castle Gallery'],
+    ko: ['성 서쪽 회랑', '성 서쪽 회랑'],
+  },
+  'Galería Este': {
+    en: ['Galería Este', 'East Castle Gallery'],
+    ko: ['성 동쪽 회랑', '성 동쪽 회랑'],
+  },
+  'Almena Norte': {
+    en: ['Almena Norte', 'North Rampart'],
+    ko: ['북쪽 성벽 회랑', '북쪽 성벽 회랑'],
+  },
+  'Balcón Oeste': {
+    en: ['Balcón Oeste', 'West Castle Balcony'],
+    ko: ['성 서쪽 발코니', '성 서쪽 발코니'],
+  },
+  'Balcón Este': {
+    en: ['Balcón Este', 'East Castle Balcony'],
+    ko: ['성 동쪽 발코니', '성 동쪽 발코니'],
+  },
+  'Escalera de la Torre': {
+    en: ['Escalera de la Torre', 'Tower Staircase'],
+    ko: ['천문탑 계단', '천문탑 계단'],
+  },
+  'Torre del Reloj y Astronomía': {
+    en: ['Torre del Reloj y Astronomía', 'Clock & Astronomy Tower'],
+    ko: ['시계 천문탑', '시계 천문탑'],
+  },
+  'Portal del Callejón Mágico': {
+    en: ['Portal del Callejón Mágico', 'Wizarding Alley Portal'],
+    ko: ['마법 골목 관문', '마법 골목 관문'],
+  },
+  'Callejón del Encanto': {
+    en: ['Callejón del Encanto', 'Enchanted Alley'],
+    ko: ['마법 상점 골목', '마법 상점 골목'],
+  },
+  'Plaza del Caldero Estelar': {
+    en: ['Plaza del Caldero Estelar', 'Starlight Cauldron Plaza'],
+    ko: ['별빛 가마솥 광장', '별빛 가마솥 광장'],
+  },
   'Arco de las Estrellas Este Casa': {
     en: ['Arco de las Estrellas Este Casa', 'Arco de las Estrellas Este Casa'],
     ko: ['동쪽 별빛 아치 카사', '동쪽 별빛 아치 카사'],
