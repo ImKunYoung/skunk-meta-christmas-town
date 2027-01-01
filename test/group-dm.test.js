@@ -160,7 +160,7 @@ test('group DM enforces 8-recipient cap and handles partial and zero-available d
   assert.equal(notice.skipped.length, 1);
   assert.equal(notice.skipped[0].id, quietPeer.welcome.self.id);
   assert.equal(notice.skipped[0].name, 'Sofia');
-  assert.equal(notice.skipped[0].reason, 'busy');
+  assert.equal(notice.skipped[0].reason, 'unavailable');
 
   // Zero available recipients: offline + busy -> chat_error, no chat delivered.
   await delay(500);
@@ -174,6 +174,61 @@ test('group DM enforces 8-recipient cap and handles partial and zero-available d
     zeroErr.code === 'recipient_unavailable' || zeroErr.code === 'recipient_offline',
     `expected unavailable/offline error, got ${zeroErr.code}`,
   );
+});
+
+test('group DM partial delivery does not leak block status for active or busy blocked recipients', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const sender = await joinRoomClient(t, origin, 'Sender');
+  const target = await joinRoomClient(t, origin, 'Target');
+  const helper = await joinRoomClient(t, origin, 'Helper');
+
+  target.send({ type: 'block_peer', targetId: sender.welcome.self.id, blocked: true });
+  const blockAck = await target.nextPacket('block_peer');
+  assert.equal(blockAck.blocked, true);
+
+  // Case 1: Blocked recipient is active -> reason must be 'unavailable', never 'blocked'.
+  sender.send({
+    type: 'chat',
+    text: 'inert-group-dm-probe-1',
+    toIds: [target.welcome.self.id, helper.welcome.self.id],
+  });
+  const [senderMsg1, helperMsg1, notice1] = await Promise.all([
+    sender.nextPacket('chat'),
+    helper.nextPacket('chat'),
+    sender.nextPacket('chat_notice'),
+  ]);
+  assert.equal(senderMsg1.dm, true);
+  assert.equal(helperMsg1.text, 'inert-group-dm-probe-1');
+  assert.equal(notice1.code, 'partial_delivery');
+  assert.equal(notice1.skipped.length, 1);
+  assert.equal(notice1.skipped[0].id, target.welcome.self.id);
+  assert.equal(notice1.skipped[0].name, 'Target');
+  assert.equal(notice1.skipped[0].reason, 'unavailable');
+  assert.notEqual(notice1.skipped[0].reason, 'blocked');
+
+  // Case 2: Blocked recipient is also busy -> reason must still be 'unavailable', never 'blocked'.
+  target.send({ type: 'status', status: 'busy' });
+  await sender.nextPacket('status');
+  await delay(500);
+
+  sender.send({
+    type: 'chat',
+    text: 'inert-group-dm-probe-2',
+    toIds: [target.welcome.self.id, helper.welcome.self.id],
+  });
+  const [senderMsg2, helperMsg2, notice2] = await Promise.all([
+    sender.nextPacket('chat'),
+    helper.nextPacket('chat'),
+    sender.nextPacket('chat_notice'),
+  ]);
+  assert.equal(senderMsg2.dm, true);
+  assert.equal(helperMsg2.text, 'inert-group-dm-probe-2');
+  assert.equal(notice2.code, 'partial_delivery');
+  assert.equal(notice2.skipped.length, 1);
+  assert.equal(notice2.skipped[0].id, target.welcome.self.id);
+  assert.equal(notice2.skipped[0].name, 'Target');
+  assert.equal(notice2.skipped[0].reason, 'unavailable');
+  assert.notEqual(notice2.skipped[0].reason, 'blocked');
 });
 
 test('group DM typing routes to targeted recipients and 1-to-1 DMs remain backward compatible', async (t) => {
