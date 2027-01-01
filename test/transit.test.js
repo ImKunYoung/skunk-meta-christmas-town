@@ -31,10 +31,13 @@ import '../src/i18n.js';
 import { nearestTransitPlatform } from '../src/journal.js';
 import { createLocalPathfinder } from '../src/pathfinding.js';
 import {
+  buildSlopedRampBox,
   CABLE_TRACK_Y_OFFSET,
   computeCableCarEta,
   createTransitSystem,
   getGondolaTemplateParts,
+  getLandingGuardrailSegments,
+  getRampTreadSpecs,
   getTerminalRampLayout,
   getTrolleyTemplateParts,
 } from '../src/transit.js';
@@ -2984,6 +2987,253 @@ test('pitched gondola carriage keeps front and rear sheaves within 0.02 m of cab
       maxSheaveVerticalGap < 0.02,
       `expected max vertical sheave detachment < 0.02 m across all cable grades, got ${maxSheaveVerticalGap.toFixed(4)} m`,
     );
+  } finally {
+    sys.dispose();
+  }
+});
+
+test('all four cable car terminals keep ramp start corners and stringers inside landing edges, clamp guardrails without inversion, and seat stepped risers into sloped slabs', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  try {
+    const slabThickness = 0.24;
+    const inset = 0.04;
+    const stringerHalfExtent = 0.02 + 0.04; // sideOffset margin (0.02) + half stringer width (0.04)
+    const raycaster = new THREE.Raycaster();
+    const downDir = new THREE.Vector3(0, -1, 0);
+    const slabMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+
+    for (const line of transit.cablecars ?? []) {
+      const vehicle = getTransitVehicle(`${line.id}-0`);
+      for (const endKey of ['start', 'end']) {
+        const id = `${line.id}:${endKey}`;
+        const [px, pNorth, deckY] = line[endKey].platform;
+        const u = endKey === 'start' ? 0 : 1;
+        const dockedFloorY = vehicle.sampler.getPointAt(u)[2] + CABLE_CABIN_OFFSET_Y;
+        const layout = getTerminalRampLayout(line.id, endKey, px, pNorth, deckY, dockedFloorY);
+
+        const xMin = layout.landingX - layout.landingW * 0.5;
+        const xMax = layout.landingX + layout.landingW * 0.5;
+        const nMin = layout.landingNorth - layout.landingD * 0.5;
+        const nMax = layout.landingNorth + layout.landingD * 0.5;
+        const [rx0, rn0, ry0] = layout.rampStart;
+        const [rx1, rn1, ry1] = layout.rampEnd;
+        const dx = rx1 - rx0;
+        const dn = rn1 - rn0;
+        const rampHalfSpan = layout.rampWidth * 0.5 + stringerHalfExtent;
+
+        // 1. Ramp start corners and side stringers sit flush on rampSide edge and strictly inside landing bounds
+        if (layout.rampSide === 'east' || layout.rampSide === 'west') {
+          const expectedX = layout.rampSide === 'east' ? xMax : xMin;
+          assert.ok(
+            Math.abs(rx0 - expectedX) < 1e-6,
+            `${id} rampStart X (${rx0}) must sit flush on ${layout.rampSide} landing edge (${expectedX})`,
+          );
+          assert.ok(
+            Math.abs(dn) < 1e-6,
+            `${id} ramp must run orthogonally ${layout.rampSide} (dn = ${dn})`,
+          );
+          assert.ok(
+            rn0 - rampHalfSpan >= nMin - 1e-6 && rn0 + rampHalfSpan <= nMax + 1e-6,
+            `${id} ramp start corners & stringers [${(rn0 - rampHalfSpan).toFixed(3)}, ${(rn0 + rampHalfSpan).toFixed(3)}] must stay within [${nMin.toFixed(3)}, ${nMax.toFixed(3)}]`,
+          );
+        } else {
+          const expectedN = layout.rampSide === 'north' ? nMax : nMin;
+          assert.ok(
+            Math.abs(rn0 - expectedN) < 1e-6,
+            `${id} rampStart North (${rn0}) must sit flush on ${layout.rampSide} landing edge (${expectedN})`,
+          );
+          assert.ok(
+            Math.abs(dx) < 1e-6,
+            `${id} ramp must run orthogonally ${layout.rampSide} (dx = ${dx})`,
+          );
+          assert.ok(
+            rx0 - rampHalfSpan >= xMin - 1e-6 && rx0 + rampHalfSpan <= xMax + 1e-6,
+            `${id} ramp start corners & stringers [${(rx0 - rampHalfSpan).toFixed(3)}, ${(rx0 + rampHalfSpan).toFixed(3)}] must stay within [${xMin.toFixed(3)}, ${xMax.toFixed(3)}]`,
+          );
+        }
+
+        // Crown Hub East specific checks: centered ramp, preserved north boarding nosing, SE gantry leg clearance
+        if (id === 'teleferico-este:start') {
+          assert.ok(
+            Math.abs(rn0 - layout.landingNorth) < 1e-6,
+            `Crown Hub East rampStart North (${rn0}) must be centered on east landing edge (${layout.landingNorth})`,
+          );
+          assert.ok(
+            Math.abs(layout.landingX - -20.5) < 1e-6 &&
+              Math.abs(layout.landingW - 2.6) < 1e-6 &&
+              Math.abs(nMax - 155.85) < 1e-6,
+            'Crown Hub East boarding-edge nosing position must remain unchanged',
+          );
+          // SE gantry leg plinth spans north [155.053, 155.845], shaft [155.110, 155.789] at x in [-18.845, -18.053]
+          const finialHalfSpan = layout.rampWidth * 0.5 + 0.02 + 0.0425;
+          assert.ok(
+            rn0 + finialHalfSpan < 155.05,
+            `Crown Hub East ramp north finial (${(rn0 + finialHalfSpan).toFixed(3)}) must clear SE gantry leg (minN 155.053)`,
+          );
+        }
+
+        // 2. Guardrail segments must be non-inverted, clamped within landing bounds, and clear of the ramp opening
+        const rampOpeningHalf = layout.rampWidth * 0.5 + 0.04;
+        const segments = getLandingGuardrailSegments(layout);
+        assert.ok(segments.length >= 3, `${id} expected guardrails on non-boarding edges`);
+        for (const seg of segments) {
+          assert.notEqual(seg.side, layout.boardingSide, `${id} boarding side must have no rail`);
+          if (seg.axis === 'x') {
+            assert.ok(
+              seg.x1 > seg.x0,
+              `${id} ${seg.side} guardrail must not be inverted (${seg.x0} -> ${seg.x1})`,
+            );
+            assert.ok(
+              seg.x0 >= xMin + inset - 1e-6 && seg.x1 <= xMax - inset + 1e-6,
+              `${id} ${seg.side} guardrail [${seg.x0}, ${seg.x1}] must stay within [${xMin + inset}, ${xMax - inset}]`,
+            );
+            if (seg.side === layout.rampSide) {
+              const openMin = rx0 - rampOpeningHalf;
+              const openMax = rx0 + rampOpeningHalf;
+              assert.ok(
+                seg.x1 <= openMin + 1e-6 || seg.x0 >= openMax - 1e-6,
+                `${id} ${seg.side} guardrail [${seg.x0}, ${seg.x1}] must not cross ramp opening [${openMin}, ${openMax}]`,
+              );
+            }
+          } else {
+            assert.ok(
+              seg.n1 > seg.n0,
+              `${id} ${seg.side} guardrail must not be inverted (${seg.n0} -> ${seg.n1})`,
+            );
+            assert.ok(
+              seg.n0 >= nMin + inset - 1e-6 && seg.n1 <= nMax - inset + 1e-6,
+              `${id} ${seg.side} guardrail [${seg.n0}, ${seg.n1}] must stay within [${nMin + inset}, ${nMax - inset}]`,
+            );
+            if (seg.side === layout.rampSide) {
+              const openMin = rn0 - rampOpeningHalf;
+              const openMax = rn0 + rampOpeningHalf;
+              assert.ok(
+                seg.n1 <= openMin + 1e-6 || seg.n0 >= openMax - 1e-6,
+                `${id} ${seg.side} guardrail [${seg.n0}, ${seg.n1}] must not cross ramp opening [${openMin}, ${openMax}]`,
+              );
+            }
+          }
+        }
+
+        // 3. Stepped treads: raycast downhill tread bottoms against the sloped ramp slab (zero air gap) and keep uphill noses proud
+        const slabGeo = buildSlopedRampBox(
+          rx0,
+          rn0,
+          ry0,
+          rx1,
+          rn1,
+          ry1,
+          layout.rampWidth,
+          slabThickness,
+        );
+        const slabMesh = new THREE.Mesh(slabGeo, slabMat);
+        slabMesh.updateMatrixWorld(true);
+        try {
+          const { treads } = getRampTreadSpecs(layout, slabThickness);
+          assert.ok(treads.length >= 4, `${id} expected at least 4 stepped treads`);
+          for (let ti = 0; ti < treads.length; ti++) {
+            const tread = treads[ti];
+            // Raycast from above downhill edge to find exact sloped slab top and bottom
+            raycaster.set(
+              new THREE.Vector3(tread.downhillX, tread.topY + 1.0, -tread.downhillNorth),
+              downDir,
+            );
+            const downHits = raycaster.intersectObject(slabMesh, false);
+            assert.ok(
+              downHits.length >= 2,
+              `${id} tread ${ti} downhill edge must lie above sloped ramp slab`,
+            );
+            const slabTopY = downHits[0].point.y;
+            const slabBotY = downHits[downHits.length - 1].point.y;
+            assert.ok(
+              tread.bottomY <= slabTopY + 1e-6,
+              `${id} tread ${ti} downhill bottom (${tread.bottomY.toFixed(4)}) floats above slab top (${slabTopY.toFixed(4)})`,
+            );
+            assert.ok(
+              tread.bottomY > slabBotY + 0.05,
+              `${id} tread ${ti} downhill bottom (${tread.bottomY.toFixed(4)}) protrudes near slab underside (${slabBotY.toFixed(4)})`,
+            );
+
+            // Raycast directly downward from downhill tread bottom must hit the sloped slab with zero air gap
+            raycaster.set(
+              new THREE.Vector3(tread.downhillX, tread.bottomY, -tread.downhillNorth),
+              downDir,
+            );
+            const directHits = raycaster.intersectObject(slabMesh, false);
+            assert.ok(
+              directHits.length >= 1,
+              `${id} tread ${ti} downward raycast from downhill bottom must hit sloped slab`,
+            );
+
+            // Uphill tread nose must stay proud of the sloped slab top surface
+            raycaster.set(
+              new THREE.Vector3(tread.uphillX, tread.topY + 1.0, -tread.uphillNorth),
+              downDir,
+            );
+            const upHits = raycaster.intersectObject(slabMesh, false);
+            assert.ok(
+              upHits.length >= 1,
+              `${id} tread ${ti} uphill edge must lie above sloped ramp slab`,
+            );
+            const uphillSlabTopY = upHits[0].point.y;
+            assert.ok(
+              tread.topY > uphillSlabTopY + 0.005,
+              `${id} tread ${ti} uphill nose (${tread.topY.toFixed(4)}) must stay proud of slab top (${uphillSlabTopY.toFixed(4)})`,
+            );
+          }
+        } finally {
+          slabGeo.dispose();
+        }
+      }
+    }
+
+    // Synthetic off-center edge clamping test: verify inverted split intervals are always skipped
+    const offCenterLayouts = [
+      {
+        landingX: -20.5,
+        landingNorth: 155.05,
+        landingW: 2.6,
+        landingD: 1.6,
+        rampStart: [-19.2, 154.4, 10.43],
+        rampWidth: 1.4,
+        boardingSide: 'north',
+        rampSide: 'east',
+      },
+      {
+        landingX: 0,
+        landingNorth: 0,
+        landingW: 2.0,
+        landingD: 2.0,
+        rampStart: [-0.9, -1.0, 5.0],
+        rampWidth: 1.6,
+        boardingSide: 'north',
+        rampSide: 'south',
+      },
+    ];
+    for (const synthetic of offCenterLayouts) {
+      const xMin = synthetic.landingX - synthetic.landingW * 0.5 + inset;
+      const xMax = synthetic.landingX + synthetic.landingW * 0.5 - inset;
+      const nMin = synthetic.landingNorth - synthetic.landingD * 0.5 + inset;
+      const nMax = synthetic.landingNorth + synthetic.landingD * 0.5 - inset;
+      for (const seg of getLandingGuardrailSegments(synthetic)) {
+        if (seg.axis === 'x') {
+          assert.ok(seg.x1 > seg.x0, 'clamped X guardrail must never invert');
+          assert.ok(
+            seg.x0 >= xMin - 1e-6 && seg.x1 <= xMax + 1e-6,
+            'clamped X guardrail in bounds',
+          );
+        } else {
+          assert.ok(seg.n1 > seg.n0, 'clamped N guardrail must never invert');
+          assert.ok(
+            seg.n0 >= nMin - 1e-6 && seg.n1 <= nMax + 1e-6,
+            'clamped N guardrail in bounds',
+          );
+        }
+      }
+    }
+
+    slabMat.dispose();
   } finally {
     sys.dispose();
   }
