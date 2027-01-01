@@ -89,6 +89,32 @@ test('stepDisplayFloor snaps immediately on first frame, teleports, and reducedM
   // Reduced motion snaps immediately even for small seam steps.
   assert.equal(stepDisplayFloor(4.0, 4.11, 1 / 60, { reducedMotion: true }), 4.11);
   assert.equal(stepDisplayFloor(4.0, 3.89, 1 / 60, { reducedMotion: true }), 3.89);
+
+  // Riding snaps immediately on every frame (zero vertical floor drift on climbing cable cars).
+  let ridingFloor = 8.1;
+  for (let i = 1; i <= 30; i++) {
+    const nextCableFloor = 8.1 + i * 0.025;
+    ridingFloor = stepDisplayFloor(ridingFloor, nextCableFloor, 1 / 60, { riding: true });
+    assert.equal(
+      ridingFloor,
+      nextCableFloor,
+      'displayFloor must equal player.floor with 0.000m drift while riding',
+    );
+  }
+
+  // Transitioning riding from true to false on dismount resumes smoothing for <= 0.75m deltas
+  // and snaps immediately for deltas exceeding FLOOR_SMOOTH_SNAP_THRESHOLD.
+  const smallDismountFloor = ridingFloor + 0.25;
+  const smoothedAfterDismount = stepDisplayFloor(ridingFloor, smallDismountFloor, 1 / 60, {
+    riding: false,
+  });
+  assert.ok(smoothedAfterDismount > ridingFloor);
+  assert.ok(smoothedAfterDismount < smallDismountFloor);
+  const largeDismountFloor = ridingFloor + FLOOR_SMOOTH_SNAP_THRESHOLD + 0.1;
+  assert.equal(
+    stepDisplayFloor(ridingFloor, largeDismountFloor, 1 / 60, { riding: false }),
+    largeDismountFloor,
+  );
 });
 
 test('stepDisplayFloor stays stable without NaN when dt <= 0 or non-finite', () => {
@@ -160,4 +186,14 @@ test('client and server modules import centralized movement constants and world.
   );
   assert.match(worldSrc, /const eye = visualFloor \+ eyeHeight;/);
   assert.match(worldSrc, /const pivotY = visualFloor \+ \(sitting \? 1\.05 : 1\.48\);/);
+  assert.match(
+    worldSrc,
+    /displayFloor = stepDisplayFloor\(displayFloor, floor, dt, \{\s*reducedMotion: reducedMotionActive,\s*riding,\s*\}\);/,
+    'src/world.js must bypass floor smoothing while riding',
+  );
+  assert.match(
+    worldSrc,
+    /if \(!transitAlreadyStepped\) \{\s*this\.stepTransit\(simTime, simDt, ambientTime\);\s*transitSteppedThisTick = false;\s*\}/,
+    'src/world.js frame() must skip double-stepping transit when stepTransit already ran this tick',
+  );
 });

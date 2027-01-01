@@ -109,13 +109,14 @@ export function stepDisplayFloor(
   dt,
   {
     reducedMotion = false,
+    riding = false,
     rate = FLOOR_SMOOTH_RATE,
     snapThreshold = FLOOR_SMOOTH_SNAP_THRESHOLD,
     epsilon = FLOOR_SMOOTH_EPSILON,
   } = {},
 ) {
   if (!Number.isFinite(targetFloor)) return currentFloor;
-  if (!Number.isFinite(currentFloor) || reducedMotion) return targetFloor;
+  if (!Number.isFinite(currentFloor) || reducedMotion || riding) return targetFloor;
   const delta = targetFloor - currentFloor;
   if (Math.abs(delta) > snapThreshold) return targetFloor;
   const factor = expSmoothingFactor(dt, rate);
@@ -1717,6 +1718,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let sitting = false;
   let sittingDrop = null;
   let riding = false;
+  let transitSteppedThisTick = false;
   let eyeHeight = EYE_HEIGHT;
   let displayFloor = null;
   let hadPlayer = false;
@@ -2695,6 +2697,7 @@ export function createWorld(canvas, names, initialGraphics) {
       pitch = START_PITCH;
       sitting = false;
       riding = false;
+      transitSteppedThisTick = false;
       eyeHeight = EYE_HEIGHT;
       displayFloor = null;
       targetMood = 'outdoor';
@@ -2854,11 +2857,14 @@ export function createWorld(canvas, names, initialGraphics) {
         syncInstances,
         handleCableCarArrival,
       );
+      transitSteppedThisTick = Boolean(syncInstances);
     },
     resetRenderInfo() {
       renderer.info.reset();
     },
     frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
+      const transitAlreadyStepped = transitSteppedThisTick;
+      transitSteppedThisTick = false;
       if (disposed || contextLost) return;
       reducedMotionActive = voiceRangeState.reducedMotion || ambientDt === 0;
       if (organicFoliageUniforms) {
@@ -2870,7 +2876,10 @@ export function createWorld(canvas, names, initialGraphics) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      this.stepTransit(simTime, simDt, ambientTime);
+      if (!transitAlreadyStepped) {
+        this.stepTransit(simTime, simDt, ambientTime);
+        transitSteppedThisTick = false;
+      }
       alebrijes?.update(ambientTime, dt);
 
       let showLocal = false;
@@ -2880,6 +2889,7 @@ export function createWorld(canvas, names, initialGraphics) {
         const { x, north, floor } = player;
         displayFloor = stepDisplayFloor(displayFloor, floor, dt, {
           reducedMotion: reducedMotionActive,
+          riding,
         });
         visualFloor = Number.isFinite(displayFloor) ? displayFloor : floor;
         const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
