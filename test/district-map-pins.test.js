@@ -7,345 +7,13 @@ import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
 import { applyVoiceStateUpdate } from '../src/hud-controls.js';
 import { setLocale } from '../src/i18n.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
+import { createDistrictMapMockDom } from './helpers/district-map-dom.js';
 import { formatProgress, worldCounts } from './helpers/world-manifest.js';
 
 const districtData = JSON.parse(
   fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
 );
 loadDistrict(districtData);
-
-function createMockDom() {
-  const counters = {
-    createElementNS: 0,
-    createElement: 0,
-    addEventListener: 0,
-    replaceChildren: 0,
-    setAttribute: 0,
-    removeAttribute: 0,
-    classListToggle: 0,
-    modalPinSetAttribute: new Map(),
-    modalPinRemoveAttribute: new Map(),
-    modalPinClassListToggle: 0,
-    sidebarReplaceChildren: 0,
-    detailMetaReplaceChildren: 0,
-    waypointReplaceChildren: 0,
-    detailCardOffsetHeightReads: 0,
-    detailCardHeightWrites: 0,
-  };
-
-  function resetCounters() {
-    counters.createElementNS = 0;
-    counters.createElement = 0;
-    counters.addEventListener = 0;
-    counters.replaceChildren = 0;
-    counters.setAttribute = 0;
-    counters.removeAttribute = 0;
-    counters.classListToggle = 0;
-    counters.modalPinSetAttribute.clear();
-    counters.modalPinRemoveAttribute.clear();
-    counters.modalPinClassListToggle = 0;
-    counters.sidebarReplaceChildren = 0;
-    counters.detailMetaReplaceChildren = 0;
-    counters.waypointReplaceChildren = 0;
-    counters.detailCardOffsetHeightReads = 0;
-    counters.detailCardHeightWrites = 0;
-  }
-
-  const byId = new Map();
-  const docListeners = new Map();
-  const docState = { activeElement: null };
-
-  function makeClassList(el) {
-    const set = new Set();
-    return {
-      add(...names) {
-        for (const n of names) set.add(n);
-      },
-      remove(...names) {
-        for (const n of names) set.delete(n);
-      },
-      toggle(name, force) {
-        counters.classListToggle += 1;
-        if (el.classList.contains('visitor-pin')) {
-          counters.modalPinClassListToggle += 1;
-        }
-        if (force === undefined) {
-          if (set.has(name)) {
-            set.delete(name);
-            return false;
-          }
-          set.add(name);
-          return true;
-        }
-        if (force) set.add(name);
-        else set.delete(name);
-        return Boolean(force);
-      },
-      contains(name) {
-        return set.has(name);
-      },
-      get value() {
-        return Array.from(set).join(' ');
-      },
-      set value(str) {
-        set.clear();
-        for (const part of String(str).split(/\s+/).filter(Boolean)) set.add(part);
-      },
-      _el: el,
-    };
-  }
-
-  function createEl(tag, ns = null) {
-    const attrs = new Map();
-    const listeners = new Map();
-    const styleProps = new Map();
-    const children = [];
-    const el = {
-      tagName: tag.toUpperCase(),
-      namespaceURI: ns,
-      id: '',
-      hidden: false,
-      inert: false,
-      value: '',
-      checked: false,
-      textContent: '',
-      dataset: {},
-      parentElement: null,
-      children,
-      removedCount: 0,
-      get offsetHeight() {
-        if (el.id === 'map-detail-card') counters.detailCardOffsetHeightReads += 1;
-        return el.hidden ? 0 : 120;
-      },
-      style: {
-        width: '',
-        setProperty(k, v) {
-          if (el.id === 'district-map-stage' && k === '--detail-card-height') {
-            counters.detailCardHeightWrites += 1;
-          }
-          styleProps.set(k, String(v));
-        },
-        removeProperty(k) {
-          styleProps.delete(k);
-        },
-        getPropertyValue(k) {
-          return styleProps.get(k) ?? '';
-        },
-      },
-      classList: null,
-      get className() {
-        return el.classList.value;
-      },
-      set className(v) {
-        el.classList.value = v;
-      },
-      setAttribute(name, val) {
-        counters.setAttribute += 1;
-        if (el.classList.contains('visitor-pin')) {
-          counters.modalPinSetAttribute.set(
-            name,
-            (counters.modalPinSetAttribute.get(name) ?? 0) + 1,
-          );
-        }
-        const str = String(val);
-        attrs.set(name, str);
-        if (name === 'class') el.classList.value = str;
-        if (name === 'id') {
-          el.id = str;
-          byId.set(str, el);
-        }
-      },
-      getAttribute(name) {
-        return attrs.has(name) ? attrs.get(name) : null;
-      },
-      hasAttribute(name) {
-        return attrs.has(name);
-      },
-      removeAttribute(name) {
-        counters.removeAttribute += 1;
-        if (el.classList.contains('visitor-pin')) {
-          counters.modalPinRemoveAttribute.set(
-            name,
-            (counters.modalPinRemoveAttribute.get(name) ?? 0) + 1,
-          );
-        }
-        attrs.delete(name);
-      },
-      append(...nodes) {
-        for (const node of nodes) {
-          if (node.parentElement) node.remove();
-          node.parentElement = el;
-          children.push(node);
-        }
-      },
-      replaceChildren(...nodes) {
-        counters.replaceChildren += 1;
-        if (el.id === 'modal-visitors-list') counters.sidebarReplaceChildren += 1;
-        if (el.id === 'map-detail-meta') counters.detailMetaReplaceChildren += 1;
-        if (el.id === 'modal-map-waypoint' || el.id === 'map-waypoint') {
-          counters.waypointReplaceChildren += 1;
-        }
-        for (const child of children) {
-          child.parentElement = null;
-          child.removedCount += 1;
-          if (docState.activeElement === child) docState.activeElement = doc.body;
-        }
-        children.length = 0;
-        if (nodes.length) el.append(...nodes);
-      },
-      remove() {
-        if (!el.parentElement) return;
-        const siblings = el.parentElement.children;
-        const idx = siblings.indexOf(el);
-        if (idx >= 0) siblings.splice(idx, 1);
-        el.parentElement = null;
-        el.removedCount += 1;
-        if (docState.activeElement === el) docState.activeElement = doc.body;
-      },
-      addEventListener(type, fn) {
-        counters.addEventListener += 1;
-        if (!listeners.has(type)) listeners.set(type, new Set());
-        listeners.get(type).add(fn);
-      },
-      dispatchEvent(type, event = {}) {
-        const evt = {
-          type,
-          target: el,
-          stopPropagation() {},
-          preventDefault() {},
-          ...event,
-        };
-        for (const fn of listeners.get(type) ?? []) fn(evt);
-      },
-      click() {
-        el.dispatchEvent('click', { detail: 1 });
-      },
-      focus() {
-        docState.activeElement = el;
-      },
-      contains(target) {
-        if (!target) return false;
-        if (target === el) return true;
-        return children.some((c) => c.contains(target));
-      },
-      closest(selector) {
-        let cur = el;
-        while (cur) {
-          if (selector.includes('[hidden]') && cur.hidden) return cur;
-          if (selector.includes('[inert]') && cur.inert) return cur;
-          cur = cur.parentElement;
-        }
-        return null;
-      },
-      querySelector(selector) {
-        if (selector === '.self-arrow') {
-          return children.find((c) => c.classList.contains('self-arrow')) ?? null;
-        }
-        return null;
-      },
-      querySelectorAll() {
-        return [];
-      },
-      getBoundingClientRect() {
-        return { width: 400, height: 300 };
-      },
-    };
-    el.classList = makeClassList(el);
-    return el;
-  }
-
-  const body = createEl('body');
-  const documentElement = createEl('html');
-  docState.activeElement = body;
-
-  const doc = {
-    body,
-    documentElement,
-    get activeElement() {
-      return docState.activeElement;
-    },
-    getElementById(id) {
-      return byId.get(id) ?? null;
-    },
-    createElement(tag) {
-      counters.createElement += 1;
-      return createEl(tag);
-    },
-    createElementNS(ns, tag) {
-      counters.createElementNS += 1;
-      return createEl(tag, ns);
-    },
-    contains(target) {
-      return body.contains(target);
-    },
-    addEventListener(type, fn) {
-      if (!docListeners.has(type)) docListeners.set(type, new Set());
-      docListeners.get(type).add(fn);
-    },
-  };
-
-  function register(id, tag = 'div', hidden = false) {
-    const el = createEl(tag);
-    el.id = id;
-    el.hidden = hidden;
-    byId.set(id, el);
-    body.append(el);
-    return el;
-  }
-
-  const requiredIds = [
-    ['district-map-modal', 'div', true],
-    ['district-map-backdrop', 'div', false],
-    ['district-map-close', 'button', false],
-    ['district-map-stage', 'div', false],
-    ['district-map-svg', 'svg', false],
-    ['modal-map-regions', 'g', false],
-    ['modal-map-transit', 'g', false],
-    ['modal-map-landmarks', 'g', false],
-    ['modal-map-visitors', 'g', false],
-    ['modal-map-waypoint', 'g', false],
-    ['modal-map-self', 'g', false],
-    ['map-filter-bar', 'div', false],
-    ['map-zoom-in', 'button', false],
-    ['map-zoom-out', 'button', false],
-    ['map-zoom-reset', 'button', false],
-    ['map-detail-card', 'div', true],
-    ['map-detail-title', 'h3', false],
-    ['map-detail-meta', 'div', false],
-    ['map-detail-extra', 'p', false],
-    ['map-detail-warp', 'button', true],
-    ['map-detail-waypoint', 'button', false],
-    ['map-detail-close', 'button', false],
-    ['map-tab-journal', 'button', false],
-    ['map-tab-visitors', 'button', false],
-    ['map-panel-journal', 'div', false],
-    ['map-panel-visitors', 'div', true],
-    ['journal-landmark-count', 'span', false],
-    ['journal-landmark-bar', 'div', false],
-    ['journal-event-count', 'span', false],
-    ['journal-event-bar', 'div', false],
-    ['journal-view-landmarks', 'button', false],
-    ['journal-view-events', 'button', false],
-    ['journal-district-filter', 'select', false],
-    ['journal-undiscovered-only', 'input', false],
-    ['journal-list', 'div', false],
-    ['modal-visitors-list', 'div', false],
-    ['map-visitors', 'g', false],
-    ['map-waypoint', 'g', false],
-    ['route-waypoint', 'span', true],
-    ['map-toggle', 'button', false],
-  ];
-
-  for (const [id, tag, hidden] of requiredIds) {
-    register(id, tag, hidden);
-  }
-  const arrow = createEl('polygon');
-  arrow.classList.add('self-arrow');
-  byId.get('modal-map-self').append(arrow);
-
-  resetCounters();
-  return { doc, byId, counters, resetCounters };
-}
 
 function makeRoomPlayers(count = 23) {
   const self = { id: 'self', name: 'Self', color: '#ffcb47', x: 0, north: 0, floor: 0, angle: 0 };
@@ -365,7 +33,7 @@ function makeRoomPlayers(count = 23) {
 }
 
 test('414 move packets/sec across 23 peers triggers 0 DOM creations/rebuilds while modal is closed and coalesces per frame', () => {
-  const { doc, byId, counters, resetCounters } = createMockDom();
+  const { doc, byId, counters, resetCounters } = createDistrictMapMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
 
@@ -449,7 +117,7 @@ test('414 move packets/sec across 23 peers triggers 0 DOM creations/rebuilds whi
 });
 
 test('modal hydrates on open, preserves pin focus and coordinate systems on move, dirty-checks sidebar, and stops on close', () => {
-  const { doc, byId, counters, resetCounters } = createMockDom();
+  const { doc, byId, counters, resetCounters } = createDistrictMapMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
 
@@ -551,7 +219,7 @@ test('modal hydrates on open, preserves pin focus and coordinate systems on move
 });
 
 test('tracked visitor waypoint and detail card update only for the tracked visitor and clear cleanly on leave', () => {
-  const { doc, byId, counters, resetCounters } = createMockDom();
+  const { doc, byId, counters, resetCounters } = createDistrictMapMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
 
@@ -770,7 +438,7 @@ test("src/hud-session.js case 'moves' coalesces moved remote visitors via markVi
 });
 
 test('modal-open 25 Hz movement of 1 visitor in a 24-player room executes O(moved) DOM ops without rewriting unchanged pin state', () => {
-  const { doc, counters, resetCounters } = createMockDom();
+  const { doc, counters, resetCounters } = createDistrictMapMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
 
@@ -830,7 +498,7 @@ test('modal-open 25 Hz movement of 1 visitor in a 24-player room executes O(move
 });
 
 test('tracked moving visitor with waypoint and open detail card triggers 0 replaceChildren, 0 createElementNS, and 0 offsetHeight reads when card content is unchanged', () => {
-  const { doc, byId, counters, resetCounters } = createMockDom();
+  const { doc, byId, counters, resetCounters } = createDistrictMapMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
 
@@ -900,7 +568,7 @@ test('tracked moving visitor with waypoint and open detail card triggers 0 repla
 });
 
 test('visitor pin localization is dirty-gated across moves and first arrival, and refreshLocale invalidates cached labels both open and closed', () => {
-  const { doc, byId, counters, resetCounters } = createMockDom();
+  const { doc, byId, counters, resetCounters } = createDistrictMapMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
   setLocale('en');
@@ -1018,7 +686,7 @@ test('visitor pin localization is dirty-gated across moves and first arrival, an
 });
 
 test('districtMap.open rebuilds the visitor sidebar once across tab and focusVisitorId options', () => {
-  const { doc, byId, counters, resetCounters } = createMockDom();
+  const { doc, byId, counters, resetCounters } = createDistrictMapMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
 
@@ -1053,7 +721,7 @@ test('districtMap.open rebuilds the visitor sidebar once across tab and focusVis
         byId: byId2,
         counters: counters2,
         resetCounters: reset2,
-      } = createMockDom();
+      } = createDistrictMapMockDom();
       globalThis.document = doc2;
       const { self, others } = makeRoomPlayers(4);
       const map = createDistrictMap({
@@ -1084,7 +752,7 @@ test('districtMap.open rebuilds the visitor sidebar once across tab and focusVis
         byId: byId3,
         counters: counters3,
         resetCounters: reset3,
-      } = createMockDom();
+      } = createDistrictMapMockDom();
       globalThis.document = doc3;
       const { self, others } = makeRoomPlayers(4);
       const map = createDistrictMap({
@@ -1143,7 +811,7 @@ test('src/hud-session.js arrive() syncs visitors once via updatePresence on room
 });
 
 test('unified transit hub pins render 71 non-station landmarks + 10 transit pins and reflect station discovery state', () => {
-  const { doc, byId } = createMockDom();
+  const { doc, byId } = createDistrictMapMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
 
@@ -1257,7 +925,7 @@ test('unified transit hub pins render 71 non-station landmarks + 10 transit pins
 });
 
 function createStackedPinHarness({ rect = { width: 744, height: 520 } } = {}) {
-  const { doc, byId } = createMockDom();
+  const { doc, byId } = createDistrictMapMockDom();
   const extraIds = [
     ['modal-map-clusters', 'g', false],
     ['map-pin-picker', 'div', true],
@@ -1713,7 +1381,7 @@ test('isolated pins select directly, stacked picker sorts by elevation, updates 
 });
 
 test('250ms character pin refreshes on Residents and Alebrijes views perform 0 static-pin DOM calls and 0 window.matchMedia calls', () => {
-  const { doc, byId } = createMockDom();
+  const { doc, byId } = createDistrictMapMockDom();
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   let matchMediaCalls = 0;
