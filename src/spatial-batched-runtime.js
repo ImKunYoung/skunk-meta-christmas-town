@@ -28,6 +28,7 @@ export function createSpatialBatchedRuntime({
   defaults,
   groupName,
   chunkNamePrefix,
+  chunkTierSeparator = '_',
   defaultIdPrefix,
   statsEntryKey,
   emissiveMaterialKeys = null,
@@ -38,6 +39,9 @@ export function createSpatialBatchedRuntime({
   resolveLodDistances,
   lodMoveThresholdSq = 0,
   trackTriangles = false,
+  castShadow = false,
+  receiveShadow = false,
+  onCreateMaterial = null,
   beforeMount = null,
   getBuilderContext = null,
   onDispose = null,
@@ -65,6 +69,9 @@ export function createSpatialBatchedRuntime({
     const material = new THREE.MeshStandardMaterial(optionsArg);
     if (emissiveMaterialKeys?.has(key)) {
       applyBatchedEmissiveColorShader(material, emissiveShader ?? undefined);
+    }
+    if (onCreateMaterial) {
+      onCreateMaterial(material, key);
     }
     applyAtmosphericFogShader(material);
     if (fresnelRimPreset) {
@@ -389,7 +396,7 @@ export function createSpatialBatchedRuntime({
     const mesh = buildStaticBatchedMesh({
       count: totalCount,
       material,
-      name: `${chunkNamePrefix}${spatialKey}_${tier}`,
+      name: `${chunkNamePrefix}${spatialKey}${chunkTierSeparator}${tier}`,
       matrixAutoUpdate: false,
       assignBoundingBox: true,
       precomputedBounds: combinedBounds.isEmpty() ? null : combinedBounds,
@@ -406,7 +413,10 @@ export function createSpatialBatchedRuntime({
           }
         : null,
     });
-    return mesh ? { mesh, triangles: chunkTriangles } : null;
+    if (!mesh) return null;
+    mesh.castShadow = Boolean(castShadow);
+    mesh.receiveShadow = Boolean(receiveShadow);
+    return { mesh, triangles: chunkTriangles };
   }
 
   function directMeshTriangles() {

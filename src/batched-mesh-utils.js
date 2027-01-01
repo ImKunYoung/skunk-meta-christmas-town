@@ -43,7 +43,7 @@ export function geometryTriangleCount(geometry) {
   return pos ? pos.count / 3 : 0;
 }
 
-export function createInstanceCollector(boxGeo = null) {
+export function createInstanceCollector(boxGeo = null, { defaultOrder = 'XYZ' } = {}) {
   const helper = new THREE.Object3D();
   const instances = [];
 
@@ -51,7 +51,7 @@ export function createInstanceCollector(boxGeo = null) {
     geometry,
     material,
     position,
-    { rotation = [0, 0, 0], scale = [1, 1, 1], color, order = 'XYZ' } = {},
+    { rotation = [0, 0, 0], scale = [1, 1, 1], color, order = defaultOrder } = {},
   ) => {
     helper.position.set(position[0], position[1], position[2]);
     helper.rotation.order = order;
