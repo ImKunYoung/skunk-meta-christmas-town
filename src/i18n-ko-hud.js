@@ -424,6 +424,13 @@ export const MESSAGES_KO_HUD = {
   'chat.editExpired': '이 메시지는 더 이상 수정할 수 없습니다.',
   'chat.editForbidden': '본인이 보낸 메시지만 수정할 수 있습니다.',
   'chat.charCount': '{count} / {max}자',
+  'chat.composerBudget': '{lines} / {maxLines}줄 · {count} / {max}자',
+  'chat.tooManyLinesSingle': '메시지는 최대 {max}줄까지 보낼 수 있습니다. 1줄을 줄여 주세요.',
+  'chat.tooManyLines': '메시지는 최대 {max}줄까지 보낼 수 있습니다. {excess}줄을 줄여 주세요.',
+  'chat.textTooLongSingle':
+    '메시지는 최대 {max}자까지 보낼 수 있습니다(탭은 공백 2칸). 1자를 줄여 주세요.',
+  'chat.textTooLong':
+    '메시지는 최대 {max}자까지 보낼 수 있습니다(탭은 공백 2칸). {excess}자를 줄여 주세요.',
   'chat.codeCopy': '복사',
   'chat.codeCopyAria': '코드 블록 복사',
   'chat.codeCopied': '복사됨',

@@ -1449,6 +1449,11 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+#chat-input.is-over-limit,
+#chat-input[aria-invalid="true"] {
+  border-color: #f5b841;
+  box-shadow: 0 0 0 1px #f5b84166;
+}
 #chat-form button {
   flex: none;
   min-height: 30px;
@@ -1492,6 +1497,10 @@
 }
 .chat-char-count.is-near-limit {
   color: #ffc174;
+}
+.chat-char-count.is-over-limit {
+  color: #ffcf87;
+  font-weight: 600;
 }
 #chat-status {
   margin: 0;

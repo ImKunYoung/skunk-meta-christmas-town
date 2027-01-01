@@ -404,6 +404,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
   gap: 4px;
   padding: 2px 8px;
   border-radius: 6px;
@@ -520,6 +522,12 @@
   .chat-edit-input {
     min-height: var(--touch-min);
     font-size: 14px;
+  }
+  .chat-code-copy {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 6px 12px;
+    font-size: 12px;
   }
   .chat-reactions {
     gap: var(--touch-gap);
