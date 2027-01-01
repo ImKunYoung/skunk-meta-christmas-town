@@ -266,3 +266,84 @@ test('KeyG is reserved for hold-to-ghost pass-through mode', () => {
     label: 'G',
   });
 });
+
+test('createPttKeyController shows boot migration notice until user selects a new key', () => {
+  const field = createMockElement({ hidden: false });
+  const presets = ['Space', 'KeyB', 'KeyT', 'CapsLock'].map((code) =>
+    createMockElement({ dataset: { pttKey: code } }),
+  );
+  const captureButton = createMockElement();
+  const statusEl = createMockElement();
+  const root = {
+    querySelector(sel) {
+      if (sel === '#ptt-key-field') return field;
+      if (sel === '#ptt-key-capture') return captureButton;
+      if (sel === '#ptt-key-status') return statusEl;
+      return null;
+    },
+    querySelectorAll(sel) {
+      return sel === '.ptt-key-preset' ? presets : [];
+    },
+  };
+
+  let activeKey = 'KeyB';
+  let migrationNotice = 'G is reserved for Ghost mode, so push-to-talk was reset to B.';
+  const t = (key, vars) => (vars ? `${key}:${JSON.stringify(vars)}` : key);
+
+  const ctrl = createPttKeyController({
+    root,
+    isVisible: () => true,
+    getActiveKey: () => activeKey,
+    getMigrationNotice: () => migrationNotice,
+    onSelectKey: (code) => {
+      activeKey = code;
+      migrationNotice = '';
+      ctrl.sync();
+    },
+    onReleasePtt: () => {},
+    t,
+  });
+
+  assert.equal(
+    statusEl.textContent,
+    'G is reserved for Ghost mode, so push-to-talk was reset to B.',
+  );
+  presets[0].dispatch('click');
+  assert.equal(activeKey, 'Space');
+  assert.equal(statusEl.textContent, 'hud.pttKeyHint:{"key":"Space"}');
+});
+
+test('hud-session.js and arrival-media-check.js route PTT boot validation/formatting through ptt-key.js and keep Space conflict-free in Photo Mode', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const [hudSrc, arrivalSrc, photoShellSrc] = await Promise.all([
+    readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/arrival-media-check.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(
+    hudSrc,
+    /import\s*\{[\s\S]*?formatPttKeyLabel[\s\S]*?parseSavedPttKey[\s\S]*?\}\s*from\s*'\.\/ptt-key\.js';/,
+    'hud-session.js must import formatPttKeyLabel and parseSavedPttKey from ./ptt-key.js',
+  );
+  assert.match(
+    arrivalSrc,
+    /import\s*\{\s*formatPttKeyLabel,\s*parseSavedPttKey\s*\}\s*from\s*'\.\/ptt-key\.js';/,
+    'arrival-media-check.js must import formatPttKeyLabel and parseSavedPttKey from ./ptt-key.js',
+  );
+  assert.match(
+    hudSrc,
+    /const\s+spaceBoundToPtt\s*=[\s\S]*?getSavedMicMode\(\)\s*===\s*'ptt'\s*&&\s*currentPttKey\s*===\s*'Space';[\s\S]*?\(\(!spaceBoundToPtt\s*&&\s*event\.code\s*===\s*'Space'\)\s*\|\|\s*event\.key\s*===\s*'Enter'\)/,
+    'handleExtraShortcutKeyDown must skip Space shutter when Space is bound to PTT while keeping Enter active',
+  );
+  assert.match(
+    photoShellSrc,
+    /<kbd id="photo-shutter-key" class="photo-key-badge" aria-hidden="true">Space<\/kbd>/,
+    'hud-photo-shell.js must render a compact #photo-shutter-key badge inside #photo-shutter',
+  );
+  assert.match(
+    photoShellSrc,
+    /photoShutterKey\.textContent\s*=\s*shutterKey;/,
+    'hud-photo-shell.js must update #photo-shutter-key text dynamically',
+  );
+});

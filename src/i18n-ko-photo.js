@@ -1,7 +1,8 @@
 export const MESSAGES_KO_PHOTO = {
   'photo.toolbarAria': '사진 모드 컨트롤',
   'photo.shutter': '촬영',
-  'photo.shutterAria': '촬영, 스냅샷 (Space)',
+  'photo.shutterAria': '촬영 Space, 스냅샷',
+  'photo.shutterAriaEnter': '촬영 Enter, 스냅샷',
   'photo.cancelCountdown': '취소',
   'photo.cancelCountdownAria': '취소, 사진 카운트다운 중지 (Esc)',
   'photo.timer': '3초 타이머',
@@ -40,6 +41,8 @@ export const MESSAGES_KO_PHOTO = {
   'photo.retryLoadAria': '사진 도구 다시 시도',
   'photo.toastEnterTitle': '사진 모드 켜짐',
   'photo.toastEnterDetail': 'Space 키로 촬영하거나 Esc 키로 나갈 수 있습니다.',
+  'photo.toastEnterDetailEnter':
+    'Enter 키로 촬영하고 Space 키를 눌러 말할 수 있습니다. Esc 키로 나갑니다.',
   'photo.toastEnterDetailTouch':
     '촬영 버튼을 탭해 사진을 찍거나 도구에서 카메라 옵션을 열어보세요.',
   'photo.toastExitTitle': '사진 모드 꺼짐',

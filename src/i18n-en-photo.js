@@ -1,7 +1,8 @@
 export const MESSAGES_EN_PHOTO = {
   'photo.toolbarAria': 'Photo mode controls',
   'photo.shutter': 'Shutter',
-  'photo.shutterAria': 'Shutter, take photo snapshot (Space)',
+  'photo.shutterAria': 'Shutter Space, take photo snapshot',
+  'photo.shutterAriaEnter': 'Shutter Enter, take photo snapshot',
   'photo.cancelCountdown': 'Cancel',
   'photo.cancelCountdownAria': 'Cancel, stop photo countdown (Esc)',
   'photo.timer': '3s timer',
@@ -39,6 +40,8 @@ export const MESSAGES_EN_PHOTO = {
   'photo.retryLoadAria': 'Retry opening photo tools',
   'photo.toastEnterTitle': 'Photo mode on',
   'photo.toastEnterDetail': 'Press Space to take a photo or Esc to exit.',
+  'photo.toastEnterDetailEnter':
+    'Press Enter to take a photo. Hold Space to talk, or press Esc to exit.',
   'photo.toastEnterDetailTouch': 'Tap Shutter to take a photo, or Tools for camera options.',
   'photo.toastExitTitle': 'Photo mode off',
   'photo.toastExitDetail': 'Returned to normal HUD.',

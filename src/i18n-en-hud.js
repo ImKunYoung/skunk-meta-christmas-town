@@ -696,6 +696,12 @@ export const MESSAGES_EN_HUD = {
   'hud.pttKeyCaptureHint': 'Press a non-conflicting key, or Esc to cancel.',
   'hud.pttKeyReserved': '{key} is already used by another control. Try another key.',
   'hud.pttKeySaved': 'Push-to-talk key set to {key}.',
+  'hud.pttKeyMigratedTitle': 'Push-to-talk key reset to {key}',
+  'hud.pttKeyMigratedGhost': 'G is reserved for Ghost mode, so push-to-talk was reset to {key}.',
+  'hud.pttKeyMigratedReserved':
+    '{oldKey} is reserved for another control, so push-to-talk was reset to {key}.',
+  'hud.pttKeyMigratedInvalid':
+    'Your saved push-to-talk key was invalid and has been reset to {key}.',
   'roster.raisedHandsHeading': 'Raised hands ({count})',
   'roster.inVoiceRangeHeading': 'In voice range ({count})',
   'roster.outOfRangeHeading': 'Out of range ({count})',

@@ -698,6 +698,13 @@ export const MESSAGES_KO_HUD = {
   'hud.pttKeyCaptureHint': '다른 단축키와 겹치지 않는 키를 누르거나 Esc로 취소하세요.',
   'hud.pttKeyReserved': '{key} 키는 이미 다른 조작에 사용 중입니다. 다른 키를 선택하세요.',
   'hud.pttKeySaved': '누르고 말하기 키를 {key}(으)로 설정했습니다.',
+  'hud.pttKeyMigratedTitle': '누르고 말하기 키가 {key}(으)로 초기화됨',
+  'hud.pttKeyMigratedGhost':
+    'G 키는 유령 모드에 예약되어 있어 누르고 말하기 키를 {key}(으)로 초기화했습니다.',
+  'hud.pttKeyMigratedReserved':
+    '{oldKey} 키는 다른 조작에 예약되어 있어 누르고 말하기 키를 {key}(으)로 초기화했습니다.',
+  'hud.pttKeyMigratedInvalid':
+    '저장된 누르고 말하기 키가 올바르지 않아 {key}(으)로 초기화했습니다.',
   'roster.raisedHandsHeading': '손 든 방문자 ({count})',
   'roster.inVoiceRangeHeading': '음성 범위 내 ({count})',
   'roster.outOfRangeHeading': '범위 밖 ({count})',

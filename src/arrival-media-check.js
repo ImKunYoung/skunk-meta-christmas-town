@@ -5,6 +5,7 @@ import { supportsAudioOutputSelection } from './audio-output.js';
 import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import { getLocale, hasLocaleMessages, loadLocaleMessages, t } from './i18n-core.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
+import { formatPttKeyLabel, parseSavedPttKey } from './ptt-key.js';
 import { getWebcamBackgroundPresetLabelKey } from './webcam-backgrounds.js';
 
 export function createArrivalMediaCheckController({
@@ -558,9 +559,7 @@ export function createArrivalMediaCheckController({
   }
 
   function syncMicModeOptionLabel() {
-    const key = (readStorage(AUDIO_STORAGE_KEYS.pttKey) || 'KeyB')
-      .replace(/^Key/, '')
-      .replace('CapsLock', 'Caps Lock');
+    const key = formatPttKeyLabel(parseSavedPttKey(readStorage(AUDIO_STORAGE_KEYS.pttKey)));
     const label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt', { key });
     const pttOption = arrivalMicModeSelect?.querySelector('option[value="ptt"]');
     if (pttOption) pttOption.textContent = label;
