@@ -12,6 +12,8 @@ export const MESSAGES_EN_WEBCAM = {
   'webcam.errorFailed': 'Could not start the camera. Try selecting another device or retrying.',
   'webcam.blurFallback':
     'Background blur could not start on this device. Video sharing is paused until you choose how to continue.',
+  'webcam.presetFallback':
+    'Virtual background could not start on this device. Video sharing is paused until you choose how to continue.',
   'webcam.selfPreviewAria': 'Your webcam preview',
   'webcam.selfControlsToggleAria': 'Your camera controls',
   'webcam.youLabel': 'You',
@@ -21,17 +23,27 @@ export const MESSAGES_EN_WEBCAM = {
   'webcam.presetToggleOn': 'Turn on virtual background: {name}',
   'webcam.presetToggleOff': 'Turn off virtual background: {name}',
   'webcam.blurPreparing': 'Preparing background blur…',
+  'webcam.presetPreparing': 'Preparing virtual background: {name}…',
   'webcam.blurPaused': 'Background blur paused — video not shared',
+  'webcam.presetPaused': 'Virtual background paused — video not shared',
   'webcam.blurGateRegionAria': 'Background blur privacy check',
+  'webcam.presetGateRegionAria': 'Virtual background privacy check',
   'webcam.blurGateNotShared': 'Not shared yet',
   'webcam.blurGatePreparingTitle': 'Preparing background blur',
+  'webcam.presetGatePreparingTitle': 'Preparing virtual background',
   'webcam.blurGatePreparingBody':
     'Preparing background blur… Your camera stays private until blur is ready.',
+  'webcam.presetGatePreparingBody':
+    'Preparing {name}… Your camera stays private until your virtual background is ready.',
   'webcam.blurGateUnavailableTitle': 'Background blur unavailable',
+  'webcam.presetGateUnavailableTitle': 'Virtual background unavailable',
   'webcam.blurGateUnavailableBody':
     'Background blur could not start on this device. Choose how to continue before sharing video with nearby visitors.',
+  'webcam.presetGateUnavailableBody':
+    '{name} could not start on this device. Choose Off or another preset, or stream without a background.',
   'webcam.blurGateKeepOff': 'Keep camera off',
   'webcam.blurGateStreamWithoutBlur': 'Stream without blur',
+  'webcam.presetGateStreamWithoutBackground': 'Stream without background',
   'webcam.blurGateCloseAria': 'Close preview and keep camera off',
   'webcam.blurOnAnnounce': 'Background blur turned on.',
   'webcam.blurOffAnnounce': 'Background blur turned off.',

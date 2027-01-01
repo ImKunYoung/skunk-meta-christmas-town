@@ -231,15 +231,22 @@ export function createWebcamBubblesHudController({
     const activeMode = webcam?.blurMode || 'off';
     const preferredMode = webcam?.preferredBlurMode || 'light';
     const blurActive = Boolean(!blurPending && !blurPaused && activeMode !== 'off');
+    const targetMode = activeMode !== 'off' ? activeMode : preferredMode;
+    const targetIsPreset = isWebcamBackgroundPreset(targetMode);
     const activeIsPreset = blurActive && isWebcamBackgroundPreset(activeMode);
     const preferredIsPreset = !blurActive && isWebcamBackgroundPreset(preferredMode);
     const backgroundKind = activeIsPreset ? 'preset' : blurActive ? 'blur' : 'off';
     const blurStatus = blurPaused ? 'paused' : blurPending ? 'pending' : blurActive ? 'on' : 'off';
     let blurLabel;
     if (blurPending) {
-      blurLabel = t('webcam.blurPreparing');
+      if (targetIsPreset) {
+        const presetKey = getWebcamBackgroundPresetLabelKey(targetMode);
+        blurLabel = t('webcam.presetPreparing', { name: presetKey ? t(presetKey) : targetMode });
+      } else {
+        blurLabel = t('webcam.blurPreparing');
+      }
     } else if (blurPaused) {
-      blurLabel = t('webcam.blurPaused');
+      blurLabel = t(targetIsPreset ? 'webcam.presetPaused' : 'webcam.blurPaused');
     } else if (activeIsPreset) {
       const presetKey = getWebcamBackgroundPresetLabelKey(activeMode);
       blurLabel = t('webcam.presetToggleOff', { name: presetKey ? t(presetKey) : activeMode });
