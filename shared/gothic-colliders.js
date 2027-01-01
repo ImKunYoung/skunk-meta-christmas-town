@@ -920,6 +920,27 @@ function deriveCandlelitHall(def, out) {
       0.4,
     );
   }
+
+  // Overhead roof and gable collider capping the hall from floor + height up to
+  // the pitched roof ridge so clipCameraSegment clips upward ceiling and gable
+  // rays without blocking player walking or portal entry.
+  const pitchAngle = 0.52;
+  const roofTopY =
+    floor + height + 1.25 + halfW * 0.52 * Math.tan(pitchAngle) + 0.17 / Math.cos(pitchAngle);
+  pushLocalBox(
+    out.boxes,
+    out.obbs,
+    x,
+    north,
+    cosY,
+    sinY,
+    0,
+    0,
+    halfW + wallT,
+    halfL + wallT,
+    floor + height,
+    roofTopY,
+  );
 }
 
 const GOTHIC_COLLIDER_BUILDERS = new Map([

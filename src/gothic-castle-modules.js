@@ -166,10 +166,98 @@ const GOTHIC_EMISSIVE_SHADER = Object.freeze({
   userDataFlag: 'gothicBatchedEmissiveApplied',
 });
 
+function createGablePrismGeometry() {
+  const geo = new THREE.BufferGeometry();
+  const invSqrt5 = 1 / Math.sqrt(5);
+  const nx = 2 * invSqrt5;
+  const ny = invSqrt5;
+  // Unit triangular prism: x in [-0.5, 0.5], y in [0, 1] (apex at (0, 1)), z in [-0.5, 0.5].
+  const positions = new Float32Array([
+    // Front triangle (+Z)
+    -0.5, 0, 0.5, 0.5, 0, 0.5, 0, 1, 0.5,
+    // Back triangle (-Z)
+    0.5, 0, -0.5, -0.5, 0, -0.5, 0, 1, -0.5,
+    // Bottom face (-Y)
+    -0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, -0.5, 0, 0.5,
+    // Right slope (+X, +Y)
+    0.5, 0, 0.5, 0.5, 0, -0.5, 0, 1, -0.5, 0, 1, 0.5,
+    // Left slope (-X, +Y)
+    -0.5, 0, -0.5, -0.5, 0, 0.5, 0, 1, 0.5, 0, 1, -0.5,
+  ]);
+  const normals = new Float32Array([
+    0,
+    0,
+    1,
+    0,
+    0,
+    1,
+    0,
+    0,
+    1,
+    0,
+    0,
+    -1,
+    0,
+    0,
+    -1,
+    0,
+    0,
+    -1,
+    0,
+    -1,
+    0,
+    0,
+    -1,
+    0,
+    0,
+    -1,
+    0,
+    0,
+    -1,
+    0,
+    nx,
+    ny,
+    0,
+    nx,
+    ny,
+    0,
+    nx,
+    ny,
+    0,
+    nx,
+    ny,
+    0,
+    -nx,
+    ny,
+    0,
+    -nx,
+    ny,
+    0,
+    -nx,
+    ny,
+    0,
+    -nx,
+    ny,
+    0,
+  ]);
+  const uvs = new Float32Array([
+    0, 0, 1, 0, 0.5, 1, 0, 0, 1, 0, 0.5, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1,
+    0, 1, 1, 0, 1,
+  ]);
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex([
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 6, 8, 9, 10, 11, 12, 10, 12, 13, 14, 15, 16, 14, 16, 17,
+  ]);
+  return geo;
+}
+
 // All shared geometries are indexed with matching (position, normal, uv)
 // attributes so instances sharing a material pool into a single BatchedMesh.
 const GOTHIC_GEOMETRY_FACTORIES = {
   'unit-box': () => new THREE.BoxGeometry(1, 1, 1),
+  'gable-prism': createGablePrismGeometry,
   'oct-shaft': () => new THREE.CylinderGeometry(1, 1.04, 1, 8, 1),
   'conical-spire': () => new THREE.ConeGeometry(1.18, 1, 8, 1),
   'hex-pillar': () => new THREE.CylinderGeometry(0.18, 0.22, 1, 6, 1),
@@ -2070,10 +2158,9 @@ function buildCandlelitHall(def, { geometries, materials }) {
   const closeNorth = def.closeNorth !== false;
   const primaryGlass = parseHexColor(def.glassColor, DEFAULT_GLASS_PRIMARY);
   const secondaryGlass = parseHexColor(def.secondaryColor, DEFAULT_GLASS_SECONDARY);
-  const candleGlow = parseHexColor(def.candleColor, DEFAULT_CLOCK_GLOW);
 
   const boxGeo = getGothicGeometry(geometries, 'unit-box');
-  const orbGeo = getGothicGeometry(geometries, 'lantern-orb');
+  const gableGeo = getGothicGeometry(geometries, 'gable-prism');
   const discGeo = getGothicGeometry(geometries, 'clock-disc');
   const ringGeo = getGothicGeometry(geometries, 'rose-ring');
   const stoneMat = getGothicMaterial(materials, 'weathered-stone');
@@ -2173,27 +2260,19 @@ function buildCandlelitHall(def, { geometries, materials }) {
     }
   }
 
-  // Floating enchanted candles suspended high above the nave (well above player eye height).
-  const candleRows = Math.max(4, bays + 1);
-  for (let i = 0; i < candleRows; i++) {
-    const ln = -halfL + 2.2 + (i / (candleRows - 1)) * (length - 4.4);
-    for (const side of [-1, 0, 1]) {
-      const lx = side * (halfW * 0.52);
-      const cy = floor + 4.1 + ((i + Math.abs(side)) % 3) * 0.55;
-      const [cx, cz] = toWorldXZ(lx, ln);
-      collector.pushBox([cx, cy, cz], [0.12, 0.48, 0.12], stoneMat, {
-        rotation: [0, yaw, 0],
-      });
-      collector.push(orbGeo, glassMat, [cx, cy + 0.34, cz], {
-        scale: [0.55, 0.85, 0.55],
-        color: candleGlow,
-      });
-    }
-  }
+  // Gable triangle dimensions matching the underside of the pitched slate roof.
+  // Tuck 0.04 m into the 0.34 m slate roof thickness (still 0.30 m below the roof top)
+  // and inset prism thickness from wallT so stone faces never Z-fight with walls, roof, or portal.
+  const gableUndersideRise =
+    1.25 + halfW * 0.52 * Math.tan(pitchAngle) - 0.17 / Math.cos(pitchAngle);
+  const gableH = Math.max(0.2, gableUndersideRise + 0.04);
+  const gableW = Math.min(halfW + wallT - 0.02, gableH / Math.tan(pitchAngle)) * 2;
+  const gableT = Math.max(0.12, wallT - 0.06);
 
-  // North apse wall with glowing rose window medallion.
+  // North apse wall with glowing rose window medallion and gable infill.
   if (closeNorth) {
-    const [nx, nz] = toWorldXZ(0, halfL + wallT * 0.5);
+    const northLn = halfL + wallT * 0.5;
+    const [nx, nz] = toWorldXZ(0, northLn);
     collector.pushBox(
       [nx, floor + height * 0.5, nz],
       [width + wallT * 2, height, wallT],
@@ -2202,6 +2281,10 @@ function buildCandlelitHall(def, { geometries, materials }) {
         rotation: [0, yaw, 0],
       },
     );
+    collector.push(gableGeo, stoneMat, [nx, floor + height, nz], {
+      rotation: [0, yaw, 0],
+      scale: [gableW, gableH, gableT],
+    });
     const [rx, rz] = toWorldXZ(0, halfL - 0.05);
     const roseY = floor + height * 0.58;
     collector.push(discGeo, glassMat, [rx, roseY, rz], {
@@ -2216,7 +2299,7 @@ function buildCandlelitHall(def, { geometries, materials }) {
     });
   }
 
-  // Optional split south facade spandrel walls flanking a central south opening.
+  // Optional split south facade spandrel walls, header lintel, and gable infill flanking a central south opening.
   const southOpening = positiveOr(def.southOpening, 0);
   if (southOpening > 0) {
     const spanHalf = halfW + wallT;
@@ -2240,6 +2323,24 @@ function buildCandlelitHall(def, { geometries, materials }) {
         },
       );
     }
+    const headerH = Math.min(0.62, Math.max(0, height - GOTHIC_CLEARANCE.MIN_ARCH_HEIGHT));
+    if (headerH > 0.05) {
+      const headerT = Math.max(0.12, wallT - 0.16);
+      const [hx, hz] = toWorldXZ(0, southLn + 0.06);
+      collector.pushBox(
+        [hx, floor + height - headerH * 0.5, hz],
+        [halfOpen * 2, headerH, headerT],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    }
+    const [gx, gz] = toWorldXZ(0, southLn);
+    collector.push(gableGeo, stoneMat, [gx, floor + height, gz], {
+      rotation: [0, yaw, 0],
+      scale: [gableW, gableH, gableT],
+    });
   }
 
   const out = {
