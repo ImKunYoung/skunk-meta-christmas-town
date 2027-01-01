@@ -44,12 +44,103 @@ import {
   t,
   toggleLocale,
 } from '../src/i18n.js';
+import { REGION_LABELS } from '../src/locale-data-shared.js';
 import { matchesAlebrijeSearch, matchesEventSearch, matchesSpotSearch } from '../src/search.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
 const HANGUL = /[가-힣]/;
 const UNTRANSLATED_ALEBRIJE = /alebrije/i;
-const stripAllowedAlebrijeProperNouns = (text) => text.replaceAll('Sendero de los Alebrijes', '');
+const FORBIDDEN_KO_PLACE_ALIASES = [
+  'Estación Oeste',
+  'Estación Norte',
+  'Gran Panteón',
+  'Panadería Abuelita',
+  'Teleférico',
+  'Café Estrella',
+  'Café de las Luces',
+  'Plaza Fit',
+  'Cenote',
+];
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildForbiddenKoPlaceNames() {
+  const names = new Set(FORBIDDEN_KO_PLACE_ALIASES);
+  const addCandidate = (raw, koLabel) => {
+    if (!raw || typeof raw !== 'string') return;
+    const cleaned = raw
+      .split(' · ')[0]
+      .replace(/\s*\(Interior\)$/i, '')
+      .trim();
+    if (!cleaned || HANGUL.test(cleaned) || cleaned === koLabel) return;
+    names.add(cleaned);
+  };
+
+  for (const label of Object.values(STATION_LABELS)) {
+    addCandidate(label.en, label.ko);
+  }
+  for (const label of Object.values(CABLECAR_LABELS)) {
+    addCandidate(label.en, label.ko);
+    addCandidate(label.start?.en, label.start?.ko);
+    addCandidate(label.end?.en, label.end?.ko);
+  }
+  for (const [key, entry] of Object.entries(REGION_LABELS)) {
+    const koPrimary = entry.ko?.[0];
+    addCandidate(key, koPrimary);
+    for (const enVariant of entry.en ?? []) {
+      addCandidate(enVariant, koPrimary);
+    }
+  }
+
+  return [...names]
+    .sort((a, b) => b.length - a.length)
+    .map((name) => ({
+      name,
+      pattern: new RegExp(`(?<![A-Za-zÀ-ÖØ-öø-ÿ])${escapeRegExp(name)}(?![A-Za-zÀ-ÖØ-öø-ÿ])`, 'i'),
+    }));
+}
+
+const FORBIDDEN_KO_PLACE_NAMES = buildForbiddenKoPlaceNames();
+
+function findForbiddenKoPlaceName(text) {
+  for (const { name, pattern } of FORBIDDEN_KO_PLACE_NAMES) {
+    if (pattern.test(text)) return name;
+  }
+  return null;
+}
+
+test('findForbiddenKoPlaceName flags raw place names and allows intentional cultural terms', () => {
+  for (const sample of [
+    'Estación Central은 활기가 넘쳐요.',
+    'Puente de Flores를 건너보세요.',
+    'Plaza de los Recuerdos 테라스에 앉으세요.',
+    'Gran Panteón은 평화로운 공간이에요.',
+    'Sendero de los Alebrijes를 걸어보세요.',
+    'Estación Oeste에서 탑승하세요.',
+    'Estación Norte입니다!',
+    'Panadería Abuelita에서 빵을 챙겨요.',
+    'Teleférico를 타고 올라가요.',
+  ]) {
+    assert.notEqual(
+      findForbiddenKoPlaceName(sample),
+      null,
+      `Expected forbidden place name to be flagged in: ${sample}`,
+    );
+  }
+  for (const allowed of [
+    '향긋한 Café de Olla와 Pan de Muerto를 즐겨보세요.',
+    'Papel Picado 깃발 아래에서 ¡Hola amigo! 인사해 보세요.',
+    '¡Todos a bordo! ¡Viva la Música! Remember Me VIP 좌석입니다.',
+  ]) {
+    assert.equal(
+      findForbiddenKoPlaceName(allowed),
+      null,
+      `Unexpected forbidden place match in cultural term sample: ${allowed}`,
+    );
+  }
+});
 
 test('every NPC in shared/district.json has complete EN/KO overlays with baseline and context lines', () => {
   assert.ok(district.npcs.length > 0, 'expected non-empty NPCs in shared/district.json');
@@ -120,8 +211,14 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
       assert.ok(ko.lines[i].trim().length > 0, `Empty KO line[${i}] for ${npc.id}`);
       assert.ok(HANGUL.test(ko.lines[i]), `Expected Korean dialogue for ${npc.id}: ${ko.lines[i]}`);
       assert.ok(
-        !UNTRANSLATED_ALEBRIJE.test(stripAllowedAlebrijeProperNouns(ko.lines[i])),
+        !UNTRANSLATED_ALEBRIJE.test(ko.lines[i]),
         `Untranslated Alebrije in KO dialogue for ${npc.id}: ${ko.lines[i]}`,
+      );
+      const forbiddenLinePlace = findForbiddenKoPlaceName(ko.lines[i]);
+      assert.equal(
+        forbiddenLinePlace,
+        null,
+        `Untranslated place name "${forbiddenLinePlace}" in KO dialogue for ${npc.id}: ${ko.lines[i]}`,
       );
       enSeen.add(en.lines[i]);
       koSeen.add(ko.lines[i]);
@@ -151,8 +248,14 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
         `Expected Korean context.${key} for ${npc.id}: ${ko.context[key]}`,
       );
       assert.ok(
-        !UNTRANSLATED_ALEBRIJE.test(stripAllowedAlebrijeProperNouns(ko.context[key])),
+        !UNTRANSLATED_ALEBRIJE.test(ko.context[key]),
         `Untranslated Alebrije in KO context.${key} for ${npc.id}: ${ko.context[key]}`,
+      );
+      const forbiddenContextPlace = findForbiddenKoPlaceName(ko.context[key]);
+      assert.equal(
+        forbiddenContextPlace,
+        null,
+        `Untranslated place name "${forbiddenContextPlace}" in KO context.${key} for ${npc.id}: ${ko.context[key]}`,
       );
       enSeen.add(en.context[key]);
       koSeen.add(ko.context[key]);
