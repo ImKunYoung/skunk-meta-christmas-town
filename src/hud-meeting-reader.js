@@ -201,7 +201,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <video id="meeting-screen-video" class="meeting-screen-video" autoplay playsinline muted aria-label="Live shared screen video" data-i18n-aria-label="meeting.screenVideoAria"></video>
       <canvas id="meeting-screen-annotation-canvas" class="meeting-screen-annotation-canvas" aria-hidden="true"></canvas>
       <div id="meeting-screen-pointers-layer" class="meeting-screen-pointers-layer" aria-hidden="true"></div>
-      <div id="meeting-screen-overlay" class="meeting-screen-overlay" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
+      <div id="meeting-screen-overlay" class="meeting-screen-overlay" data-state="idle">
         <p id="meeting-screen-overlay-title" class="meeting-screen-overlay-title" data-i18n="meeting.screenIdleTitle">Share your screen, window, or browser tab</p>
         <p id="meeting-screen-overlay-detail" class="meeting-screen-overlay-detail" data-i18n="meeting.screenIdleDetail">Live video stays direct between participants in this meeting spot.</p>
         <button id="meeting-screen-overlay-reconnect-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary meeting-screen-reconnect-btn target-min reflow-btn" data-i18n="meeting.screenReconnect" aria-label="Reconnect to shared screen" data-i18n-aria-label="meeting.screenReconnectAria" hidden>Reconnect</button>
