@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as THREE from 'three';
+import { transit } from '../shared/navigation.js';
 import { createMotionController, executeTickStep, REDUCED_MOTION_QUERY } from '../src/motion.js';
+import { createTransitSystem } from '../src/transit.js';
 
 function createMockMediaQuery(initialMatches = false) {
   let matches = initialMatches;
@@ -419,4 +422,181 @@ test('executeTickStep passes syncCharacterWaypoint: false to flushVisitorMoves d
   assert.deepEqual(flushArgs, [[]]);
 
   motion.dispose();
+});
+
+test('executeTickStep advances stepTransit before walk so trolley and cable car riders stay locked to the vehicle at 120Hz, 60Hz, 30Hz, and 0.21s spikes', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  sys.update(0, 0.016);
+  scene.updateMatrixWorld(true);
+
+  const cableMatches = sys.nearestBoardable(-24, 158, 8.1);
+  const dockedCable = cableMatches.find((m) => m.kind === 'cablecar' && m.boardable);
+  let dockedTrolley = null;
+  let searchTime = 0;
+  for (let step = 0; step < 600 && !dockedTrolley; step += 1) {
+    searchTime += 0.25;
+    sys.update(searchTime, 0.25);
+    for (const st of transit.trolley.stations) {
+      const match = sys
+        .nearestBoardable(st.platform[0], st.platform[1], st.platform[2])
+        .find((m) => m.kind === 'trolley' && m.boardable);
+      if (match) {
+        dockedTrolley = match;
+        break;
+      }
+    }
+  }
+  assert.ok(dockedTrolley && dockedCable, 'expected boardable trolley and cable car vehicles');
+
+  for (const riding of [
+    { kind: 'trolley', vehicle: dockedTrolley.vehicle },
+    { kind: 'cablecar', vehicle: dockedCable.vehicle },
+  ]) {
+    const motion = createMotionController({ matchMedia: null });
+    const self = { x: 0, north: 0, floor: 0 };
+    let transitUpdateCount = 0;
+    let transitSteppedThisTick = false;
+    const syncFlags = [];
+
+    const world = {
+      yaw: 0,
+      npcs: { getAgents: () => [] },
+      transit: sys,
+      stepTransit(simTime, simDt, ambientTime, syncInstances = true) {
+        transitUpdateCount += 1;
+        syncFlags.push(syncInstances);
+        sys.update(simTime, simDt, null, ambientTime, syncInstances);
+        transitSteppedThisTick = Boolean(syncInstances);
+      },
+      resetRenderInfo() {},
+      frame(ambientTime, _ambientDt, _dt, _player, simTime = ambientTime, simDt = 0) {
+        const alreadyStepped = transitSteppedThisTick;
+        transitSteppedThisTick = false;
+        if (!alreadyStepped) {
+          this.stepTransit(simTime, simDt, ambientTime, true);
+          transitSteppedThisTick = false;
+        }
+      },
+    };
+
+    const stepSequence = [1 / 120, 1 / 60, 1 / 30, 0.21, 1 / 60, 0.21];
+    // Warm up past any initial dock dwell so the vehicle is actively moving.
+    for (let i = 0; i < 40; i += 1) {
+      executeTickStep({
+        dt: 0.2,
+        time: i * 200,
+        motion,
+        self,
+        riding,
+        modalOpen: false,
+        mapOpen: false,
+        world,
+        districtMap: null,
+        cocoAudio: { update() {} },
+        voice: null,
+        others: null,
+        applyContinuousLook() {},
+        walk() {
+          const pose = world.transit.getRiderPose(riding);
+          self.x = pose.x;
+          self.north = pose.north;
+          self.floor = pose.floor;
+        },
+        shouldCheckInteractions: () => false,
+        checkInteractions() {},
+      });
+    }
+
+    transitUpdateCount = 0;
+    syncFlags.length = 0;
+    let totalDisplacement = 0;
+    let prevX = self.x;
+    let prevNorth = self.north;
+    let prevFloor = self.floor;
+    for (let i = 0; i < stepSequence.length; i += 1) {
+      const dt = stepSequence[i];
+      executeTickStep({
+        dt,
+        time: 10_000 + i * 250,
+        motion,
+        self,
+        riding,
+        modalOpen: false,
+        mapOpen: false,
+        world,
+        districtMap: null,
+        cocoAudio: { update() {} },
+        voice: null,
+        others: null,
+        applyContinuousLook() {},
+        walk() {
+          const pose = world.transit.getRiderPose(riding);
+          self.x = pose.x;
+          self.north = pose.north;
+          self.floor = pose.floor;
+        },
+        shouldCheckInteractions: () => false,
+        checkInteractions() {},
+      });
+
+      const renderedPose = world.transit.getRiderPose(riding);
+      const horizErr = Math.hypot(self.x - renderedPose.x, self.north - renderedPose.north);
+      const vertErr = Math.abs(self.floor - renderedPose.floor);
+      assert.equal(horizErr, 0, `${riding.kind} horizontal lag must be 0 at dt=${dt}`);
+      assert.equal(vertErr, 0, `${riding.kind} vertical lag must be 0 at dt=${dt}`);
+      totalDisplacement += Math.hypot(
+        self.x - prevX,
+        self.north - prevNorth,
+        self.floor - prevFloor,
+      );
+      prevX = self.x;
+      prevNorth = self.north;
+      prevFloor = self.floor;
+    }
+
+    assert.ok(totalDisplacement > 0.5, `expected ${riding.kind} to move during alignment check`);
+    assert.equal(
+      transitUpdateCount,
+      stepSequence.length,
+      `${riding.kind} must advance transit exactly once per tick (no double-step in world.frame)`,
+    );
+    assert.deepEqual(
+      syncFlags,
+      stepSequence.map(() => true),
+    );
+
+    // When motion is paused, stepTransit receives simDt=0 and the vehicle stays frozen.
+    motion.setPaused(true);
+    const frozenPose = world.transit.getRiderPose(riding);
+    executeTickStep({
+      dt: 0.21,
+      time: 20_000,
+      motion,
+      self,
+      riding,
+      modalOpen: false,
+      mapOpen: false,
+      world,
+      districtMap: null,
+      cocoAudio: { update() {} },
+      voice: null,
+      others: null,
+      applyContinuousLook() {},
+      walk() {
+        const pose = world.transit.getRiderPose(riding);
+        self.x = pose.x;
+        self.north = pose.north;
+        self.floor = pose.floor;
+      },
+      shouldCheckInteractions: () => false,
+      checkInteractions() {},
+    });
+    const afterPausedPose = world.transit.getRiderPose(riding);
+    assert.equal(afterPausedPose.x, frozenPose.x);
+    assert.equal(afterPausedPose.north, frozenPose.north);
+    assert.equal(afterPausedPose.floor, frozenPose.floor);
+
+    motion.dispose();
+  }
 });

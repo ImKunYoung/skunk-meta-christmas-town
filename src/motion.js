@@ -110,9 +110,10 @@ export function executeTickStep({
   checkInteractions,
 }) {
   const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
-  const idleModal = (modalOpen || mapOpen) && !riding;
-  if (modalOpen || mapOpen) {
-    world.stepTransit(simTime, simDt, ambientTime, false);
+  const renderPausedByOverlay = Boolean(modalOpen || mapOpen);
+  const idleModal = renderPausedByOverlay && !riding;
+  world.stepTransit(simTime, simDt, ambientTime, !renderPausedByOverlay);
+  if (renderPausedByOverlay) {
     world.resetRenderInfo?.();
     if (self) {
       if (riding) walk(dt, time);

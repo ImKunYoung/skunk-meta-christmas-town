@@ -111,7 +111,7 @@ test('Full-screen modals (District Map and Controls Help) remove all backdrop-fi
 test('world exposes stepTransit and resetRenderInfo, and main gates ticks on overlayManager.hasRenderPausingOverlay without altering renderPaused', () => {
   assert.match(
     worldSrc,
-    /stepTransit\s*\(\s*simTime\s*,\s*simDt\s*,\s*ambientTime\s*=\s*simTime\s*,\s*syncInstances\s*=\s*true\s*\)\s*\{\s*transitSystem\?\.update\(\s*simTime,\s*simDt,\s*handleStationChime,\s*ambientTime,\s*syncInstances,\s*handleCableCarArrival,?\s*\);\s*\}/,
+    /stepTransit\s*\(\s*simTime\s*,\s*simDt\s*,\s*ambientTime\s*=\s*simTime\s*,\s*syncInstances\s*=\s*true\s*\)\s*\{\s*transitSystem\?\.update\(\s*simTime,\s*simDt,\s*handleStationChime,\s*ambientTime,\s*syncInstances,\s*handleCableCarArrival,?\s*\);\s*transitSteppedThisTick\s*=\s*Boolean\(syncInstances\);\s*\}/,
     'src/world.js must expose stepTransit(simTime, simDt, ambientTime, syncInstances)',
   );
   assert.match(
@@ -255,6 +255,7 @@ test('executeTickStep resumes world.frame immediately when full-screen modal clo
 
   const names = harness.calls.map(([name]) => name);
   assert.deepEqual(names, [
+    'stepTransit',
     'applyContinuousLook',
     'walk',
     'flushVisitorMoves',
@@ -262,6 +263,11 @@ test('executeTickStep resumes world.frame immediately when full-screen modal clo
     'frame',
     'audio',
   ]);
+  assert.equal(
+    harness.calls[0][4],
+    true,
+    'stepTransit must pass syncInstances=true when modal is closed',
+  );
 });
 
 test('executeTickStep invokes world.frame on 0 of 60 ticks while any render-pausing overlay is open and 60 of 60 for non-pausing popovers', () => {
@@ -314,27 +320,60 @@ test('executeTickStep invokes world.frame on 0 of 60 ticks while any render-paus
     return {
       frames: harness.calls.filter(([name]) => name === 'frame').length,
       transitSteps: harness.calls.filter(([name]) => name === 'stepTransit').length,
+      syncedTransitSteps: harness.calls.filter(
+        ([name, , , , syncInstances]) => name === 'stepTransit' && syncInstances === true,
+      ).length,
       audioUpdates: harness.calls.filter(([name]) => name === 'audio').length,
     };
   };
 
   overlayManager.open('controls-help');
-  assert.deepEqual(run60Ticks(), { frames: 0, transitSteps: 60, audioUpdates: 60 });
+  assert.deepEqual(run60Ticks(), {
+    frames: 0,
+    transitSteps: 60,
+    syncedTransitSteps: 0,
+    audioUpdates: 60,
+  });
 
   overlayManager.open('district-map');
-  assert.deepEqual(run60Ticks(), { frames: 0, transitSteps: 60, audioUpdates: 60 });
+  assert.deepEqual(run60Ticks(), {
+    frames: 0,
+    transitSteps: 60,
+    syncedTransitSteps: 0,
+    audioUpdates: 60,
+  });
 
   overlayManager.open('nav-pad');
-  assert.deepEqual(run60Ticks(), { frames: 60, transitSteps: 0, audioUpdates: 60 });
+  assert.deepEqual(run60Ticks(), {
+    frames: 60,
+    transitSteps: 60,
+    syncedTransitSteps: 60,
+    audioUpdates: 60,
+  });
 
   overlayManager.open('presence');
-  assert.deepEqual(run60Ticks(), { frames: 60, transitSteps: 0, audioUpdates: 60 });
+  assert.deepEqual(run60Ticks(), {
+    frames: 60,
+    transitSteps: 60,
+    syncedTransitSteps: 60,
+    audioUpdates: 60,
+  });
 
   overlayManager.open('audio-settings');
-  assert.deepEqual(run60Ticks(), { frames: 60, transitSteps: 0, audioUpdates: 60 });
+  assert.deepEqual(run60Ticks(), {
+    frames: 60,
+    transitSteps: 60,
+    syncedTransitSteps: 60,
+    audioUpdates: 60,
+  });
 
   overlayManager.closeAll();
-  assert.deepEqual(run60Ticks(), { frames: 60, transitSteps: 0, audioUpdates: 60 });
+  assert.deepEqual(run60Ticks(), {
+    frames: 60,
+    transitSteps: 60,
+    syncedTransitSteps: 60,
+    audioUpdates: 60,
+  });
 
   overlayManager.destroy();
 });
