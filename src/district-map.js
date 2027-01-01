@@ -78,6 +78,8 @@ function localizedDistrict(rawDistrict) {
 function localizedResidentNeighborhood(parentKey) {
   if (parentKey === 'East Hills') return t('map.neighborhoodEastHills');
   if (parentKey === 'West Hills') return t('map.neighborhoodWestHills');
+  if (parentKey === 'West Cliffs') return t('map.neighborhoodWestCliffs');
+  if (parentKey === 'Casa del Consejo') return t('map.neighborhoodCasaDelConsejo');
   return localizedDistrict(parentKey);
 }
 

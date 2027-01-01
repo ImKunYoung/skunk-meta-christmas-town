@@ -407,6 +407,106 @@ export const REGION_LABELS = {
     en: ['Subida del Panteón Este', 'East Sanctuary Ascent'],
     ko: ['동쪽 성소 오르막길', '동쪽 성소 오르막길'],
   },
+  'Arco de las Estrellas Este Casa': {
+    en: ['Arco de las Estrellas Este Casa', 'Arco de las Estrellas Este Casa'],
+    ko: ['동쪽 별빛 아치 카사', '동쪽 별빛 아치 카사'],
+  },
+  'Arco de las Estrellas Oeste Casa': {
+    en: ['Arco de las Estrellas Oeste Casa', 'Arco de las Estrellas Oeste Casa'],
+    ko: ['서쪽 별빛 아치 카사', '서쪽 별빛 아치 카사'],
+  },
+  'Belfry Court Casa': {
+    en: ['Belfry Court Casa', 'Belfry Court Casa'],
+    ko: ['종탑 안뜰 카사', '종탑 안뜰 카사'],
+  },
+  'Callejón del Reloj Casa': {
+    en: ['Callejón del Reloj Casa', 'Callejón del Reloj Casa'],
+    ko: ['시계탑 골목 카사', '시계탑 골목 카사'],
+  },
+  'Camino de las Linternas Casa': {
+    en: ['Camino de las Linternas Casa', 'Camino de las Linternas Casa'],
+    ko: ['등불 산책로 카사', '등불 산책로 카사'],
+  },
+  'Camino del Panteón Casa': {
+    en: ['Camino del Panteón Casa', 'Camino del Panteón Casa'],
+    ko: ['촛불 성소 길 카사', '촛불 성소 길 카사'],
+  },
+  'East Hills · Terrace 3': {
+    en: ['East Hills · Terrace 3', 'East Hills · Terrace 3'],
+    ko: ['동쪽 언덕 · 테라스 3', '동쪽 언덕 · 테라스 3'],
+  },
+  'East Hills · Terrace 4': {
+    en: ['East Hills · Terrace 4', 'East Hills · Terrace 4'],
+    ko: ['동쪽 언덕 · 테라스 4', '동쪽 언덕 · 테라스 4'],
+  },
+  'East Hills · Terrace 5': {
+    en: ['East Hills · Terrace 5', 'East Hills · Terrace 5'],
+    ko: ['동쪽 언덕 · 테라스 5', '동쪽 언덕 · 테라스 5'],
+  },
+  'East Hills · Terrace 6': {
+    en: ['East Hills · Terrace 6', 'East Hills · Terrace 6'],
+    ko: ['동쪽 언덕 · 테라스 6', '동쪽 언덕 · 테라스 6'],
+  },
+  'East Terrace 2 Casa': {
+    en: ['East Terrace 2 Casa', 'East Terrace 2 Casa'],
+    ko: ['동쪽 테라스 2 카사', '동쪽 테라스 2 카사'],
+  },
+  'East Terrace 4 Casa': {
+    en: ['East Terrace 4 Casa', 'East Terrace 4 Casa'],
+    ko: ['동쪽 테라스 4 카사', '동쪽 테라스 4 카사'],
+  },
+  'East Terrace 5 Casa': {
+    en: ['East Terrace 5 Casa', 'East Terrace 5 Casa'],
+    ko: ['동쪽 테라스 5 카사', '동쪽 테라스 5 카사'],
+  },
+  'East Terrace 6 Casa': {
+    en: ['East Terrace 6 Casa', 'East Terrace 6 Casa'],
+    ko: ['동쪽 테라스 6 카사', '동쪽 테라스 6 카사'],
+  },
+  'Lantern Balcony Casa': {
+    en: ['Lantern Balcony Casa', 'Lantern Balcony Casa'],
+    ko: ['등불 발코니 카사', '등불 발코니 카사'],
+  },
+  'Mirador del Acantilado Norte Casa': {
+    en: ['Mirador del Acantilado Norte Casa', 'Mirador del Acantilado Norte Casa'],
+    ko: ['북쪽 절벽 전망대 카사', '북쪽 절벽 전망대 카사'],
+  },
+  'Sendero de los Alebrijes Casa': {
+    en: ['Sendero de los Alebrijes Casa', 'Sendero de los Alebrijes Casa'],
+    ko: ['알레브리헤 산책로 카사', '알레브리헤 산책로 카사'],
+  },
+  'West Hills · Terrace 2': {
+    en: ['West Hills · Terrace 2', 'West Hills · Terrace 2'],
+    ko: ['서쪽 언덕 · 테라스 2', '서쪽 언덕 · 테라스 2'],
+  },
+  'West Hills · Terrace 3': {
+    en: ['West Hills · Terrace 3', 'West Hills · Terrace 3'],
+    ko: ['서쪽 언덕 · 테라스 3', '서쪽 언덕 · 테라스 3'],
+  },
+  'West Hills · Terrace 4': {
+    en: ['West Hills · Terrace 4', 'West Hills · Terrace 4'],
+    ko: ['서쪽 언덕 · 테라스 4', '서쪽 언덕 · 테라스 4'],
+  },
+  'West Hills · Terrace 6': {
+    en: ['West Hills · Terrace 6', 'West Hills · Terrace 6'],
+    ko: ['서쪽 언덕 · 테라스 6', '서쪽 언덕 · 테라스 6'],
+  },
+  'West Terrace 1 Casa': {
+    en: ['West Terrace 1 Casa', 'West Terrace 1 Casa'],
+    ko: ['서쪽 테라스 1 카사', '서쪽 테라스 1 카사'],
+  },
+  'West Terrace 2 Casa': {
+    en: ['West Terrace 2 Casa', 'West Terrace 2 Casa'],
+    ko: ['서쪽 테라스 2 카사', '서쪽 테라스 2 카사'],
+  },
+  'West Terrace 5 Casa': {
+    en: ['West Terrace 5 Casa', 'West Terrace 5 Casa'],
+    ko: ['서쪽 테라스 5 카사', '서쪽 테라스 5 카사'],
+  },
+  'West Terrace 6 Casa': {
+    en: ['West Terrace 6 Casa', 'West Terrace 6 Casa'],
+    ko: ['서쪽 테라스 6 카사', '서쪽 테라스 6 카사'],
+  },
   'Land of the Dead': {
     en: ['Land of the Dead', 'Land of the Dead'],
     ko: ['죽은 자들의 땅', '죽은 자들의 땅'],
