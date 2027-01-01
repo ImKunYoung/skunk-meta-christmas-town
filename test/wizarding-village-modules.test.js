@@ -212,6 +212,19 @@ test('src/wizarding-village-modules.js stays within isolated render budgets, sup
   });
 
   const stats = runtime.getStats();
+  assert.deepEqual(Object.keys(stats).sort(), [
+    'chunks',
+    'culledChunks',
+    'drawCalls',
+    'farChunks',
+    'modules',
+    'nearChunks',
+    'sharedGeometries',
+    'sharedMaterials',
+    'totalInstances',
+    'triangles',
+    'visibleTriangles',
+  ]);
   assert.equal(stats.modules, district.wizardingModules.length);
   assert.ok(
     stats.triangles > 0 && stats.triangles <= WIZARDING_TRIANGLE_CEILING,
@@ -225,6 +238,38 @@ test('src/wizarding-village-modules.js stays within isolated render budgets, sup
     stats.sharedMaterials > 0 && stats.sharedMaterials <= WIZARDING_MATERIAL_CEILING,
     `wizarding sharedMaterials (${stats.sharedMaterials}) must stay <= ${WIZARDING_MATERIAL_CEILING}`,
   );
+
+  // Verify shared spatial runtime preserves chunk naming, shadow flags, emissive fog tag, and no Fresnel rim
+  let emissiveMatFound = false;
+  for (const child of runtime.group.children) {
+    assert.ok(child.isBatchedMesh, 'expected BatchedMesh children in WizardingVillageModules');
+    assert.match(
+      child.name,
+      /^wizarding-chunk:.*:(near|far)$/,
+      `chunk name "${child.name}" must match wizarding-chunk:<spatialKey>:<tier>`,
+    );
+    assert.equal(child.castShadow, false, 'wizarding chunk must have castShadow === false');
+    assert.equal(child.receiveShadow, false, 'wizarding chunk must have receiveShadow === false');
+    const cacheKey = child.material.customProgramCacheKey?.() ?? '';
+    assert.equal(
+      cacheKey.includes('coco-fresnel-rim'),
+      false,
+      'wizarding village must keep fresnelRimPreset: null',
+    );
+    if (child.material.userData?.wizardingBatchedEmissiveApplied) {
+      emissiveMatFound = true;
+      assert.equal(
+        child.material.userData.altitudeFogEmissive,
+        true,
+        'bay-window-glow must preserve userData.altitudeFogEmissive === true',
+      );
+      assert.ok(
+        cacheKey.includes('wizarding-batched-emissive-vcolor'),
+        'bay-window-glow must preserve wizarding-batched-emissive-vcolor cache key',
+      );
+    }
+  }
+  assert.equal(emissiveMatFound, true, 'expected bay-window-glow emissive material in chunks');
 
   // Atmosphere zones (floating candles + ambient sparkle particles)
   const zones = deriveWizardingAtmosphereZones(district.wizardingModules);

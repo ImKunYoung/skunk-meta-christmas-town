@@ -90,6 +90,13 @@ test('createInstanceCollector builds instance matrices with optional Euler order
   expectedObj.updateMatrix();
   assert.deepEqual(collector.instances[0].matrix.elements, expectedObj.matrix.elements);
 
+  // Verify defaultOrder option applies when push does not pass explicit order
+  const yxzCollector = createInstanceCollector(boxGeo, { defaultOrder: 'YXZ' });
+  yxzCollector.pushBox([1, 2, 3], [2, 3, 4], mat, {
+    rotation: [0.2, 0.5, -0.3],
+  });
+  assert.deepEqual(yxzCollector.instances[0].matrix.elements, expectedObj.matrix.elements);
+
   boxGeo.dispose();
   mat.dispose();
 });
