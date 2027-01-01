@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import {
-  createTwilightEnvDataTexture,
   createTwilightEnvDataTextureAsync,
   createTwilightEnvironmentController,
   ENV_HEIGHT,
@@ -48,7 +47,7 @@ function createMockRenderTarget(id = 1) {
   };
 }
 
-test('twilight environment synthesizes in-memory HDR DataTexture with valid radiance invariants and no static .hdr file', () => {
+test('twilight environment synthesizes in-memory HDR DataTexture with valid radiance invariants and no static .hdr file', async () => {
   const hdrUrl = new URL('../public/assets/twilight-env.hdr', import.meta.url);
   assert.equal(
     existsSync(hdrUrl),
@@ -57,7 +56,11 @@ test('twilight environment synthesizes in-memory HDR DataTexture with valid radi
   );
 
   for (const type of [THREE.HalfFloatType, THREE.FloatType]) {
-    const tex = createTwilightEnvDataTexture({ type });
+    const tex = await createTwilightEnvDataTextureAsync({
+      type,
+      yieldBeforeStart: false,
+      sliceBudgetMs: Number.POSITIVE_INFINITY,
+    });
     try {
       assert.ok(tex.isDataTexture, 'expected THREE.DataTexture');
       assert.equal(tex.mapping, THREE.EquirectangularReflectionMapping);
@@ -126,8 +129,11 @@ test('createTwilightEnvironmentController prefilters synthesized HDR once, dispo
   const controller = createTwilightEnvironmentController({
     renderer: {},
     scene,
-    createEnvTexture() {
-      const tex = createTwilightEnvDataTexture();
+    async createEnvTexture() {
+      const tex = await createTwilightEnvDataTextureAsync({
+        yieldBeforeStart: false,
+        sliceBudgetMs: Number.POSITIVE_INFINITY,
+      });
       const origDispose = tex.dispose.bind(tex);
       tex.dispose = () => {
         rawDisposed += 1;
@@ -361,9 +367,13 @@ test('sampleTwilightRadiance writes into a reusable output buffer identically to
   }
 });
 
-test('createTwilightEnvDataTextureAsync matches synchronous output byte-for-byte and yields before row 0', async () => {
+test('createTwilightEnvDataTextureAsync sliced output matches unchunked output byte-for-byte and yields before row 0', async () => {
   for (const type of [THREE.HalfFloatType, THREE.FloatType]) {
-    const syncTex = createTwilightEnvDataTexture({ type });
+    const unchunkedTex = await createTwilightEnvDataTextureAsync({
+      type,
+      yieldBeforeStart: false,
+      sliceBudgetMs: Number.POSITIVE_INFINITY,
+    });
     const slices = [];
     let sliceStart = performance.now();
     const asyncPromise = createTwilightEnvDataTextureAsync({
@@ -386,7 +396,7 @@ test('createTwilightEnvDataTextureAsync matches synchronous output byte-for-byte
       assert.ok(asyncTex?.isDataTexture, 'expected async DataTexture');
       assert.deepEqual(
         asyncTex.image.data,
-        syncTex.image.data,
+        unchunkedTex.image.data,
         `expected byte-identical twilight env data for type=${type}`,
       );
       assert.ok(slices.length >= 2, `expected multiple cooperative slices, got ${slices.length}`);
@@ -397,7 +407,7 @@ test('createTwilightEnvDataTextureAsync matches synchronous output byte-for-byte
         `expected zero >=50 ms Long Task slices, got ${longTasks.map((ms) => ms.toFixed(2)).join(', ')}`,
       );
     } finally {
-      syncTex.dispose();
+      unchunkedTex.dispose();
       asyncTex?.dispose?.();
     }
   }

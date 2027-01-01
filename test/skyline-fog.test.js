@@ -11,7 +11,6 @@ import {
   applyAltitudeFogShader,
   applyAltitudeFogToCity,
   classifyFarLodBatch,
-  computeAltitudeFogFactor,
   createCityFarLodController,
   createMoodAtmosphereController,
   FOG_DENSITY,
@@ -92,7 +91,36 @@ test('resolveMoodFogTarget preserves cave and tunnel densities and modulates out
   );
 });
 
-test('computeAltitudeFogFactor keeps upper castle towers and stained-glass windows below 50% attenuation at 450-650 m while keeping street fog atmospheric', () => {
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function computeAltitudeFogFactor({
+  distance,
+  worldY,
+  density,
+  isEmissive = false,
+  altitudeStrength = 1,
+}) {
+  if (!Number.isFinite(distance) || distance <= 0 || !Number.isFinite(density) || density <= 0) {
+    return 0;
+  }
+  const strength = Math.max(
+    0,
+    Math.min(1, Number.isFinite(altitudeStrength) ? altitudeStrength : 0),
+  );
+  const heightT = smoothstep(ALTITUDE_FOG_CONFIG.baseY, ALTITUDE_FOG_CONFIG.topY, worldY);
+  const minScale = isEmissive
+    ? ALTITUDE_FOG_CONFIG.emissiveMinDensityScale
+    : ALTITUDE_FOG_CONFIG.towerMinDensityScale;
+  const densityScale = 1 + (minScale - 1) * heightT * strength;
+  const effectiveDensity = density * densityScale;
+  const depthTerm = effectiveDensity * distance;
+  return 1 - Math.exp(-(depthTerm * depthTerm));
+}
+
+test('altitude fog shader math keeps upper castle towers and stained-glass windows below 50% attenuation at 450-650 m while keeping street fog atmospheric', () => {
   const vistaDensity = resolveMoodFogTarget({
     mood: 'outdoor',
     player: { x: 0, north: 42, floor: 1 },

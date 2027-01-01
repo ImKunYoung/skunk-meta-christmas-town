@@ -6,7 +6,6 @@ import {
 } from '../shared/meeting.js';
 
 const YT_STATE_UNSTARTED = -1;
-const YT_STATE_ENDED = 0;
 const YT_STATE_PLAYING = 1;
 const YT_STATE_PAUSED = 2;
 const YT_STATE_BUFFERING = 3;
@@ -387,12 +386,3 @@ export function createMeetingWatchPlayer({
     destroy,
   };
 }
-
-export const YT_PLAYER_STATES = Object.freeze({
-  UNSTARTED: YT_STATE_UNSTARTED,
-  ENDED: YT_STATE_ENDED,
-  PLAYING: YT_STATE_PLAYING,
-  PAUSED: YT_STATE_PAUSED,
-  BUFFERING: YT_STATE_BUFFERING,
-  CUED: YT_STATE_CUED,
-});

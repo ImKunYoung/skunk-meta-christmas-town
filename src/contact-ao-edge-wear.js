@@ -32,21 +32,6 @@ export const SHARED_CONTACT_AO_TERRACE_UNIFORM = Object.freeze({
   value: packTerraceElevations(CITY_TERRACE_ELEVATIONS),
 });
 
-export function syncCityTerraceElevations(elevations = CITY_TERRACE_ELEVATIONS) {
-  const list = Array.isArray(elevations) ? elevations : CITY_TERRACE_ELEVATIONS;
-  const target = SHARED_CONTACT_AO_TERRACE_UNIFORM.value;
-  for (let i = 0; i < TERRACE_VEC4_COUNT; i++) {
-    const base = i * 4;
-    target[i].set(
-      Number.isFinite(list[base]) ? list[base] : TERRACE_SENTINEL,
-      Number.isFinite(list[base + 1]) ? list[base + 1] : TERRACE_SENTINEL,
-      Number.isFinite(list[base + 2]) ? list[base + 2] : TERRACE_SENTINEL,
-      Number.isFinite(list[base + 3]) ? list[base + 3] : TERRACE_SENTINEL,
-    );
-  }
-  return target;
-}
-
 export function isEligibleContactAoMaterial(material, { allowAccentEmissive = false } = {}) {
   if (
     !material?.isMeshStandardMaterial ||

@@ -3,7 +3,6 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   MEETING_WHITEBOARD_DEFAULT_CAMERA,
-  MEETING_WHITEBOARD_INTERACTION_TOOLS,
   MEETING_WHITEBOARD_MAX_ITEMS,
   MEETING_WHITEBOARD_MAX_STROKES,
   MEETING_WHITEBOARD_MAX_ZOOM,
@@ -41,7 +40,7 @@ test('shared/meeting.js exports infinite world constants, hand tool, and validat
   assert.equal(MEETING_WHITEBOARD_MAX_ZOOM, 4);
   assert.equal(MEETING_WHITEBOARD_MAX_STROKES, 600);
   assert.equal(MEETING_WHITEBOARD_MAX_ITEMS, 250);
-  assert.ok(MEETING_WHITEBOARD_INTERACTION_TOOLS.includes('hand'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('data-board-tool="hand"'));
 
   const strokeRes = validateMeetingWhiteboardStroke({
     tool: 'pen',

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
-  isSafeMeetingWhiteboardAssetUrl,
   MEETING_WHITEBOARD_ASSETS_MAX_ROOM_BYTES,
   MEETING_WHITEBOARD_IMAGE_ALT_MAX_LENGTH,
   MEETING_WHITEBOARD_IMAGE_MAX_BYTES,
@@ -58,16 +57,15 @@ test('shared/meeting.js validates whiteboard image items, safe asset URLs, alt t
   assert.equal(MEETING_WHITEBOARD_IMAGE_ALT_MAX_LENGTH, 200);
 
   const safeUrl = '/api/rooms/main/meeting-spots/meeting-consejo/whiteboard/assets/wb-img-12345678';
-  assert.equal(isSafeMeetingWhiteboardAssetUrl(safeUrl), true);
   assert.deepEqual(parseMeetingWhiteboardAssetUrl(safeUrl), {
     encodedRoomId: 'main',
     encodedSpotId: 'meeting-consejo',
     assetId: 'wb-img-12345678',
   });
-  assert.equal(isSafeMeetingWhiteboardAssetUrl('https://evil.example/a.png'), false);
-  assert.equal(isSafeMeetingWhiteboardAssetUrl('javascript:alert(1)'), false);
-  assert.equal(isSafeMeetingWhiteboardAssetUrl('data:image/png;base64,AAAA'), false);
-  assert.equal(isSafeMeetingWhiteboardAssetUrl('/api/rooms/main/deck/x/assets/y'), false);
+  assert.equal(parseMeetingWhiteboardAssetUrl('https://evil.example/a.png'), null);
+  assert.equal(parseMeetingWhiteboardAssetUrl('javascript:alert(1)'), null);
+  assert.equal(parseMeetingWhiteboardAssetUrl('data:image/png;base64,AAAA'), null);
+  assert.equal(parseMeetingWhiteboardAssetUrl('/api/rooms/main/deck/x/assets/y'), null);
 
   const dirtyAlt = `  Arch\x00\u202e\nDiagram ${'x'.repeat(250)}  `;
   const cleanAlt = normalizeMeetingWhiteboardImageAlt(dirtyAlt);
@@ -221,7 +219,7 @@ test('HTTP whiteboard image upload validates PNG/JPEG/WebP, rejects SVG/oversize
   assert.equal(pngAsset.mimeType, 'image/png');
   assert.equal(pngAsset.naturalWidth, 1);
   assert.equal(pngAsset.naturalHeight, 1);
-  assert.ok(isSafeMeetingWhiteboardAssetUrl(pngAsset.assetUrl));
+  assert.notEqual(parseMeetingWhiteboardAssetUrl(pngAsset.assetUrl), null);
 
   // Authenticated GET returns image bytes + immutable private cache header
   const getUnauth = await fetch(`${origin}${pngAsset.assetUrl}`, { headers: { origin } });

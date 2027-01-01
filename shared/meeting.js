@@ -75,17 +75,6 @@ export const MEETING_WHITEBOARD_ITEM_TYPES = Object.freeze([
   'arrow',
   'image',
 ]);
-export const MEETING_WHITEBOARD_INTERACTION_TOOLS = Object.freeze([
-  'select',
-  'hand',
-  'pen',
-  'eraser',
-  'sticky',
-  'text',
-  'rect',
-  'circle',
-  'arrow',
-]);
 export const MEETING_WHITEBOARD_ITEM_DEFAULTS = Object.freeze({
   sticky: Object.freeze({ w: 0.22, h: 0.2 }),
   text: Object.freeze({ w: 0.22, h: 0.09 }),
@@ -830,10 +819,6 @@ export function validateMeetingWhiteboardCursor(rawCursor, options = null) {
       pageId: trimmedPageId,
     },
   };
-}
-
-export function isSafeMeetingWhiteboardAssetUrl(url) {
-  return typeof url === 'string' && SAFE_WHITEBOARD_ASSET_URL_RE.test(url.trim());
 }
 
 export function parseMeetingWhiteboardAssetUrl(url) {

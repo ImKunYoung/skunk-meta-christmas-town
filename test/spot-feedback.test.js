@@ -14,12 +14,12 @@ import {
   resolveSpotInteractionFeedback,
   resolveStationMode,
   resolveStreetEventFeedback,
-  SUPPORTED_CELEBRATE_EFFECTS,
 } from '../src/spot-feedback.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
 const HANGUL = /[가-힣]/;
-const SUPPORTED_EFFECT_SET = new Set(SUPPORTED_CELEBRATE_EFFECTS);
+const SUPPORTED_EFFECTS = Object.keys(EFFECT_AUDIO_CUES);
+const SUPPORTED_EFFECT_SET = new Set(SUPPORTED_EFFECTS);
 const VALID_AUDIO_TYPES = new Set(['notes', 'bell', 'alebrije_swoop', 'npc_chime']);
 
 function assertValidAudioCue(cue, label) {
@@ -370,7 +370,7 @@ test('playFeedbackAudio dispatches all cue types and respects sfxVolume mute gat
   try {
     const audio = createCocoAudio();
     audio.setSfxVolume(0);
-    for (const effect of SUPPORTED_CELEBRATE_EFFECTS) {
+    for (const effect of SUPPORTED_EFFECTS) {
       playFeedbackAudio(audio, resolveEffectAudio(effect));
     }
     assert.equal(
