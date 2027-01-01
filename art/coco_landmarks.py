@@ -140,6 +140,7 @@ def arrival(mesh, collection, inst_col, materials, archetypes):
         mesh.box(x, cy + d / 2 - 0.72, 0.48, 2.2, 0.62, 0.92, 'wood-dark')
         mesh.box(x, cy + d / 2 - 0.72, 0.98, 2.28, 0.68, 0.08, 'gold')
         mesh.box(x + 0.55, cy + d / 2 - 0.72, 1.24, 0.24, 0.24, 0.32, 'aqua')
+        mesh.box(x, cy, story - 0.29, 0.06, 0.06, 0.34, 'iron')
         mesh.drum(x, cy, story - 0.56, 0.24, 0.24, 0.28, 'amber', 6, 1.1)
         if side < 0:
             mesh.layout.add_spot(
@@ -544,8 +545,10 @@ def district(mesh, collection, inst_col, materials, archetypes):
     # Grand open portal frame & glowing chandeliers inside
     for s in (-1, 1):
         mesh.box(px + s * 1.32, py - pd / 2 - 0.06, pz + 1.65, 0.24, 0.22, 3.3, 'gold')
+        mesh.box(px + s * 3.2, py, pz + 4.60, 0.08, 0.08, 0.70, 'iron')
         mesh.drum(px + s * 3.2, py, pz + 4.15, 0.52, 0.52, 0.28, 'amber', 8)
     mesh.box(px, py - pd / 2 - 0.06, pz + 3.32, 2.9, 0.24, 0.26, 'neon-gold')
+    mesh.box(px, py, pz + 4.615, 0.10, 0.10, 0.67, 'iron')
     mesh.drum(px, py, pz + 4.15, 0.72, 0.72, 0.34, 'amber', 10)
     # Interior glowing ancestor altar & museum portrait display at back wall
     mesh.box(px, py + pd / 2 - 0.75, pz + 0.55, 5.8, 0.85, 1.0, 'rose')
@@ -665,6 +668,7 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
             ceiling_z=2.85, ceiling_t=0.15, header_pad=0.05,
             room_name='Crown Tower', collision_h=th, extra_thresh=0.95,
         )
+        mesh.box(a, tc_y, crest + 2.64, 0.06, 0.06, 0.42, 'iron')
         mesh.drum(a, tc_y, crest + 2.35, 0.20, 0.20, 0.24, 'aqua', 6)
         # Upper tower body & dome
         mesh.box(a, tc_y, crest + 3.7, 3.17, 2.30, 1.60, 'indigo')
@@ -1133,6 +1137,7 @@ def meeting_center(mesh, collection, materials, spot_id, label, cx, cy, z,
 
     # Interior Hanging Chandeliers
     for cu in ((-3.5, 3.5) if big else (0.0,)):
+        mesh.box(*pt(cu, 0.6, z + h - 0.435), 0.08, 0.08, 0.63, 'iron', angle)
         mesh.drum(*pt(cu, 0.6, z + h - 0.85), 0.65, 0.65, 0.28, 'amber', 8)
         mesh.hoop(*pt(cu, 0.6, z + h - 0.85), 0.78, 0.08, 0.08, 'neon-gold', 12)
 
@@ -1215,6 +1220,7 @@ def bespoke_cafe(mesh, collection, inst_col, materials, archetypes, spot_id, lab
     mesh.layout.block_obb(*pt(0, d / 2 - 1.05, z)[:2], (w - 2.2) / 2, 0.48, angle, z, z + 1.4)
     # Hanging warm café pendant lights
     for lu in (-2.2, 0.0, 2.2):
+        mesh.box(*pt(lu, 0.2, z + h - 0.46), 0.06, 0.06, 0.68, 'iron', angle)
         mesh.drum(*pt(lu, 0.2, z + h - 0.9), 0.24, 0.24, 0.28, 'amber', 6, 1.15)
     # Glowing fairy-light outdoor terrace pergola & flower planters flanking every café!
     px_p, py_p, _ = pt(0.0, -d / 2 - 2.45, z)
@@ -1314,6 +1320,7 @@ def candlelit_panteon(mesh, collection, inst_col, materials, archetypes, cx=0.0,
     mesh.box(mx, my + 2.8, mz + 0.55, 4.6, 1.4, 1.1, 'wine')
     for ci in range(7):
         candle(mesh, mx + (ci - 3) * 0.65, my + 2.5, mz + 1.12, RNG.uniform(0.32, 0.58), 0.075)
+    mesh.box(mx, my, mz + 6.02, 0.10, 0.10, 0.78, 'iron')
     mesh.drum(mx, my, mz + 5.5, 0.85, 0.85, 0.35, 'candle', 10)
     sign(collection, materials, 'SANTUARIO DE LAS VELAS', mx, my - md / 2 - 0.42, mz + 7.1, 0.48, 'candle')
 
@@ -1449,9 +1456,14 @@ def fiesta_concert_stage(mesh, collection, inst_col, materials, archetypes, cx=1
     for ry in (cy + 8.7, cy + 10.9):
         rail(mesh, cx - 10.8, ry, cx - 8.0, ry, z, stage_z, 'fuchsia', sparse=True)
         rail(mesh, cx + 10.8, ry, cx + 8.0, ry, z, stage_z, 'fuchsia', sparse=True)
-    sign(collection, materials, 'FIESTA DE LA MUSICA', cx, cy + 10.9, z + 8.4, 0.65, 'neon-gold')
-    bunting(mesh, cx - 18, cy + 2, cx + 18, cy + 2, z + 6.5, 1.3)
-    bunting(mesh, cx - 18, cy - 8, cx + 18, cy - 8, z + 6.5, 1.3)
+    # Slim dark-iron backing bar & end brackets mounted directly onto the stage arch extrados
+    mesh.box(cx, cy + 11.12, z + 8.58, 7.2, 0.22, 0.68, 'iron')
+    for side in (-1, 1):
+        mesh.box(cx + side * 3.35, cy + 11.16, z + 8.16, 0.14, 0.18, 0.34, 'iron')
+    sign(collection, materials, 'FIESTA DE LA MUSICA', cx, cy + 11.0, z + 8.36, 0.65, 'neon-gold')
+    # Grounded criss-crossing bunting spans anchored to stage arch piers, cantina pergola NW roof corner, and east gazebo crown
+    bunting(mesh, cx + 7.0, cy + 11.15, cx - 16.8, cy - 9.6, z + 5.0, 0.38, end_z=z + 3.32)
+    bunting(mesh, cx - 7.2, cy + 11.15, cx + 14.38, cy - 12.5, z + 4.8, 0.30, end_z=z + 3.22)
     for bx in (-11.0, -3.5, 3.5, 11.0):
         place_bench(inst_col, mesh.layout, archetypes, f'fiesta-b-{int(bx+20)}', 'Fiesta Concert Bench',
                     cx + bx, cy - 4.0, z, pi, 'Sit & Watch Concert')

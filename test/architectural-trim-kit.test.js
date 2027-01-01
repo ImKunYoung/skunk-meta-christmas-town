@@ -224,3 +224,73 @@ test('Marigold Bridge piers, Teleferico gantries, station sign portals, alley fo
     `expected >= 12 Archetype | RailRun2_fuchsia instances, got ${instanceCounts.get('Archetype | RailRun2_fuchsia') ?? 0}`,
   );
 });
+
+test('landmark interiors anchor ceiling pendants with inline iron rods and fiesta_concert_stage grounds sign and bunting spans', () => {
+  // 1. All 6 landmark builders connect interior pendants/chandeliers to ceiling slabs with inline iron box rods
+  assert.match(
+    cocoLandmarksSrc,
+    /def arrival\([\s\S]*?mesh\.box\(x,\s*cy,\s*story - 0\.29,\s*0\.06,\s*0\.06,\s*0\.34,\s*'iron'\)\s*\n\s*mesh\.drum\(x,\s*cy,\s*story - 0\.56,/,
+    'arrival checkpoint pendants must hang from inline iron ceiling rods',
+  );
+  assert.match(
+    cocoLandmarksSrc,
+    /def district\([\s\S]*?mesh\.box\(px \+ s \* 3\.2,\s*py,\s*pz \+ 4\.60,\s*0\.08,\s*0\.08,\s*0\.70,\s*'iron'\)\s*\n\s*mesh\.drum\(px \+ s \* 3\.2,\s*py,\s*pz \+ 4\.15,[\s\S]*?mesh\.box\(px,\s*py,\s*pz \+ 4\.615,\s*0\.10,\s*0\.10,\s*0\.67,\s*'iron'\)\s*\n\s*mesh\.drum\(px,\s*py,\s*pz \+ 4\.15,/,
+    'district Palacio chandeliers must hang from inline iron ceiling rods',
+  );
+  assert.match(
+    cocoLandmarksSrc,
+    /def upper_district\([\s\S]*?mesh\.box\(a,\s*tc_y,\s*crest \+ 2\.64,\s*0\.06,\s*0\.06,\s*0\.42,\s*'iron'\)\s*\n\s*mesh\.drum\(a,\s*tc_y,\s*crest \+ 2\.35,/,
+    'upper_district Crown Tower pendants must hang from inline iron ceiling rods',
+  );
+  assert.match(
+    cocoLandmarksSrc,
+    /def meeting_center\([\s\S]*?mesh\.box\(\*pt\(cu,\s*0\.6,\s*z \+ h - 0\.435\),\s*0\.08,\s*0\.08,\s*0\.63,\s*'iron',\s*angle\)\s*\n\s*mesh\.drum\(\*pt\(cu,\s*0\.6,\s*z \+ h - 0\.85\),/,
+    'meeting_center chandeliers must hang from inline iron ceiling rods',
+  );
+  assert.match(
+    cocoLandmarksSrc,
+    /def bespoke_cafe\([\s\S]*?mesh\.box\(\*pt\(lu,\s*0\.2,\s*z \+ h - 0\.46\),\s*0\.06,\s*0\.06,\s*0\.68,\s*'iron',\s*angle\)\s*\n\s*mesh\.drum\(\*pt\(lu,\s*0\.2,\s*z \+ h - 0\.9\),/,
+    'bespoke_cafe pendants must hang from inline iron ceiling rods',
+  );
+  assert.match(
+    cocoLandmarksSrc,
+    /def candlelit_panteon\([\s\S]*?mesh\.box\(mx,\s*my,\s*mz \+ 6\.02,\s*0\.10,\s*0\.10,\s*0\.78,\s*'iron'\)\s*\n\s*mesh\.drum\(mx,\s*my,\s*mz \+ 5\.5,/,
+    'candlelit_panteon mausoleum chandelier must hang from an inline iron ceiling rod',
+  );
+
+  // 2. bunting() supports optional end_z while preserving its original positional signature
+  assert.match(
+    cocoGeomSrc,
+    /def bunting\(mesh,\s*x0,\s*y0,\s*x1,\s*y1,\s*z,\s*sway=0\.9,\s*end_z=None\):/,
+    'bunting() must preserve its original signature with optional end_z=None',
+  );
+
+  // 3. fiesta_concert_stage mounts FIESTA DE LA MUSICA flush on an arch-mounted dark-iron backing bar
+  assert.match(
+    cocoLandmarksSrc,
+    /def fiesta_concert_stage\([\s\S]*?mesh\.box\(cx,\s*cy \+ 11\.12,\s*z \+ 8\.58,\s*7\.2,\s*0\.22,\s*0\.68,\s*'iron'\)[\s\S]*?sign\(collection,\s*materials,\s*'FIESTA DE LA MUSICA',\s*cx,\s*cy \+ 11\.0,\s*z \+ 8\.36,\s*0\.65,\s*'neon-gold'\)/,
+    'FIESTA DE LA MUSICA must mount flush against a dark-iron arch backing bar',
+  );
+  assert.doesNotMatch(
+    cocoLandmarksSrc,
+    /sign\(collection,\s*materials,\s*'FIESTA DE LA MUSICA',\s*cx,\s*cy \+ 10\.9,/,
+    'floating FIESTA DE LA MUSICA sign offset at cy + 10.9 must be removed',
+  );
+
+  // 4. fiesta_concert_stage re-anchors both bunting strings to stage arch piers, cantina pergola, and east gazebo
+  assert.match(
+    cocoLandmarksSrc,
+    /def fiesta_concert_stage\([\s\S]*?bunting\(mesh,\s*cx \+ 7\.0,\s*cy \+ 11\.15,\s*cx - 16\.8,\s*cy - 9\.6,\s*z \+ 5\.0,\s*0\.38,\s*end_z=z \+ 3\.32\)\s*\n\s*bunting\(mesh,\s*cx - 7\.2,\s*cy \+ 11\.15,\s*cx \+ 14\.38,\s*cy - 12\.5,\s*z \+ 4\.8,\s*0\.30,\s*end_z=z \+ 3\.22\)/,
+    'fiesta_concert_stage bunting spans must terminate on stage arch piers, cantina pergola roof, and east gazebo roof',
+  );
+  assert.doesNotMatch(
+    cocoLandmarksSrc,
+    /bunting\(mesh,\s*cx - 18,\s*cy \+ 2,\s*cx \+ 18,\s*cy \+ 2,/,
+    'midair 36m fiesta bunting span at cy + 2 must be removed',
+  );
+  assert.doesNotMatch(
+    cocoLandmarksSrc,
+    /bunting\(mesh,\s*cx - 18,\s*cy - 8,\s*cx \+ 18,\s*cy - 8,/,
+    'midair 36m fiesta bunting span at cy - 8 must be removed',
+  );
+});
