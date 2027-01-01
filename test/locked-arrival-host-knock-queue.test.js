@@ -8,6 +8,7 @@ import {
 } from '../src/hud-room-switcher.js';
 import { setLocale, t } from '../src/i18n.js';
 import { createKnockSession } from '../src/knock-session.js';
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const hudSessionSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
@@ -45,134 +46,13 @@ function createMockSocket() {
 }
 
 function createMockEl(tag, id = '', doc = null) {
-  const attrs = new Map();
-  const classes = new Set();
-  const listeners = new Map();
-  const el = {
-    tagName: tag.toUpperCase(),
+  return createSimpleMockElement(tag, {
     id,
-    type: '',
-    value: '',
-    title: '',
-    disabled: false,
-    hidden: false,
-    open: false,
-    dataset: {},
-    parentNode: null,
-    childNodes: [],
     ownerDocument: doc,
-    focusCount: 0,
-    _textContent: '',
-    get textContent() {
-      return this.childNodes.length
-        ? this.childNodes.map((c) => c.textContent).join('')
-        : this._textContent;
-    },
-    set textContent(v) {
-      this.childNodes = [];
-      this._textContent = String(v);
-    },
-    get className() {
-      return Array.from(classes).join(' ');
-    },
-    set className(v) {
-      classes.clear();
-      for (const cls of String(v).split(/\s+/).filter(Boolean)) classes.add(cls);
-    },
-    classList: {
-      add: (...names) => {
-        for (const n of names) classes.add(n);
-      },
-      remove: (...names) => {
-        for (const n of names) classes.delete(n);
-      },
-      toggle: (name, force) => {
-        const next = force === undefined ? !classes.has(name) : Boolean(force);
-        if (next) classes.add(name);
-        else classes.delete(name);
-        return next;
-      },
-      contains: (name) => classes.has(name),
-    },
-    setAttribute: (k, v) => attrs.set(k, String(v)),
-    getAttribute: (k) => attrs.get(k) ?? null,
-    hasAttribute: (k) => attrs.has(k),
-    removeAttribute: (k) => attrs.delete(k),
-    addEventListener: (type, fn) => {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    dispatch: (type, event = {}) => {
-      for (const fn of listeners.get(type) ?? []) {
-        fn({ preventDefault: () => {}, target: el, ...event });
-      }
-    },
-    focus: () => {
-      el.focusCount += 1;
-      if (doc) doc.activeElement = el;
-    },
-    contains: (node) => node === el || el.childNodes.some((child) => child.contains(node)),
-    removeChild: (child) => {
-      const idx = el.childNodes.indexOf(child);
-      if (idx !== -1) {
-        el.childNodes.splice(idx, 1);
-        child.parentNode = null;
-      }
-      return child;
-    },
-    append: (...nodes) => {
-      for (const node of nodes) {
-        if (node.parentNode) node.parentNode.removeChild(node);
-        node.parentNode = el;
-        el.childNodes.push(node);
-      }
-    },
-    closest: (selector) => {
-      let cur = el;
-      while (cur) {
-        if (
-          selector === '[data-knock-id][data-knock-action]' &&
-          cur.hasAttribute('data-knock-id') &&
-          cur.hasAttribute('data-knock-action')
-        ) {
-          return cur;
-        }
-        cur = cur.parentNode;
-      }
-      return null;
-    },
-    querySelector: (selector) => {
-      if (!selector.startsWith('#')) return null;
-      const targetId = selector.slice(1);
-      const visit = (node) => {
-        if (node.id === targetId) return node;
-        for (const child of node.childNodes) {
-          const found = visit(child);
-          if (found) return found;
-        }
-        return null;
-      };
-      return visit(el);
-    },
-    querySelectorAll: (selector) => {
-      const matches = [];
-      const visit = (node) => {
-        for (const child of node.childNodes) {
-          if (
-            (selector === 'button' && child.tagName === 'BUTTON') ||
-            (selector === '[data-knock-countdown-id]' &&
-              child.hasAttribute('data-knock-countdown-id'))
-          ) {
-            matches.push(child);
-          }
-          visit(child);
-        }
-      };
-      visit(el);
-      return matches;
-    },
-  };
-  return el;
+    textContentMode: 'children',
+    clearChildrenOnTextContent: true,
+    querySelectorIncludesSelf: true,
+  });
 }
 
 test('knock-session forwards knock_pending with expiresAt and stays pending until resolved', () => {
