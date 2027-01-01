@@ -3317,3 +3317,127 @@ test('chat image thumbnails preserve focus across error/retry/recovery and annou
     [MESSAGES_EN_HUD['chat.imageLoading'], MESSAGES_EN_HUD['chat.imageLoadedAnnounce']],
   );
 });
+
+test('createChatImageController detachStaged and restoreStaged preserve previewUrl/alt and revoke detached URLs on dispose or reset', async (t) => {
+  const createdUrls = [];
+  const revokedUrls = [];
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = () => {
+    const url = `blob:draft-test-${createdUrls.length + 1}`;
+    createdUrls.push(url);
+    return url;
+  };
+  URL.revokeObjectURL = (url) => {
+    revokedUrls.push(url);
+  };
+  t.after(() => {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  });
+
+  const makeMockEl = () => {
+    const attrs = new Map();
+    return {
+      hidden: true,
+      disabled: false,
+      value: '',
+      textContent: '',
+      src: '',
+      alt: '',
+      dataset: {},
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+        if (k === 'src') this.src = '';
+      },
+      addEventListener() {},
+    };
+  };
+
+  const chatAttachBtn = makeMockEl();
+  const chatImageInput = makeMockEl();
+  const stagedEl = makeMockEl();
+  const stagedThumb = makeMockEl();
+  const stagedFileIcon = makeMockEl();
+  const stagedMeta = makeMockEl();
+  const stagedAltRow = makeMockEl();
+  const stagedAltInput = makeMockEl();
+  const stagedRemove = makeMockEl();
+
+  const elementsById = {
+    'chat-attach-btn': chatAttachBtn,
+    'chat-image-input': chatImageInput,
+    'chat-staged-attachment': stagedEl,
+    'chat-staged-thumb': stagedThumb,
+    'chat-staged-file-icon': stagedFileIcon,
+    'chat-staged-meta': stagedMeta,
+    'chat-staged-alt-row': stagedAltRow,
+    'chat-staged-alt': stagedAltInput,
+    'chat-staged-remove': stagedRemove,
+  };
+
+  const controller = createChatImageController({
+    doc: {
+      getElementById: (id) => elementsById[id] ?? null,
+      createElement: () => makeMockEl(),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    t: (k) => MESSAGES_EN_HUD[k] ?? k,
+  });
+
+  // 1. Stage an image and type alt text
+  const pngFile = new File([VALID_PNG_BYTES], 'plaza.png', { type: 'image/png' });
+  assert.equal(controller.stageFile(pngFile), true);
+  assert.equal(controller.hasStaged(), true);
+  assert.equal(stagedEl.hidden, false);
+  assert.equal(stagedThumb.src, 'blob:draft-test-1');
+  stagedAltInput.value = 'Festive marigold bridge';
+
+  // 2. Detach into a draft: previewUrl is NOT revoked, alt text is preserved, composer DOM is cleared
+  const detachedImage = controller.detachStaged();
+  assert.ok(detachedImage);
+  assert.equal(detachedImage.previewUrl, 'blob:draft-test-1');
+  assert.equal(detachedImage.alt, 'Festive marigold bridge');
+  assert.equal(controller.hasStaged(), false);
+  assert.equal(stagedEl.hidden, true);
+  assert.equal(stagedAltInput.value, '');
+  assert.equal(revokedUrls.length, 0);
+
+  // 3. Stage a second attachment (PDF) in another conversation and detach it
+  const pdfFile = new File([Buffer.from('%PDF-1.4\n')], 'schedule-update.pdf', {
+    type: 'application/pdf',
+  });
+  assert.equal(controller.stageFile(pdfFile), true);
+  const detachedPdf = controller.detachStaged();
+  assert.ok(detachedPdf);
+  assert.equal(detachedPdf.kind, 'file');
+  assert.equal(detachedPdf.filename, 'schedule-update.pdf');
+
+  // 4. Restore first image draft: previewUrl and alt text are restored intact
+  assert.equal(controller.restoreStaged(detachedImage), true);
+  assert.equal(controller.hasStaged(), true);
+  assert.equal(stagedEl.hidden, false);
+  assert.equal(stagedThumb.src, 'blob:draft-test-1');
+  assert.equal(stagedAltInput.value, 'Festive marigold bridge');
+  assert.equal(chatAttachBtn.dataset.staged, 'true');
+
+  // 5. Detach again and stage a second image, then test disposeDetachedStaged + reset cleanup
+  const reDetached = controller.detachStaged();
+  const secondPng = new File([VALID_PNG_BYTES], 'lantern.png', { type: 'image/png' });
+  assert.equal(controller.stageFile(secondPng), true);
+  const detachedSecond = controller.detachStaged();
+  assert.equal(detachedSecond.previewUrl, 'blob:draft-test-2');
+
+  controller.disposeDetachedStaged(reDetached);
+  assert.deepEqual(revokedUrls, ['blob:draft-test-1']);
+
+  controller.reset();
+  assert.deepEqual(revokedUrls, ['blob:draft-test-1', 'blob:draft-test-2']);
+});

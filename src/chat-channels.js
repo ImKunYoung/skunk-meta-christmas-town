@@ -187,6 +187,32 @@ function reactionsMapsEqual(a, b) {
   return true;
 }
 
+export function resolveChatDraftKey({ target = null, scope = 'room', blocked = false } = {}) {
+  if (blocked) return null;
+  if (target) {
+    const threadKey = target.threadKey ?? target.id;
+    return typeof threadKey === 'string' && threadKey ? `dm:${threadKey}` : null;
+  }
+  return scope === 'nearby' ? 'nearby' : 'room';
+}
+
+function normalizeDraftKey(key) {
+  return typeof key === 'string' && key.trim() ? key.trim() : null;
+}
+
+function normalizeChatDraft(draft) {
+  if (!draft || typeof draft !== 'object') return null;
+  const text = typeof draft.text === 'string' ? draft.text : '';
+  const replyTarget =
+    draft.replyTarget && typeof draft.replyTarget === 'object' ? { ...draft.replyTarget } : null;
+  const stagedAttachment =
+    draft.stagedAttachment && typeof draft.stagedAttachment === 'object'
+      ? draft.stagedAttachment
+      : null;
+  if (!text.trim() && !replyTarget && !stagedAttachment) return null;
+  return { text, replyTarget, stagedAttachment };
+}
+
 export function createChatChannelStore({
   limit = CHAT_CHANNEL_BUFFER_LIMIT,
   initialMutes = null,
@@ -212,6 +238,7 @@ export function createChatChannelStore({
   const dmUnreadByPartner = new Map();
   let dmUnreadFallback = 0;
   const entriesById = new Map();
+  const draftsByKey = new Map();
   let pinnedMessages = [];
   let activeTab = 'all';
   let activeDmPartnerId = null;
@@ -868,6 +895,55 @@ export function createChatChannelStore({
     };
   }
 
+  function getDraft(key) {
+    const normalizedKey = normalizeDraftKey(key);
+    if (!normalizedKey) return null;
+    const stored = draftsByKey.get(normalizedKey);
+    if (!stored) return null;
+    return {
+      text: stored.text,
+      replyTarget: stored.replyTarget ? { ...stored.replyTarget } : null,
+      stagedAttachment: stored.stagedAttachment,
+    };
+  }
+
+  function setDraft(key, draft) {
+    const normalizedKey = normalizeDraftKey(key);
+    if (!normalizedKey) return null;
+    const previous = draftsByKey.get(normalizedKey) ?? null;
+    const normalizedDraft = normalizeChatDraft(draft);
+    if (!normalizedDraft) {
+      draftsByKey.delete(normalizedKey);
+      return previous;
+    }
+    draftsByKey.set(normalizedKey, normalizedDraft);
+    return previous;
+  }
+
+  function clearDraft(key) {
+    const normalizedKey = normalizeDraftKey(key);
+    if (!normalizedKey) return null;
+    const previous = draftsByKey.get(normalizedKey) ?? null;
+    draftsByKey.delete(normalizedKey);
+    return previous;
+  }
+
+  function hasDraft(key) {
+    const normalizedKey = normalizeDraftKey(key);
+    return Boolean(normalizedKey && draftsByKey.has(normalizedKey));
+  }
+
+  function hasAnyDmDraft() {
+    for (const key of draftsByKey.keys()) {
+      if (key.startsWith('dm:')) return true;
+    }
+    return false;
+  }
+
+  function getDraftKeys() {
+    return [...draftsByKey.keys()];
+  }
+
   function reset() {
     buffers.room.length = 0;
     buffers.nearby.length = 0;
@@ -878,6 +954,7 @@ export function createChatChannelStore({
     dmUnreadByPartner.clear();
     dmUnreadFallback = 0;
     entriesById.clear();
+    draftsByKey.clear();
     pinnedMessages = [];
     activeTab = 'all';
     activeDmPartnerId = null;
@@ -920,6 +997,12 @@ export function createChatChannelStore({
     getMuteState,
     hasAnyMuted,
     isMessageMuted,
+    getDraft,
+    setDraft,
+    clearDraft,
+    hasDraft,
+    hasAnyDmDraft,
+    getDraftKeys,
     getBufferCounts,
     reset,
   };
@@ -971,6 +1054,12 @@ export function createChatTabsController({
       mutedChannels = null,
       formatMutedAria = null,
       formatMutedUnreadAria = null,
+      draftTabs = null,
+      draftLabel = '',
+      formatDraftAria = null,
+      formatUnreadDraftAria = null,
+      formatMutedDraftAria = null,
+      formatMutedUnreadDraftAria = null,
     } = {},
   ) {
     const activeId = controller.getActiveTab();
@@ -979,9 +1068,19 @@ export function createChatTabsController({
       const isMuted = entry.id !== 'all' && Boolean(mutedChannels?.[entry.id]);
       const rawCount = entry.id === 'all' ? 0 : Number(unreadCounts[entry.id] ?? 0);
       const count = !isSelected && Number.isFinite(rawCount) && rawCount > 0 ? rawCount : 0;
+      const hasDraft = !isSelected && entry.id !== 'all' && Boolean(draftTabs?.[entry.id]);
       entry.button.classList?.toggle?.('is-muted', isMuted);
       if (isMuted) entry.button.setAttribute?.('data-muted', 'true');
       else entry.button.removeAttribute?.('data-muted');
+      entry.button.classList?.toggle?.('has-draft', hasDraft);
+      if (hasDraft) entry.button.setAttribute?.('data-has-draft', 'true');
+      else entry.button.removeAttribute?.('data-has-draft');
+      if (entry.draftBadge) {
+        if (hasDraft && draftLabel) {
+          entry.draftBadge.textContent = draftLabel;
+        }
+        entry.draftBadge.hidden = !hasDraft;
+      }
       if (entry.badge) {
         entry.badge.classList?.toggle?.('is-muted', isMuted);
         if (isMuted) entry.badge.setAttribute?.('data-muted', 'true');
@@ -996,10 +1095,18 @@ export function createChatTabsController({
       }
       if (getTabLabel) {
         const label = getTabLabel(entry.id);
-        if (count > 0 && isMuted && formatMutedUnreadAria) {
+        if (count > 0 && hasDraft && isMuted && formatMutedUnreadDraftAria) {
+          entry.button.setAttribute('aria-label', formatMutedUnreadDraftAria(label, count));
+        } else if (count > 0 && hasDraft && formatUnreadDraftAria) {
+          entry.button.setAttribute('aria-label', formatUnreadDraftAria(label, count));
+        } else if (count > 0 && isMuted && formatMutedUnreadAria) {
           entry.button.setAttribute('aria-label', formatMutedUnreadAria(label, count));
         } else if (count > 0 && formatUnreadAria) {
           entry.button.setAttribute('aria-label', formatUnreadAria(label, count));
+        } else if (hasDraft && isMuted && formatMutedDraftAria) {
+          entry.button.setAttribute('aria-label', formatMutedDraftAria(label));
+        } else if (hasDraft && formatDraftAria) {
+          entry.button.setAttribute('aria-label', formatDraftAria(label));
         } else if (isMuted && formatMutedAria) {
           entry.button.setAttribute('aria-label', formatMutedAria(label));
         } else {

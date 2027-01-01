@@ -761,21 +761,49 @@ export function renderChatDmThreadChips({
     label.className = 'chat-dm-chip-label';
     label.textContent = displayName;
     btn.append(label);
+    const hasDraft = !isSelected && Boolean(chatChannels.hasDraft?.(`dm:${partner.id}`));
+    const hasUnread = partner.unreadCount > 0 && !isSelected;
     if (partner.muted) {
       btn.classList.add('is-muted');
       btn.append(chatMuteUi.createMutedChipIcon());
     }
-    if (partner.unreadCount > 0 && !isSelected) {
+    if (hasDraft) {
+      btn.classList.add('has-draft');
+      btn.dataset.hasDraft = 'true';
+      const draftBadge = ce('span');
+      draftBadge.className = 'chat-dm-chip-draft';
+      draftBadge.setAttribute('aria-hidden', 'true');
+      draftBadge.textContent = t('chat.draftBadge');
+      btn.append(draftBadge);
+    }
+    if (hasUnread) {
       const badge = ce('span');
       badge.className = partner.muted ? 'chat-dm-chip-badge is-muted' : 'chat-dm-chip-badge';
       badge.setAttribute('aria-hidden', 'true');
       badge.textContent = formatUnreadBadgeCount(partner.unreadCount);
       btn.append(badge);
+    }
+    if (hasUnread && hasDraft) {
+      btn.setAttribute(
+        'aria-label',
+        t(partner.muted ? 'chat.dmThreadMutedUnreadDraftAria' : 'chat.dmThreadUnreadDraftAria', {
+          name: displayName,
+          count: partner.unreadCount,
+        }),
+      );
+    } else if (hasUnread) {
       btn.setAttribute(
         'aria-label',
         t(partner.muted ? 'chat.dmThreadMutedUnreadAria' : 'chat.dmThreadUnreadAria', {
           name: displayName,
           count: partner.unreadCount,
+        }),
+      );
+    } else if (hasDraft) {
+      btn.setAttribute(
+        'aria-label',
+        t(partner.muted ? 'chat.dmThreadMutedDraftAria' : 'chat.dmThreadDraftAria', {
+          name: displayName,
         }),
       );
     } else if (partner.muted) {
