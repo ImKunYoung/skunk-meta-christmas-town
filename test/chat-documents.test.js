@@ -638,7 +638,6 @@ test('chat-images controller stages non-image files without broken thumbnails, r
   // Verify EN and KO i18n parity for new document keys
   for (const key of [
     'chat.stagedFileAnnounce',
-    'chat.fileAltFallback',
     'chat.fileCardAria',
     'chat.fileDownload',
     'chat.fileDownloading',

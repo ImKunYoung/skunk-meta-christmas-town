@@ -87,9 +87,6 @@ export const MESSAGES_EN_HUD = {
   'presence.autoMuteAwayTitle': 'Mic muted while Away',
   'presence.autoMuteAwayDetail':
     'Your microphone was muted automatically. Unmute manually when you return.',
-  'presence.autoMuteAfkTitle': 'Mic muted while AFK',
-  'presence.autoMuteAfkDetail':
-    'Your microphone was muted automatically. Unmute manually when you return.',
   'presence.afkReturnMicTitle': 'Welcome back — mic is muted',
   'presence.afkReturnMicDetail': 'Your microphone was muted while you were AFK.',
   'presence.afkReturnUnmuteAction': 'Unmute',
@@ -255,7 +252,6 @@ export const MESSAGES_EN_HUD = {
   'chat.stagedFileAnnounce': 'Attached file {name} ({size})',
   'chat.stagedRemovedAnnounce': 'Removed staged attachment',
   'chat.imageAltFallback': 'Shared image',
-  'chat.fileAltFallback': 'Shared file',
   'chat.imageOpenLightboxAria': 'View image from {name} full size',
   'chat.imageOpenLightboxWithAltAria': 'View image from {name} full size: {alt}',
   'chat.lightboxAria': 'Image preview',
@@ -458,7 +454,6 @@ export const MESSAGES_EN_HUD = {
   'chat.quoteUnavailableStatus': 'Original message is no longer in chat history.',
   'chat.quoteDeletedStatus': 'Original message was deleted.',
   'chat.pin': 'Pin',
-  'chat.unpin': 'Unpin',
   'chat.pinAria': 'Pin message',
   'chat.unpinAria': 'Unpin message',
   'chat.pinnedBarAria': 'Pinned messages',

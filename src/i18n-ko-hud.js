@@ -88,9 +88,6 @@ export const MESSAGES_KO_HUD = {
   'presence.autoMuteAwayTitle': '자리 비움으로 마이크 꺼짐',
   'presence.autoMuteAwayDetail':
     '마이크가 자동으로 음소거되었습니다. 돌아오면 직접 마이크를 다시 켜 주세요.',
-  'presence.autoMuteAfkTitle': '부재중으로 마이크 꺼짐',
-  'presence.autoMuteAfkDetail':
-    '마이크가 자동으로 음소거되었습니다. 돌아오면 직접 마이크를 다시 켜 주세요.',
   'presence.afkReturnMicTitle': '돌아오셨군요 — 마이크가 음소거되어 있습니다',
   'presence.afkReturnMicDetail': '부재중일 때 마이크가 자동으로 음소거되었습니다.',
   'presence.afkReturnUnmuteAction': '음소거 해제',
@@ -256,7 +253,6 @@ export const MESSAGES_KO_HUD = {
   'chat.stagedFileAnnounce': '파일 {name} ({size}) 첨부됨',
   'chat.stagedRemovedAnnounce': '첨부 파일이 제거되었습니다',
   'chat.imageAltFallback': '공유된 이미지',
-  'chat.fileAltFallback': '공유된 파일',
   'chat.imageOpenLightboxAria': '{name}님이 보낸 이미지 크게 보기',
   'chat.imageOpenLightboxWithAltAria': '{name}님이 보낸 이미지 크게 보기: {alt}',
   'chat.lightboxAria': '이미지 미리보기',
@@ -460,7 +456,6 @@ export const MESSAGES_KO_HUD = {
   'chat.quoteUnavailableStatus': '원본 메시지가 채팅 기록에 없습니다.',
   'chat.quoteDeletedStatus': '원본 메시지가 삭제되었습니다.',
   'chat.pin': '고정',
-  'chat.unpin': '고정 해제',
   'chat.pinAria': '메시지 고정',
   'chat.unpinAria': '메시지 고정 해제',
   'chat.pinnedBarAria': '고정된 메시지',

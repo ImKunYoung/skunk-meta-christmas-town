@@ -967,8 +967,6 @@ test('resolvePresenceAutoMute handles idle AFK, hidden-tab AFK, manual Away, Cof
   for (const key of [
     'presence.autoMuteAwayTitle',
     'presence.autoMuteAwayDetail',
-    'presence.autoMuteAfkTitle',
-    'presence.autoMuteAfkDetail',
     'presence.clearArmedHint',
   ]) {
     assert.ok(t(key, null, 'en').length > 0, `missing en key ${key}`);
