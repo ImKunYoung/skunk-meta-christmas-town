@@ -340,7 +340,7 @@ async function touchLayout(page) {
   const viewport = page.viewportSize();
   const chatOpen = await page.locator('#hud').getAttribute('data-chat-open');
 
-  if (viewport && viewport.width <= 420 && chatOpen === 'true') {
+  if (viewport && viewport.width <= 650 && chatOpen === 'true') {
     assert.ok(bar.y + bar.height < panels.y, 'Chat drawer must stay below the top bar');
     assert.ok(
       chat.width >= viewport.width - 28,
