@@ -1240,9 +1240,58 @@ export function createWizardingAtmosphere(initialDefs = []) {
   let pointScale = 1;
   let density = 1;
   let lastZoneSignature = null;
+  let lastAnimatedTime = 0;
+  let lastReducedMotion = false;
   let disposed = false;
   const dummy = new THREE.Object3D();
   const zoneEntries = [];
+  const halfHysteresis = WIZARDING_LOD_HYSTERESIS * 0.5;
+  sparkleMaterial.uniforms.uScale.value = pointScale;
+
+  function resolveCullDistance(cullDistance) {
+    if (typeof cullDistance === 'number' && Number.isFinite(cullDistance)) {
+      return cullDistance;
+    }
+    if (typeof cullDistance === 'string') {
+      return (GRAPHICS_PRESETS[cullDistance] ?? GRAPHICS_PRESETS.high).overlayCullDistance;
+    }
+    if (cullDistance && typeof cullDistance === 'object') {
+      if (Number.isFinite(cullDistance.overlayCullDistance)) {
+        return cullDistance.overlayCullDistance;
+      }
+      if (typeof cullDistance.preset === 'string') {
+        return (GRAPHICS_PRESETS[cullDistance.preset] ?? GRAPHICS_PRESETS.high).overlayCullDistance;
+      }
+    }
+    return GRAPHICS_PRESETS.high.overlayCullDistance;
+  }
+
+  function applyZonePose(entry, t, reducedMotion) {
+    const { candles, bodyMesh, flameMesh } = entry;
+    if (!bodyMesh || !flameMesh || bodyMesh.count === 0) return;
+    for (let i = 0; i < bodyMesh.count; i++) {
+      const c = candles[i];
+      const bob = reducedMotion ? 0 : Math.sin(t * c.speed + c.phase) * c.amp;
+      const y = c.y + bob;
+      dummy.position.set(c.x, y, c.z);
+      dummy.rotation.set(0, c.phase, 0);
+      dummy.scale.set(c.scale, c.scale, c.scale);
+      dummy.updateMatrix();
+      bodyMesh.setMatrixAt(i, dummy.matrix);
+
+      const flicker = reducedMotion ? 1 : 0.86 + Math.sin(t * 9.5 + c.phase * 3.1) * 0.16;
+      dummy.position.set(
+        c.x,
+        y + (CANDLE_BODY_HEIGHT * 0.5 + CANDLE_FLAME_HEIGHT * 0.45) * c.scale,
+        c.z,
+      );
+      dummy.scale.set(c.scale * 0.95, c.scale * flicker, c.scale * 0.95);
+      dummy.updateMatrix();
+      flameMesh.setMatrixAt(i, dummy.matrix);
+    }
+    bodyMesh.instanceMatrix.needsUpdate = true;
+    flameMesh.instanceMatrix.needsUpdate = true;
+  }
 
   function sampleZonePoint(zone, rand) {
     if (zone.kind === 'street') {
@@ -1367,6 +1416,7 @@ export function createWizardingAtmosphere(initialDefs = []) {
       group.add(sparklePoints);
     }
 
+    const zoneSphere = bodyMesh?.boundingSphere ?? sparklePoints?.geometry?.boundingSphere ?? null;
     zoneEntries.push({
       id: zone.id,
       candles,
@@ -1374,57 +1424,121 @@ export function createWizardingAtmosphere(initialDefs = []) {
       flameMesh,
       sparklePoints,
       sparkleCount,
+      activeCandles: candles.length,
+      activeSparkles: sparkleCount,
+      cx: zoneSphere ? zoneSphere.center.x : 0,
+      cz: zoneSphere ? zoneSphere.center.z : 0,
+      radius: zoneSphere ? zoneSphere.radius : 0,
+      culled: false,
+      poseDirty: false,
+      staticPoseApplied: false,
     });
   }
 
   function applyDensity() {
-    for (const entry of zoneEntries) {
+    for (let i = 0; i < zoneEntries.length; i++) {
+      const entry = zoneEntries[i];
       if (entry.bodyMesh && entry.flameMesh) {
-        const activeCandles = scaleParticleCount(entry.candles.length, density);
-        entry.bodyMesh.count = activeCandles;
-        entry.flameMesh.count = activeCandles;
-        entry.bodyMesh.visible = activeCandles > 0;
-        entry.flameMesh.visible = activeCandles > 0;
+        const nextCandles = scaleParticleCount(entry.candles.length, density);
+        const grewCandles = nextCandles > entry.activeCandles;
+        entry.activeCandles = nextCandles;
+        entry.bodyMesh.count = nextCandles;
+        entry.flameMesh.count = nextCandles;
+        entry.bodyMesh.visible = !entry.culled && nextCandles > 0;
+        entry.flameMesh.visible = !entry.culled && nextCandles > 0;
+        if (grewCandles) {
+          if (entry.culled) {
+            entry.poseDirty = true;
+            entry.staticPoseApplied = false;
+          } else {
+            applyZonePose(entry, lastReducedMotion ? 0 : lastAnimatedTime, lastReducedMotion);
+            entry.poseDirty = false;
+            entry.staticPoseApplied = lastReducedMotion;
+          }
+        }
       }
       if (entry.sparklePoints) {
         const activeSparkles = scaleParticleCount(entry.sparkleCount, density);
+        entry.activeSparkles = activeSparkles;
         entry.sparklePoints.geometry.setDrawRange(0, activeSparkles);
-        entry.sparklePoints.visible = activeSparkles > 0;
+        entry.sparklePoints.visible = !entry.culled && activeSparkles > 0;
       }
     }
   }
 
-  function update(elapsed = 0, opts = {}) {
+  function update(elapsed = 0, opts) {
+    if (disposed || zoneEntries.length === 0) return;
     const reducedMotion = Boolean(opts?.reducedMotion);
-    const t = reducedMotion ? 0 : elapsed;
-    sparkleMaterial.uniforms.uTime.value = t;
-    sparkleMaterial.uniforms.uScale.value = pointScale;
+    const cameraPosition = opts?.cameraPosition ?? null;
+    const hasCamera =
+      cameraPosition !== null &&
+      Number.isFinite(cameraPosition.x) &&
+      Number.isFinite(cameraPosition.z);
+    const camX = hasCamera ? cameraPosition.x : 0;
+    const camZ = hasCamera ? cameraPosition.z : 0;
+    const cullDistance = hasCamera ? resolveCullDistance(opts?.cullDistance) : Infinity;
 
-    for (const entry of zoneEntries) {
-      const { candles, bodyMesh, flameMesh } = entry;
-      if (!bodyMesh || !flameMesh || bodyMesh.count === 0) continue;
-      for (let i = 0; i < bodyMesh.count; i++) {
-        const c = candles[i];
-        const bob = reducedMotion ? 0 : Math.sin(t * c.speed + c.phase) * c.amp;
-        const y = c.y + bob;
-        dummy.position.set(c.x, y, c.z);
-        dummy.rotation.set(0, c.phase, 0);
-        dummy.scale.set(c.scale, c.scale, c.scale);
-        dummy.updateMatrix();
-        bodyMesh.setMatrixAt(i, dummy.matrix);
+    let anyVisible = false;
+    for (let i = 0; i < zoneEntries.length; i++) {
+      const entry = zoneEntries[i];
+      const wasCulled = entry.culled;
+      let nextCulled = false;
 
-        const flicker = reducedMotion ? 1 : 0.86 + Math.sin(t * 9.5 + c.phase * 3.1) * 0.16;
-        dummy.position.set(
-          c.x,
-          y + (CANDLE_BODY_HEIGHT * 0.5 + CANDLE_FLAME_HEIGHT * 0.45) * c.scale,
-          c.z,
-        );
-        dummy.scale.set(c.scale * 0.95, c.scale * flicker, c.scale * 0.95);
-        dummy.updateMatrix();
-        flameMesh.setMatrixAt(i, dummy.matrix);
+      if (hasCamera) {
+        const dx = entry.cx - camX;
+        const dz = entry.cz - camZ;
+        const distSq = dx * dx + dz * dz;
+        const toCull = cullDistance + entry.radius + halfHysteresis;
+        const fromCull = cullDistance + entry.radius - halfHysteresis;
+        const toCullSq = toCull > 0 ? toCull * toCull : 0;
+        const fromCullSq = fromCull > 0 ? fromCull * fromCull : 0;
+
+        nextCulled = wasCulled;
+        if (wasCulled) {
+          if (distSq < fromCullSq) nextCulled = false;
+        } else if (distSq > toCullSq) {
+          nextCulled = true;
+        }
       }
-      bodyMesh.instanceMatrix.needsUpdate = true;
-      flameMesh.instanceMatrix.needsUpdate = true;
+
+      if (nextCulled !== wasCulled) {
+        entry.culled = nextCulled;
+        if (entry.bodyMesh && entry.flameMesh) {
+          const showCandles = !nextCulled && entry.activeCandles > 0;
+          entry.bodyMesh.visible = showCandles;
+          entry.flameMesh.visible = showCandles;
+        }
+        if (entry.sparklePoints) {
+          entry.sparklePoints.visible = !nextCulled && entry.activeSparkles > 0;
+        }
+      }
+
+      if (nextCulled) continue;
+      anyVisible = true;
+
+      if (reducedMotion) {
+        if (!entry.staticPoseApplied || entry.poseDirty || wasCulled) {
+          applyZonePose(entry, 0, true);
+          entry.staticPoseApplied = true;
+          entry.poseDirty = false;
+        }
+      } else {
+        applyZonePose(entry, elapsed, false);
+        entry.staticPoseApplied = false;
+        entry.poseDirty = false;
+      }
+    }
+
+    lastReducedMotion = reducedMotion;
+    if (anyVisible) {
+      if (reducedMotion) {
+        if (sparkleMaterial.uniforms.uTime.value !== 0) {
+          sparkleMaterial.uniforms.uTime.value = 0;
+        }
+      } else {
+        lastAnimatedTime = elapsed;
+        sparkleMaterial.uniforms.uTime.value = elapsed;
+      }
     }
   }
 
@@ -1541,6 +1655,34 @@ export function buildWizardingVillageRuntime(
   atmosphere.setDensity(particleDensity);
   scene.add(atmosphere.group);
 
+  let hasLodCamera = false;
+  const cachedLodCamera = { x: 0, z: 0 };
+  let cachedCullDistance;
+  const atmosphereUpdateOpts = {
+    reducedMotion: false,
+    cameraPosition: null,
+    cullDistance: undefined,
+  };
+
+  function resolveOverlayCullDistance(graphicsSettings) {
+    if (typeof graphicsSettings === 'number' && Number.isFinite(graphicsSettings)) {
+      return graphicsSettings;
+    }
+    if (typeof graphicsSettings === 'string') {
+      return (GRAPHICS_PRESETS[graphicsSettings] ?? GRAPHICS_PRESETS.high).overlayCullDistance;
+    }
+    if (graphicsSettings && typeof graphicsSettings === 'object') {
+      if (Number.isFinite(graphicsSettings.overlayCullDistance)) {
+        return graphicsSettings.overlayCullDistance;
+      }
+      if (typeof graphicsSettings.preset === 'string') {
+        return (GRAPHICS_PRESETS[graphicsSettings.preset] ?? GRAPHICS_PRESETS.high)
+          .overlayCullDistance;
+      }
+    }
+    return undefined;
+  }
+
   return {
     ...village,
     mount(defs) {
@@ -1548,14 +1690,52 @@ export function buildWizardingVillageRuntime(
       atmosphere.syncZones(defs);
       return count;
     },
+    updateLod(cameraPosition, graphicsSettings, opts) {
+      if (
+        cameraPosition &&
+        Number.isFinite(cameraPosition.x) &&
+        Number.isFinite(cameraPosition.z)
+      ) {
+        cachedLodCamera.x = cameraPosition.x;
+        cachedLodCamera.z = cameraPosition.z;
+        hasLodCamera = true;
+      }
+      const nextCull = resolveOverlayCullDistance(graphicsSettings);
+      if (nextCull !== undefined) {
+        cachedCullDistance = nextCull;
+      }
+      return village.updateLod(cameraPosition, graphicsSettings, opts);
+    },
     setAtmosphereScale(scale) {
       atmosphere.setScale(scale);
     },
     setAtmosphereDensity(density) {
       atmosphere.setDensity(density);
     },
-    updateAtmosphere(elapsed, opts) {
-      atmosphere.update(elapsed, typeof opts === 'boolean' ? { reducedMotion: opts } : opts);
+    updateAtmosphere(elapsed, opts, cameraPosition, graphicsSettings) {
+      if (typeof opts === 'boolean' || opts == null) {
+        atmosphereUpdateOpts.reducedMotion = Boolean(opts);
+        atmosphereUpdateOpts.cameraPosition =
+          cameraPosition ?? (hasLodCamera ? cachedLodCamera : null);
+        const explicitCull = resolveOverlayCullDistance(graphicsSettings);
+        atmosphereUpdateOpts.cullDistance =
+          explicitCull !== undefined ? explicitCull : cachedCullDistance;
+        atmosphere.update(elapsed, atmosphereUpdateOpts);
+        return;
+      }
+      if (cameraPosition !== undefined || graphicsSettings !== undefined) {
+        atmosphereUpdateOpts.reducedMotion = Boolean(opts.reducedMotion);
+        atmosphereUpdateOpts.cameraPosition = opts.cameraPosition ?? cameraPosition ?? null;
+        const explicitCull =
+          opts.cullDistance !== undefined
+            ? opts.cullDistance
+            : resolveOverlayCullDistance(graphicsSettings);
+        atmosphereUpdateOpts.cullDistance =
+          explicitCull !== undefined ? explicitCull : cachedCullDistance;
+        atmosphere.update(elapsed, atmosphereUpdateOpts);
+        return;
+      }
+      atmosphere.update(elapsed, opts);
     },
     getAtmosphereStats() {
       return atmosphere.getStats();

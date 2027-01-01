@@ -25,8 +25,15 @@ import {
   resolveGothicHallBloomTarget,
   resolveMoodFogTarget,
 } from '../src/city-batching.js';
-import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
-import { createGothicHallCandles, deriveGothicHallZones } from '../src/gothic-hall-candles.js';
+import {
+  buildGothicCastleModules,
+  buildGothicCastleRuntime,
+} from '../src/gothic-castle-modules.js';
+import {
+  createGothicHallCandles,
+  deriveGothicHallZones,
+  GOTHIC_CANDLE_LOD_HYSTERESIS,
+} from '../src/gothic-hall-candles.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { BLOOM_CONFIG, createPostProcessing } from '../src/world.js';
 
@@ -852,5 +859,125 @@ test('createCocoAudio creates secondary cathedral ConvolverNode bus and crossfad
   } finally {
     if (prevWindow === undefined) delete globalThis.window;
     else globalThis.window = prevWindow;
+  }
+});
+
+test('createGothicHallCandles gates matrix and particle updates by camera distance with hysteresis and handles density/reducedMotion transitions', () => {
+  const candles = createGothicHallCandles([
+    {
+      id: 'hall-distant-gate',
+      kind: 'gothic-hall',
+      x: 0,
+      north: 590,
+      floor: 18,
+      width: 10,
+      length: 24,
+      height: 8,
+      candleCount: 48,
+      emberCount: 96,
+    },
+  ]);
+
+  const zone = candles.zones[0];
+  const { center, radius } = zone.bodyMesh.boundingSphere;
+  const cullDist = GRAPHICS_PRESETS.low.overlayCullDistance;
+  const halfHyst = GOTHIC_CANDLE_LOD_HYSTERESIS * 0.5;
+
+  // Camera beyond overlayCullDistance + radius + halfHysteresis culls the zone with 0 uploads
+  const farCam = new THREE.Vector3(center.x, 1.65, center.z + cullDist + radius + halfHyst + 2);
+  const bodyV0 = zone.bodyMesh.instanceMatrix.version;
+  const flameV0 = zone.flameMesh.instanceMatrix.version;
+  const uTime0 = zone.emberPoints.material.uniforms.uTime.value;
+  candles.update(2.0, { reducedMotion: false, cameraPosition: farCam, cullDistance: cullDist });
+  assert.equal(zone.bodyMesh.visible, false);
+  assert.equal(zone.flameMesh.visible, false);
+  assert.equal(zone.emberPoints.visible, false);
+  assert.equal(zone.bodyMesh.instanceMatrix.version, bodyV0);
+  assert.equal(zone.flameMesh.instanceMatrix.version, flameV0);
+  assert.equal(zone.emberPoints.material.uniforms.uTime.value, uTime0);
+
+  // Moving into the hysteresis band (between fromCull and toCull) keeps the zone culled
+  const bandCam = new THREE.Vector3(center.x, 1.65, center.z + cullDist + radius);
+  candles.update(3.0, { reducedMotion: false, cameraPosition: bandCam, cullDistance: cullDist });
+  assert.equal(zone.bodyMesh.visible, false);
+  assert.equal(zone.bodyMesh.instanceMatrix.version, bodyV0);
+  assert.equal(zone.flameMesh.instanceMatrix.version, flameV0);
+
+  // Growing density while culled defers pose uploads until re-entry
+  candles.setDensity(0.25);
+  candles.setDensity(1.0);
+  assert.equal(zone.bodyMesh.visible, false);
+  assert.equal(zone.bodyMesh.instanceMatrix.version, bodyV0);
+
+  // Crossing inside overlayCullDistance + radius - halfHysteresis restores visibility and updates pose
+  const nearCam = new THREE.Vector3(center.x, 1.65, center.z + cullDist + radius - halfHyst - 2);
+  candles.update(4.0, { reducedMotion: false, cameraPosition: nearCam, cullDistance: cullDist });
+  assert.equal(zone.bodyMesh.visible, true);
+  assert.equal(zone.flameMesh.visible, true);
+  assert.equal(zone.emberPoints.visible, true);
+  assert.equal(zone.bodyMesh.instanceMatrix.version, bodyV0 + 1);
+  assert.equal(zone.flameMesh.instanceMatrix.version, flameV0 + 1);
+  assert.ok(Math.abs(zone.emberPoints.material.uniforms.uTime.value - 4.0) < 1e-6);
+
+  // Retreating into the hysteresis band while visible keeps the zone visible
+  candles.update(5.0, { reducedMotion: false, cameraPosition: bandCam, cullDistance: cullDist });
+  assert.equal(zone.bodyMesh.visible, true);
+  assert.equal(zone.bodyMesh.instanceMatrix.version, bodyV0 + 2);
+
+  // Re-entering under reducedMotion immediately re-applies static pose once, then performs 0 writes
+  candles.update(6.0, { reducedMotion: true, cameraPosition: farCam, cullDistance: cullDist });
+  assert.equal(zone.bodyMesh.visible, false);
+  const bodyBeforeReentry = zone.bodyMesh.instanceMatrix.version;
+  candles.update(7.0, { reducedMotion: true, cameraPosition: nearCam, cullDistance: cullDist });
+  assert.equal(zone.bodyMesh.visible, true);
+  assert.equal(zone.bodyMesh.instanceMatrix.version, bodyBeforeReentry + 1);
+  candles.update(8.0, { reducedMotion: true, cameraPosition: nearCam, cullDistance: cullDist });
+  assert.equal(zone.bodyMesh.instanceMatrix.version, bodyBeforeReentry + 1);
+
+  // Omitting cameraPosition un-culls and updates normally
+  candles.update(9.0, { reducedMotion: false, cameraPosition: farCam, cullDistance: cullDist });
+  assert.equal(zone.bodyMesh.visible, false);
+  const bodyBeforeUnbounded = zone.bodyMesh.instanceMatrix.version;
+  candles.update(10.0, { reducedMotion: false });
+  assert.equal(zone.bodyMesh.visible, true);
+  assert.equal(zone.bodyMesh.instanceMatrix.version, bodyBeforeUnbounded + 1);
+
+  candles.dispose();
+});
+
+test('buildGothicCastleRuntime gates distant candle updates using cached updateLod state and explicit camera args', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const scene = new THREE.Scene();
+  const runtime = buildGothicCastleRuntime(scene, district.gothicModules);
+  try {
+    const candleGroup = scene.children.find((c) => c.name === 'GothicHallCandles');
+    assert.ok(candleGroup, 'expected GothicHallCandles group in scene');
+    const bodyMeshes = candleGroup.children.filter(
+      (c) => c.isInstancedMesh && c.name.startsWith('gothic-hall-candles-body:'),
+    );
+    assert.ok(bodyMeshes.length >= 1, 'expected at least one gothic candle body InstancedMesh');
+
+    const spawn = new THREE.Vector3(0, 1.65, -3);
+    const v0 = bodyMeshes.map((m) => m.instanceMatrix.version);
+    runtime.updateLod(spawn, GRAPHICS_PRESETS.high);
+    runtime.updateCandles(1.5, false);
+    assert.deepEqual(
+      bodyMeshes.map((m) => m.instanceMatrix.version),
+      v0,
+      'gothic hall candles at 589m must skip GPU uploads at Plaza spawn',
+    );
+    for (const m of bodyMeshes) {
+      assert.equal(m.visible, false);
+    }
+
+    // Explicit camera near hall restores visibility and advances versions
+    const hallCenter = bodyMeshes[0].boundingSphere.center;
+    runtime.updateCandles(2.5, false, hallCenter, GRAPHICS_PRESETS.high);
+    assert.equal(bodyMeshes[0].visible, true);
+    assert.equal(bodyMeshes[0].instanceMatrix.version, v0[0] + 1);
+  } finally {
+    runtime.dispose();
   }
 });

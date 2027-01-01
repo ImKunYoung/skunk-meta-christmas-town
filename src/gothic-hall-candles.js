@@ -1,11 +1,31 @@
 import * as THREE from 'three';
-import { scaleParticleCount } from './graphics.js';
+import { GRAPHICS_PRESETS, scaleParticleCount } from './graphics.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 
 const GOTHIC_CANDLE_BODY_HEIGHT = 0.42;
 const GOTHIC_CANDLE_FLAME_HEIGHT = 0.16;
 const GOTHIC_CANDLE_MAX_BOB_AMP = 0.18;
 const GOTHIC_EMBER_DRIFT_MARGIN = 0.55;
+export const GOTHIC_CANDLE_LOD_HYSTERESIS = 15;
+const GOTHIC_CANDLE_HALF_HYSTERESIS = GOTHIC_CANDLE_LOD_HYSTERESIS * 0.5;
+
+function resolveCandleCullDistance(cullDistance) {
+  if (typeof cullDistance === 'number' && Number.isFinite(cullDistance)) {
+    return cullDistance;
+  }
+  if (typeof cullDistance === 'string') {
+    return (GRAPHICS_PRESETS[cullDistance] ?? GRAPHICS_PRESETS.high).overlayCullDistance;
+  }
+  if (cullDistance && typeof cullDistance === 'object') {
+    if (Number.isFinite(cullDistance.overlayCullDistance)) {
+      return cullDistance.overlayCullDistance;
+    }
+    if (typeof cullDistance.preset === 'string') {
+      return (GRAPHICS_PRESETS[cullDistance.preset] ?? GRAPHICS_PRESETS.high).overlayCullDistance;
+    }
+  }
+  return GRAPHICS_PRESETS.high.overlayCullDistance;
+}
 
 function createSeededRandom(seed) {
   let s = seed >>> 0;
@@ -397,6 +417,7 @@ export function createGothicHallCandles(initialZones = []) {
 
     group.add(bodyMesh, flameMesh, emberPoints);
 
+    const zoneSphere = bodyMesh.boundingSphere;
     const entry = {
       id: zone.id,
       zone,
@@ -404,6 +425,9 @@ export function createGothicHallCandles(initialZones = []) {
       activeCandles: count,
       maxEmbers: emberCount,
       activeEmbers: emberCount,
+      cx: zoneSphere.center.x,
+      cz: zoneSphere.center.z,
+      radius: zoneSphere.radius,
       baseX,
       baseY,
       baseZ,
@@ -416,6 +440,8 @@ export function createGothicHallCandles(initialZones = []) {
       flameMesh,
       emberGeo,
       emberPoints,
+      culled: false,
+      poseDirty: false,
       poseInitialized: false,
     };
 
@@ -448,12 +474,17 @@ export function createGothicHallCandles(initialZones = []) {
       entry.activeEmbers = nextEmbers;
       entry.bodyMesh.count = nextCandles;
       entry.flameMesh.count = nextCandles;
-      entry.bodyMesh.visible = nextCandles > 0;
-      entry.flameMesh.visible = nextCandles > 0;
+      entry.bodyMesh.visible = !entry.culled && nextCandles > 0;
+      entry.flameMesh.visible = !entry.culled && nextCandles > 0;
       entry.emberGeo.setDrawRange(0, nextEmbers);
-      entry.emberPoints.visible = nextEmbers > 0;
+      entry.emberPoints.visible = !entry.culled && nextEmbers > 0;
       if (grewCandles) {
-        applyZonePose(entry, lastAnimatedTime);
+        if (entry.culled) {
+          entry.poseDirty = true;
+        } else {
+          applyZonePose(entry, lastAnimatedTime);
+          entry.poseDirty = false;
+        }
       }
       totalCandles += nextCandles;
       totalEmbers += nextEmbers;
@@ -500,16 +531,66 @@ export function createGothicHallCandles(initialZones = []) {
       }
     },
     syncZones,
-    update(time, { reducedMotion = false } = {}) {
+    update(time, opts) {
       if (disposed || zoneEntries.length === 0) return;
-      if (reducedMotion) {
-        // Halt bobbing, flame flicker, and ember drift cleanly when reduced motion is active.
-        return;
-      }
-      lastAnimatedTime = time;
-      emberMaterial.uniforms.uTime.value = time;
+      const reducedMotion = Boolean(opts?.reducedMotion);
+      const cameraPosition = opts?.cameraPosition ?? null;
+      const hasCamera =
+        cameraPosition !== null &&
+        Number.isFinite(cameraPosition.x) &&
+        Number.isFinite(cameraPosition.z);
+      const camX = hasCamera ? cameraPosition.x : 0;
+      const camZ = hasCamera ? cameraPosition.z : 0;
+      const cullDistance = hasCamera ? resolveCandleCullDistance(opts?.cullDistance) : Infinity;
+
+      let anyVisible = false;
       for (let i = 0; i < zoneEntries.length; i++) {
-        applyZonePose(zoneEntries[i], time);
+        const entry = zoneEntries[i];
+        const wasCulled = entry.culled;
+        let nextCulled = false;
+
+        if (hasCamera) {
+          const dx = entry.cx - camX;
+          const dz = entry.cz - camZ;
+          const distSq = dx * dx + dz * dz;
+          const toCull = cullDistance + entry.radius + GOTHIC_CANDLE_HALF_HYSTERESIS;
+          const fromCull = cullDistance + entry.radius - GOTHIC_CANDLE_HALF_HYSTERESIS;
+          const toCullSq = toCull > 0 ? toCull * toCull : 0;
+          const fromCullSq = fromCull > 0 ? fromCull * fromCull : 0;
+
+          nextCulled = wasCulled;
+          if (wasCulled) {
+            if (distSq < fromCullSq) nextCulled = false;
+          } else if (distSq > toCullSq) {
+            nextCulled = true;
+          }
+        }
+
+        if (nextCulled !== wasCulled) {
+          entry.culled = nextCulled;
+          const showCandles = !nextCulled && entry.activeCandles > 0;
+          entry.bodyMesh.visible = showCandles;
+          entry.flameMesh.visible = showCandles;
+          entry.emberPoints.visible = !nextCulled && entry.activeEmbers > 0;
+        }
+
+        if (nextCulled) continue;
+        anyVisible = true;
+
+        if (reducedMotion) {
+          if (wasCulled || entry.poseDirty) {
+            applyZonePose(entry, lastAnimatedTime);
+            entry.poseDirty = false;
+          }
+        } else {
+          applyZonePose(entry, time);
+          entry.poseDirty = false;
+        }
+      }
+
+      if (!reducedMotion && anyVisible) {
+        lastAnimatedTime = time;
+        emberMaterial.uniforms.uTime.value = time;
       }
     },
     getStats() {
