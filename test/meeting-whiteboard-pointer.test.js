@@ -20,18 +20,24 @@ import {
   validateMeetingWhiteboardStroke,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
-import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import { MEETING_SLIDE_READER_HTML as BASE_MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+
+const MEETING_SLIDE_READER_HTML = `${BASE_MEETING_SLIDE_READER_HTML}\n${whiteboardToolModule.MEETING_BOARD_BODY_HTML}`;
+
 import {
   applyMeetingPointerPacket,
-  applyMeetingWhiteboardPacket,
   createMeetingPacketBuffer,
   createPrivateMeetingRuntime,
-  downsampleWhiteboardPoints,
-  exportWhiteboardToPngDataUrl,
-  renderWhiteboardCanvas,
 } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 import { createKeyboard2DSurfaceController } from '../src/meeting-keyboard-surface.js';
+import * as whiteboardToolModule from '../src/meeting-whiteboard-tool.js';
+import {
+  applyMeetingWhiteboardPacket,
+  downsampleWhiteboardPoints,
+  exportWhiteboardToPngDataUrl,
+  renderWhiteboardCanvas,
+} from '../src/meeting-whiteboard-tool.js';
 import { createFakeMeetingDom } from './helpers/meeting-dom-harness.js';
 import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
@@ -122,7 +128,7 @@ test('MEETING_SLIDE_READER_HTML and hud-meeting-reader.css expose Board tab, poi
     );
   }
 
-  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  const css = `${readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8')}\n${readFileSync(new URL('../src/meeting-whiteboard-tool.css', import.meta.url), 'utf8')}`;
   const coarseBlock = css.slice(css.indexOf('@media (pointer: coarse)'));
   assert.match(coarseBlock, /\.meeting-board-tool-btn/);
   assert.match(coarseBlock, /\.meeting-board-swatch/);
@@ -422,6 +428,7 @@ test('client runtime handles whiteboard drawing, downsampling, undo, clear, expo
   let isHost = false;
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -722,6 +729,7 @@ test('whiteboard caches committed strokes offscreen, coalesces pointermove redra
   }));
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -881,6 +889,7 @@ test('whiteboard cancels pending rAF and clears preview stroke on pointercancel,
   const cancelledFrames = [];
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => activeZone,
@@ -1011,6 +1020,7 @@ test('whiteboard bounds preview points to <= 256 during a 600-move drag and subm
   const submitted = [];
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -1555,6 +1565,7 @@ test('client runtime caches slide rect, coalesces pointermove into rAF translate
   const cancelledRafIds = [];
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => activeZone,
@@ -1831,6 +1842,7 @@ test('keyboard 2D surface controller operates slide laser pointer, respects thro
   let nowMs = 5_000;
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -1940,7 +1952,7 @@ test('keyboard 2D surface controller draws, erases, cancels, renders focus retic
     MEETING_SLIDE_READER_HTML,
     /<canvas id="meeting-board-canvas"[^>]*tabindex="0"[^>]*aria-describedby="meeting-board-hint"/,
   );
-  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  const css = `${readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8')}\n${readFileSync(new URL('../src/meeting-whiteboard-tool.css', import.meta.url), 'utf8')}`;
   assert.match(css, /#meeting-board-canvas:focus-visible/);
 
   const { doc, byId, swatches, getElementById } = createFakeMeetingDom({
@@ -1953,6 +1965,7 @@ test('keyboard 2D surface controller draws, erases, cancels, renders focus retic
   const announcements = [];
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -2124,7 +2137,7 @@ test('keyboard 2D surface controller draws, erases, cancels, renders focus retic
 });
 
 test('slide pointer CSS disables vertical touch panning only while pointer mode is active', () => {
-  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  const css = `${readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8')}\n${readFileSync(new URL('../src/meeting-whiteboard-tool.css', import.meta.url), 'utf8')}`;
   assert.match(css, /\.meeting-slide-body\s*\{[^}]*touch-action:\s*pan-y;/s);
   assert.match(
     css,
@@ -2155,6 +2168,7 @@ test('slide pointer captures touch drags, cleans up on pointerup and pointercanc
   let nowMs = 10_000;
   const sentPointer = [];
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -2302,6 +2316,7 @@ test('slide pointer anchors vertical coordinates to scrollTop and scrollHeight a
   const nowMs = 20_000;
   const sentPointer = [];
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -2466,6 +2481,7 @@ test('whiteboard Space-pan skips interactive descendants while preserving canvas
   });
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,
@@ -2568,7 +2584,7 @@ test('whiteboard Hand tool keyboard panning, screenToWorld edits in panned viewp
     MEETING_SLIDE_READER_HTML,
     /<canvas id="meeting-board-minimap-canvas"[^>]*tabindex="0"[^>]*role="img"[^>]*data-i18n-aria-label="meeting\.boardMinimapCanvasAria"[^>]*aria-describedby="meeting-board-hint"/,
   );
-  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  const css = `${readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8')}\n${readFileSync(new URL('../src/meeting-whiteboard-tool.css', import.meta.url), 'utf8')}`;
   assert.match(css, /#meeting-board-minimap-canvas:focus-visible/);
 
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
@@ -2578,6 +2594,7 @@ test('whiteboard Hand tool keyboard panning, screenToWorld edits in panned viewp
   const sentWhiteboard = [];
   const announcements = [];
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => consejo,

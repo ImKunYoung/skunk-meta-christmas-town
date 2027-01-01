@@ -1196,7 +1196,7 @@ const INTERACTIVE_BORDER_ALLOWLIST = new Map([
   ],
   ['src/hud-meeting-reader.css::.meeting-slide-nav-btn', 'legacy teal alpha-hex nav button border'],
   [
-    'src/hud-meeting-reader.css::.meeting-board-export-btn',
+    'src/meeting-whiteboard-tool.css::.meeting-board-export-btn',
     'legacy amber alpha-hex export button border',
   ],
   ['src/hud-meeting-reader.css::.meeting-timer-input', 'legacy teal alpha-hex input border'],
@@ -1373,8 +1373,12 @@ test('whiteboard stage border uses opaque --meeting-stage-border token with WCAG
   const readerBg = readerRule[1].match(/background:\s*(#[0-9a-fA-F]{6,8})/)?.[1];
   assert.ok(readerBg, 'expected background hex on .meeting-slide-reader');
 
-  const stageRule = meetingReaderCss.match(/(?:^|\n)\.meeting-board-stage\s*\{([^}]+)\}/);
-  assert.ok(stageRule, 'expected .meeting-board-stage rule in src/hud-meeting-reader.css');
+  const whiteboardCssEntry = styleEntries.find(
+    (entry) => entry.file === 'src/meeting-whiteboard-tool.css',
+  );
+  assert.ok(whiteboardCssEntry, 'expected src/meeting-whiteboard-tool.css entry');
+  const stageRule = whiteboardCssEntry.css.match(/(?:^|\n)\.meeting-board-stage\s*\{([^}]+)\}/);
+  assert.ok(stageRule, 'expected .meeting-board-stage rule in src/meeting-whiteboard-tool.css');
   const stageBg = stageRule[1].match(/background-color:\s*(#[0-9a-fA-F]{6})/)?.[1];
   assert.equal(stageBg?.toLowerCase(), '#0a0c21', 'expected .meeting-board-stage fill #0a0c21');
 
@@ -1407,12 +1411,12 @@ test('whiteboard stage border uses opaque --meeting-stage-border token with WCAG
   }
 
   // High-contrast preference override sets #44e2cd on .meeting-board-stage
-  const moreContrastRule = meetingReaderCss.match(
+  const moreContrastRule = whiteboardCssEntry.css.match(
     /@media\s*\(prefers-contrast:\s*more\)\s*\{\s*\.meeting-board-stage\s*\{([^}]+)\}\s*\}/,
   );
   assert.ok(
     moreContrastRule,
-    'expected @media (prefers-contrast: more) rule for .meeting-board-stage in src/hud-meeting-reader.css',
+    'expected @media (prefers-contrast: more) rule for .meeting-board-stage in src/meeting-whiteboard-tool.css',
   );
   const highContrastBorder = moreContrastRule[1].match(
     /border-color:\s*(#[0-9a-fA-F]{6})\s*;/,

@@ -6,11 +6,10 @@ import {
   MEETING_WHITEBOARD_MIN_ZOOM,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
-import {
-  createPrivateMeetingRuntime,
-  renderWhiteboardMinimap,
-} from '../src/hud-meeting-runtime.js';
+import { createPrivateMeetingRuntime } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
+import * as whiteboardToolModule from '../src/meeting-whiteboard-tool.js';
+import { renderWhiteboardMinimap } from '../src/meeting-whiteboard-tool.js';
 import { createFakeMeetingDom, createFakeMeetingElement } from './helpers/meeting-dom-harness.js';
 
 function createCameraPerfHarness({ withRaf = true } = {}) {
@@ -171,6 +170,7 @@ function createCameraPerfHarness({ withRaf = true } = {}) {
   let activeZone = consejo;
 
   const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
     getActiveZone: () => activeZone,

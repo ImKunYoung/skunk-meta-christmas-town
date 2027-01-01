@@ -47,12 +47,20 @@ test('hud-meeting-reader.css makes .meeting-tools-bar horizontally scrollable wi
 });
 
 test('hud-meeting-reader.css protects board and screen stage heights and overrides coarse .hud-top caps', () => {
-  const boardStageRule = MEETING_CSS.match(/(?:^|\n)\.meeting-board-stage\s*\{([^}]+)\}/);
+  const boardCss = readFileSync(
+    new URL('../src/meeting-whiteboard-tool.css', import.meta.url),
+    'utf8',
+  );
+  const screenCss = readFileSync(
+    new URL('../src/meeting-screen-tool.css', import.meta.url),
+    'utf8',
+  );
+  const boardStageRule = boardCss.match(/(?:^|\n)\.meeting-board-stage\s*\{([^}]+)\}/);
   assert.ok(boardStageRule, 'expected .meeting-board-stage rule');
   assert.match(boardStageRule[1], /flex-shrink:\s*0\s*;/);
   assert.match(boardStageRule[1], /min-height:\s*128px\s*;/);
 
-  const screenStageRule = MEETING_CSS.match(/(?:^|\n)\.meeting-screen-stage\s*\{([^}]+)\}/);
+  const screenStageRule = screenCss.match(/(?:^|\n)\.meeting-screen-stage\s*\{([^}]+)\}/);
   assert.ok(screenStageRule, 'expected .meeting-screen-stage rule');
   assert.match(screenStageRule[1], /flex-shrink:\s*0\s*;/);
   assert.match(screenStageRule[1], /min-height:\s*136px\s*;/);

@@ -145,6 +145,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'arrival-media-check',
       'presentation-screens',
       'city-batching',
+      'meeting-whiteboard-tool',
+      'meeting-screen-tool',
     ]) {
       const dynamicChunk = assetFiles.find((name) =>
         new RegExp(`^${chunkPrefix}-.*\\.js$`).test(name),
@@ -172,6 +174,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'chat-mention-popover',
       'webcam-bubbles',
       'camera-preview',
+      'meeting-whiteboard-tool',
+      'meeting-screen-tool',
     ]) {
       const cssChunk = assetFiles.find((name) => new RegExp(`^${cssPrefix}-.*\\.css$`).test(name));
       assert.ok(cssChunk, `expected separate lazy CSS chunk ${cssPrefix}-*.css in ${assetsDir}`);
@@ -205,6 +209,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'src/hud-photo-shell.js',
       'src/hud-meeting-reader.js',
       'src/hud-meeting-runtime.js',
+      'src/meeting-whiteboard-tool.js',
+      'src/meeting-screen-tool.js',
+      'src/meeting-screen-share.js',
+      'src/meeting-screen-annotation.js',
       'src/chat-pinned-bar.js',
       'src/chat-composer-popovers.js',
       'src/spot-feedback.js',
@@ -218,6 +226,57 @@ test('production build emits a pruned district JSON asset and excludes district.
         `hud-session chunk ${hudSessionBundleName} must exclude deferred module ${deferredHudModule}`,
       );
     }
+
+    const meetingReaderBundleName = assetFiles.find((name) =>
+      /^hud-meeting-reader-.*\.js$/.test(name),
+    );
+    const meetingReaderCssName = assetFiles.find((name) =>
+      /^hud-meeting-reader-.*\.css$/.test(name),
+    );
+    assert.ok(meetingReaderBundleName, `expected hud-meeting-reader-*.js in ${assetsDir}`);
+    assert.ok(meetingReaderCssName, `expected hud-meeting-reader-*.css in ${assetsDir}`);
+    const meetingReaderChunk = outputItems.find(
+      (item) => item.type === 'chunk' && item.fileName === `assets/${meetingReaderBundleName}`,
+    );
+    assert.ok(meetingReaderChunk, `expected chunk metadata for assets/${meetingReaderBundleName}`);
+    const meetingReaderModuleIds = new Set(
+      (meetingReaderChunk.moduleIds ?? []).map((id) =>
+        path.relative(rootDir, id.split('?', 1)[0]).replaceAll('\\', '/'),
+      ),
+    );
+    for (const lazyMeetingModule of [
+      'src/meeting-whiteboard-tool.js',
+      'src/meeting-screen-tool.js',
+      'src/meeting-screen-share.js',
+      'src/meeting-screen-annotation.js',
+    ]) {
+      assert.equal(
+        meetingReaderModuleIds.has(lazyMeetingModule),
+        false,
+        `hud-meeting-reader chunk ${meetingReaderBundleName} must exclude lazy meeting tool ${lazyMeetingModule}`,
+      );
+    }
+    const [meetingReaderJs, meetingReaderCss] = await Promise.all([
+      readFile(path.join(assetsDir, meetingReaderBundleName), 'utf8'),
+      readFile(path.join(assetsDir, meetingReaderCssName), 'utf8'),
+    ]);
+    for (const excludedMarker of [
+      'meeting-board-minimap-canvas',
+      'meeting-screen-annotation-canvas',
+      'meeting-screen-fs-toolbar',
+    ]) {
+      assert.equal(
+        meetingReaderJs.includes(excludedMarker),
+        false,
+        `hud-meeting-reader chunk ${meetingReaderBundleName} must not inline lazy tool marker "${excludedMarker}"`,
+      );
+    }
+    const meetingReaderTotalBytes =
+      Buffer.byteLength(meetingReaderJs, 'utf8') + Buffer.byteLength(meetingReaderCss, 'utf8');
+    assert.ok(
+      meetingReaderTotalBytes < 245_000,
+      `hud-meeting-reader JS+CSS (${meetingReaderTotalBytes} B) exceeds 245,000 B post-split budget`,
+    );
 
     const [hudSessionJs, hudShellJs, hudShellCss] = await Promise.all([
       readFile(path.join(assetsDir, hudSessionBundleName), 'utf8'),
