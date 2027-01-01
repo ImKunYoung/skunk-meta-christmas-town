@@ -14,10 +14,13 @@ import { createNavigation } from '../shared/navigation-core.js';
 import { clearGothicCastleCorridor } from '../src/city-batching.js';
 import {
   buildGothicCastleModules,
+  buildGothicCastleRuntime,
   createGothicCastleRegistry,
   GOTHIC_DRAW_CALL_CEILING,
   GOTHIC_LOD_HYSTERESIS,
   GOTHIC_MATERIAL_CEILING,
+  GOTHIC_MAX_CHUNKS,
+  GOTHIC_SPATIAL_CELL_SIZE,
   GOTHIC_TRIANGLE_CEILING,
 } from '../src/gothic-castle-modules.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
@@ -1188,6 +1191,10 @@ test('live Gothic castle chunks switch to far LOD silhouettes from southern plaz
   try {
     built.updateLod(new THREE.Vector3(0, 18.9, -560), 'high');
     const nearStats = built.getStats();
+    assert.ok(
+      nearStats.chunks > 0 && nearStats.chunks <= GOTHIC_MAX_CHUNKS,
+      `chunks (${nearStats.chunks}) must stay <= ${GOTHIC_MAX_CHUNKS}`,
+    );
     assert.ok(nearStats.triangles > 0 && nearStats.triangles <= GOTHIC_TRIANGLE_CEILING);
     assert.ok(nearStats.drawCalls > 0 && nearStats.drawCalls <= GOTHIC_DRAW_CALL_CEILING);
     assert.ok(nearStats.sharedMaterials <= GOTHIC_MATERIAL_CEILING);
@@ -2084,6 +2091,10 @@ test('live shared/district.json grounds all nine upper-wing Gothic modules to -2
   try {
     const stats = built.getStats();
     assert.ok(
+      stats.chunks <= GOTHIC_MAX_CHUNKS,
+      `chunks (${stats.chunks}) must stay <= ${GOTHIC_MAX_CHUNKS}`,
+    );
+    assert.ok(
       stats.triangles <= GOTHIC_TRIANGLE_CEILING,
       `triangles (${stats.triangles}) must stay <= ${GOTHIC_TRIANGLE_CEILING}`,
     );
@@ -2171,6 +2182,10 @@ test('live shared/district.json Gothic Castle near-tier BatchedMesh triangles ha
   const built = buildGothicCastleModules(scene, district.gothicModules);
   try {
     const stats = built.getStats();
+    assert.ok(
+      stats.chunks <= GOTHIC_MAX_CHUNKS,
+      `chunks (${stats.chunks}) must stay <= ${GOTHIC_MAX_CHUNKS}`,
+    );
     assert.ok(
       stats.triangles <= GOTHIC_TRIANGLE_CEILING,
       `triangles (${stats.triangles}) must stay <= ${GOTHIC_TRIANGLE_CEILING}`,
@@ -2822,4 +2837,100 @@ test('gothic-candlelit-hall keeps all 10 stained-glass lancets unoccluded with z
     0,
     `gothic-candlelit-hall: expected zero cross-material coplanar box faces, found ${JSON.stringify(coplanarPairs)}`,
   );
+});
+
+test('buildGothicCastleRuntime enforces GOTHIC_MAX_CHUNKS and near/far draw-call budgets on live shared/district.json across presets', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  assert.equal(district.gothicModules.length, 25);
+
+  const scene = new THREE.Scene();
+  const runtime = buildGothicCastleRuntime(scene, district.gothicModules);
+  try {
+    // Default cellSize matches GOTHIC_SPATIAL_CELL_SIZE (120) and stays within chunk budget.
+    const baseStats = runtime.getStats();
+    assert.equal(GOTHIC_SPATIAL_CELL_SIZE, 120);
+    assert.ok(
+      baseStats.chunks <= GOTHIC_MAX_CHUNKS,
+      `default runtime chunks (${baseStats.chunks}) must stay <= ${GOTHIC_MAX_CHUNKS}`,
+    );
+    assert.ok(
+      baseStats.chunks <= 29,
+      `expected default runtime chunks (${baseStats.chunks}) <= 29 on live district data`,
+    );
+    assert.ok(baseStats.triangles <= GOTHIC_TRIANGLE_CEILING);
+    assert.ok(baseStats.sharedMaterials <= GOTHIC_MATERIAL_CEILING);
+
+    // Inside the castle: near-LOD draw calls stay at 16 (down from 20) and within ceiling.
+    runtime.updateLod(new THREE.Vector3(0, 18.9, -560), 'high');
+    const nearStats = runtime.getStats();
+    assert.equal(nearStats.drawCalls, 16, 'expected 16 near-LOD draw calls inside castle');
+    assert.equal(nearStats.nearChunks, 16);
+    assert.equal(nearStats.farChunks, 0);
+    assert.ok(nearStats.drawCalls <= GOTHIC_DRAW_CALL_CEILING);
+
+    // From main plaza (0, 2, 0) and southern plaza (0, 5, -60) across all presets:
+    // renders far-LOD silhouettes with 0 near chunks within chunk and draw-call ceilings.
+    const viewpoints = [
+      { label: 'main plaza', pos: new THREE.Vector3(0, 2, 0) },
+      { label: 'southern plaza', pos: new THREE.Vector3(0, 5, -60) },
+    ];
+    for (const { label, pos } of viewpoints) {
+      for (const preset of ['low', 'medium', 'high']) {
+        runtime.updateLod(pos, preset);
+        const st = runtime.getStats();
+        assert.ok(
+          st.chunks <= GOTHIC_MAX_CHUNKS,
+          `${label} (${preset}): chunks (${st.chunks}) must stay <= ${GOTHIC_MAX_CHUNKS}`,
+        );
+        assert.equal(st.nearChunks, 0, `${label} (${preset}): expected 0 near chunks`);
+        assert.ok(st.farChunks > 0, `${label} (${preset}): expected far-LOD silhouette chunks`);
+        assert.equal(st.drawCalls, st.farChunks);
+        assert.ok(
+          st.drawCalls <= GOTHIC_DRAW_CALL_CEILING,
+          `${label} (${preset}): drawCalls (${st.drawCalls}) must stay <= ${GOTHIC_DRAW_CALL_CEILING}`,
+        );
+        assert.ok(
+          st.visibleTriangles > 0 && st.visibleTriangles < nearStats.visibleTriangles,
+          `${label} (${preset}): expected reduced far-LOD silhouette triangles`,
+        );
+      }
+    }
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('buildGothicCastleRuntime with explicit cellSize: 48 converges within GOTHIC_MAX_CHUNKS with zero stranded sparse-level chunks', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const scene = new THREE.Scene();
+  const runtime = buildGothicCastleRuntime(scene, district.gothicModules, { cellSize: 48 });
+  try {
+    const stats = runtime.getStats();
+    assert.ok(
+      stats.chunks > 0 && stats.chunks <= GOTHIC_MAX_CHUNKS,
+      `cellSize=48 chunks (${stats.chunks}) must converge <= ${GOTHIC_MAX_CHUNKS}`,
+    );
+    assert.ok(stats.drawCalls <= GOTHIC_DRAW_CALL_CEILING);
+    assert.ok(stats.triangles <= GOTHIC_TRIANGLE_CEILING);
+    assert.ok(stats.sharedMaterials <= GOTHIC_MATERIAL_CEILING);
+
+    // Every coarsened chunk must share the same coarsening level prefix (no stranded c2/c3 sparse chunks).
+    const levelPrefixes = new Set(
+      runtime.group.children.map((child) => {
+        const match = /^Gothic_(c\d+)_/.exec(child.name);
+        return match ? match[1] : 'level0';
+      }),
+    );
+    assert.equal(
+      levelPrefixes.size,
+      1,
+      `expected all coarsened chunks at a single level, got ${Array.from(levelPrefixes).join(', ')}`,
+    );
+  } finally {
+    runtime.dispose();
+  }
 });

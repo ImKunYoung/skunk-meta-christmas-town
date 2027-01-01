@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { GRAPHICS_STORAGE_KEYS } from '../../src/graphics.js';
-import { launchBrowser, startCityServer } from '../helpers/browser.js';
+import { captureFailureScreenshots, launchBrowser, startCityServer } from '../helpers/browser.js';
 import {
   analyzePng,
   computeBloomSkyDrift,
@@ -18,15 +18,20 @@ import {
   createAuditContext,
   navigateAndJoinAuditView,
   parseAuditCliArgs,
+  runWorkerShardedBatch,
   waitForAnimationFrames,
 } from './audit-harness.js';
 
 export const VIEWPORT = Object.freeze({ width: 1280, height: 800 });
 export const UI_OVERLAY_WAYPOINT_QUERY = 'Palacio';
 export const UI_OVERLAY_ROI = Object.freeze({ x: 634, y: 168, width: 12, height: 40 });
-const TIMEOUT_MS = 90_000;
+const TIMEOUT_MS = 150_000;
+const UI_ACTION_TIMEOUT_MS = 60_000;
 const FOG_SETTLE_MS = 900;
 const SETTLE_FRAMES = 4;
+// 1280x800 scaleFactor:1 high-preset + bloom saturates SwiftShader on 4-vCPU CI runners
+// when more than one worker renders concurrently, causing 30s+ frame stalls and timeouts.
+const WORKER_COUNT = 1;
 
 export const LIGHTING_VIEWS = Object.freeze([
   Object.freeze({
@@ -130,7 +135,19 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
   });
 }
 
+export function shouldFailLightingCapture({ assertBudgets = true, evaluation, errors = [] } = {}) {
+  if (!assertBudgets) return false;
+  return !evaluation?.passed || (Array.isArray(errors) && errors.length > 0);
+}
+
+async function keepVisitorActive(page) {
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('pointermove'));
+  });
+}
+
 async function waitForSceneStability(page, settleMs = FOG_SETTLE_MS) {
+  await keepVisitorActive(page);
   if (settleMs > 0) {
     await page.waitForTimeout(settleMs);
   }
@@ -138,13 +155,14 @@ async function waitForSceneStability(page, settleMs = FOG_SETTLE_MS) {
 }
 
 async function toggleBloomInSettings(page, enabled) {
+  await keepVisitorActive(page);
   await page.evaluate(() => {
     const details = document.querySelector('#audio-settings');
     if (!details) throw new Error('#audio-settings not found');
     details.open = true;
   });
   await page.waitForFunction(() => Boolean(document.querySelector('#graphics-bloom')), null, {
-    timeout: 30_000,
+    timeout: UI_ACTION_TIMEOUT_MS,
     polling: 100,
   });
   await waitForAnimationFrames(page, 2);
@@ -159,19 +177,20 @@ async function toggleBloomInSettings(page, enabled) {
   await page.waitForFunction(
     ([key, expected]) => window.localStorage.getItem(key) === expected,
     [GRAPHICS_STORAGE_KEYS.bloom, String(enabled)],
-    { timeout: 30_000, polling: 100 },
+    { timeout: UI_ACTION_TIMEOUT_MS, polling: 100 },
   );
   await waitForSceneStability(page, 300);
 }
 
 async function setGraphicsPresetInSettings(page, preset) {
+  await keepVisitorActive(page);
   await page.evaluate(() => {
     const details = document.querySelector('#audio-settings');
     if (!details) throw new Error('#audio-settings not found');
     details.open = true;
   });
   await page.waitForFunction(() => Boolean(document.querySelector('#graphics-preset')), null, {
-    timeout: 30_000,
+    timeout: UI_ACTION_TIMEOUT_MS,
     polling: 100,
   });
   await waitForAnimationFrames(page, 2);
@@ -186,12 +205,13 @@ async function setGraphicsPresetInSettings(page, preset) {
   await page.waitForFunction(
     ([key, expected]) => window.localStorage.getItem(key) === expected,
     [GRAPHICS_STORAGE_KEYS.preset, preset],
-    { timeout: 30_000, polling: 100 },
+    { timeout: UI_ACTION_TIMEOUT_MS, polling: 100 },
   );
   await waitForSceneStability(page, 300);
 }
 
 async function activateWaypointBeaconOverlay(page, searchQuery = UI_OVERLAY_WAYPOINT_QUERY) {
+  await keepVisitorActive(page);
   await page.evaluate(() => {
     const btn = document.querySelector(
       '#map-toggle, #route-map-toggle, [aria-controls="district-map-modal"]',
@@ -205,7 +225,7 @@ async function activateWaypointBeaconOverlay(page, searchQuery = UI_OVERLAY_WAYP
       return Boolean(modal && !modal.hidden && document.querySelector('#map-detail-waypoint'));
     },
     null,
-    { timeout: 30_000, polling: 100 },
+    { timeout: UI_ACTION_TIMEOUT_MS, polling: 100 },
   );
   await page.evaluate((query) => {
     const search = document.querySelector('#map-search');
@@ -237,12 +257,13 @@ async function activateWaypointBeaconOverlay(page, searchQuery = UI_OVERLAY_WAYP
       return Boolean(pill && !pill.hidden && (!modal || modal.hidden));
     },
     null,
-    { timeout: 30_000, polling: 100 },
+    { timeout: UI_ACTION_TIMEOUT_MS, polling: 100 },
   );
   await waitForSceneStability(page, 200);
 }
 
 async function clearWaypointBeaconOverlay(page) {
+  await keepVisitorActive(page);
   await page.evaluate(() => {
     const clearBtn = document.querySelector('#wayfinding-action');
     if (clearBtn) clearBtn.click();
@@ -253,7 +274,7 @@ async function clearWaypointBeaconOverlay(page) {
       return !pill || pill.hidden;
     },
     null,
-    { timeout: 30_000, polling: 100 },
+    { timeout: UI_ACTION_TIMEOUT_MS, polling: 100 },
   );
   await waitForAnimationFrames(page, SETTLE_FRAMES);
 }
@@ -307,144 +328,162 @@ async function captureViewBatch(
   views,
   uiPngBytes,
   errors,
+  workerIndex = 0,
 ) {
   const { context, page, setActiveLabel } = await createAuditContext(browser, {
     viewport: VIEWPORT,
     scaleFactor: 1,
-    blockExternalRequests: false,
+    defaultTimeout: TIMEOUT_MS,
+    blockExternalRequests: true,
+    origin,
     graphicsPreset: 'high',
     bloom: true,
     preserveExistingStorage: true,
     errors,
   });
 
+  const roomParam = `room=lighting-capture-worker-${workerIndex}`;
   try {
     let isFirst = true;
     for (const view of batch) {
-      setActiveLabel(view.name);
+      let activeViewLabel = view.name;
+      const setViewLabel = (label) => {
+        activeViewLabel = label;
+        setActiveLabel(label);
+      };
+      setViewLabel(view.name);
       const startedAt = Date.now();
-      await navigateAndJoinAuditView(page, {
-        origin,
-        query: view.query,
-        waitForAssets: isFirst,
-        timeout: TIMEOUT_MS,
-        visitorName: 'Photometrics',
-        settleMs: FOG_SETTLE_MS,
-        settleFrames: SETTLE_FRAMES,
-        storageOverrides: isFirst
-          ? null
-          : {
-              graphicsPreset: view.preset ?? 'high',
-              bloom: view.bloom,
-            },
-      });
-      isFirst = false;
-
-      views[view.name] = await captureLosslessPng(page, outDir, view);
-      console.log(`  captured ${view.name} (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`);
-
-      let currentBloom = view.bloom;
-      let bloomOffPngBytes = null;
-      if (view.bloomTogglePair) {
-        const pairedView = viewByName.get(view.bloomTogglePair);
-        setActiveLabel(pairedView.name);
-        const pairStartedAt = Date.now();
-        await toggleBloomInSettings(page, pairedView.bloom);
-        currentBloom = pairedView.bloom;
-        const pairCapture = await captureLosslessPng(page, outDir, pairedView, {
-          returnBytes: Boolean(view.uiBloomPair),
+      try {
+        await navigateAndJoinAuditView(page, {
+          origin,
+          query: view.query,
+          roomParam,
+          waitForAssets: isFirst,
+          timeout: TIMEOUT_MS,
+          visitorName: 'Photometrics',
+          settleMs: FOG_SETTLE_MS,
+          settleFrames: SETTLE_FRAMES,
+          storageOverrides: isFirst
+            ? null
+            : {
+                graphicsPreset: view.preset ?? 'high',
+                bloom: view.bloom,
+              },
         });
-        if (view.uiBloomPair) {
-          views[pairedView.name] = pairCapture.entry;
-          bloomOffPngBytes = pairCapture.pngBytes;
-        } else {
-          views[pairedView.name] = pairCapture;
-        }
-        console.log(
-          `  captured ${pairedView.name} (${((Date.now() - pairStartedAt) / 1000).toFixed(1)}s)`,
-        );
-      }
+        isFirst = false;
 
-      if (view.uiBloomPair) {
-        const uiOffView = viewByName.get(view.uiBloomPair.offView);
-        const uiOnView = viewByName.get(view.uiBloomPair.onView);
-        try {
-          if (currentBloom !== false) {
-            await toggleBloomInSettings(page, false);
-            currentBloom = false;
-          }
-          setActiveLabel(uiOffView.name);
-          const uiOffStartedAt = Date.now();
-          await activateWaypointBeaconOverlay(page, UI_OVERLAY_WAYPOINT_QUERY);
-          const offCapture = await captureLosslessPng(page, outDir, uiOffView, {
-            returnBytes: true,
+        views[view.name] = await captureLosslessPng(page, outDir, view);
+        console.log(`  captured ${view.name} (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`);
+
+        let currentBloom = view.bloom;
+        let bloomOffPngBytes = null;
+        if (view.bloomTogglePair) {
+          const pairedView = viewByName.get(view.bloomTogglePair);
+          setViewLabel(pairedView.name);
+          const pairStartedAt = Date.now();
+          await toggleBloomInSettings(page, pairedView.bloom);
+          currentBloom = pairedView.bloom;
+          const pairCapture = await captureLosslessPng(page, outDir, pairedView, {
+            returnBytes: Boolean(view.uiBloomPair),
           });
-          if (bloomOffPngBytes) {
-            const visibilityDelta = computePngRoiColorDrift(
-              offCapture.pngBytes,
-              bloomOffPngBytes,
-              UI_OVERLAY_ROI,
+          if (view.uiBloomPair) {
+            views[pairedView.name] = pairCapture.entry;
+            bloomOffPngBytes = pairCapture.pngBytes;
+          } else {
+            views[pairedView.name] = pairCapture;
+          }
+          console.log(
+            `  captured ${pairedView.name} (${((Date.now() - pairStartedAt) / 1000).toFixed(1)}s)`,
+          );
+        }
+
+        if (view.uiBloomPair) {
+          const uiOffView = viewByName.get(view.uiBloomPair.offView);
+          const uiOnView = viewByName.get(view.uiBloomPair.onView);
+          try {
+            if (currentBloom !== false) {
+              await toggleBloomInSettings(page, false);
+              currentBloom = false;
+            }
+            setViewLabel(uiOffView.name);
+            const uiOffStartedAt = Date.now();
+            await activateWaypointBeaconOverlay(page, UI_OVERLAY_WAYPOINT_QUERY);
+            const offCapture = await captureLosslessPng(page, outDir, uiOffView, {
+              returnBytes: true,
+            });
+            if (bloomOffPngBytes) {
+              const visibilityDelta = computePngRoiColorDrift(
+                offCapture.pngBytes,
+                bloomOffPngBytes,
+                UI_OVERLAY_ROI,
+              );
+              if (visibilityDelta.maxChannelDrift < 0.05) {
+                throw new Error(
+                  `3D UI waypoint beacon overlay was not visible in ROI ${JSON.stringify(UI_OVERLAY_ROI)} (maxChannelDrift=${visibilityDelta.maxChannelDrift})`,
+                );
+              }
+            }
+            views[uiOffView.name] = offCapture.entry;
+            uiPngBytes.off = offCapture.pngBytes;
+            console.log(
+              `  captured ${uiOffView.name} (${((Date.now() - uiOffStartedAt) / 1000).toFixed(1)}s)`,
             );
-            if (visibilityDelta.maxChannelDrift < 0.05) {
+
+            setViewLabel(uiOnView.name);
+            const uiOnStartedAt = Date.now();
+            await toggleBloomInSettings(page, true);
+            currentBloom = true;
+            const onCapture = await captureLosslessPng(page, outDir, uiOnView, {
+              returnBytes: true,
+            });
+            views[uiOnView.name] = onCapture.entry;
+            uiPngBytes.on = onCapture.pngBytes;
+            console.log(
+              `  captured ${uiOnView.name} (${((Date.now() - uiOnStartedAt) / 1000).toFixed(1)}s)`,
+            );
+          } finally {
+            await clearWaypointBeaconOverlay(page);
+          }
+        }
+
+        if (view.lowPresetPair) {
+          const lowPresetView = viewByName.get(view.lowPresetPair);
+          setViewLabel(lowPresetView.name);
+          const lowStartedAt = Date.now();
+          try {
+            await setGraphicsPresetInSettings(page, lowPresetView.preset ?? 'low');
+            const activePreset = await page.evaluate(
+              (key) => window.localStorage.getItem(key),
+              GRAPHICS_STORAGE_KEYS.preset,
+            );
+            if (activePreset !== 'low') {
               throw new Error(
-                `3D UI waypoint beacon overlay was not visible in ROI ${JSON.stringify(UI_OVERLAY_ROI)} (maxChannelDrift=${visibilityDelta.maxChannelDrift})`,
+                `Expected ${GRAPHICS_STORAGE_KEYS.preset} to equal "low", got "${activePreset}"`,
               );
             }
+            views[lowPresetView.name] = await captureLosslessPng(page, outDir, lowPresetView);
+            console.log(
+              `  captured ${lowPresetView.name} (${((Date.now() - lowStartedAt) / 1000).toFixed(1)}s)`,
+            );
+          } finally {
+            await setGraphicsPresetInSettings(page, 'high');
           }
-          views[uiOffView.name] = offCapture.entry;
-          uiPngBytes.off = offCapture.pngBytes;
-          console.log(
-            `  captured ${uiOffView.name} (${((Date.now() - uiOffStartedAt) / 1000).toFixed(1)}s)`,
-          );
-
-          setActiveLabel(uiOnView.name);
-          const uiOnStartedAt = Date.now();
-          await toggleBloomInSettings(page, true);
-          currentBloom = true;
-          const onCapture = await captureLosslessPng(page, outDir, uiOnView, {
-            returnBytes: true,
-          });
-          views[uiOnView.name] = onCapture.entry;
-          uiPngBytes.on = onCapture.pngBytes;
-          console.log(
-            `  captured ${uiOnView.name} (${((Date.now() - uiOnStartedAt) / 1000).toFixed(1)}s)`,
-          );
-        } finally {
-          await clearWaypointBeaconOverlay(page);
-        }
-      }
-
-      if (view.lowPresetPair) {
-        const lowPresetView = viewByName.get(view.lowPresetPair);
-        setActiveLabel(lowPresetView.name);
-        const lowStartedAt = Date.now();
-        try {
-          await setGraphicsPresetInSettings(page, lowPresetView.preset ?? 'low');
-          const activePreset = await page.evaluate(
+          const restoredPreset = await page.evaluate(
             (key) => window.localStorage.getItem(key),
             GRAPHICS_STORAGE_KEYS.preset,
           );
-          if (activePreset !== 'low') {
+          if (restoredPreset !== 'high') {
             throw new Error(
-              `Expected ${GRAPHICS_STORAGE_KEYS.preset} to equal "low", got "${activePreset}"`,
+              `Expected ${GRAPHICS_STORAGE_KEYS.preset} to be restored to "high", got "${restoredPreset}"`,
             );
           }
-          views[lowPresetView.name] = await captureLosslessPng(page, outDir, lowPresetView);
-          console.log(
-            `  captured ${lowPresetView.name} (${((Date.now() - lowStartedAt) / 1000).toFixed(1)}s)`,
-          );
-        } finally {
-          await setGraphicsPresetInSettings(page, 'high');
         }
-        const restoredPreset = await page.evaluate(
-          (key) => window.localStorage.getItem(key),
-          GRAPHICS_STORAGE_KEYS.preset,
-        );
-        if (restoredPreset !== 'high') {
-          throw new Error(
-            `Expected ${GRAPHICS_STORAGE_KEYS.preset} to be restored to "high", got "${restoredPreset}"`,
-          );
-        }
+      } catch (err) {
+        await captureFailureScreenshots([page], {
+          name: `lighting-capture-failure-${activeViewLabel}`,
+          evidenceDir: outDir,
+        });
+        throw err;
       }
     }
   } finally {
@@ -467,15 +506,21 @@ export async function runLightingCapture(options = {}) {
   try {
     const viewByName = new Map(LIGHTING_VIEWS.map((view) => [view.name, view]));
     const primaryViews = LIGHTING_VIEWS.filter((view) => !view.pairedFrom);
-    await captureViewBatch(
-      browser,
-      server.origin,
+    await runWorkerShardedBatch(
       primaryViews,
-      viewByName,
-      outDir,
-      unorderedViews,
-      uiPngBytes,
-      errors,
+      (batch, workerIndex) =>
+        captureViewBatch(
+          browser,
+          server.origin,
+          batch,
+          viewByName,
+          outDir,
+          unorderedViews,
+          uiPngBytes,
+          errors,
+          workerIndex,
+        ),
+      { workerCount: WORKER_COUNT },
     );
   } finally {
     await browser.close();
@@ -545,7 +590,7 @@ export async function runLightingCapture(options = {}) {
     console.log(formatMetricDiff(diff));
   }
 
-  if (assertBudgets && !evaluation.passed) {
+  if (shouldFailLightingCapture({ assertBudgets, evaluation, errors })) {
     process.exitCode = 1;
   }
 
