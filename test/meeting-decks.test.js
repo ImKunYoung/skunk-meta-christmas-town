@@ -3077,3 +3077,333 @@ test('receiving a meeting_deck packet for an inactive room does not clear shared
     globalThis.Image = prevImage;
   }
 });
+
+test('PDF deck upload wires AbortSignal, transitions to uploading phase, and cancels cleanly on Cancel click, zone exit, reset, and Escape', async () => {
+  const { MESSAGES_EN_MEETING } = await import('../src/i18n-en-meeting.js');
+  const { MESSAGES_KO_MEETING } = await import('../src/i18n-ko-meeting.js');
+  assert.equal(
+    MESSAGES_EN_MEETING['meeting.deckPdfUploading'],
+    'Uploading {count} slides to room…',
+  );
+  assert.equal(
+    MESSAGES_KO_MEETING['meeting.deckPdfUploading'],
+    '방에 슬라이드 {count}장 업로드 중…',
+  );
+
+  let activeElement = null;
+  const fakeDoc = {
+    get activeElement() {
+      return activeElement;
+    },
+    contains() {
+      return true;
+    },
+  };
+  const makeEl = (id) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    const el = {
+      id,
+      hidden: id.includes('pdf') || id.includes('error') || id === 'meeting-deck-panel',
+      disabled: false,
+      textContent: '',
+      value: '',
+      files: [],
+      dataset: {},
+      style: {},
+      ownerDocument: fakeDoc,
+      parentNode: null,
+      contains(node) {
+        return node === el || (Array.isArray(el._children) && el._children.includes(node));
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatch(type, event = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn(event);
+        }
+      },
+      setAttribute(name, val) {
+        attrs.set(name, String(val));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      hasAttribute(name) {
+        return attrs.has(name);
+      },
+      focus() {
+        el.focusCount = (el.focusCount ?? 0) + 1;
+        activeElement = el;
+      },
+      replaceChildren() {},
+    };
+    return el;
+  };
+
+  const ids = [
+    'meeting-deck-toggle',
+    'meeting-deck-panel',
+    'meeting-slide-deck-upload',
+    'meeting-slide-deck-input',
+    'meeting-slide-deck-error',
+    'meeting-deck-pdf-cap',
+    'meeting-deck-pdf-cap-label',
+    'meeting-deck-pdf-cap-confirm',
+    'meeting-deck-pdf-cap-cancel',
+    'meeting-deck-pdf-progress',
+    'meeting-deck-pdf-name',
+    'meeting-deck-pdf-cancel',
+    'meeting-deck-pdf-bar-track',
+    'meeting-deck-pdf-bar-fill',
+    'meeting-deck-pdf-status',
+    'meeting-deck-pdf-bytes',
+    'meeting-deck-pdf-truncated',
+    'meeting-deck-pdf-truncated-label',
+  ];
+  const elements = new Map(ids.map((id) => [id, makeEl(id)]));
+  elements.get('meeting-deck-pdf-cap')._children = [
+    elements.get('meeting-deck-pdf-cap-confirm'),
+    elements.get('meeting-deck-pdf-cap-cancel'),
+  ];
+  elements.get('meeting-deck-pdf-progress')._children = [elements.get('meeting-deck-pdf-cancel')];
+
+  const politeAnnouncements = [];
+  let activeRasterizeHandler = null;
+  let activeFetchHandler = null;
+  let currentZone = CONSEJO;
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => null,
+    getElementById: (id) => elements.get(id) ?? null,
+    getActiveZone: () => currentZone,
+    getSelf: () => ({ id: 'p1', name: 'Ana' }),
+    getRoomId: () => 'main',
+    getSessionToken: () => 'tok-pdf-abort',
+    announcer: {
+      announcePolite: (text) => politeAnnouncements.push(text),
+      announceAssertive: () => {},
+    },
+    rasterizePdf: (file, opts) => activeRasterizeHandler(file, opts),
+    fetchFn: (url, init) => activeFetchHandler(url, init),
+  });
+  runtime.setActiveZone(CONSEJO);
+
+  const deckPanelEl = elements.get('meeting-deck-panel');
+  const inputEl = elements.get('meeting-slide-deck-input');
+  const uploadEl = elements.get('meeting-slide-deck-upload');
+  const errorEl = elements.get('meeting-slide-deck-error');
+  const capEl = elements.get('meeting-deck-pdf-cap');
+  const progressEl = elements.get('meeting-deck-pdf-progress');
+  const barTrackEl = elements.get('meeting-deck-pdf-bar-track');
+  const barFillEl = elements.get('meeting-deck-pdf-bar-fill');
+  const statusEl = elements.get('meeting-deck-pdf-status');
+  const cancelEl = elements.get('meeting-deck-pdf-cancel');
+
+  const pdfFile = { name: 'Q4-Festival-Roadmap.pdf', type: 'application/pdf' };
+  const samplePayload = {
+    title: 'Q4 Festival Roadmap',
+    slides: Array.from({ length: 3 }, (_, idx) => ({
+      kind: 'image',
+      title: `Slide ${idx + 1}`,
+      alt: '',
+      mimeType: 'image/webp',
+      data: VALID_WEBP_BYTES.toString('base64'),
+    })),
+  };
+
+  // 1. Two-phase transition + Cancel during in-flight HTTP POST aborts signal and ignores late error response.
+  let fetchStartedResolve;
+  const fetchStarted = new Promise((resolve) => {
+    fetchStartedResolve = resolve;
+  });
+  let resolveFetch;
+  let capturedSignal = null;
+  let phaseDuringFetch = null;
+  let statusDuringFetch = null;
+  let ariaNowDuringFetch = null;
+  let cancelDisabledDuringFetch = null;
+
+  activeRasterizeHandler = async (_file, { onProgress }) => {
+    onProgress({
+      currentPage: 3,
+      totalPages: 3,
+      sourcePages: 3,
+      totalBytes: 1.5 * 1024 * 1024,
+      maxBytes: MEETING_DECK_MAX_TOTAL_BYTES,
+      truncated: false,
+      fileName: pdfFile.name,
+    });
+    assert.equal(progressEl.dataset.phase, 'rendering');
+    assert.equal(barTrackEl.dataset.phase, 'rendering');
+    assert.equal(barTrackEl.getAttribute('aria-valuenow'), '100');
+    assert.equal(statusEl.textContent, 'Rendering page 3 of 3 locally…');
+    return { ok: true, payload: samplePayload };
+  };
+
+  activeFetchHandler = (_url, init) => {
+    capturedSignal = init?.signal ?? null;
+    phaseDuringFetch = progressEl.dataset.phase;
+    statusDuringFetch = statusEl.textContent;
+    ariaNowDuringFetch = barTrackEl.getAttribute('aria-valuenow');
+    cancelDisabledDuringFetch = cancelEl.disabled;
+    fetchStartedResolve();
+    return new Promise((resolve) => {
+      resolveFetch = resolve;
+    });
+  };
+
+  inputEl.files = [pdfFile];
+  inputEl.dispatch('change');
+  await fetchStarted;
+
+  assert.ok(capturedSignal instanceof AbortSignal, 'expected AbortSignal passed to fetchFn');
+  assert.equal(capturedSignal.aborted, false);
+  assert.equal(phaseDuringFetch, 'uploading');
+  assert.equal(barTrackEl.dataset.phase, 'uploading');
+  assert.equal(ariaNowDuringFetch, null);
+  assert.equal(barFillEl.style.width, '100%');
+  assert.equal(statusDuringFetch, 'Uploading 3 slides to room…');
+  assert.equal(cancelDisabledDuringFetch, false);
+
+  cancelEl.dispatch('click');
+  assert.equal(capturedSignal.aborted, true);
+  assert.equal(progressEl.hidden, true);
+  assert.equal(uploadEl.disabled, false);
+  assert.ok(politeAnnouncements.includes(translateHud('meeting.deckPdfCancelledAnnounce')));
+
+  // Even if fetch resolves late with an error status after abort, error UI must not be updated.
+  resolveFetch({
+    ok: false,
+    status: 500,
+    async json() {
+      return { error: 'deck_failed' };
+    },
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(errorEl.textContent, '');
+
+  // 2. Leaving a meeting zone during page-cap confirmation resolves false, hides banner, and unlocks upload.
+  politeAnnouncements.length = 0;
+  let capPromiseResult = null;
+  let capShownResolve;
+  const capShown = new Promise((resolve) => {
+    capShownResolve = resolve;
+  });
+  activeRasterizeHandler = async (_file, { onPageCapExceeded }) => {
+    const p = onPageCapExceeded({
+      totalPages: 35,
+      maxSlides: MEETING_DECK_MAX_SLIDES,
+      fileName: pdfFile.name,
+    });
+    capShownResolve();
+    capPromiseResult = await p;
+    return { ok: false, error: 'pdf_cancelled' };
+  };
+
+  inputEl.files = [pdfFile];
+  inputEl.dispatch('change');
+  await capShown;
+  assert.equal(capEl.hidden, false);
+  assert.equal(uploadEl.disabled, true);
+
+  currentZone = null;
+  runtime.setActiveZone(null);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(capPromiseResult, false);
+  assert.equal(capEl.hidden, true);
+  assert.equal(uploadEl.disabled, false);
+  assert.equal(politeAnnouncements.length, 0);
+
+  // Verify deckUploadInFlight is unlocked by starting a new upload in MIRADOR.
+  currentZone = MIRADOR;
+  runtime.setActiveZone(MIRADOR);
+  let secondFetchCalls = 0;
+  activeRasterizeHandler = async () => ({ ok: true, payload: samplePayload });
+  activeFetchHandler = async () => {
+    secondFetchCalls += 1;
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { ok: true };
+      },
+    };
+  };
+  inputEl.files = [pdfFile];
+  inputEl.dispatch('change');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(secondFetchCalls, 1);
+
+  // 3. Pressing Escape while #meeting-deck-pdf-cap is open cancels cap prompt before closing deck panel
+  //    and returns focus to #meeting-slide-deck-upload.
+  runtime.controller.setDeckPanelOpen(true);
+  assert.equal(deckPanelEl.hidden, false);
+  let escapeCapResult = null;
+  let escapeCapShownResolve;
+  const escapeCapShown = new Promise((resolve) => {
+    escapeCapShownResolve = resolve;
+  });
+  activeRasterizeHandler = async (_file, { onPageCapExceeded }) => {
+    const p = onPageCapExceeded({
+      totalPages: 24,
+      maxSlides: MEETING_DECK_MAX_SLIDES,
+      fileName: pdfFile.name,
+    });
+    escapeCapShownResolve();
+    escapeCapResult = await p;
+    return { ok: false, error: 'pdf_cancelled' };
+  };
+
+  uploadEl.focusCount = 0;
+  inputEl.files = [pdfFile];
+  inputEl.dispatch('change');
+  await escapeCapShown;
+  assert.equal(capEl.hidden, false);
+
+  assert.equal(runtime.handleEscape(), true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(escapeCapResult, false);
+  assert.equal(capEl.hidden, true);
+  assert.equal(deckPanelEl.hidden, false);
+  assert.equal(uploadEl.disabled, false);
+  assert.equal(activeElement, uploadEl);
+  assert.ok(uploadEl.focusCount >= 1);
+
+  // Second Escape closes the deck panel.
+  assert.equal(runtime.handleEscape(), true);
+  assert.equal(deckPanelEl.hidden, true);
+
+  // 4. Calling runtime.reset() aborts an in-flight upload and cleans up UI state.
+  let resetFetchStartedResolve;
+  const resetFetchStarted = new Promise((resolve) => {
+    resetFetchStartedResolve = resolve;
+  });
+  let resetSignal = null;
+  activeRasterizeHandler = async () => ({ ok: true, payload: samplePayload });
+  activeFetchHandler = (_url, init) => {
+    resetSignal = init?.signal ?? null;
+    resetFetchStartedResolve();
+    return new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('AbortError')));
+    });
+  };
+  inputEl.files = [pdfFile];
+  inputEl.dispatch('change');
+  await resetFetchStarted;
+  assert.equal(progressEl.hidden, false);
+  assert.equal(resetSignal?.aborted, false);
+
+  runtime.reset();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(resetSignal?.aborted, true);
+  assert.equal(progressEl.hidden, true);
+  assert.equal(uploadEl.disabled, false);
+  assert.equal(errorEl.textContent, '');
+});

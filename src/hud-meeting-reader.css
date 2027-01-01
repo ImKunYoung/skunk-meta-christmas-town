@@ -614,6 +614,29 @@
   background: #2dd4bf;
   transition: width 160ms ease;
 }
+@keyframes meeting-deck-pdf-upload-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+.meeting-deck-pdf-track[data-phase="uploading"] .meeting-deck-pdf-fill {
+  width: 100%;
+  background: linear-gradient(90deg, #14b8a6 0%, #57f1db 50%, #14b8a6 100%);
+  background-size: 200% 100%;
+  animation: meeting-deck-pdf-upload-shimmer 1.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .meeting-deck-pdf-fill {
+    transition: none;
+  }
+  .meeting-deck-pdf-track[data-phase="uploading"] .meeting-deck-pdf-fill {
+    animation: none;
+    background: #2dd4bf;
+  }
+}
 .meeting-deck-pdf-meta {
   display: flex;
   flex-wrap: wrap;
