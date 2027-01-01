@@ -21,6 +21,7 @@ import {
   getFloorBounds,
   gothicModules as gothicModuleDefs,
   meetingScreens as meetingScreenDefs,
+  npcs as npcDefs,
   overlays as overlayDefs,
   wizardingModules as wizardingModuleDefs,
 } from '../shared/navigation.js';
@@ -185,8 +186,8 @@ export function createDistrictSystemsLoader(
     init() {
       if (disposed) return Promise.resolve({ transit: null, npcs: null });
       if (initPromise) return initPromise;
-      const pending = Promise.all([ensureTransitSystem(), ensureNpcSystem()]).then(
-        ([transit, npcs]) => ({ transit, npcs }),
+      const pending = ensureTransitSystem().then(
+        (transit) => ({ transit, npcs: npcSystem }),
         (error) => {
           if (initPromise === pending) {
             initPromise = null;
@@ -196,6 +197,10 @@ export function createDistrictSystemsLoader(
       );
       initPromise = pending;
       return pending;
+    },
+    syncNpcs() {
+      if (disposed) return Promise.resolve(null);
+      return ensureNpcSystem();
     },
     dispose() {
       if (disposed) return;
@@ -2025,6 +2030,10 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     get alebrijes() {
       return alebrijes;
+    },
+    syncNpcs(defs = npcDefs) {
+      if (disposed || !defs?.length) return Promise.resolve(npcSystem);
+      return districtSystems.syncNpcs();
     },
     syncAlebrijes(defs = alebrijeDefs) {
       if (!defs?.length) return Promise.resolve(alebrijes);

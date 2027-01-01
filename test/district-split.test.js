@@ -7,6 +7,7 @@ import district from '../shared/district.json' with { type: 'json' };
 import {
   benchCount as serverBenchCount,
   eventCount as serverEventCount,
+  npcCount as serverNpcCount,
 } from '../shared/navigation.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
@@ -77,9 +78,10 @@ function createMiddlewareFetcher(server) {
   };
 }
 
-test('shared/navigation.js exports benchCount and eventCount matching district.json', () => {
+test('shared/navigation.js exports benchCount, eventCount, and npcCount matching district.json', () => {
   assert.equal(serverBenchCount, district.benches.length);
   assert.equal(serverEventCount, district.events.length);
+  assert.equal(serverNpcCount, district.npcs.length);
 });
 
 test('loadDistrictArrival hydrates arrival exports without loading walks or quads, then loadDistrictNav hydrates full navigation', async () => {
@@ -116,15 +118,12 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
       assert.equal(mod.spots[0].id, district.spots[0].id);
       assert.equal(mod.spots[0].kind, district.spots[0].kind);
       assert.equal(mod.spots[0].event, district.spots[0].event);
-      assert.equal(mod.npcs.length, district.npcs.length);
-      assert.equal(mod.npcs[0].id, district.npcs[0].id);
-      assert.equal(mod.npcs[0].hat, district.npcs[0].hat);
-      assert.equal(mod.npcs[0].prop, district.npcs[0].prop);
-      assert.ok(Array.isArray(mod.npcs[0].path[0]), 'expected expanded 3D NPC path points');
+      assert.equal(mod.npcs.length, 0, 'npcs must remain empty after loadDistrictArrival()');
       assert.equal(mod.fountains.length, district.fountains.length);
       assert.equal(mod.doorwayCount, district.entrances.length);
       assert.equal(mod.benchCount, district.benches.length);
       assert.equal(mod.eventCount, district.events.length);
+      assert.equal(mod.npcCount, district.npcs.length);
       const navCorePath = path.join(rootDir, 'shared', 'navigation-core.js');
       const isNavCoreEvaluated = () =>
         [...(server.moduleGraph.getModulesByFile(navCorePath) ?? [])].some((m) =>
@@ -198,23 +197,50 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
         'allTransitPlatforms must remain intact after loadDistrictNav()',
       );
 
-      // loadDistrict() reuses cached arrival and nav promises without extra fetches.
+      // loadDistrictNpcs() deduplicates concurrent calls and hydrates all NPCs + patrol paths.
+      const [npcs1, npcs2] = await Promise.all([mod.loadDistrictNpcs(), mod.loadDistrictNpcs()]);
+      assert.equal(npcs1, npcs2, 'loadDistrictNpcs must deduplicate concurrent calls');
+      assert.deepEqual(requestedUrls, [
+        '/assets/district-arrival.json',
+        '/assets/district-arrival.bin',
+        '/assets/district-nav.json',
+        '/assets/district-nav.bin',
+        '/assets/district-npcs.json',
+        '/assets/district-npcs.bin',
+      ]);
+      assert.equal(
+        responseHeaders.get('/assets/district-npcs.bin')?.get('content-type'),
+        'application/octet-stream',
+      );
+      assert.equal(
+        responseHeaders.get('/assets/district-npcs.bin')?.get('cache-control'),
+        'no-store',
+      );
+      assert.equal(mod.npcs.length, district.npcs.length);
+      assert.equal(mod.npcs[0].id, district.npcs[0].id);
+      assert.equal(mod.npcs[0].hat, district.npcs[0].hat);
+      assert.equal(mod.npcs[0].prop, district.npcs[0].prop);
+      assert.ok(Array.isArray(mod.npcs[0].path[0]), 'expected expanded 3D NPC path points');
+
+      // loadDistrict() reuses cached arrival, nav, and npcs promises without extra fetches.
       const combined = await mod.loadDistrict();
-      assert.equal(requestedUrls.length, 4);
+      assert.equal(requestedUrls.length, 6);
       assert.equal(combined.spots.length, district.spots.length);
       assert.equal(combined.walks.length, district.walks.length);
+      assert.equal(combined.npcs.length, district.npcs.length);
     } finally {
       globalThis.fetch = prevFetch;
     }
   });
 });
 
-test('loadDistrictArrival and loadDistrictNav clear cached promises on fetch failure so retries succeed', async () => {
+test('loadDistrictArrival, loadDistrictNav, and loadDistrictNpcs clear cached promises on fetch failure so retries succeed', async () => {
   const prevFetch = globalThis.fetch;
   await withDevNavClient(async ({ server, mod }) => {
     const middlewareFetch = createMiddlewareFetcher(server);
     let arrivalAttempts = 0;
     let navAttempts = 0;
+    let npcsAttempts = 0;
     globalThis.fetch = async (url) => {
       const target = String(url);
       if (target === '/assets/district-arrival.json') {
@@ -224,6 +250,10 @@ test('loadDistrictArrival and loadDistrictNav clear cached promises on fetch fai
       if (target === '/assets/district-nav.json') {
         navAttempts += 1;
         if (navAttempts === 1) return { ok: false, status: 502 };
+      }
+      if (target === '/assets/district-npcs.json') {
+        npcsAttempts += 1;
+        if (npcsAttempts === 1) return { ok: false, status: 504 };
       }
       return middlewareFetch(target);
     };
@@ -236,12 +266,19 @@ test('loadDistrictArrival and loadDistrictNav clear cached promises on fetch fai
       await mod.loadDistrictArrival();
       assert.equal(arrivalAttempts, 2);
       assert.equal(mod.spots.length, district.spots.length);
+      assert.equal(mod.npcCount, district.npcs.length);
+      assert.equal(mod.npcs.length, 0);
 
       await assert.rejects(() => mod.loadDistrictNav(), /Failed to fetch district data \(502\)/);
       await mod.loadDistrictNav();
       assert.equal(navAttempts, 2);
       assert.equal(mod.walks.length, district.walks.length);
       assert.equal(mod.regionAt(0, 74, 0.9)?.[0], 'Plaza of Memories');
+
+      await assert.rejects(() => mod.loadDistrictNpcs(), /Failed to fetch district data \(504\)/);
+      await mod.loadDistrictNpcs();
+      assert.equal(npcsAttempts, 2);
+      assert.equal(mod.npcs.length, district.npcs.length);
     } finally {
       globalThis.fetch = prevFetch;
     }

@@ -4,7 +4,7 @@ import {
   doorwayCount,
   eventCount,
   meetingScreens as meetingScreenDefs,
-  npcs as npcDefs,
+  npcCount,
   spots as spotDefs,
 } from '../shared/navigation.js';
 import { getLocale } from './i18n-core.js';
@@ -21,7 +21,6 @@ const CANVAS_HEIGHT = Math.round(CANVAS_WIDTH * (SCREEN_HEIGHT_M / SCREEN_WIDTH_
  * Pressing [E] cycles live canvas-rendered slides right on the 3D conference room wall!
  */
 function buildPresentationSlides(locale = getLocale()) {
-  const npcCount = npcDefs.length;
   const cafeCount = spotDefs.filter((s) => s.kind === 'cafe').length;
   const entranceCount = doorwayCount;
 

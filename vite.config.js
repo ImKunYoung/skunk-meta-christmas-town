@@ -46,6 +46,22 @@ const DISTRICT_ASSETS = [
     contentType: 'application/octet-stream',
   },
   {
+    key: 'npcs',
+    virtualId: 'virtual:district-npcs-url',
+    devPath: '/assets/district-npcs.json',
+    filePrefix: 'district-npcs',
+    ext: 'json',
+    contentType: JSON_CONTENT_TYPE,
+  },
+  {
+    key: 'npcsBin',
+    virtualId: 'virtual:district-npcs-bin-url',
+    devPath: '/assets/district-npcs.bin',
+    filePrefix: 'district-npcs',
+    ext: 'bin',
+    contentType: 'application/octet-stream',
+  },
+  {
     key: 'ko',
     virtualId: 'virtual:district-ko-url',
     devPath: '/assets/district-ko.json',
@@ -135,7 +151,9 @@ function readCityGlbMetadata(base = '/') {
 }
 
 const ARRIVAL_BINARY_MAGIC = 0x31524143; // 'CAR1' little-endian
-const ARRIVAL_BINARY_HEADER_BYTES = 16;
+const ARRIVAL_BINARY_HEADER_BYTES = 12;
+const NPCS_BINARY_MAGIC = 0x31504e43; // 'CNP1' little-endian
+const NPCS_BINARY_HEADER_BYTES = 8;
 const NAV_BINARY_MAGIC = 0x31564e43; // 'CNV1' little-endian
 const NAV_BINARY_HEADER_BYTES = 24;
 const WALK_AXIS_FLAGS = new Map([
@@ -172,11 +190,10 @@ function writeDeltaPoints(out, points) {
   }
 }
 
-function packArrivalBinaryPolylines({ transit, npcs }) {
+function packArrivalBinaryPolylines({ transit }) {
   const body = [];
   const hasTrolley = transit?.trolley ? 1 : 0;
   const cablecars = Array.isArray(transit?.cablecars) ? transit.cablecars : [];
-  const npcList = Array.isArray(npcs) ? npcs : [];
 
   if (hasTrolley) {
     writeDeltaPoints(body, transit.trolley.points);
@@ -184,17 +201,30 @@ function packArrivalBinaryPolylines({ transit, npcs }) {
   for (let i = 0; i < cablecars.length; i++) {
     writeDeltaPoints(body, cablecars[i].points);
   }
-  for (let i = 0; i < npcList.length; i++) {
-    writeDeltaPoints(body, npcList[i].path);
-  }
 
   const buffer = Buffer.allocUnsafe(ARRIVAL_BINARY_HEADER_BYTES + body.length);
   buffer.writeUInt32LE(ARRIVAL_BINARY_MAGIC, 0);
   buffer.writeUInt32LE(hasTrolley, 4);
   buffer.writeUInt32LE(cablecars.length, 8);
-  buffer.writeUInt32LE(npcList.length, 12);
   for (let i = 0; i < body.length; i++) {
     buffer[ARRIVAL_BINARY_HEADER_BYTES + i] = body[i];
+  }
+  return buffer;
+}
+
+function packNpcBinaryPolylines(npcs) {
+  const body = [];
+  const npcList = Array.isArray(npcs) ? npcs : [];
+
+  for (let i = 0; i < npcList.length; i++) {
+    writeDeltaPoints(body, npcList[i].path);
+  }
+
+  const buffer = Buffer.allocUnsafe(NPCS_BINARY_HEADER_BYTES + body.length);
+  buffer.writeUInt32LE(NPCS_BINARY_MAGIC, 0);
+  buffer.writeUInt32LE(npcList.length, 4);
+  for (let i = 0; i < body.length; i++) {
+    buffer[NPCS_BINARY_HEADER_BYTES + i] = body[i];
   }
   return buffer;
 }
@@ -410,18 +440,19 @@ function buildPrunedDistrictAsset() {
       })
     : [];
 
+  const { table: npcStrings, intern: internNpcString } = createStringInterner();
   const compactNpcs = Array.isArray(data.npcs)
     ? data.npcs.map((npc) => {
         const tuple = [
           npc.id,
           npc.name,
-          internArrivalString(npc.color),
-          internArrivalString(npc.hat),
-          internArrivalString(npc.prop),
+          internNpcString(npc.color),
+          internNpcString(npc.hat),
+          internNpcString(npc.prop),
           npc.floor,
           npc.speed,
         ];
-        if (npc.sound !== undefined) tuple.push(internArrivalString(npc.sound));
+        if (npc.sound !== undefined) tuple.push(internNpcString(npc.sound));
         return tuple;
       })
     : [];
@@ -483,19 +514,23 @@ function buildPrunedDistrictAsset() {
 
   const arrivalBinSource = packArrivalBinaryPolylines({
     transit: rawTransit,
-    npcs: data.npcs ?? [],
   });
 
   const arrivalData = {
     strings: arrivalStrings,
     spots: compactSpots,
-    npcs: compactNpcs,
     fountains: compactFountains,
     meetingScreens: compactMeetingScreens,
     transit: [compactTrolley, compactCablecars],
     doorwayCount,
     benchCount: Array.isArray(data.benches) ? data.benches.length : 0,
     eventCount: Array.isArray(data.events) ? data.events.length : 0,
+    npcCount: Array.isArray(data.npcs) ? data.npcs.length : 0,
+  };
+  const npcsBinSource = packNpcBinaryPolylines(data.npcs ?? []);
+  const npcsData = {
+    strings: npcStrings,
+    npcs: compactNpcs,
   };
   const navBinSource = packNavBinaryTables({
     walks: data.walks ?? [],
@@ -526,6 +561,8 @@ function buildPrunedDistrictAsset() {
     arrivalBin: createDistrictAsset('arrivalBin', arrivalBinSource),
     nav: createDistrictAsset('nav', JSON.stringify(navData)),
     navBin: createDistrictAsset('navBin', navBinSource),
+    npcs: createDistrictAsset('npcs', JSON.stringify(npcsData)),
+    npcsBin: createDistrictAsset('npcsBin', npcsBinSource),
     ko: createDistrictAsset('ko', JSON.stringify({ events: koEvents, alebrijes: koAlebrijes })),
   };
 }

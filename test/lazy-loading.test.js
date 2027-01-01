@@ -1268,7 +1268,7 @@ test('triggerInteraction finishes NPC talk after mid-load locale switches, handl
   assert.equal(sandbox.metNpcs.size, 0);
 });
 
-test('createDistrictSystemsLoader loads transit and npcs in parallel, applies latest scale/density/locale, reuses instances, and recovers from rejections', async () => {
+test('createDistrictSystemsLoader loads transit on init, defers npcs behind syncNpcs, applies latest scale/density/locale, reuses instances, and recovers from rejections', async () => {
   const scene = { id: 'scene' };
   const names = { id: 'names' };
   let pointScale = 360;
@@ -1301,16 +1301,12 @@ test('createDistrictSystemsLoader loads transit and npcs in parallel, applies la
   assert.equal(loader.transit, null);
   assert.equal(loader.npcs, null);
 
-  // Trigger init() twice concurrently -> both loaders run once in parallel
+  // Trigger init() twice concurrently -> only transit runs; npcs stay deferred behind syncNpcs()
   const p1 = loader.init();
   const p2 = loader.init();
   assert.equal(p2, p1, 'concurrent init() calls must share the same promise');
   assert.equal(transitCalls, 1);
-  assert.equal(npcCalls, 1);
-
-  // Simulate resize and quality change while dynamic imports are in flight
-  pointScale = 540;
-  particleDensity = 0.5;
+  assert.equal(npcCalls, 0, 'init() must defer npcs until syncNpcs()');
 
   resolveTransit({
     createTransitSystem(s) {
@@ -1319,6 +1315,23 @@ test('createDistrictSystemsLoader loads transit and npcs in parallel, applies la
       return inst;
     },
   });
+
+  const result = await p1;
+  assert.equal(result.transit, transitInstances[0]);
+  assert.equal(result.npcs, null);
+  assert.equal(loader.transit, transitInstances[0]);
+  assert.equal(loader.npcs, null);
+
+  // Trigger syncNpcs() twice concurrently -> loads npcs once and applies latest scale/density/locale
+  const np1 = loader.syncNpcs();
+  const np2 = loader.syncNpcs();
+  assert.equal(np2, np1, 'concurrent syncNpcs() calls must share the same promise');
+  assert.equal(npcCalls, 1);
+
+  // Simulate resize and quality change while dynamic import is in flight
+  pointScale = 540;
+  particleDensity = 0.5;
+
   resolveNpcs({
     createNpcSystem(s, n) {
       const inst = {
@@ -1340,22 +1353,21 @@ test('createDistrictSystemsLoader loads transit and npcs in parallel, applies la
     },
   });
 
-  const result = await p1;
-  assert.equal(result.transit, transitInstances[0]);
-  assert.equal(result.npcs, npcInstances[0]);
-  assert.equal(loader.transit, transitInstances[0]);
+  const mountedNpcs = await np1;
+  assert.equal(mountedNpcs, npcInstances[0]);
   assert.equal(loader.npcs, npcInstances[0]);
   assert.deepEqual(npcEvents, [['setScale', 540], ['setDensity', 0.5], ['refreshLocale']]);
 
-  // Repeated init() calls reuse the same instances without re-invoking loaders
+  // Repeated init() and syncNpcs() calls reuse the same instances without re-invoking loaders
   const repeated = await loader.init();
   assert.equal(repeated.transit, transitInstances[0]);
-  assert.equal(repeated.npcs, npcInstances[0]);
+  assert.equal(await loader.syncNpcs(), npcInstances[0]);
   assert.equal(transitCalls, 1);
   assert.equal(npcCalls, 1);
 
   // Simulated rejection of either dynamic import clears pending state so retry succeeds cleanly
   let failTransitOnce = true;
+  let failNpcsOnce = true;
   let retryTransitCalls = 0;
   let retryNpcCalls = 0;
   const retryLoader = createDistrictSystemsLoader(scene, names, {
@@ -1371,6 +1383,10 @@ test('createDistrictSystemsLoader loads transit and npcs in parallel, applies la
     },
     loadNpcs: async () => {
       retryNpcCalls += 1;
+      if (failNpcsOnce) {
+        failNpcsOnce = false;
+        throw new Error('simulated npcs chunk failure');
+      }
       return {
         createNpcSystem: () => ({
           kind: 'npcs-retry',
@@ -1384,17 +1400,23 @@ test('createDistrictSystemsLoader loads transit and npcs in parallel, applies la
 
   await assert.rejects(() => retryLoader.init(), /simulated transit chunk failure/);
   assert.equal(retryLoader.transit, null);
-  assert.ok(retryLoader.npcs, 'sibling npcSystem that succeeded remains available');
+  assert.equal(retryLoader.npcs, null);
   assert.equal(retryTransitCalls, 1);
-  assert.equal(retryNpcCalls, 1);
+  assert.equal(retryNpcCalls, 0);
 
   const recovered = await retryLoader.init();
   assert.equal(recovered.transit.kind, 'transit-retry');
-  assert.equal(recovered.npcs.kind, 'npcs-retry');
   assert.equal(retryTransitCalls, 2, 'failed transit loader must retry cleanly');
-  assert.equal(retryNpcCalls, 1, 'already-loaded npcSystem must not be re-instantiated on retry');
 
-  // Verify src/world.js has no static imports of npcs.js or transit.js and src/main.js awaits world.initDistrict()
+  await assert.rejects(() => retryLoader.syncNpcs(), /simulated npcs chunk failure/);
+  assert.equal(retryLoader.npcs, null);
+  assert.equal(retryNpcCalls, 1);
+
+  const recoveredNpcs = await retryLoader.syncNpcs();
+  assert.equal(recoveredNpcs.kind, 'npcs-retry');
+  assert.equal(retryNpcCalls, 2, 'failed npc loader must retry cleanly');
+
+  // Verify src/world.js has no static imports of npcs.js or transit.js and src/main.js wires syncNpcs after loadDistrictNpcs
   const [worldJs, mainJs] = await Promise.all([
     readFile(path.join(rootDir, 'src/world.js'), 'utf8'),
     readFile(path.join(rootDir, 'src/main.js'), 'utf8'),
@@ -1412,6 +1434,21 @@ test('createDistrictSystemsLoader loads transit and npcs in parallel, applies la
   assert.ok(
     mainJs.includes('await world.initDistrict();'),
     'src/main.js openDistrict() must await world.initDistrict() before enabling entry',
+  );
+  const hudSessionMatch = mainJs.match(
+    /const ensureHudSession = createSingleFlightLoader\([\s\S]*?createHudSession\(/,
+  );
+  assert.ok(hudSessionMatch, 'expected ensureHudSession in src/main.js');
+  assert.ok(
+    hudSessionMatch[0].includes('loadDistrictNpcs()') &&
+      hudSessionMatch[0].includes('world?.syncNpcs?.()'),
+    'ensureHudSession() must load district-npcs and call world?.syncNpcs?.() before createHudSession()',
+  );
+  const inviteMatch = mainJs.match(/function preloadInviteNav\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(inviteMatch, 'expected preloadInviteNav() in src/main.js');
+  assert.ok(
+    inviteMatch[0].includes('loadDistrictNpcs()') && inviteMatch[0].includes('world?.syncNpcs?.()'),
+    'preloadInviteNav() must load district-npcs and call world?.syncNpcs?.()',
   );
 });
 

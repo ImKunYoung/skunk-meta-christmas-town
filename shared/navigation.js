@@ -11,6 +11,7 @@ export const spots = district.spots ?? [];
 export const events = district.events ?? [];
 export const eventCount = events.length;
 export const npcs = district.npcs ?? [];
+export const npcCount = npcs.length;
 export const speakers = district.speakers ?? [];
 export const fountains = district.fountains ?? [];
 export const alebrijes = district.alebrijes ?? [];
@@ -43,6 +44,10 @@ export async function loadDistrictArrival() {
 }
 
 export async function loadDistrictNav() {
+  return district;
+}
+
+export async function loadDistrictNpcs() {
   return district;
 }
 

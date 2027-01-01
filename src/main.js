@@ -2,7 +2,13 @@ import './style.css';
 import districtKoUrl from 'virtual:district-ko-url';
 import { parseInviteSearch } from '../shared/invite-parse.js';
 import { MAX_FRAME_STEP_SECONDS } from '../shared/movement-constants.js';
-import { loadDistrictArrival, loadDistrictNav, regionAt, spots } from '../shared/navigation.js';
+import {
+  loadDistrictArrival,
+  loadDistrictNav,
+  loadDistrictNpcs,
+  regionAt,
+  spots,
+} from '../shared/navigation.js';
 import {
   DEFAULT_ROOM_ID,
   isAutoOverflowRoom,
@@ -1256,6 +1262,7 @@ const ensureHudSession = createSingleFlightLoader(
       import('./chat-reply-pin.css'),
       ensureArrivalMediaCheck(),
       loadDistrictNav(),
+      loadDistrictNpcs(),
       loadLocaleMessages(activeLocale === 'ko' ? 'ko' : 'en', 'hud'),
     ]).then(([{ createHudSession }, { mountHudShell }]) => {
       districtNavLoaded = true;
@@ -1263,6 +1270,7 @@ const ensureHudSession = createSingleFlightLoader(
       void world?.syncGothicCastle?.();
       void world?.syncWizardingVillage?.();
       void world?.syncAlebrijes?.();
+      void world?.syncNpcs?.();
       if (!hudSession) {
         const { hudRoot } = mountHudShell();
         hud = hudRoot;
@@ -1752,13 +1760,14 @@ function updateLoadProgress(progress) {
 
 function preloadInviteNav() {
   if (!hasCoordInvite(pendingInvite)) return;
-  void loadDistrictNav().then(
+  void Promise.all([loadDistrictNav(), loadDistrictNpcs()]).then(
     () => {
       districtNavLoaded = true;
       void world?.syncExpansionOverlays?.();
       void world?.syncGothicCastle?.();
       void world?.syncWizardingVillage?.();
       void world?.syncAlebrijes?.();
+      void world?.syncNpcs?.();
       updateInvitePreview();
     },
     () => {},

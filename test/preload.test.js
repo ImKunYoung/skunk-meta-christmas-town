@@ -169,6 +169,16 @@ function assertBuiltHtmlPreloads(html, jsChunks, assetFiles, label, base = '/') 
     `${label} must not reference or preload deferred district-nav binary sidecar`,
   );
   assert.equal(
+    /district-npcs-[0-9a-f]+\.json/.test(html),
+    false,
+    `${label} must not reference or preload deferred district-npcs JSON`,
+  );
+  assert.equal(
+    /district-npcs-[0-9a-f]+\.bin/.test(html),
+    false,
+    `${label} must not reference or preload deferred district-npcs binary sidecar`,
+  );
+  assert.equal(
     /district-ko-[0-9a-f]+\.json/.test(html),
     false,
     `${label} must not reference or preload deferred district-ko JSON`,

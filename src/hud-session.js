@@ -4806,7 +4806,7 @@ export function createHudSession(bridge) {
     }
 
     // In-range Coco Skeleton NPCs
-    const nearNpcs = world.npcs.nearbyNpcs(x, north, floor, 3.6);
+    const nearNpcs = world.npcs?.nearbyNpcs(x, north, floor, 3.6) ?? [];
     if (nearNpcs.length > 0 && typeof loadNpcDialogue === 'function') {
       const dialogueLocale = getLocale();
       if (!hasNpcDialogue(dialogueLocale)) {
@@ -13018,7 +13018,13 @@ export function createHudSession(bridge) {
   for (const id of saved.spots) discoveredSpots.add(id);
   for (const id of saved.events) triggeredEvents.add(id);
   for (const id of saved.npcs) metNpcs.add(id);
-  world.npcs?.syncMetNpcs?.(metNpcs);
+  if (world.npcs) {
+    world.npcs.syncMetNpcs?.(metNpcs);
+  } else {
+    void world.syncNpcs?.()?.then((npcSys) => {
+      npcSys?.syncMetNpcs?.(metNpcs);
+    });
+  }
   for (const id of saved.alebrijes) spottedAlebrijes.add(id);
   drawMap();
   syncVolumeControls();
