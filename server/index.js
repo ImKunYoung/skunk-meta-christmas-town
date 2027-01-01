@@ -243,15 +243,22 @@ export function createCityServer(publicOrigin = null, options = {}) {
     requireDeckSessionToken,
     gateChatAssetUpload,
     parseChatAssetBody,
-    (req, res) => {
-      const result = uploadChatAsset({
-        roomId: req.params.roomId,
-        sessionToken: res.locals.sessionToken,
-        body: req.body,
-      });
-      res
-        .status(result.status)
-        .json(result.error ? { error: result.error } : { attachment: result.attachment });
+    async (req, res) => {
+      try {
+        const result = await uploadChatAsset({
+          roomId: req.params.roomId,
+          sessionToken: res.locals.sessionToken,
+          body: req.body,
+        });
+        if (res.headersSent || res.writableEnded) return;
+        res
+          .status(result.status)
+          .json(result.error ? { error: result.error } : { attachment: result.attachment });
+      } catch {
+        if (!res.headersSent && !res.writableEnded) {
+          res.status(503).json({ error: 'unavailable' });
+        }
+      }
     },
   );
 
@@ -300,8 +307,11 @@ export function createCityServer(publicOrigin = null, options = {}) {
     },
     stop() {
       deckUploadRateLimiter.clear();
-      roomManager.close();
-      return new Promise((resolve) => http.close(resolve));
+      const closeResult = roomManager.close();
+      return Promise.all([
+        Promise.resolve(closeResult),
+        new Promise((resolve) => http.close(resolve)),
+      ]).then(() => {});
     },
   };
 }
