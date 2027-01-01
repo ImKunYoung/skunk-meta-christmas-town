@@ -58,6 +58,7 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
   <button id="photo-shutter" type="button" class="photo-btn photo-btn-shutter reflow-btn" aria-label="Shutter, take photo snapshot (Space)" data-i18n-aria-label="photo.shutterAria">
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
     <span id="photo-shutter-label" data-i18n="photo.shutter">Shutter</span>
+    <kbd id="photo-shutter-key" class="photo-key-badge" aria-hidden="true">Space</kbd>
   </button>
   <button id="photo-move-toggle" type="button" class="photo-btn photo-move-toggle reflow-btn" aria-pressed="false" aria-label="Move, toggle touch movement controls" data-i18n-aria-label="photo.moveToggleAria">
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
@@ -133,6 +134,7 @@ export function createHudPhotoController({
   isRiding = () => false,
   getPhotoMode,
   setPhotoMode,
+  getShutterKey = () => 'Space',
   getPhotoZoomFov = null,
   setPhotoZoomFov = null,
   photoModeController,
@@ -157,6 +159,7 @@ export function createHudPhotoController({
   }
   const photoShutter = get('photo-shutter');
   const photoShutterLabel = get('photo-shutter-label');
+  const photoShutterKey = get('photo-shutter-key');
   const photoTimerToggle = get('photo-timer-toggle');
   const photoZoom = get('photo-zoom');
   const photoZoomValue = get('photo-zoom-value');
@@ -227,17 +230,26 @@ export function createHudPhotoController({
       { captureBlocked, countdownRunning },
       { focusWorld, doc },
     );
+    const shutterKey = typeof getShutterKey === 'function' ? getShutterKey() : 'Space';
+    const useEnterShutter = shutterKey === 'Enter';
     if (photoShutter) {
       photoShutter.classList.toggle('is-cancelling', countdownRunning);
       photoShutter.setAttribute(
         'aria-label',
-        countdownRunning ? t('photo.cancelCountdownAria') : t('photo.shutterAria'),
+        countdownRunning
+          ? t('photo.cancelCountdownAria')
+          : t(useEnterShutter ? 'photo.shutterAriaEnter' : 'photo.shutterAria'),
       );
+      photoShutter.setAttribute('aria-keyshortcuts', countdownRunning ? 'Escape' : shutterKey);
     }
     if (photoShutterLabel) {
       photoShutterLabel.textContent = countdownRunning
         ? t('photo.cancelCountdown')
         : t('photo.shutter');
+    }
+    if (photoShutterKey) {
+      photoShutterKey.hidden = countdownRunning;
+      photoShutterKey.textContent = shutterKey;
     }
     if (photoTimerToggle) {
       photoTimerToggle.setAttribute('aria-pressed', String(photoTimerEnabled));

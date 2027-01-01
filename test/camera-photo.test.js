@@ -601,7 +601,7 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
   );
   assert.match(
     updatePhotoBlock[0],
-    /countdownRunning\s*\?\s*t\('photo\.cancelCountdownAria'\)\s*:\s*t\('photo\.shutterAria'\)/,
+    /countdownRunning\s*\?\s*t\('photo\.cancelCountdownAria'\)\s*:\s*t\((?:'photo\.shutterAria'|useEnterShutter\s*\?\s*'photo\.shutterAriaEnter'\s*:\s*'photo\.shutterAria')\)/,
     'updatePhotoUI must swap photoShutter aria-label during countdown',
   );
   assert.match(
@@ -791,7 +791,7 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
   // 3. Session state: coarsePointer toast branching and auto-collapse on Move & countdown
   assert.match(
     hudSrc,
-    /onAnnounce:\s*\(active\)\s*=>\s*\{[\s\S]*?coarsePointer\.matches\s*\?\s*'photo\.toastEnterDetailTouch'\s*:\s*'photo\.toastEnterDetail'/,
+    /onAnnounce:\s*\(active\)\s*=>\s*\{[\s\S]*?coarsePointer\.matches\s*\?\s*'photo\.toastEnterDetailTouch'\s*:\s*(?:'photo\.toastEnterDetail'|isSpaceBoundToPtt\(\)\s*\?\s*'photo\.toastEnterDetailEnter'\s*:\s*'photo\.toastEnterDetail')/,
     'onAnnounce must branch on coarsePointer.matches for touch-specific Photo Mode toast copy',
   );
   assert.match(

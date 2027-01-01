@@ -187,6 +187,13 @@ import {
   resolvePresenceAutoMute,
   syncPresenceSummary,
 } from './presence.js';
+import {
+  DEFAULT_PTT_KEY,
+  formatPttKeyLabel,
+  isValidPttKeyCode,
+  parseSavedPttKey,
+  RESERVED_PTT_KEYS,
+} from './ptt-key.js';
 import { createReconnectController } from './reconnect.js';
 import { closeRoomSocketGracefully, openRoomWebSocket } from './room-occupancy.js';
 import { createRoomTopicNoticeController } from './room-topic-notice.js';
@@ -813,23 +820,56 @@ export function createHudSession(bridge) {
   let controlsHelpToggle = null;
   let pttKeyController = null;
   const rawSavedPttKey = readStorage(AUDIO_STORAGE_KEYS.pttKey);
-  let activePttKey =
-    typeof rawSavedPttKey === 'string' && /^[A-Za-z][A-Za-z0-9]{0,31}$/.test(rawSavedPttKey)
+  const migratedInvalidPttKey =
+    typeof rawSavedPttKey === 'string' &&
+    rawSavedPttKey.length > 0 &&
+    !isValidPttKeyCode(rawSavedPttKey)
       ? rawSavedPttKey
-      : 'KeyB';
-  let activePttKeyLabel = '';
+      : null;
+  let activePttKey = parseSavedPttKey(rawSavedPttKey);
+  if (migratedInvalidPttKey) {
+    writeStorage(AUDIO_STORAGE_KEYS.pttKey, activePttKey);
+  }
+  let pttMigrationNotice = migratedInvalidPttKey
+    ? (() => {
+        const key = formatPttKeyLabel(DEFAULT_PTT_KEY);
+        if (migratedInvalidPttKey === 'KeyG') {
+          return {
+            titleKey: 'hud.pttKeyMigratedTitle',
+            detailKey: 'hud.pttKeyMigratedGhost',
+            params: { key },
+          };
+        }
+        if (RESERVED_PTT_KEYS.has(migratedInvalidPttKey)) {
+          return {
+            titleKey: 'hud.pttKeyMigratedTitle',
+            detailKey: 'hud.pttKeyMigratedReserved',
+            params: { oldKey: formatPttKeyLabel(migratedInvalidPttKey), key },
+          };
+        }
+        return {
+          titleKey: 'hud.pttKeyMigratedTitle',
+          detailKey: 'hud.pttKeyMigratedInvalid',
+          params: { key },
+        };
+      })()
+    : null;
+  let pttMigrationToastPending = Boolean(pttMigrationNotice);
   const getActivePttKey = () => activePttKey;
-  const getActivePttKeyLabel = () =>
-    activePttKeyLabel ||
-    (activePttKey === 'CapsLock' ? 'Caps Lock' : activePttKey.replace(/^(Key|Digit|Arrow)/, ''));
-  function applyPttKeySelection(code, label = '') {
-    activePttKey = typeof code === 'string' && code ? code : 'KeyB';
-    activePttKeyLabel = label;
+  const getActivePttKeyLabel = () => formatPttKeyLabel(activePttKey);
+  const getPttMigrationNotice = () =>
+    pttMigrationNotice ? t(pttMigrationNotice.detailKey, pttMigrationNotice.params) : '';
+  const isSpaceBoundToPtt = () => getSavedMicMode() === 'ptt' && activePttKey === 'Space';
+  function applyPttKeySelection(code) {
+    activePttKey = parseSavedPttKey(code);
+    pttMigrationNotice = null;
+    pttMigrationToastPending = false;
     writeStorage(AUDIO_STORAGE_KEYS.pttKey, activePttKey);
     getVoice()?.setPushToTalk(false);
     syncHudMicModeOptionLabel();
     pttKeyController?.sync();
     updateMicHint();
+    updatePhotoUI();
     renderMicStatus({ announce: false });
     controlsHelpModal.getInstance()?.syncPttKey?.();
   }
@@ -1691,6 +1731,7 @@ export function createHudSession(bridge) {
             isRiding: () => Boolean(riding),
             getPhotoMode: () => photoMode,
             setPhotoMode,
+            getShutterKey: () => (isSpaceBoundToPtt() ? 'Enter' : 'Space'),
             getPhotoZoomFov: () => photoZoomFov,
             setPhotoZoomFov: (fov) => {
               photoZoomFov = fov;
@@ -5487,10 +5528,12 @@ export function createHudSession(bridge) {
     },
     onAnnounce: (active) => {
       if (active) {
-        showToast(
-          t('photo.toastEnterTitle'),
-          t(coarsePointer.matches ? 'photo.toastEnterDetailTouch' : 'photo.toastEnterDetail'),
-        );
+        const detailKey = coarsePointer.matches
+          ? 'photo.toastEnterDetailTouch'
+          : isSpaceBoundToPtt()
+            ? 'photo.toastEnterDetailEnter'
+            : 'photo.toastEnterDetail';
+        showToast(t('photo.toastEnterTitle'), t(detailKey));
       } else {
         showToast(t('photo.toastExitTitle'), t('photo.toastExitDetail'));
       }
@@ -5865,6 +5908,7 @@ export function createHudSession(bridge) {
               getSavedMicMode,
               getActivePttKey,
               getActivePttKeyLabel,
+              getPttMigrationNotice,
               applyPttKeySelection,
               applyMicModeSelection,
               applyMicDeviceSelection,
@@ -10226,6 +10270,22 @@ export function createHudSession(bridge) {
       arrivalBackgroundInert.setActive(false);
       hud.hidden = false;
       document.body.classList.add('in-world');
+      if (pttMigrationToastPending && pttMigrationNotice) {
+        pttMigrationToastPending = false;
+        const notice = pttMigrationNotice;
+        showToast(t(notice.titleKey, notice.params), t(notice.detailKey, notice.params), {
+          scope: 'session',
+          key: 'ptt-key-migrated',
+          actionLabel: t('hud.settings'),
+          autoDismiss: true,
+          durationMs: 8000,
+          onAction: () => {
+            if (audioSettings && !audioSettings.open) {
+              overlayManager.open('audio-settings', { reason: 'pointer' });
+            }
+          },
+        });
+      }
       window.scrollTo(0, 0);
       updateAudioButton();
       hideConnectionBanner();
@@ -12011,12 +12071,17 @@ export function createHudSession(bridge) {
       toggleCameraView();
       return true;
     }
+    const currentPttKey = typeof getActivePttKey === 'function' ? getActivePttKey() : 'KeyB';
+    const spaceBoundToPtt =
+      typeof getSavedMicMode === 'function' &&
+      getSavedMicMode() === 'ptt' &&
+      currentPttKey === 'Space';
     if (
       photoMode &&
       !overlayManager.hasOpenOverlay() &&
       !event.repeat &&
       !hasShortcutModifier(event) &&
-      (event.code === 'Space' || event.key === 'Enter') &&
+      ((!spaceBoundToPtt && event.code === 'Space') || event.key === 'Enter') &&
       (event.target === document.body || event.target === canvas || event.target === hudTitle)
     ) {
       event.preventDefault();
@@ -12028,9 +12093,8 @@ export function createHudSession(bridge) {
       if (typeof setGhostKeyHeld === 'function') setGhostKeyHeld(true);
       return true;
     }
-    const activePttKey = typeof getActivePttKey === 'function' ? getActivePttKey() : 'KeyB';
     if (
-      event.code === activePttKey &&
+      event.code === currentPttKey &&
       !event.repeat &&
       getSavedMicMode() === 'ptt' &&
       canUseCharacterShortcuts(event)
@@ -13017,6 +13081,7 @@ export function createHudSession(bridge) {
       }
       pttKeyController?.sync();
       updateMicHint();
+      updatePhotoUI();
       syncTouchPttUI();
     },
     syncMicModeOptionLabel: syncHudMicModeOptionLabel,

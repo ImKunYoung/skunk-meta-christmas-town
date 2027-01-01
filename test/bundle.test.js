@@ -515,12 +515,12 @@ test('production build emits a pruned district JSON asset and excludes district.
     const koStartupJs = await readFile(path.join(assetsDir, koStartupChunkName), 'utf8');
     const koHudJs = await readFile(path.join(assetsDir, koHudChunkName), 'utf8');
     assert.ok(
-      Buffer.byteLength(enHudJs, 'utf8') < 60_000,
-      `i18n-en-hud (${Buffer.byteLength(enHudJs, 'utf8')} B) exceeds 60,000 B post-split budget`,
+      Buffer.byteLength(enHudJs, 'utf8') < 60_500,
+      `i18n-en-hud (${Buffer.byteLength(enHudJs, 'utf8')} B) exceeds 60,500 B post-split budget`,
     );
     assert.ok(
-      Buffer.byteLength(koHudJs, 'utf8') < 72_000,
-      `i18n-ko-hud (${Buffer.byteLength(koHudJs, 'utf8')} B) exceeds 72,000 B post-split budget`,
+      Buffer.byteLength(koHudJs, 'utf8') < 72_500,
+      `i18n-ko-hud (${Buffer.byteLength(koHudJs, 'utf8')} B) exceeds 72,500 B post-split budget`,
     );
     assert.ok(
       Buffer.byteLength(koStartupJs, 'utf8') < Buffer.byteLength(koHudJs, 'utf8') / 3,

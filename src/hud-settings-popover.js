@@ -333,6 +333,7 @@ export function createPttKeyController({
   root,
   isVisible,
   getActiveKey,
+  getMigrationNotice = null,
   onSelectKey,
   onReleasePtt,
   t,
@@ -372,12 +373,16 @@ export function createPttKeyController({
           : t('hud.pttKeyCustomCurrent', { key: activeLabel });
     }
     if (statusEl) {
+      const migrationNotice = typeof getMigrationNotice === 'function' ? getMigrationNotice() : '';
       if (errorKeyLabel) {
         statusEl.dataset.tone = 'error';
         statusEl.textContent = t('hud.pttKeyReserved', { key: errorKeyLabel });
       } else if (capturing) {
         delete statusEl.dataset.tone;
         statusEl.textContent = t('hud.pttKeyCaptureHint');
+      } else if (migrationNotice) {
+        delete statusEl.dataset.tone;
+        statusEl.textContent = migrationNotice;
       } else {
         delete statusEl.dataset.tone;
         statusEl.textContent = t('hud.pttKeyHint', { key: activeLabel });
@@ -486,6 +491,7 @@ export function createHudSettingsPopoverController(bridge) {
     getSavedMicMode,
     getActivePttKey,
     getActivePttKeyLabel,
+    getPttMigrationNotice = null,
     applyPttKeySelection,
     applyMicModeSelection,
     applyMicDeviceSelection,
@@ -1214,6 +1220,7 @@ export function createHudSettingsPopoverController(bridge) {
     root: popoverEl,
     isVisible: () => !coarsePointer.matches && getSavedMicMode() === 'ptt',
     getActiveKey: getActivePttKey,
+    getMigrationNotice: getPttMigrationNotice,
     onSelectKey: applyPttKeySelection,
     onReleasePtt: () => getVoice()?.setPushToTalk(false),
     t,
