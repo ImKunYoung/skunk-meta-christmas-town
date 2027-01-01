@@ -81,6 +81,7 @@ export function createProximityWebcamController({
   let blurFailureReason = null;
   let selectedDeviceId = '';
   let lowBandwidth = false;
+  let hideIncomingVideo = false;
   let mirrored = true;
   let lastErrorReason = null;
   let generation = 0;
@@ -126,6 +127,7 @@ export function createProximityWebcamController({
       localStream,
       selectedDeviceId,
       lowBandwidth,
+      hideIncomingVideo,
       mirrored,
       blurMode,
       preferredBlurMode,
@@ -174,7 +176,7 @@ export function createProximityWebcamController({
     syncLocalTrackToAllPeers();
     for (const [peerId] of [...peers]) {
       const peer = others?.get?.(peerId);
-      if (peer?.camera !== true) {
+      if (hideIncomingVideo || peer?.camera !== true) {
         closePeer(peerId, { emit: false });
       }
     }
@@ -304,6 +306,7 @@ export function createProximityWebcamController({
   function computeEligiblePeerIds(rangeByPeer = null) {
     const self = getSelf?.() ?? null;
     if (!self || !others || isQuietMode() || isGhostMode()) return new Set();
+    if (hideIncomingVideo && !enabled) return new Set();
     let rangeOpts;
     const galleryEntries = [];
     const outboundOnlyCandidates = [];
@@ -400,7 +403,7 @@ export function createProximityWebcamController({
         entry.sender = pc.addTrack(track, localStream);
         void applySenderParameters(entry.sender);
       }
-    } else if (typeof pc.addTransceiver === 'function') {
+    } else if (!hideIncomingVideo && typeof pc.addTransceiver === 'function') {
       try {
         pc.addTransceiver('video', { direction: 'recvonly' });
       } catch {
@@ -425,6 +428,13 @@ export function createProximityWebcamController({
 
     pc.ontrack = (event) => {
       if (peers.get(peerId) !== entry) return;
+      if (hideIncomingVideo) {
+        if (entry.remoteStream !== null) {
+          entry.remoteStream = null;
+          emitState();
+        }
+        return;
+      }
       const stream =
         event?.streams?.[0] ??
         (event?.track && typeof MediaStream !== 'undefined'
@@ -450,11 +460,34 @@ export function createProximityWebcamController({
     return entry;
   }
 
+  function syncPeerVideoTransceiverDirections(entry) {
+    if (!entry?.pc || typeof entry.pc.getTransceivers !== 'function') return;
+    try {
+      for (const transceiver of entry.pc.getTransceivers()) {
+        if (!transceiver) continue;
+        if (hideIncomingVideo) {
+          if (transceiver.direction === 'sendrecv') {
+            transceiver.direction = 'sendonly';
+          } else if (transceiver.direction === 'recvonly') {
+            transceiver.direction = 'inactive';
+          }
+        } else if (transceiver.direction === 'sendonly') {
+          transceiver.direction = 'sendrecv';
+        } else if (transceiver.direction === 'inactive') {
+          transceiver.direction = enabled ? 'sendrecv' : 'recvonly';
+        }
+      }
+    } catch {
+      // Ignore mocks or browsers that disallow transceiver direction mutation.
+    }
+  }
+
   async function initiateOffer(entry) {
     if (!entry || entry.makingOffer) return;
     entry.makingOffer = true;
     try {
-      const offer = await entry.pc.createOffer({ offerToReceiveVideo: true });
+      syncPeerVideoTransceiverDirections(entry);
+      const offer = await entry.pc.createOffer({ offerToReceiveVideo: !hideIncomingVideo });
       if (peers.get(entry.peerId) !== entry) return;
       await entry.pc.setLocalDescription(offer);
       if (peers.get(entry.peerId) !== entry) return;
@@ -535,6 +568,7 @@ export function createProximityWebcamController({
     galleryExpanded: nextExpanded,
     pageIndex: nextPage,
     pinnedPeerId: nextPinned,
+    forceInitiate = false,
   } = {}) {
     applyGalleryState({
       galleryExpanded: nextExpanded,
@@ -563,8 +597,11 @@ export function createProximityWebcamController({
         if (entry) {
           changed = true;
           const peer = others.get(peerId);
-          // Initiate if we are the impolite side (smaller ID) OR if only we have local camera on
-          const shouldInitiate = !entry.polite || (enabled && peer?.camera !== true);
+          // Initiate if forced (e.g., resuming incoming video), impolite side (smaller ID), or sending outbound-only
+          const shouldInitiate =
+            forceInitiate ||
+            !entry.polite ||
+            (enabled && (hideIncomingVideo || peer?.camera !== true));
           if (shouldInitiate) {
             void initiateOffer(entry);
           }
@@ -587,6 +624,7 @@ export function createProximityWebcamController({
     if (!range.inRange && !range.outboundInRange) return;
 
     if (packet.type === 'rtc_offer') {
+      if (hideIncomingVideo && !enabled) return;
       const entry = ensurePeerEntry(fromId);
       if (!entry) return;
       const offerCollision =
@@ -599,6 +637,7 @@ export function createProximityWebcamController({
         for (const cand of entry.pendingIce.splice(0)) {
           await entry.pc.addIceCandidate?.(cand);
         }
+        syncPeerVideoTransceiverDirections(entry);
         const answer = await entry.pc.createAnswer();
         if (peers.get(fromId) !== entry) return;
         await entry.pc.setLocalDescription(answer);
@@ -833,10 +872,10 @@ export function createProximityWebcamController({
     if (wasEnabled && notifyServer) {
       sendCameraState(false);
     }
-    // Close peers that don't have their own remote camera on
+    // Close peers that don't have their own remote camera on (or all peers when incoming video is paused)
     for (const [peerId] of [...peers]) {
       const peer = others?.get?.(peerId);
-      if (peer?.camera !== true) {
+      if (hideIncomingVideo || peer?.camera !== true) {
         closePeer(peerId, { emit: false });
       } else {
         const entry = peers.get(peerId);
@@ -885,6 +924,32 @@ export function createProximityWebcamController({
     }
     emitState();
     return { ok: true };
+  }
+
+  function setHideIncomingVideo(nextValue) {
+    const next = Boolean(nextValue);
+    if (next === hideIncomingVideo) return hideIncomingVideo;
+    hideIncomingVideo = next;
+    if (hideIncomingVideo) {
+      if (!enabled) {
+        closeAllPeers({ emit: false });
+      } else {
+        for (const entry of peers.values()) {
+          entry.remoteStream = null;
+          syncPeerVideoTransceiverDirections(entry);
+          void initiateOffer(entry);
+        }
+      }
+      reconcilePeers();
+    } else {
+      for (const entry of peers.values()) {
+        syncPeerVideoTransceiverDirections(entry);
+        void initiateOffer(entry);
+      }
+      reconcilePeers({ forceInitiate: true });
+    }
+    emitState();
+    return hideIncomingVideo;
   }
 
   function setMirrored(nextValue) {
@@ -1099,6 +1164,9 @@ export function createProximityWebcamController({
     get lowBandwidth() {
       return lowBandwidth;
     },
+    get hideIncomingVideo() {
+      return hideIncomingVideo;
+    },
     get mirrored() {
       return mirrored;
     },
@@ -1138,6 +1206,7 @@ export function createProximityWebcamController({
     toggle,
     setDeviceId,
     setLowBandwidth,
+    setHideIncomingVideo,
     setMirrored,
     toggleMirrored,
     setBlurMode,

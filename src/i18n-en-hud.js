@@ -854,6 +854,9 @@ export const MESSAGES_EN_HUD = {
   'hud.webcamSection': 'Webcam video',
   'hud.webcamLowBandwidth': 'Low-bandwidth video (180p · 15 fps)',
   'hud.webcamLowBandwidthHint': 'Reduces video resolution and bitrate for smoother 3D frame rates.',
+  'hud.webcamHideIncomingVideo': 'Pause incoming video',
+  'hud.webcamHideIncomingVideoHint':
+    'Hide remote camera feeds while keeping spatial voice and avatar tiles active.',
   'arrival.stopCameraPreview': 'Stop preview',
   'webcam.stripAria': 'Nearby webcam videos',
   'webcam.recoveryRegionAria': 'Camera recovery',

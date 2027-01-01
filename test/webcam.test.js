@@ -3267,3 +3267,374 @@ test('webcam-bubbles.css enforces aspect-safe top-aligned scrollable grid, stick
     'coarse-pointer self controls must preserve 44px touch targets',
   );
 });
+
+test('createProximityWebcamController tears down receive-only peers, ignores offers, and negotiates sendonly when hideIncomingVideo is true', async () => {
+  const self = { id: 'z-self', x: 0, north: 0, floor: 0, camera: false };
+  const peer = { id: 'a-peer', x: 2, north: 0, floor: 0, camera: true, mic: true, speaking: false };
+  const others = new Map([[peer.id, peer]]);
+  const sentSignals = [];
+  const createdPcs = [];
+
+  class TrackingRTCPeerConnection extends FakeRTCPeerConnection {
+    constructor(config) {
+      super(config);
+      this.offerOptions = [];
+      this.transceivers = [];
+      createdPcs.push(this);
+    }
+
+    addTransceiver(kind, init = {}) {
+      const t = { kind, direction: init.direction ?? 'sendrecv' };
+      this.transceivers.push(t);
+      return t;
+    }
+
+    getTransceivers() {
+      return this.transceivers;
+    }
+
+    async createOffer(opts) {
+      this.offerOptions.push(opts ?? null);
+      return super.createOffer();
+    }
+  }
+
+  const localStream = createFakeStream();
+  const rtc = createProximityWebcamController({
+    getSelf: () => self,
+    others,
+    sendCameraState: () => true,
+    sendRtcSignal: (pkt) => {
+      sentSignals.push(pkt);
+      return true;
+    },
+    mediaDevices: {
+      getUserMedia: async () => localStream,
+    },
+    PeerConnection: TrackingRTCPeerConnection,
+    win: { isSecureContext: true },
+  });
+
+  // 1. Receive-only peer connects via offer and receives remote track
+  await rtc.handleSignal({
+    type: 'rtc_offer',
+    fromId: peer.id,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=remote-offer\r\n' },
+  });
+  assert.equal(rtc.getState().peerCount, 1);
+  const initialPc = createdPcs[0];
+  assert.equal(initialPc.transceivers.length, 1);
+  assert.equal(initialPc.transceivers[0].direction, 'recvonly');
+  const remoteStream = createFakeStream();
+  initialPc.ontrack({ streams: [remoteStream] });
+  assert.equal(rtc.getRemoteStreams().get(peer.id), remoteStream);
+
+  // 2. Enabling hideIncomingVideo while camera is off tears down receive-only peer and ignores offers
+  rtc.setHideIncomingVideo(true);
+  assert.equal(rtc.hideIncomingVideo, true);
+  assert.equal(initialPc.closed, true);
+  assert.equal(rtc.getState().peerCount, 0);
+  assert.equal(rtc.getRemoteStreams().size, 0);
+
+  const signalCountBefore = sentSignals.length;
+  await rtc.handleSignal({
+    type: 'rtc_offer',
+    fromId: peer.id,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=ignored-offer\r\n' },
+  });
+  assert.equal(rtc.getState().peerCount, 0, 'receive-only offer must be ignored while paused');
+  assert.equal(sentSignals.length, signalCountBefore, 'must not answer ignored offer');
+
+  // 3. Turning local camera ON while paused opens sendonly connection with offerToReceiveVideo: false
+  const enableRes = await rtc.enable();
+  assert.equal(enableRes.ok, true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(rtc.getState().peerCount, 1);
+  const sendOnlyPc = createdPcs[1];
+  assert.equal(
+    sendOnlyPc.transceivers.length,
+    0,
+    'must not add recvonly transceiver when local camera is sending',
+  );
+  assert.equal(
+    sendOnlyPc.offerOptions.at(-1)?.offerToReceiveVideo,
+    false,
+    'outbound offer must set offerToReceiveVideo: false while incoming video is paused',
+  );
+  // Incoming remote track on sendonly PC must be dropped while paused
+  sendOnlyPc.ontrack({ streams: [createFakeStream()] });
+  assert.equal(rtc.getRemoteStreams().size, 0, 'ontrack must drop remote stream while paused');
+
+  // 4. Turning local camera OFF while paused tears down all peers even when remote peer has camera on
+  rtc.disable({ notifyServer: true });
+  assert.equal(sendOnlyPc.closed, true);
+  assert.equal(rtc.getState().peerCount, 0);
+
+  // 5. One-click Resume reconciles and initiates an offer even when local peer is polite (z-self > a-peer)
+  sentSignals.length = 0;
+  rtc.setHideIncomingVideo(false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(rtc.hideIncomingVideo, false);
+  assert.equal(rtc.getState().peerCount, 1);
+  const resumedPc = createdPcs[2];
+  assert.equal(resumedPc.transceivers[0]?.direction, 'recvonly');
+  assert.equal(resumedPc.offerOptions.at(-1)?.offerToReceiveVideo, true);
+  assert.ok(
+    sentSignals.some((s) => s.type === 'rtc_offer' && s.targetId === peer.id),
+    'resuming incoming video must initiate an offer to restore remote video',
+  );
+  const restoredStream = createFakeStream();
+  resumedPc.ontrack({ streams: [restoredStream] });
+  assert.equal(rtc.getRemoteStreams().get(peer.id), restoredStream);
+});
+
+test('webcam bubbles HUD renders audio-only tiles, paused pill with Resume, quick toggle, and preserves focus across pause/resume', () => {
+  const doc = createFocusableDoc();
+  const strip = doc.createElement('section');
+  const cameraButton = doc.createElement('button');
+  doc.body.append(strip, cameraButton);
+
+  let locale = 'en';
+  const t = (key, vars = {}) => {
+    const dict = locale === 'ko' ? MESSAGES_KO_WEBCAM : MESSAGES_EN_WEBCAM;
+    let text = dict[key] ?? key;
+    for (const [k, v] of Object.entries(vars)) {
+      text = text.replaceAll(`{${k}}`, String(v));
+    }
+    return text;
+  };
+
+  let hideIncomingVideo = false;
+  const peer = {
+    id: 'peer-1',
+    name: 'Maya',
+    x: 2,
+    north: 0,
+    floor: 0,
+    camera: true,
+    mic: true,
+    speaking: true,
+  };
+  const remoteStream = createFakeStream();
+  const remoteStreams = new Map([[peer.id, remoteStream]]);
+
+  const hud = createWebcamBubblesHudController({
+    strip,
+    doc,
+    t,
+    getSelf: () => ({ id: 'self', name: 'You', x: 0, north: 0, floor: 0, camera: false }),
+    others: new Map([[peer.id, peer]]),
+    getWebcam: () => ({
+      enabled: false,
+      localStream: null,
+      hideIncomingVideo,
+      getRemoteStreams: () => (hideIncomingVideo ? new Map() : remoteStreams),
+    }),
+    onToggleHideIncomingVideo: (next) => {
+      hideIncomingVideo = Boolean(next);
+      hud.sync();
+    },
+    fallbackTargets: [cameraButton],
+  });
+
+  // Compact mode: unpaused shows video tile + quick pause toggle
+  hud.sync();
+  const remoteTile = strip.children.find((c) => c.dataset.peerId === 'peer-1');
+  const videoEl = remoteTile.children[0].children.find((c) => c.tagName === 'VIDEO');
+  assert.equal(remoteTile.dataset.audioOnly, 'false');
+  assert.equal(videoEl.srcObject, remoteStream);
+  const compactToggle = strip.children.find((c) =>
+    c.classList.contains('webcam-bubble-incoming-toggle'),
+  );
+  assert.ok(compactToggle, 'compact strip must render quick pause toggle when unpaused');
+
+  // Focusing compact pause toggle and clicking it switches to paused pill and moves focus to Resume
+  compactToggle.focus();
+  assert.equal(doc.activeElement, compactToggle);
+  compactToggle.dispatch('click');
+
+  assert.equal(hideIncomingVideo, true);
+  assert.equal(remoteTile.dataset.audioOnly, 'true');
+  assert.equal(remoteTile.dataset.speaking, 'true', 'speaking ring must stay active when paused');
+  assert.equal(videoEl.srcObject, null, 'remote video srcObject must be cleared when paused');
+  const compactPill = strip.children.find((c) =>
+    c.classList.contains('webcam-incoming-paused-pill'),
+  );
+  assert.ok(compactPill, 'compact strip must show Incoming video paused pill');
+  const compactResume = compactPill.children.find((c) =>
+    c.classList.contains('webcam-incoming-resume-btn'),
+  );
+  assert.equal(
+    doc.activeElement,
+    compactResume,
+    'clicking focused compact pause toggle must move focus to Resume button',
+  );
+
+  // Expanded gallery mode: shows paused pill in control bar and preserves focus on Resume -> Pause toggle
+  hud.setGalleryExpanded(true);
+  const controls = strip.children.find((c) => c.classList.contains('webcam-gallery-controls'));
+  const slot = controls.children.find((c) => c.classList.contains('webcam-gallery-incoming-slot'));
+  const galleryToggle = slot.children.find((c) =>
+    c.classList.contains('webcam-gallery-incoming-toggle'),
+  );
+  const galleryPill = slot.children.find((c) =>
+    c.classList.contains('webcam-incoming-paused-pill'),
+  );
+  const galleryResume = galleryPill.children.find((c) =>
+    c.classList.contains('webcam-incoming-resume-btn'),
+  );
+  assert.equal(galleryPill.hidden, false);
+  assert.equal(galleryToggle.hidden, true);
+  assert.equal(doc.activeElement, galleryResume);
+
+  // Locale refresh updates paused pill text to KO
+  locale = 'ko';
+  hud.refreshLocale();
+  const pausedLabelEl = galleryPill.children.find((c) =>
+    c.classList.contains('webcam-incoming-paused-label'),
+  );
+  assert.equal(pausedLabelEl.textContent, MESSAGES_KO_WEBCAM['webcam.incomingVideoPaused']);
+  assert.equal(galleryResume.textContent, MESSAGES_KO_WEBCAM['webcam.resumeIncomingVideo']);
+
+  // Clicking focused Resume restores video and moves focus to gallery pause toggle
+  galleryResume.dispatch('click');
+  assert.equal(hideIncomingVideo, false);
+  assert.equal(galleryPill.hidden, true);
+  assert.equal(galleryToggle.hidden, false);
+  assert.equal(remoteTile.dataset.audioOnly, 'false');
+  assert.equal(videoEl.srcObject, remoteStream);
+  assert.equal(
+    doc.activeElement,
+    galleryToggle,
+    'clicking focused gallery Resume button must move focus to gallery pause toggle',
+  );
+});
+
+test('Settings popover #webcam-hide-incoming-video persists state and stays in sync with webcamRuntime', () => {
+  const mockDoc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+  let savedHideIncoming = true;
+  const announcements = [];
+  const audioSettings = createMockElement('details');
+  audioSettings.open = false;
+  const hideIncomingInput = createMockElement('input');
+  hideIncomingInput.checked = false;
+
+  const runtime = createWebcamRuntime({
+    strip: createMockElement('section'),
+    getSelf: () => ({ id: 'self', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    getVoice: () => null,
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    getSavedWebcamHideIncomingVideo: () => savedHideIncoming,
+    setSavedWebcamHideIncomingVideo: (next) => {
+      savedHideIncoming = Boolean(next);
+    },
+    sendCameraState: () => true,
+    sendRtcSignal: () => true,
+    announcer: {
+      announcePolite(msg) {
+        announcements.push(msg);
+      },
+    },
+    t: (k) => MESSAGES_EN_WEBCAM[k] ?? k,
+    doc: mockDoc,
+  });
+
+  // Initial saved preference is applied to rtc on startup
+  assert.equal(runtime.rtc.hideIncomingVideo, true);
+
+  const elements = new Map([['webcam-hide-incoming-video', hideIncomingInput]]);
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    getElementById: () => null,
+    createElement: (tag) => createMockElement(tag),
+  };
+  const mockPopoverEl = createMockElement('div');
+  mockPopoverEl.querySelector = () => null;
+  mockPopoverEl.querySelectorAll = () => [];
+  audioSettings.querySelector = () => mockPopoverEl;
+  let popover;
+  try {
+    popover = createHudSettingsPopoverController({
+      doc: globalThis.document,
+      get: (id) => elements.get(id) ?? null,
+      audioSettings,
+      coarsePointer: { matches: false },
+      cocoAudio: {
+        musicVolume: 0.5,
+        sfxVolume: 0.5,
+        active: false,
+        supportsOutputDevice: false,
+      },
+      getSelf: () => null,
+      getWorld: () => null,
+      getVoice: () => null,
+      getVoiceVolume: () => 1,
+      getLookSensitivity: () => 1,
+      getInvertY: () => false,
+      getGraphicsSettings: () => ({ preset: 'medium', bloom: true }),
+      getSavedAudioProcessing: () => ({
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      }),
+      getSavedMicMode: () => 'toggle',
+      getActivePttKey: () => 'KeyV',
+      getActivePttKeyLabel: () => 'V',
+      applyPttKeySelection: () => {},
+      getMusicDuckingEnabled: () => false,
+      getMusicDuckingActive: () => false,
+      getQuietMode: () => false,
+      getLiveCaptionsEnabled: () => false,
+      getCharacterShortcutsEnabled: () => true,
+      getPhotoMode: () => false,
+      getRespawnEnabled: () => true,
+      getBackgroundAlerts: () => null,
+      ensureBackgroundAlerts: async () => null,
+      getWebcamRuntime: () => runtime,
+      getSavedWebcamHideIncomingVideo: () => savedHideIncoming,
+      setSavedWebcamHideIncomingVideo: (next) => {
+        savedHideIncoming = Boolean(next);
+      },
+      announcer: { announcePolite() {} },
+      renderMicTestUI: () => {},
+      renderSpeakerStatus: () => {},
+    });
+  } finally {
+    if (prevDoc === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDoc;
+    }
+  }
+
+  const unsubscribe = runtime.subscribeSettingsPreview(popover.renderWebcamPreviewState);
+  assert.equal(hideIncomingInput.checked, true, 'subscriber sync must check input when paused');
+
+  // Unchecking in Settings persists false, updates rtc, and announces resume
+  hideIncomingInput.checked = false;
+  hideIncomingInput.dispatch('change');
+  assert.equal(savedHideIncoming, false);
+  assert.equal(runtime.rtc.hideIncomingVideo, false);
+  assert.equal(announcements.at(-1), MESSAGES_EN_WEBCAM['webcam.incomingVideoResumedAnnounce']);
+
+  // Toggling via runtime (e.g., HUD quick toggle) syncs Settings checkbox back to true
+  runtime.handleHideIncomingVideoChange(true);
+  assert.equal(savedHideIncoming, true);
+  assert.equal(hideIncomingInput.checked, true);
+  assert.equal(announcements.at(-1), MESSAGES_EN_WEBCAM['webcam.incomingVideoPausedAnnounce']);
+
+  // Opening Settings popover syncs checkbox from runtime state
+  hideIncomingInput.checked = false;
+  audioSettings.open = true;
+  audioSettings.dispatch('toggle');
+  assert.equal(hideIncomingInput.checked, true);
+
+  unsubscribe();
+});
