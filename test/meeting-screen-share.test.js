@@ -1658,7 +1658,7 @@ test('createPrivateZoneHudController renders sharer switcher tabs, keeps Share s
   assert.equal(switcherHintEl.textContent, '4 / 4 sharing');
 });
 
-test('MEETING_SLIDE_READER_HTML wires live-region attributes on screen pill and overlay while keeping telemetry silent', () => {
+test('MEETING_SLIDE_READER_HTML wires live-region attributes on screen pill while keeping overlay and telemetry silent', () => {
   const pillMatch = MEETING_SLIDE_READER_HTML.match(
     /<span[^>]*id="meeting-screen-live-pill"[^>]*>/,
   );
@@ -1671,9 +1671,10 @@ test('MEETING_SLIDE_READER_HTML wires live-region attributes on screen pill and 
     /<div[^>]*id="meeting-screen-overlay"[^>]*>/,
   );
   assert.ok(overlayMatch, 'expected #meeting-screen-overlay');
-  assert.match(overlayMatch[0], /\brole="status"/);
-  assert.match(overlayMatch[0], /\baria-live="polite"/);
-  assert.match(overlayMatch[0], /\baria-atomic="true"/);
+  assert.match(overlayMatch[0], /\bdata-state="idle"/);
+  assert.doesNotMatch(overlayMatch[0], /\brole=/);
+  assert.doesNotMatch(overlayMatch[0], /\baria-live=/);
+  assert.doesNotMatch(overlayMatch[0], /\baria-atomic=/);
 
   const telemetryMatch = MEETING_SLIDE_READER_HTML.match(
     /<span[^>]*id="meeting-screen-telemetry"[^>]*>/,
@@ -1755,13 +1756,13 @@ test('createPrivateZoneHudController announces local screen share transitions an
     announcer,
   });
 
-  // 1. Initial idle mount stays silent and uses polite status role
+  // 1. Initial idle mount stays silent and leaves overlay without live-region attributes
   controller.setActiveZone(CONSEJO);
   assert.equal(announcements.length, 0);
   assert.equal(liveLabelEl.textContent, 'Ready');
   assert.equal(liveLabelEl.hidden, false);
-  assert.equal(overlayEl.getAttribute('role'), 'status');
-  assert.equal(overlayEl.getAttribute('aria-live'), 'polite');
+  assert.equal(overlayEl.getAttribute('role'), null);
+  assert.equal(overlayEl.getAttribute('aria-live'), null);
 
   // 2. Local presenter starting shows Starting pill without announcing live; server-confirmed live announces politely once and telemetry ticks stay silent
   mockState = {
@@ -1809,7 +1810,7 @@ test('createPrivateZoneHudController announces local screen share transitions an
   assert.equal(announcements[1].text, 'Screen sharing ended.');
   assert.equal(announcements[1].opts.dedupeKey, MEETING_SCREEN_ANNOUNCE_KEY);
 
-  // 4. All failure reasons switch overlay to role="alert" / aria-live="assertive" and announce title + detail assertively
+  // 4. All failure reasons keep overlay free of live-region attributes and announce title + detail assertively once via announcer
   const failureCases = [
     {
       status: 'failed',
@@ -1883,13 +1884,13 @@ test('createPrivateZoneHudController announces local screen share transitions an
     controller.syncScreen(CONSEJO.id);
     assert.equal(
       overlayEl.getAttribute('role'),
-      'alert',
-      `role="alert" for ${failure.errorReason}`,
+      null,
+      `overlay must not set role for ${failure.errorReason}`,
     );
     assert.equal(
       overlayEl.getAttribute('aria-live'),
-      'assertive',
-      `aria-live="assertive" for ${failure.errorReason}`,
+      null,
+      `overlay must not set aria-live for ${failure.errorReason}`,
     );
     assert.equal(liveLabelEl.textContent, 'Unavailable');
     assert.equal(
@@ -1909,7 +1910,7 @@ test('createPrivateZoneHudController announces local screen share transitions an
     );
   }
 
-  // 5. Recovering to idle restores role="status" / aria-live="polite" without announcing
+  // 5. Recovering to idle keeps overlay free of live-region attributes without announcing
   announcements.length = 0;
   mockState = {
     ...mockState,
@@ -1919,8 +1920,8 @@ test('createPrivateZoneHudController announces local screen share transitions an
     errorReason: null,
   };
   controller.syncScreen(CONSEJO.id);
-  assert.equal(overlayEl.getAttribute('role'), 'status');
-  assert.equal(overlayEl.getAttribute('aria-live'), 'polite');
+  assert.equal(overlayEl.getAttribute('role'), null);
+  assert.equal(overlayEl.getAttribute('aria-live'), null);
   assert.equal(announcements.length, 0);
 
   // 6. Korean locale stays silent on starting and announces localized Hangul string on confirmed live
@@ -1945,10 +1946,10 @@ test('createPrivateZoneHudController announces local screen share transitions an
   assert.equal(announcements[0].text, '화면 공유를 시작했습니다.');
   setLocale('en');
 
-  // 7. Leaving zone and reset clear announce key
+  // 7. Leaving zone and reset leave overlay free of live-region attributes and clear announce key
   controller.setActiveZone(null);
-  assert.equal(overlayEl.getAttribute('role'), 'status');
-  assert.equal(overlayEl.getAttribute('aria-live'), 'polite');
+  assert.equal(overlayEl.getAttribute('role'), null);
+  assert.equal(overlayEl.getAttribute('aria-live'), null);
   controller.reset();
   assert.ok(resetKeys.includes(MEETING_SCREEN_ANNOUNCE_KEY));
 });
@@ -2666,16 +2667,20 @@ test('HUD shows Reconnect controls for failed/viewer_limit viewers, keeps sharer
   assert.equal(switcherEl.hidden, false, 'sharer tabs must stay visible on failure');
   assert.equal(sharerTabsEl.children.length, 2);
   assert.equal(overlayReconnectBtnEl.hidden, false, 'overlay Reconnect button must be visible');
-  assert.equal(reconnectBtnEl.hidden, false, 'action bar Reconnect button must be visible');
+  assert.equal(
+    reconnectBtnEl.hidden,
+    true,
+    'action bar Reconnect button must stay hidden while overlay Reconnect is shown',
+  );
   assert.equal(shareBtnEl.hidden, false, 'Share screen must remain visible below 4 sharers');
   assert.equal(shareBtnEl.disabled, false);
   assert.equal(audioToggleLabelEl.hidden, false, 'Share audio must remain visible');
 
-  // viewer_limit also shows Reconnect buttons
+  // viewer_limit also shows only the overlay Reconnect button
   mockState = { ...mockState, status: 'viewer_limit', errorReason: 'viewer_limit' };
   hud.syncScreen(CONSEJO.id);
   assert.equal(overlayReconnectBtnEl.hidden, false);
-  assert.equal(reconnectBtnEl.hidden, false);
+  assert.equal(reconnectBtnEl.hidden, true);
 
   // Connecting hides Reconnect buttons
   mockState = { ...mockState, status: 'connecting', errorReason: null };
@@ -2699,6 +2704,118 @@ test('HUD shows Reconnect controls for failed/viewer_limit viewers, keeps sharer
   assert.equal(overlayReconnectBtnEl.hidden, true);
   assert.equal(reconnectBtnEl.hidden, true);
   assert.match(overlayDetailEl.textContent, /watch shared screens/i);
+});
+
+test('screen share reconnect recovery moves focus from overlay Reconnect directly to Share screen in one step and preserves toolbar fallback', () => {
+  setLocale('en');
+  const focusLog = [];
+  const fakeDoc = { activeElement: null };
+  function makeFocusableEl(id) {
+    const attrs = new Map();
+    const el = {
+      id,
+      tagName: 'BUTTON',
+      hidden: false,
+      disabled: false,
+      inert: false,
+      isConnected: true,
+      textContent: '',
+      tabIndex: 0,
+      dataset: {},
+      ownerDocument: fakeDoc,
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      contains(node) {
+        return node === el;
+      },
+      closest() {
+        return null;
+      },
+      focus() {
+        fakeDoc.activeElement = el;
+        focusLog.push(id);
+      },
+    };
+    return el;
+  }
+
+  const overlayEl = makeFocusableEl('meeting-screen-overlay');
+  const overlayReconnectBtnEl = makeFocusableEl('meeting-screen-overlay-reconnect-btn');
+  const reconnectBtnEl = makeFocusableEl('meeting-screen-reconnect-btn');
+  const shareBtnEl = makeFocusableEl('meeting-screen-share-btn');
+  const stopBtnEl = makeFocusableEl('meeting-screen-stop-btn');
+  const toggleEl = makeFocusableEl('meeting-screen-toggle');
+
+  let mockState = {
+    role: 'viewer',
+    status: 'failed',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-maria',
+    selectedSessionId: 'sess-maria',
+    presenterId: 'p-maria',
+    presenterName: 'Maria',
+    stream: null,
+    hasAudio: false,
+    viewerCount: 0,
+    fps: null,
+    errorReason: 'connect_timeout',
+    isSupported: true,
+    supportReason: 'ok',
+    isPresenting: false,
+    shares: [
+      { sessionId: 'sess-maria', presenterId: 'p-maria', presenterName: 'Maria', startedAt: 1000 },
+    ],
+    maxSharers: MEETING_SCREEN_MAX_SHARERS,
+  };
+
+  const hud = createPrivateZoneHudController({
+    slideReaderEl: makeFocusableEl('meeting-slide-reader'),
+    screenOverlayEl: overlayEl,
+    screenOverlayReconnectBtnEl: overlayReconnectBtnEl,
+    screenReconnectBtnEl: reconnectBtnEl,
+    screenShareBtnEl: shareBtnEl,
+    screenStopBtnEl: stopBtnEl,
+    screenToggleEl: toggleEl,
+    getScreenState: () => mockState,
+    getSelfId: () => 'v1',
+  });
+
+  hud.setActiveZone(CONSEJO);
+  assert.equal(overlayReconnectBtnEl.hidden, false);
+  assert.equal(reconnectBtnEl.hidden, true);
+
+  overlayReconnectBtnEl.focus();
+  focusLog.length = 0;
+
+  mockState = { ...mockState, status: 'connecting', errorReason: null };
+  hud.syncScreen(CONSEJO.id);
+
+  assert.equal(overlayReconnectBtnEl.hidden, true);
+  assert.equal(reconnectBtnEl.hidden, true);
+  assert.equal(fakeDoc.activeElement, shareBtnEl);
+  assert.deepEqual(
+    focusLog,
+    ['meeting-screen-share-btn'],
+    'focus must jump directly to #meeting-screen-share-btn in one step',
+  );
+
+  // When screenOverlayReconnectBtnEl is absent, toolbar #meeting-screen-reconnect-btn acts as fallback
+  const fallbackReconnectBtnEl = makeFocusableEl('meeting-screen-reconnect-btn');
+  mockState = { ...mockState, status: 'failed', errorReason: 'connect_timeout' };
+  const fallbackHud = createPrivateZoneHudController({
+    slideReaderEl: makeFocusableEl('meeting-slide-reader'),
+    screenOverlayEl: makeFocusableEl('meeting-screen-overlay'),
+    screenReconnectBtnEl: fallbackReconnectBtnEl,
+    screenShareBtnEl: makeFocusableEl('meeting-screen-share-btn'),
+    getScreenState: () => mockState,
+    getSelfId: () => 'v1',
+  });
+  fallbackHud.setActiveZone(CONSEJO);
+  assert.equal(fallbackReconnectBtnEl.hidden, false);
 });
 
 test('#meeting-screen-sharer-tabs reuses keyed tabs, sets aria-controls & roving tabindex, supports arrow/Home/End navigation, and preserves focus across sharer updates', () => {

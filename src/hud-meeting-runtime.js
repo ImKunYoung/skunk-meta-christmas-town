@@ -5587,10 +5587,6 @@ export function createPrivateZoneHudController({
       if (screenStageEl?.dataset) {
         screenStageEl.dataset.annotationMode = 'off';
       }
-      if (screenOverlayEl) {
-        screenOverlayEl.setAttribute?.('role', 'status');
-        screenOverlayEl.setAttribute?.('aria-live', 'polite');
-      }
       if (screenOverlayReconnectBtnEl) screenOverlayReconnectBtnEl.hidden = true;
       if (screenReconnectBtnEl) screenReconnectBtnEl.hidden = true;
       if (screenVideoEl) {
@@ -5890,8 +5886,6 @@ export function createPrivateZoneHudController({
       if (screenOverlayEl.dataset) {
         screenOverlayEl.dataset.state = pillState;
       }
-      screenOverlayEl.setAttribute?.('role', isFailed ? 'alert' : 'status');
-      screenOverlayEl.setAttribute?.('aria-live', isFailed ? 'assertive' : 'polite');
     }
     let overlayTitleText = '';
     let overlayDetailText = '';
@@ -5977,10 +5971,14 @@ export function createPrivateZoneHudController({
     const canReconnectViewer = Boolean(
       isViewer && isFailed && selectedSessionId && state.errorReason !== 'unsupported_browser',
     );
+    const showOverlayReconnect = Boolean(
+      screenOverlayReconnectBtnEl && showOverlay && canReconnectViewer,
+    );
+    const showToolbarReconnect = Boolean(canReconnectViewer && !showOverlayReconnect);
     if (screenOverlayReconnectBtnEl) {
-      setElementHidden(screenOverlayReconnectBtnEl, !(showOverlay && canReconnectViewer), {
+      setElementHidden(screenOverlayReconnectBtnEl, !showOverlayReconnect, {
         doc: screenDoc,
-        candidates: [screenReconnectBtnEl, screenShareBtnEl, screenStopBtnEl, screenToggleEl],
+        candidates: [screenShareBtnEl, screenStopBtnEl, screenToggleEl],
         fallback: focusWorld,
       });
     }
@@ -6070,7 +6068,7 @@ export function createPrivateZoneHudController({
       });
     }
     if (screenReconnectBtnEl) {
-      setElementHidden(screenReconnectBtnEl, !canReconnectViewer, {
+      setElementHidden(screenReconnectBtnEl, !showToolbarReconnect, {
         doc: screenDoc,
         candidates: [screenShareBtnEl, screenStopBtnEl, screenToggleEl],
         fallback: focusWorld,
