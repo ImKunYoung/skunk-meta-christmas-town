@@ -553,9 +553,19 @@ test('Gothic hall preset-relative bloom preserves medium vs high separation, kee
     1,
     liveBloom,
     GRAPHICS_PRESETS.high,
+    { enclosed: true },
   );
   assert.equal(liveBloom.threshold, highBloom.threshold);
   assert.equal(liveBloom.strength, highBloom.strength);
+  assert.ok(hemiLight.color.r > hemiLight.color.b, 'gothic_hall controller shifts hemi sky warm');
+  assert.ok(
+    hemiLight.intensity > 1.14 && hemiLight.intensity <= 1.25,
+    `gothic_hall controller hemiLight.intensity must stay <= 1.25, got ${hemiLight.intensity}`,
+  );
+  assert.ok(
+    personalLight.intensity > 2.1 && personalLight.intensity <= 2.65,
+    `gothic_hall controller personalLight.intensity must stay <= 2.65, got ${personalLight.intensity}`,
+  );
 
   controller.sync(liveBloom, GRAPHICS_PRESETS.medium);
   assert.equal(liveBloom.threshold, mediumBloom.threshold);
