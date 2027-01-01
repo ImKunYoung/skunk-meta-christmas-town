@@ -257,6 +257,13 @@ const GREET_DIST_SQ = 3.2 * 3.2;
 const GREET_FLOOR_TOL = 0.8;
 const GREET_DURATION = 1.5;
 const GREET_COOLDOWN = 16.0;
+const LISTEN_DIST_SQ = 7.0 * 7.0;
+const LISTEN_FLOOR_TOL = 1.5;
+const LISTEN_MIN_DURATION = 3.5;
+const LISTEN_DURATION_STEP = 0.5;
+const LISTEN_MIN_COOLDOWN = 20.0;
+const LISTEN_COOLDOWN_STEP = 1.5;
+const LISTEN_BADGE_DURATION = 2.4;
 const YIELD_CONE_DIST_SQ = 2.2 * 2.2;
 const YIELD_NEAR_DIST_SQ = 1.1 * 1.1;
 const YIELD_EXIT_DIST_SQ = 2.6 * 2.6;
@@ -326,7 +333,8 @@ function isBusy(agent) {
     agent.greetTimer > 0 ||
     agent.greetCooldown > 0 ||
     agent.reactTimer > 0 ||
-    agent.yieldTimer > 0
+    agent.yieldTimer > 0 ||
+    agent.listenTimer > 0
   );
 }
 
@@ -662,6 +670,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       greetTimer: 0,
       greetCooldown: 0,
       greetYaw: 0,
+      listenTimer: 0,
+      listenCooldown: 0,
+      listenTargetYaw: 0,
+      listenGesture: 0,
       reactTimer: 0,
       reactCooldown: 0,
       reactYaw: 0,
@@ -1247,6 +1259,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const a = agents[i];
         let moving = 0;
 
+        if (a.listenTimer > 0 && (a.talkTimer > 0 || a.reactTimer > 0 || a.yieldTimer > 0)) {
+          a.listenTimer = 0;
+        }
         if (interactDt > 0) {
           a.talkTimer = decTimer(a.talkTimer, interactDt);
           a.waveTimer = decTimer(a.waveTimer, interactDt);
@@ -1265,6 +1280,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         }
         if (dt > 0) {
           a.yieldCooldown = decTimer(a.yieldCooldown, dt);
+          a.listenCooldown = decTimer(a.listenCooldown, dt);
         }
         if (a.isMusical && a.sparkGroup >= 0 && a.phrasePulse > sparkGroupPulse[a.sparkGroup]) {
           sparkGroupPulse[a.sparkGroup] = a.phrasePulse;
@@ -1338,7 +1354,16 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
               }
             }
 
-            if (!yielding) {
+            if (yielding) {
+              if (a.listenTimer > 0) {
+                a.listenTimer = 0;
+                if (a.reactionBadge === '🎵' || a.reactionBadge === '👏') {
+                  clearReactionBadge(a);
+                }
+              }
+            } else if (a.listenTimer > 0) {
+              a.listenTimer = decTimer(a.listenTimer, dt);
+            } else {
               const prevX = a.x;
               const prevNorth = a.north;
               const prevFloor = a.floor;
@@ -1424,7 +1449,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
               a.yaw += shortestAngleDiff(goalYaw, a.yaw) * min(1, dt * 8);
               if (!wrappedWaypoint) moving = 1;
             }
-          } else if (a.yieldTimer <= 0) {
+          } else if (a.yieldTimer <= 0 && a.listenTimer <= 0) {
             moving = 1;
           }
         }
@@ -1434,6 +1459,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           a.stride += dt * strideRate;
           if (a.isMusical) {
             a.rhythmPhase += dt * (a.rhythmTempo > 0 ? a.rhythmTempo : ENSEMBLE_TEMPO);
+          } else if (a.listenTimer > 0) {
+            a.rhythmPhase += dt * ENSEMBLE_TEMPO;
           }
         }
       }
@@ -1442,10 +1469,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       if (dt > 0) {
         for (let i = 0; i < agents.length; i++) {
           const a = agents[i];
-          if (isBusy(a)) continue;
+          if (a.isMusical || isBusy(a)) continue;
           for (let j = i + 1; j < agents.length; j++) {
             const b = agents[j];
-            if (isBusy(b) || (!a.isMoving && !b.isMoving)) continue;
+            if (b.isMusical || isBusy(b) || (!a.isMoving && !b.isMoving)) continue;
             if (abs(a.floor - b.floor) > GREET_FLOOR_TOL) continue;
             if (!enclosuresMatch(a.enclosed, a.regionName, b.enclosed, b.regionName)) continue;
             const dx = b.x - a.x;
@@ -1460,14 +1487,59 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             b.waveTimer = max(b.waveTimer, 1.4);
             setReactionBadge(a, '👋', GREET_DURATION);
             setReactionBadge(b, '👋', GREET_DURATION);
-            if (a.hasInstrument) {
-              a.phrasePulse = max(a.phrasePulse, 0.55);
-            }
-            if (b.hasInstrument) {
-              b.phrasePulse = max(b.phrasePulse, 0.55);
-            }
             a.dwellTimer = b.dwellTimer = 0;
             break;
+          }
+        }
+
+        // Performer-audience listening scan for patrolling non-musical NPCs
+        if (musicalAgents.length > 0) {
+          for (let i = 0; i < agents.length; i++) {
+            const a = agents[i];
+            if (
+              a.isMusical ||
+              !a.isMoving ||
+              a.listenTimer > 0 ||
+              a.listenCooldown > 0 ||
+              a.talkTimer > 0 ||
+              a.greetTimer > 0 ||
+              a.reactTimer > 0 ||
+              a.yieldTimer > 0
+            ) {
+              continue;
+            }
+            let bestPerformer = null;
+            let bestDistSq = LISTEN_DIST_SQ;
+            for (let k = 0; k < musicalAgents.length; k++) {
+              const m = musicalAgents[k];
+              if (abs(a.floor - m.floor) > LISTEN_FLOOR_TOL) continue;
+              const dx = m.x - a.x;
+              const dn = m.north - a.north;
+              const dSq = dx * dx + dn * dn;
+              if (dSq > bestDistSq) continue;
+              if (!enclosuresMatch(a.enclosed, a.regionName, m.enclosed, m.regionName)) continue;
+              bestDistSq = dSq;
+              bestPerformer = m;
+            }
+            if (bestPerformer !== null) {
+              const targetX = bestPerformer.ensembleCentroid
+                ? bestPerformer.ensembleCentroid.x
+                : bestPerformer.x;
+              const targetNorth = bestPerformer.ensembleCentroid
+                ? bestPerformer.ensembleCentroid.north
+                : bestPerformer.north;
+              const tdx = targetX - a.x;
+              const tdn = targetNorth - a.north;
+              a.listenTargetYaw = tdx * tdx + tdn * tdn > 1e-6 ? -atan2(tdx, tdn) : a.yaw;
+              a.listenTimer =
+                LISTEN_MIN_DURATION + ((i * 7 + a.seg * 13) % 5) * LISTEN_DURATION_STEP;
+              a.listenCooldown =
+                LISTEN_MIN_COOLDOWN + ((i * 11 + a.seg * 5) % 5) * LISTEN_COOLDOWN_STEP;
+              a.rhythmPhase = bestPerformer.rhythmPhase;
+              a.dwellTimer = 0;
+              a.listenGesture = (i + a.seg) & 1;
+              setReactionBadge(a, a.listenGesture === 0 ? '🎵' : '👏', LISTEN_BADGE_DURATION);
+            }
           }
         }
       }
@@ -1485,9 +1557,18 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const greetT = a.greetTimer;
         const dwellT = a.dwellTimer;
         const yieldT = a.yieldTimer;
+        const listenT = a.listenTimer;
         const canMove = canMoveDef(a.def);
         const moving =
-          canMove && talkT <= 0 && greetT <= 0 && reactT <= 0 && dwellT <= 0 && yieldT <= 0 ? 1 : 0;
+          canMove &&
+          talkT <= 0 &&
+          greetT <= 0 &&
+          reactT <= 0 &&
+          dwellT <= 0 &&
+          yieldT <= 0 &&
+          listenT <= 0
+            ? 1
+            : 0;
         const holdingInstrument = talkT <= 0 && a.hasInstrument;
 
         if (poseDt > 0) {
@@ -1525,6 +1606,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             a.yaw += shortestAngleDiff(a.greetYaw, a.yaw) * idleYawLerp;
             targetHeadYaw = clamp(shortestAngleDiff(a.greetYaw, a.yaw), -0.55, 0.55);
             targetHeadPitch = (dt > 0 ? sin(time * 6.0 + a.stride) * 0.12 : 0) + 0.04 + waveNod;
+          } else if (listenT > 0 && dt > 0) {
+            a.yaw += shortestAngleDiff(a.listenTargetYaw, a.yaw) * idleYawLerp;
+            targetHeadYaw =
+              clamp(shortestAngleDiff(a.listenTargetYaw, a.yaw), -0.55, 0.55) +
+              sin(a.rhythmPhase * 0.5) * 0.1;
+            targetHeadPitch = sin(a.rhythmPhase) * 0.14 + 0.04 + waveNod;
           } else if (dt > 0) {
             if (yieldT > 0) {
               a.yaw += shortestAngleDiff(a.yieldYaw, a.yaw) * idleYawLerp;
@@ -1599,9 +1686,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           continue;
         }
 
-        const rPhase = a.isMusical ? a.rhythmPhase : a.stride;
+        const isListening = listenT > 0;
+        const rPhase = a.isMusical || isListening ? a.rhythmPhase : a.stride;
         const bodyY =
-          abs(sin(moving ? a.stride : rPhase)) * (moving ? 0.032 : a.isMusical ? 0.02 : 0.012) +
+          abs(sin(moving ? a.stride : rPhase)) *
+            (moving ? 0.032 : a.isMusical ? 0.02 : isListening ? 0.018 : 0.012) +
           a.phrasePulse * 0.024;
 
         // Grounded root world matrix (no walk bob) for contact shadows
@@ -1717,6 +1806,14 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             armRz = -0.22;
           } else if (moving) {
             armRx = -sw * 0.42;
+          } else if (isListening && (side < 0 ? !a.hasArmLProp : !a.hasArmRProp)) {
+            if (a.listenGesture === 1 && !a.hasArmLProp && !a.hasArmRProp) {
+              armRx = 1.05 + sin(rPhase) * 0.14;
+              armRz = -side * (0.34 + abs(sin(rPhase)) * 0.22);
+            } else {
+              armRx = 0.55 + sin(rPhase * 0.5 + side * 0.4) * 0.22;
+              armRz = side * (0.2 + sin(rPhase * 0.5) * 0.1);
+            }
           } else {
             armRx = sin(time * 2.2 + a.stride) * 0.08;
           }
@@ -1820,6 +1917,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     agent.tY = targetYaw;
     agent.yaw = targetYaw;
     agent.greetTimer = 0;
+    agent.listenTimer = 0;
     agent.reactTimer = 0;
     agent.dwellTimer = 0;
     agent.yieldTimer = 0;
@@ -1980,6 +2078,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         a.reactPitch = fixedPitch;
       }
       a.reactTimer = max(a.reactTimer, duration);
+      a.listenTimer = 0;
       a.reactCooldown = duration + REACT_COOLDOWN_PAD;
       a.waveTimer = max(a.waveTimer, wave);
       a.phrasePulse = max(a.phrasePulse, pulse);

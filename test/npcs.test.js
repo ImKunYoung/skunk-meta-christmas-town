@@ -781,6 +781,8 @@ test('arrival deferral: when isIndexed() is false, update() performs zero nav qu
 
     const mover = sys.getAgents().find((a) => a.def.id === 'npc-customs');
     assert.ok(mover, 'expected npc-customs');
+    // npc-customs starts within 7.0m of npc-bridge-dancer; defer listening dwell so arrival interpolation is exercised
+    mover.listenCooldown = 10;
     const [p0, p1] = mover.def.path;
 
     for (let f = 1; f <= 10; f++) {
@@ -1623,20 +1625,26 @@ test('two non-talking NPCs passing within greeting distance on the same floor pa
     let npcA = null;
     let npcB = null;
     for (const a of agents) {
-      if (!a.isMoving) continue;
-      const match = agents.find((b) => !b.isMoving && Math.abs(b.floor - a.floor) < 0.5);
+      if (!a.isMoving || a.isMusical) continue;
+      const match = agents.find(
+        (b) =>
+          !b.isMoving &&
+          !b.isMusical &&
+          Math.abs(b.floor - a.floor) < 0.5 &&
+          enclosuresMatch(a.enclosed, a.regionName, b.enclosed, b.regionName),
+      );
       if (match) {
         npcA = a;
         npcB = match;
         break;
       }
     }
-    assert.ok(npcA && npcB, 'expected a moving and stationary NPC on the same floor');
+    assert.ok(npcA && npcB, 'expected a non-musical moving and stationary NPC on the same floor');
 
-    // Move npcA within greeting distance of npcB on the same floor
-    npcA.x = npcB.x + 1.5;
-    npcA.north = npcB.north;
-    npcA.floor = npcB.floor;
+    // Move stationary npcB within greeting distance of moving npcA on the same floor
+    npcB.x = npcA.x + 1.5;
+    npcB.north = npcA.north;
+    npcB.floor = npcA.floor;
     npcA.greetCooldown = 0;
     npcB.greetCooldown = 0;
 
@@ -4417,7 +4425,7 @@ test('NPC reaction badges lazily mount aria-hidden .avatar-reaction pills with 0
     const baseB = district.npcs.find((n) => n.id === 'npc-customs');
     assert.ok(baseA && baseB);
     const synthDefs = [
-      { ...baseA, id: 'synth-station', path: [[0, 10, 0]], speed: 0 },
+      { ...baseA, id: 'synth-station', prop: null, sound: null, path: [[0, 10, 0]], speed: 0 },
       {
         ...baseB,
         id: 'synth-walker',
@@ -7159,5 +7167,324 @@ test('all NPCs track regionName/enclosed and enforce enclosure isolation across 
     assert.equal(borderWalker.enclosed, true);
 
     synSys.dispose();
+  });
+});
+
+test('performer-audience listening dwells: activation, ensembleCentroid facing, ENSEMBLE_TEMPO sync, prop-safe pose, cooldown, performer protection, enclosure/floor isolation, and preemption', () => {
+  withMockDom(({ namesContainer }) => {
+    const baseMusicianA = district.npcs.find((n) => n.id === 'npc-cafe-marigold-gtr');
+    const baseMusicianB = district.npcs.find((n) => n.id === 'npc-panteon-violin');
+    const baseWalker = district.npcs.find((n) => n.id === 'npc-customs');
+    assert.ok(baseMusicianA && baseMusicianB && baseWalker);
+
+    // 1. Listening activation within 3.2m..7.0m, ensembleCentroid facing, ENSEMBLE_TEMPO sync,
+    //    badge display, cooldown after expiry, and Reduced Motion freeze
+    const ensembleDefs = [
+      { ...baseMusicianA, id: 'ens-gtr', path: [[0, 0, 0]], speed: 0 },
+      { ...baseMusicianB, id: 'ens-vln', path: [[4, 0, 0]], speed: 0 },
+      {
+        ...baseWalker,
+        id: 'listener-open',
+        prop: null,
+        sound: null,
+        path: [
+          [0, 5.0, 0],
+          [0, 20.0, 0],
+        ],
+        speed: 1.2,
+      },
+      {
+        ...baseWalker,
+        id: 'listener-lantern',
+        prop: 'lantern',
+        sound: null,
+        path: [
+          [4, 5.0, 0],
+          [4, 20.0, 0],
+        ],
+        speed: 1.2,
+      },
+    ];
+
+    withSyntheticNpcs(ensembleDefs, () => {
+      const scene = new THREE.Scene();
+      const sys = createNpcSystem(scene, namesContainer, {
+        isIndexed: () => false,
+        regionAt: () => ['Plaza de los Recuerdos'],
+      });
+      const [ensGtr, ensVln, listener, lanternListener] = sys.getAgents();
+      assert.ok(ensGtr.ensembleCentroid, 'expected co-located musicians to form an ensemble');
+      assert.equal(ensGtr.ensembleCentroid, ensVln.ensembleCentroid);
+
+      const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+      camera.position.set(2, 2.2, -12);
+      camera.lookAt(2, 1.2, -2);
+      camera.updateMatrixWorld();
+
+      // Reduced Motion (dt === 0) must not trigger performer-audience listening scan
+      sys.update(0.1, 0, camera, 1440, 900, null, 0.1);
+      assert.equal(listener.listenTimer, 0, 'listening scan must not trigger when dt === 0');
+
+      // Active tick triggers listening dwell within 3.2m..7.0m
+      let t = 0.2;
+      const dt = 0.1;
+      sys.update(t, dt, camera, 1440, 900);
+
+      assert.ok(
+        listener.listenTimer >= 3.5 && listener.listenTimer <= 5.5,
+        `expected deterministic listenTimer in [3.5, 5.5], got ${listener.listenTimer}`,
+      );
+      assert.ok(
+        listener.listenCooldown >= 20.0 && listener.listenCooldown <= 26.0,
+        `expected deterministic listenCooldown in [20.0, 26.0], got ${listener.listenCooldown}`,
+      );
+      assert.ok(
+        listener.reactionBadge === '🎵' || listener.reactionBadge === '👏',
+        `expected musical reaction badge, got '${listener.reactionBadge}'`,
+      );
+      assert.ok(lanternListener.listenTimer >= 3.5 && lanternListener.listenTimer <= 5.5);
+      assert.equal(lanternListener.hasArmRProp, true);
+      assert.equal(lanternListener.hasArmLProp, false);
+
+      // listenTargetYaw must point toward ensembleCentroid (2, 0) rather than only ensGtr (0, 0)
+      const expectedCentroidYaw = -Math.atan2(
+        ensGtr.ensembleCentroid.x - listener.x,
+        ensGtr.ensembleCentroid.north - listener.north,
+      );
+      const yawErr = Math.abs(
+        Math.atan2(
+          Math.sin(listener.listenTargetYaw - expectedCentroidYaw),
+          Math.cos(listener.listenTargetYaw - expectedCentroidYaw),
+        ),
+      );
+      assert.ok(
+        yawErr < 0.05,
+        `expected listenTargetYaw (${listener.listenTargetYaw}) to aim at ensembleCentroid (${expectedCentroidYaw})`,
+      );
+
+      // While listening, NPC pauses movement, faces listenTargetYaw, and advances rhythmPhase at ENSEMBLE_TEMPO
+      const pausedX = listener.x;
+      const pausedNorth = listener.north;
+      const phaseBefore = listener.rhythmPhase;
+      for (let f = 0; f < 10; f++) {
+        t += dt;
+        sys.update(t, dt, camera, 1440, 900);
+        assert.equal(listener.x, pausedX, 'listener must remain paused while listenTimer > 0');
+        assert.equal(
+          listener.north,
+          pausedNorth,
+          'listener must remain paused while listenTimer > 0',
+        );
+      }
+      const phaseDelta = listener.rhythmPhase - phaseBefore;
+      assert.ok(
+        Math.abs(phaseDelta - 10 * dt * ENSEMBLE_TEMPO) < 1e-6,
+        `expected rhythmPhase to advance at ENSEMBLE_TEMPO, got delta=${phaseDelta}`,
+      );
+      const facingErr = Math.abs(
+        Math.atan2(
+          Math.sin(listener.yaw - listener.listenTargetYaw),
+          Math.cos(listener.yaw - listener.listenTargetYaw),
+        ),
+      );
+      assert.ok(
+        facingErr < 0.2,
+        `expected listener yaw to turn toward performer, err=${facingErr}`,
+      );
+
+      // Reduced Motion freezes active listenTimer
+      const frozenListen = listener.listenTimer;
+      sys.update(t + 0.1, 0, camera, 1440, 900, null, 0.1);
+      assert.equal(listener.listenTimer, frozenListen, 'dt === 0 must freeze listenTimer');
+
+      // Expire listenTimer: listenCooldown remains > 0 and prevents immediate re-triggering
+      while (listener.listenTimer > 0) {
+        t += dt;
+        sys.update(t, dt, camera, 1440, 900);
+      }
+      assert.equal(listener.listenTimer, 0);
+      assert.ok(
+        listener.listenCooldown > 0,
+        'listenCooldown must remain positive after listenTimer expires',
+      );
+      // Step several ticks while still within 7.0m; NPC must resume patrolling without re-triggering
+      for (let f = 0; f < 5; f++) {
+        t += dt;
+        sys.update(t, dt, camera, 1440, 900);
+      }
+      assert.equal(
+        listener.listenTimer,
+        0,
+        'listenCooldown must prevent immediate re-triggering after dwell expiry',
+      );
+      assert.ok(
+        Math.hypot(listener.x - pausedX, listener.north - pausedNorth) > 0.2,
+        'listener must resume patrolling along waypoints after listenTimer expires',
+      );
+
+      sys.dispose();
+    });
+
+    // 2. Performer protection within 3.2m: performer never gets greetTimer or waveTimer,
+    //    while passerby enters listening; and active listener is treated as busy against peer waves
+    const protectionDefs = [
+      { ...baseMusicianA, id: 'solo-gtr', path: [[0, 0, 0]], speed: 0 },
+      {
+        ...baseWalker,
+        id: 'close-passer',
+        prop: null,
+        sound: null,
+        path: [
+          [2.0, 0, 0],
+          [8.0, 0, 0],
+        ],
+        speed: 1.0,
+      },
+      {
+        ...baseWalker,
+        id: 'nearby-bystander',
+        prop: null,
+        sound: null,
+        path: [[3.0, 0, 0]],
+        speed: 0,
+      },
+    ];
+
+    withSyntheticNpcs(protectionDefs, () => {
+      const scene = new THREE.Scene();
+      const sys = createNpcSystem(scene, namesContainer, {
+        isIndexed: () => false,
+        regionAt: () => ['Plaza de los Recuerdos'],
+      });
+      const [soloGtr, closePasser, bystander] = sys.getAgents();
+      const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+      camera.position.set(2, 2, -8);
+      camera.lookAt(2, 1, 0);
+      camera.updateMatrixWorld();
+
+      // Place bystander far initially so closePasser passes within 2.0m (< 3.2m) of soloGtr
+      bystander.x = 30;
+      sys.update(0.1, 0.1, camera, 1440, 900);
+      assert.equal(soloGtr.greetTimer, 0, 'performer must not enter greetTimer within 3.2m');
+      assert.equal(soloGtr.waveTimer, 0, 'performer must not wave when passerby is within 3.2m');
+      assert.equal(closePasser.greetTimer, 0, 'passerby must not mutual-wave with performer');
+      assert.ok(closePasser.listenTimer > 0, 'passerby within 3.2m should listen to performer');
+
+      // Bring non-musical bystander within 1.0m of active listener: isBusy(listener) must block peer wave
+      bystander.x = closePasser.x + 1.0;
+      bystander.north = closePasser.north;
+      bystander.greetCooldown = 0;
+      closePasser.greetCooldown = 0;
+      sys.update(0.2, 0.1, camera, 1440, 900);
+      assert.equal(closePasser.greetTimer, 0, 'active listener must be busy and ignore peer waves');
+      assert.equal(bystander.greetTimer, 0, 'peer must not wave at active listener');
+
+      sys.dispose();
+    });
+
+    // 3. Spatial isolation: enclosure mismatch and vertical delta > LISTEN_FLOOR_TOL (1.5m)
+    const isolationDefs = [
+      { ...baseMusicianA, id: 'cafe-gtr', path: [[12, 0, 0]], speed: 0 },
+      {
+        ...baseWalker,
+        id: 'outdoor-walker',
+        prop: null,
+        sound: null,
+        path: [
+          [8.5, 0, 0],
+          [6.0, 0, 0],
+        ],
+        speed: 1.0,
+      },
+      {
+        ...baseWalker,
+        id: 'balcony-walker',
+        prop: null,
+        sound: null,
+        path: [
+          [12, 2.0, 2.0],
+          [12, 5.0, 2.0],
+        ],
+        speed: 1.0,
+      },
+      {
+        ...baseWalker,
+        id: 'same-room-walker',
+        prop: null,
+        sound: null,
+        path: [
+          [15, 0, 0],
+          [17, 0, 0],
+        ],
+        speed: 1.0,
+      },
+    ];
+
+    withSyntheticNpcs(isolationDefs, () => {
+      const scene = new THREE.Scene();
+      const sys = createNpcSystem(scene, namesContainer, {
+        isIndexed: () => false,
+        regionAt: (x) => (x >= 10 ? ['Café Marigold'] : ['Plaza de los Recuerdos']),
+      });
+      const [, outdoorWalker, balconyWalker, sameRoomWalker] = sys.getAgents();
+      const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+      camera.position.set(12, 3, -10);
+      camera.lookAt(12, 1, 0);
+      camera.updateMatrixWorld();
+
+      sys.update(0.1, 0.1, camera, 1440, 900);
+      assert.equal(
+        outdoorWalker.listenTimer,
+        0,
+        'outdoor passerby must not listen to enclosed Cafe performer through wall',
+      );
+      assert.equal(
+        balconyWalker.listenTimer,
+        0,
+        'elevated walker (> 1.5m floor delta) must not listen to ground-floor performer',
+      );
+      assert.ok(
+        sameRoomWalker.listenTimer > 0,
+        'same-room, same-floor walker must enter listening dwell',
+      );
+
+      // 4. Preemption: talk(), reactToEmote(), and visitor yield immediately clear listenTimer
+      sys.talk(sameRoomWalker, 15, 1.5);
+      assert.equal(sameRoomWalker.listenTimer, 0, 'talk() must immediately clear listenTimer');
+
+      // Re-arm listening and preempt via reactToEmote()
+      sameRoomWalker.talkTimer = 0;
+      sameRoomWalker.listenCooldown = 0;
+      sys.update(0.2, 0.1, camera, 1440, 900);
+      assert.ok(sameRoomWalker.listenTimer > 0);
+      sys.reactToEmote('wave', sameRoomWalker.x, sameRoomWalker.north, sameRoomWalker.floor);
+      assert.equal(
+        sameRoomWalker.listenTimer,
+        0,
+        'reactToEmote() must immediately clear listenTimer',
+      );
+
+      // Re-arm listening and preempt via visitor yield on next tick
+      sameRoomWalker.reactTimer = 0;
+      sameRoomWalker.reactCooldown = 0;
+      sameRoomWalker.listenCooldown = 0;
+      sameRoomWalker.yieldCooldown = 0;
+      sys.update(0.3, 0.1, camera, 1440, 900);
+      assert.ok(sameRoomWalker.listenTimer > 0);
+      const nearVisitor = {
+        x: sameRoomWalker.x + 0.6,
+        north: sameRoomWalker.north,
+        floor: sameRoomWalker.floor,
+      };
+      sys.update(0.4, 0.1, camera, 1440, 900, nearVisitor);
+      assert.ok(sameRoomWalker.yieldTimer > 0, 'approaching visitor must trigger yield');
+      assert.equal(
+        sameRoomWalker.listenTimer,
+        0,
+        'visitor yield must immediately clear listenTimer on the next tick',
+      );
+
+      sys.dispose();
+    });
   });
 });
