@@ -137,13 +137,19 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with gr
   const generalButtons = generalPanel[1].match(/<button\b/g) ?? [];
   assert.equal(
     generalButtons.length,
-    6,
-    'Expected exactly 6 action buttons in #settings-panel-general',
+    7,
+    'Expected exactly 7 action buttons in #settings-panel-general',
+  );
+  assert.match(
+    generalPanel[1],
+    /id="settings-home-landmark"/,
+    'Expected #settings-home-landmark in #settings-panel-general',
   );
   for (const id of [
     'hud-locale-toggle',
     'shortcuts-toggle',
     'nav-pad-toggle',
+    'settings-go-home',
     'settings-respawn',
     'controls-help-toggle',
     'onboarding-replay-toggle',

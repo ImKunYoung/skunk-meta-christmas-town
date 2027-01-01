@@ -1448,3 +1448,98 @@ test('quick-jump announces debounced search status, clears on Escape/button, and
   assert.equal(pendingTimer.canceled, true);
   assert.ok(clearedIds.includes(pendingTimer.id));
 });
+
+test('quick-jump renders pinned Home Landmark row with Go Home and Clear, plus Home badge and Set Home on landmarks', () => {
+  const spots = [
+    {
+      id: 'plaza-fountain',
+      name: 'Marigold Fountain',
+      district: 'Plaza de los Recuerdos',
+      x: 4,
+      north: 6,
+      floor: 0,
+    },
+    {
+      id: 'cafe-marigold',
+      name: 'Café Marigold',
+      district: 'South Quarter',
+      x: 12,
+      north: -8,
+      floor: 0,
+    },
+  ];
+  let homeSpotId = null;
+  let online = true;
+  const warped = [];
+  const waypoints = [];
+  const setHomeCalls = [];
+
+  const h = createHarness({
+    getSpots: () => spots,
+    getHomeSpotId: () => homeSpotId,
+    isOnline: () => online,
+    onWarpSpot: (spot) => warped.push(spot.id),
+    onSetSpotWaypoint: (spot) => waypoints.push(spot.id),
+    onSetHomeSpot: (nextId) => {
+      setHomeCalls.push(nextId);
+      homeSpotId = nextId;
+    },
+  });
+
+  h.open();
+  // Initially no home-landmark section, both landmarks have Set Home quiet buttons
+  assert.equal(
+    h.ctrl.getItems().some((item) => item.kind === 'home-landmark'),
+    false,
+  );
+  let quietBtns = h.resultsEl.findByClass('quick-jump-quiet-btn');
+  assert.equal(quietBtns.length, 2);
+  assert.equal(quietBtns[0].dataset.quickJumpAction, 'set-home');
+  assert.equal(quietBtns[0].textContent, t('quickJump.actionSetHome'));
+
+  // Click Set Home on the second landmark
+  quietBtns[1].dispatch('click');
+  assert.deepEqual(setHomeCalls, ['cafe-marigold']);
+  assert.equal(homeSpotId, 'cafe-marigold');
+
+  // Pinned Home Landmark row now appears first at index 0
+  const itemsAfterSet = h.ctrl.getItems();
+  assert.equal(itemsAfterSet[0].kind, 'home-landmark');
+  assert.equal(itemsAfterSet[0].key, 'home-spot:cafe-marigold');
+  assert.equal(itemsAfterSet[0].primaryLabel, t('quickJump.actionGoHome'));
+  assert.equal(itemsAfterSet[0].subtitle, t('quickJump.homeSpawnHint'));
+
+  // The designated landmark row displays the Home badge and omits Set Home
+  const cafeLandmarkItem = itemsAfterSet.find((item) => item.key === 'spot:cafe-marigold');
+  assert.ok(cafeLandmarkItem);
+  assert.equal(cafeLandmarkItem.badges.length, 1);
+  assert.equal(cafeLandmarkItem.badges[0].text, t('quickJump.homeBadge'));
+  assert.equal(
+    cafeLandmarkItem.secondaryActions.some((action) => action.actionKind === 'set-home'),
+    false,
+  );
+
+  // Clicking Go Home on the pinned row warps via onWarpSpot (reusing spot teleport)
+  const primaryBtns = h.resultsEl.findByClass('quick-jump-primary-btn');
+  primaryBtns[0].dispatch('click');
+  assert.deepEqual(warped, ['cafe-marigold']);
+
+  // Offline disables Go Home on the pinned row
+  online = false;
+  h.ctrl.refresh();
+  assert.equal(h.resultsEl.findByClass('quick-jump-primary-btn')[0].disabled, true);
+  online = true;
+  h.ctrl.refresh();
+
+  // Clicking Clear removes the pinned Home Landmark row and restores focus safely
+  quietBtns = h.resultsEl.findByClass('quick-jump-quiet-btn');
+  const clearHomeBtn = quietBtns.find((btn) => btn.dataset.quickJumpAction === 'clear-home');
+  assert.ok(clearHomeBtn);
+  clearHomeBtn.dispatch('click');
+  assert.equal(homeSpotId, null);
+  assert.equal(
+    h.ctrl.getItems().some((item) => item.kind === 'home-landmark'),
+    false,
+  );
+  assert.equal(h.doc.activeElement, h.resultsEl.findByClass('quick-jump-primary-btn')[0]);
+});

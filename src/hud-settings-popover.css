@@ -40,6 +40,16 @@
 .settings-caption-language-field {
   margin-top: 2px;
 }
+.settings-home-landmark-field {
+  margin-bottom: 2px;
+}
+.settings-home-landmark-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+#settings-home-landmark,
 #settings-caption-language {
   width: 100%;
   min-width: 0;
@@ -51,6 +61,19 @@
   border-radius: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.settings-go-home-btn {
+  flex: none;
+  min-height: 30px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.settings-go-home-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .settings-captions-error {
   color: #ffb4ab;
@@ -307,6 +330,7 @@
     display: none;
   }
   .settings-actions > button,
+  #settings-home-landmark,
   #settings-caption-language,
   #mic-mode,
   #mic-device,

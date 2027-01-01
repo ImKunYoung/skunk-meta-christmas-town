@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { spots } from '../shared/navigation.js';
 import { CUSTOM_STATUS_TEXT_MAX } from '../shared/presence.js';
 import {
   normalizeProfileLinkUrl,
@@ -10,6 +11,7 @@ import {
   PROFILE_ROLE_MAX,
 } from '../shared/profile.js';
 import {
+  DEFAULT_HOME_SPOT_ID,
   DEFAULT_PRESENCE_STATUS,
   DEFAULT_PROFILE_BIO,
   DEFAULT_PROFILE_ROLE,
@@ -22,6 +24,7 @@ import {
   loadSessionPreferences,
   MAX_FAVORITE_ROOMS,
   MAX_RECENT_ROOMS,
+  parseSavedHomeSpotId,
   parseSavedPresenceStatus,
   parseSavedProfileBio,
   parseSavedProfileLinks,
@@ -94,6 +97,13 @@ test('session preference parsers validate values and fall back safely on invalid
   for (const invalid of [null, undefined, '', 'PAD', 'touch', 1, true]) {
     assert.equal(parseSavedTouchMode(invalid), DEFAULT_TOUCH_MODE);
   }
+
+  const validSpotId = spots[0].id;
+  assert.equal(parseSavedHomeSpotId(validSpotId), validSpotId);
+  assert.equal(parseSavedHomeSpotId(`  ${validSpotId}  `), validSpotId);
+  for (const invalid of [null, undefined, '', '   ', 'unknown-landmark-id', 123, true, {}]) {
+    assert.equal(parseSavedHomeSpotId(invalid), DEFAULT_HOME_SPOT_ID);
+  }
 });
 
 test('loadSessionPreferences and saveSessionPreferences round-trip safely and ignore afk and storage errors', () => {
@@ -113,14 +123,17 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     profileBio: DEFAULT_PROFILE_BIO,
     profileLinks: [],
     touchMode: DEFAULT_TOUCH_MODE,
+    homeSpotId: DEFAULT_HOME_SPOT_ID,
   });
 
+  const validSpotId = spots[0].id;
   saveSessionPreferences(storage, {
     quietMode: true,
     status: 'busy',
     statusText: '  Reviewing\tnotes  ',
     statusEmoji: '🎯',
     touchMode: 'pad',
+    homeSpotId: validSpotId,
     afk: true,
   });
 
@@ -129,7 +142,8 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
   assert.equal(store.get(SESSION_PREFERENCE_STORAGE_KEYS.statusText), 'Reviewing notes');
   assert.equal(store.get(SESSION_PREFERENCE_STORAGE_KEYS.statusEmoji), '🎯');
   assert.equal(store.get(SESSION_PREFERENCE_STORAGE_KEYS.touchMode), 'pad');
-  assert.equal(store.size, 5, 'Must never persist transient afk key');
+  assert.equal(store.get(SESSION_PREFERENCE_STORAGE_KEYS.homeSpotId), validSpotId);
+  assert.equal(store.size, 6, 'Must never persist transient afk key');
 
   const loaded = loadSessionPreferences(storage);
   assert.deepEqual(loaded, {
@@ -142,6 +156,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     profileBio: DEFAULT_PROFILE_BIO,
     profileLinks: [],
     touchMode: 'pad',
+    homeSpotId: validSpotId,
   });
   assert.equal('afk' in loaded, false, 'Loaded preferences must never contain afk');
 
@@ -157,6 +172,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     profileBio: DEFAULT_PROFILE_BIO,
     profileLinks: [],
     touchMode: 'pad',
+    homeSpotId: validSpotId,
   });
 
   // Corrupt values fall back cleanly to defaults.
@@ -164,6 +180,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
   store.set(SESSION_PREFERENCE_STORAGE_KEYS.status, 'afk');
   store.set(SESSION_PREFERENCE_STORAGE_KEYS.statusEmoji, '🤖');
   store.set(SESSION_PREFERENCE_STORAGE_KEYS.touchMode, 'invalid-mode');
+  store.set(SESSION_PREFERENCE_STORAGE_KEYS.homeSpotId, 'removed-spot-id');
   assert.deepEqual(loadSessionPreferences(storage), {
     quietMode: DEFAULT_QUIET_MODE,
     status: DEFAULT_PRESENCE_STATUS,
@@ -174,6 +191,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     profileBio: DEFAULT_PROFILE_BIO,
     profileLinks: [],
     touchMode: DEFAULT_TOUCH_MODE,
+    homeSpotId: DEFAULT_HOME_SPOT_ID,
   });
 
   // Null / unavailable storage falls back cleanly.
@@ -187,6 +205,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     profileBio: DEFAULT_PROFILE_BIO,
     profileLinks: [],
     touchMode: DEFAULT_TOUCH_MODE,
+    homeSpotId: DEFAULT_HOME_SPOT_ID,
   });
   assert.doesNotThrow(() =>
     saveSessionPreferences(null, { quietMode: true, status: 'away', touchMode: 'pad' }),
@@ -211,6 +230,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     profileBio: DEFAULT_PROFILE_BIO,
     profileLinks: [],
     touchMode: DEFAULT_TOUCH_MODE,
+    homeSpotId: DEFAULT_HOME_SPOT_ID,
   });
   assert.doesNotThrow(() =>
     saveSessionPreferences(brokenStorage, {
@@ -232,6 +252,7 @@ test('loadSessionPreferences expires past statusExpiresAt on reload and clamps f
     removeItem: (k) => store.delete(k),
   };
 
+  const validSpotId = spots[0].id;
   // Future expiry round-trips cleanly
   saveSessionPreferences(
     storage,
@@ -242,6 +263,7 @@ test('loadSessionPreferences expires past statusExpiresAt on reload and clamps f
       statusEmoji: '📅',
       statusExpiresAt: now + 30 * 60 * 1000,
       touchMode: 'pad',
+      homeSpotId: validSpotId,
     },
     { now },
   );
@@ -259,9 +281,10 @@ test('loadSessionPreferences expires past statusExpiresAt on reload and clamps f
     profileBio: DEFAULT_PROFILE_BIO,
     profileLinks: [],
     touchMode: 'pad',
+    homeSpotId: validSpotId,
   });
 
-  // Loading after expiry resets status, statusText, statusEmoji, and statusExpiresAt while keeping quietMode/touchMode
+  // Loading after expiry resets status, statusText, statusEmoji, and statusExpiresAt while keeping quietMode/touchMode/homeSpotId
   assert.deepEqual(loadSessionPreferences(storage, { now: now + 30 * 60 * 1000 }), {
     quietMode: true,
     status: DEFAULT_PRESENCE_STATUS,
@@ -272,11 +295,13 @@ test('loadSessionPreferences expires past statusExpiresAt on reload and clamps f
     profileBio: DEFAULT_PROFILE_BIO,
     profileLinks: [],
     touchMode: 'pad',
+    homeSpotId: validSpotId,
   });
 
-  // Saving statusExpiresAt: null removes the storage key
-  saveSessionPreferences(storage, { statusExpiresAt: null }, { now });
+  // Saving statusExpiresAt: null or homeSpotId: null removes the storage keys
+  saveSessionPreferences(storage, { statusExpiresAt: null, homeSpotId: null }, { now });
   assert.equal(store.has(SESSION_PREFERENCE_STORAGE_KEYS.statusExpiresAt), false);
+  assert.equal(store.has(SESSION_PREFERENCE_STORAGE_KEYS.homeSpotId), false);
 });
 
 test('visitor profile preferences sanitize control characters, truncate lengths, reject non-HTTPS URLs, and survive status expiry', () => {

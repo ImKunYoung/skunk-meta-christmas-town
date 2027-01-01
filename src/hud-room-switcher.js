@@ -1216,9 +1216,12 @@ export function createHudRoomSwitcherController({
         connection.close();
         return;
       }
-      const { selfProfile } = getState();
+      const { selfProfile, homeSpotId } = getState();
       const joinPayload = { type: 'join', name: sessionName };
       if (selfProfile) joinPayload.profile = normalizeVisitorProfile(selfProfile);
+      if (typeof homeSpotId === 'string' && homeSpotId.trim()) {
+        joinPayload.homeSpotId = homeSpotId.trim();
+      }
       if (unlisted) joinPayload.unlisted = true;
       if (passcode) joinPayload.passcode = passcode;
       if (topic) joinPayload.topic = topic;

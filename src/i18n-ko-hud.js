@@ -39,6 +39,13 @@ export const MESSAGES_KO_HUD = {
     '바쁨 상태에서는 호출, 귓속말, 이동 요청 및 알림이 일시 중지됩니다. 음성 제어는 계속 사용할 수 있습니다.',
   'presence.busyUnavailableTitle': '바쁨 상태에서는 이용할 수 없습니다',
   'hud.navPad': '이동 패드',
+  'hud.homeLandmark': '홈 명소',
+  'hud.homeLandmarkDefault': '마리골드 다리 (기본값)',
+  'hud.goHome': '홈으로 이동',
+  'hud.goHomeTitle': '저장된 홈 명소로 이동합니다',
+  'hud.homeLandmarkSetAnnounced': '홈 명소가 {name}(으)로 설정되었습니다.',
+  'hud.homeLandmarkClearedAnnounced':
+    '홈 명소가 해제되었습니다. 새 입장 시 마리골드 다리에서 시작합니다.',
   'hud.respawn': '처음 위치로',
   'hud.respawnTitle': '길을 잃거나 끼었을 때 입장 다리로 돌아갑니다',
   'hud.controlsHelp': '조작 및 단축키',

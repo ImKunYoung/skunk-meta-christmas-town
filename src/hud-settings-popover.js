@@ -1,3 +1,4 @@
+import { spots as defaultSpots } from '../shared/navigation.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import { bindBlurPrefetchIntent } from './blur-prefetch.js';
 import { clampLookSensitivity, saveCameraSettings } from './camera-settings.js';
@@ -5,7 +6,7 @@ import { setElementDisabled } from './focus.js';
 import { saveGraphicsSettings } from './graphics.js';
 import { createSettingsTabsController } from './hud-controls.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
-import { getLocale, t } from './i18n-core.js';
+import { localizeSpot as defaultLocalizeSpot, getLocale, t } from './i18n-core.js';
 import { formatPttKeyLabel, parseSavedPttKey, validatePttKeyEvent } from './ptt-key.js';
 import { getWebcamBackgroundPresetLabelKey } from './webcam-backgrounds.js';
 
@@ -70,6 +71,17 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
       </button>
       <div class="settings-divider" role="separator"></div>
       <div class="settings-section-title" data-i18n="hud.settingsSectionHelpRecovery">Help &amp; recovery</div>
+      <div class="audio-field settings-home-landmark-field">
+        <label for="settings-home-landmark" data-i18n="hud.homeLandmark">Home landmark</label>
+        <div class="settings-home-landmark-row">
+          <select id="settings-home-landmark" name="settings-home-landmark">
+            <option value="" data-i18n="hud.homeLandmarkDefault">Marigold Bridge (default)</option>
+          </select>
+          <button id="settings-go-home" type="button" class="button-quiet audio-action-btn settings-go-home-btn" title="Warp to your saved home landmark" data-i18n-title="hud.goHomeTitle" disabled>
+            <span id="settings-go-home-label" data-i18n="hud.goHome">Go Home</span>
+          </button>
+        </div>
+      </div>
       <button id="settings-respawn" type="button" class="button-quiet settings-item reflow-btn" title="Return to the arrival bridge if stuck or lost" data-i18n-title="hud.respawnTitle">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-respawn"/></svg>
         <span id="settings-respawn-label" data-i18n="hud.respawn">Respawn</span>
@@ -521,6 +533,10 @@ export function createHudSettingsPopoverController(bridge) {
     getPhotoMode,
     setPhotoMode,
     getRespawnEnabled,
+    spots = defaultSpots,
+    localizeSpot = defaultLocalizeSpot,
+    getHomeSpotId = () => null,
+    setHomeSpotId = () => {},
     getBackgroundAlerts,
     ensureBackgroundAlerts,
     handleAudioToggleClick,
@@ -568,6 +584,8 @@ export function createHudSettingsPopoverController(bridge) {
   const settingsCaptionLanguageError = get('settings-caption-language-error');
   const settingsPanelAudio = get('settings-panel-audio');
   const settingsPanelDisplay = get('settings-panel-display');
+  const settingsHomeLandmarkSelect = get('settings-home-landmark');
+  const settingsGoHomeButton = get('settings-go-home');
   const settingsRespawnButton = get('settings-respawn');
   const navPadToggle = get('nav-pad-toggle');
   const controlsHelpToggle = get('controls-help-toggle');
@@ -848,7 +866,52 @@ export function createHudSettingsPopoverController(bridge) {
     }
   }
 
+  function populateHomeLandmarkSelect() {
+    if (!settingsHomeLandmarkSelect) return;
+    const currentValue = getHomeSpotId?.() ?? '';
+    const candidateSpots = Array.isArray(spots) ? spots : [];
+    const fragment = doc.createDocumentFragment();
+    const defaultOption = doc.createElement('option');
+    defaultOption.value = '';
+    defaultOption.textContent = t('hud.homeLandmarkDefault');
+    fragment.append(defaultOption);
+    for (const spot of candidateSpots) {
+      if (!spot?.id) continue;
+      const opt = doc.createElement('option');
+      opt.value = spot.id;
+      opt.textContent = localizeSpot?.(spot)?.name || spot.name || spot.id;
+      fragment.append(opt);
+    }
+    settingsHomeLandmarkSelect.replaceChildren(fragment);
+    settingsHomeLandmarkSelect.value = currentValue;
+  }
+
+  function syncHomeLandmarkControls() {
+    const activeHomeSpotId = getHomeSpotId?.() ?? '';
+    if (settingsHomeLandmarkSelect) {
+      settingsHomeLandmarkSelect.value = activeHomeSpotId;
+    }
+    if (settingsGoHomeButton) {
+      const goHomeEnabled = Boolean(activeHomeSpotId) && Boolean(getRespawnEnabled());
+      setElementDisabled(settingsGoHomeButton, !goHomeEnabled, {
+        doc,
+        candidates: [
+          settingsHomeLandmarkSelect,
+          settingsRespawnButton,
+          controlsHelpToggle,
+          onboardingReplayToggle,
+          navPadToggle,
+          shortcutsButton,
+          settingsTabGeneral,
+          audioSettingsSummary,
+        ],
+        fallback: focusWorld,
+      });
+    }
+  }
+
   function syncSettingsRespawnDisabled() {
+    syncHomeLandmarkControls();
     if (!settingsRespawnButton) return;
     const respawnEnabled = Boolean(getRespawnEnabled());
     setElementDisabled(settingsRespawnButton, !respawnEnabled, {
@@ -866,6 +929,7 @@ export function createHudSettingsPopoverController(bridge) {
   }
 
   function refreshLocaleDefaults() {
+    populateHomeLandmarkSelect();
     if (micDeviceSelect?.options[0]?.value === '') {
       micDeviceSelect.options[0].textContent = t('hud.defaultMic');
     }
@@ -1202,6 +1266,18 @@ export function createHudSettingsPopoverController(bridge) {
     syncGraphicsControls();
     getWorld()?.setGraphicsQuality(nextGraphics);
   });
+  settingsHomeLandmarkSelect?.addEventListener('change', () => {
+    setHomeSpotId(settingsHomeLandmarkSelect.value || null, { persist: true, announce: true });
+    syncHomeLandmarkControls();
+  });
+  settingsGoHomeButton?.addEventListener('click', (event) => {
+    const spotId = getHomeSpotId?.();
+    if (!spotId) return;
+    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+    if (requestTeleport({ targetType: 'spot', spotId })) {
+      overlayManager.close('audio-settings', { reason });
+    }
+  });
   settingsRespawnButton?.addEventListener('click', (event) => {
     const reason = event.detail > 0 ? 'pointer' : 'keyboard';
     if (requestTeleport({ targetType: 'spawn' })) {
@@ -1266,6 +1342,7 @@ export function createHudSettingsPopoverController(bridge) {
   updateShortcutsUI();
   updateCameraUI();
   syncSettingsPhotoButton();
+  populateHomeLandmarkSelect();
   syncSettingsRespawnDisabled();
   if (speakerDeviceSelect && speakerUnsupported) {
     const supported = Boolean(cocoAudio.supportsOutputDevice);
@@ -1302,6 +1379,7 @@ export function createHudSettingsPopoverController(bridge) {
     updateShortcutsUI,
     updateCameraUI,
     syncSettingsPhotoButton,
+    syncHomeLandmarkControls,
     syncSettingsRespawnDisabled,
     refreshLocaleDefaults,
     renderMicLevel: (level, options) => hudMicLevelRenderer.render(level, options),

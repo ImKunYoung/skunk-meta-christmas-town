@@ -144,6 +144,7 @@ export function startEarlyRoomJoin({
   roomId,
   name,
   invite = null,
+  homeSpotId = null,
   passcode = '',
   admissionToken = '',
   unlisted = false,
@@ -153,7 +154,11 @@ export function startEarlyRoomJoin({
   const connection = openRoomWebSocket(roomId, { baseHref, WebSocketImpl });
   const openState = connection.OPEN ?? WebSocketImpl.OPEN ?? 1;
   const payload = { type: 'join', name };
-  if (invite) payload.invite = invite;
+  if (invite) {
+    payload.invite = invite;
+  } else if (typeof homeSpotId === 'string' && homeSpotId.trim()) {
+    payload.homeSpotId = homeSpotId.trim();
+  }
   if (unlisted) payload.unlisted = true;
   if (passcode) payload.passcode = passcode;
   if (admissionToken) payload.admissionToken = admissionToken;

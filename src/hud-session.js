@@ -219,6 +219,7 @@ import { createSearchFieldController } from './search-field.js';
 import {
   loadSavedRooms,
   loadSessionPreferences,
+  parseSavedHomeSpotId,
   recordRecentRoomVisit,
   removeSavedRoomFromStorage,
   saveSessionPreferences,
@@ -1233,6 +1234,34 @@ export function createHudSession(bridge) {
   const blockedPeers = new Set();
   const initialSessionPreferences = loadSessionPreferences(getLocalStorage());
   let quietMode = initialSessionPreferences.quietMode;
+  let homeSpotId = initialSessionPreferences.homeSpotId;
+  function setHomeSpotId(nextSpotId, { persist = true, announce = false } = {}) {
+    const normalized = parseSavedHomeSpotId(nextSpotId);
+    homeSpotId = normalized;
+    if (persist) {
+      saveSessionPreferences(getLocalStorage(), { homeSpotId: normalized });
+    }
+    settingsPopoverController?.syncHomeLandmarkControls?.();
+    if (quickJumpModal?.isOpen?.()) {
+      quickJumpModal.getInstance()?.refresh?.();
+    }
+    if (announce) {
+      if (normalized) {
+        const spot = spots.find((candidate) => candidate?.id === normalized) ?? null;
+        const name = spot ? localizeSpot(spot)?.name || spot.name || normalized : normalized;
+        announcer?.announcePolite?.(t('hud.homeLandmarkSetAnnounced', { name }), {
+          dedupeKey: 'home-landmark',
+          forceRepeat: true,
+        });
+      } else {
+        announcer?.announcePolite?.(t('hud.homeLandmarkClearedAnnounced'), {
+          dedupeKey: 'home-landmark',
+          forceRepeat: true,
+        });
+      }
+    }
+    return normalized;
+  }
   let ghostMode = false;
   let ghostKeyHeld = false;
   let ghostButtonPointerId = null;
@@ -3564,6 +3593,7 @@ export function createHudSession(bridge) {
                   quietMode: Boolean(quietMode || self?.quietMode),
                   selfStatus: self?.status ?? 'active',
                   selfProfile: getLocalProfilePayload(),
+                  homeSpotId,
                   localOccupancy: self
                     ? {
                         players: 1 + others.size,
@@ -6295,6 +6325,10 @@ export function createHudSession(bridge) {
               getPhotoMode: () => photoMode,
               setPhotoMode,
               getRespawnEnabled: () => respawnEnabled,
+              spots,
+              localizeSpot,
+              getHomeSpotId: () => homeSpotId,
+              setHomeSpotId,
               getBackgroundAlerts: () => backgroundAlerts,
               ensureBackgroundAlerts,
               handleAudioToggleClick,
@@ -6954,6 +6988,10 @@ export function createHudSession(bridge) {
                 }
               : null,
           getRoomSettings: () => roomSettings,
+          getHomeSpotId: () => homeSpotId,
+          onSetHomeSpot: (nextSpotId) => {
+            setHomeSpotId(nextSpotId, { persist: true, announce: true });
+          },
           formatRoomName,
           districtOf,
           projectVisitorAvailability,
@@ -11195,6 +11233,9 @@ export function createHudSession(bridge) {
         : getPendingInvite()
           ? { type: 'join', name, invite: getPendingInvite() }
           : { type: 'join', name };
+      if (!resumeToken && !getPendingInvite() && homeSpotId) {
+        payload.homeSpotId = homeSpotId;
+      }
       const localProfile = getLocalProfilePayload();
       if (hasVisitorProfile(localProfile)) {
         payload.profile = localProfile;
