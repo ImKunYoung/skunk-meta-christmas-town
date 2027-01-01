@@ -5,6 +5,7 @@ import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 import { createReconnectController } from '../src/reconnect.js';
 import { createRoomTopicNoticeController } from '../src/room-topic-notice.js';
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
@@ -18,113 +19,11 @@ const hudRoomSwitcherSrc = fs.readFileSync(
 );
 
 function createMockElement(tag, id = '') {
-  const attrs = new Map();
-  const classes = new Set();
-  const listeners = new Map();
-  const el = {
-    tagName: tag.toUpperCase(),
+  return createSimpleMockElement(tag, {
     id,
-    type: '',
-    value: '',
-    disabled: false,
-    hidden: false,
-    open: false,
-    dataset: {},
-    parentNode: null,
-    childNodes: [],
-    focusCount: 0,
-    _textContent: '',
-    get textContent() {
-      return this.childNodes.length
-        ? this.childNodes.map((c) => c.textContent).join('')
-        : this._textContent;
-    },
-    set textContent(v) {
-      this._textContent = String(v);
-    },
-    get className() {
-      return Array.from(classes).join(' ');
-    },
-    set className(v) {
-      classes.clear();
-      for (const cls of String(v).split(/\s+/).filter(Boolean)) classes.add(cls);
-    },
-    classList: {
-      add: (...names) => {
-        for (const n of names) classes.add(n);
-      },
-      remove: (...names) => {
-        for (const n of names) classes.delete(n);
-      },
-      toggle: (name, force) => {
-        const next = force === undefined ? !classes.has(name) : Boolean(force);
-        if (next) classes.add(name);
-        else classes.delete(name);
-        return next;
-      },
-      contains: (name) => classes.has(name),
-    },
-    setAttribute: (k, v) => attrs.set(k, String(v)),
-    getAttribute: (k) => attrs.get(k) ?? null,
-    hasAttribute: (k) => attrs.has(k),
-    removeAttribute: (k) => attrs.delete(k),
-    addEventListener: (type, fn) => {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    dispatch: (type, event = {}) => {
-      for (const fn of listeners.get(type) ?? []) {
-        fn({ preventDefault: () => {}, target: el, ...event });
-      }
-    },
-    click: () => {
-      for (const fn of listeners.get('click') ?? []) fn({ target: el });
-    },
-    focus: () => {
-      el.focusCount += 1;
-    },
-    contains: (node) => node === el || el.childNodes.some((child) => child.contains(node)),
-    remove: () => {
-      if (el.parentNode) el.parentNode.removeChild(el);
-    },
-    removeChild: (child) => {
-      const idx = el.childNodes.indexOf(child);
-      if (idx !== -1) {
-        el.childNodes.splice(idx, 1);
-        child.parentNode = null;
-      }
-      return child;
-    },
-    insertBefore: (node, ref) => {
-      if (node.parentNode) node.parentNode.removeChild(node);
-      node.parentNode = el;
-      const refIdx = ref ? el.childNodes.indexOf(ref) : -1;
-      if (refIdx === -1) el.childNodes.push(node);
-      else el.childNodes.splice(refIdx, 0, node);
-      return node;
-    },
-    append: (...nodes) => {
-      for (const node of nodes) el.insertBefore(node, null);
-    },
-    replaceChildren: (...nodes) => {
-      for (const child of Array.from(el.childNodes)) el.removeChild(child);
-      for (const node of nodes) el.insertBefore(node, null);
-    },
-    querySelector: (selector) => {
-      if (!selector.startsWith('#')) return null;
-      const targetId = selector.slice(1);
-      const visit = (node) => {
-        if (node.id === targetId) return node;
-        for (const child of node.childNodes) {
-          const found = visit(child);
-          if (found) return found;
-        }
-        return null;
-      };
-      return visit(el);
-    },
-  };
-  return el;
+    textContentMode: 'children',
+    querySelectorIncludesSelf: true,
+  });
 }
 
 test('index.html replaces static #hud-room-badge with clickable #hud-room-switcher popover', () => {

@@ -26,6 +26,7 @@ from coco_geom import (
     frame,
     lantern,
     mirrored,
+    place_arch_column,
     place_bench,
     place_bistro_seat,
     place_corbel,
@@ -867,10 +868,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     for ex, col_ys in ((-157.78, (115.0, 122.0, 129.0)), (-142.22, (115.0, 118.2, 125.5, 133.2))):
         mesh.box(ex, 124.1, 2.7 + 4.22, 0.38, 18.8, 0.36, 'iron')
         for cy_col in col_ys:
-            if mesh.inst_col is not None and mesh.archetypes is not None:
-                mesh.spawn(mesh.archetypes.arch_columns['iron'], 'wsc', (ex, cy_col, 2.7), scale=(0.36, 0.44, 4.04))
-            else:
-                mesh.box(ex, cy_col, 2.7 + 2.02, 0.36, 0.44, 4.04, 'iron')
+            place_arch_column(mesh, ex, cy_col, 2.7, 0.36, 0.44, 4.04, 'iron', name='wsc')
     # Framed backing board mounted onto the east eaves beam for ESTACION OESTE
     mesh.box(-142.36, 122.0, 2.7 + 5.45, 0.22, 6.8, 1.05, 'indigo')
     mesh.box(-142.36, 122.0, 2.7 + 6.02, 0.28, 7.0, 0.12, 'bronze')
@@ -1244,6 +1242,8 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         mesh.box(px_sign, 224.16, 8.1 + 2.98, 0.26, 0.26, 5.96, 'iron')
         place_pier_plinth(mesh, px_sign, 224.16, 8.1, 0.36, 0.36, height=0.48, shade='basalt')
         place_corbel(mesh, px_sign + sgn * 0.13, 224.16, 8.1 + 4.84, angle=sgn * pi / 2, width=0.85, depth=0.55, height=0.65)
+        if mesh.layout is not None:
+            mesh.layout.block(px_sign, 224.16, 8.1, 0.48, 0.48, 5.96)
     mesh.box(206.5, 224.16, 8.1 + 5.45, 6.2, 0.22, 1.00, 'indigo')
     mesh.box(206.5, 224.16, 8.1 + 6.00, 6.4, 0.28, 0.12, 'bronze')
     mesh.box(206.5, 224.16, 8.1 + 4.90, 6.4, 0.28, 0.12, 'bronze')
@@ -1394,6 +1394,8 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         mesh.box(76.36, py_sign, 11.7 + 2.98, 0.26, 0.26, 5.96, 'iron')
         place_pier_plinth(mesh, 76.36, py_sign, 11.7, 0.36, 0.36, height=0.48, shade='basalt')
         place_corbel(mesh, 76.36, py_sign + sgn * 0.13, 11.7 + 4.82, angle=c_ang, width=0.85, depth=0.55, height=0.65)
+        if mesh.layout is not None:
+            mesh.layout.block(76.36, py_sign, 11.7, 0.48, 0.48, 5.96)
     mesh.box(76.36, 345.0, 11.7 + 5.45, 0.22, 7.2, 1.05, 'indigo')
     mesh.box(76.36, 345.0, 11.7 + 6.02, 0.28, 7.4, 0.12, 'bronze')
     mesh.box(76.36, 345.0, 11.7 + 4.88, 0.28, 7.4, 0.12, 'bronze')
@@ -1435,8 +1437,8 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     aqueduct(mesh, -34, 472, 34, 472, 18.4, -20, 8.0, 6, ('basalt', 'indigo', 'gold'), glow_trim='fuchsia')
     # Grand Starlight Wishing Archway & Panoramic Benches!
     arch(mesh, frame(0, 482, 0), 0, 18.9 + 1.2, 8.5, 7.2, 0.75, 1.5, 'indigo', segs=16, base=18.9)
-    arch(mesh, frame(0, 481.2, 0), 0, 18.9 + 1.2, 8.5, 7.2, 0.18, 0.22, 'neon-gold', segs=16, base=18.9)
-    arch(mesh, frame(0, 481.2, 0), 0, 18.9 + 1.2, 7.8, 6.5, 0.16, 0.20, 'fuchsia', segs=16, base=18.9)
+    arch(mesh, frame(0, 481.2, 0), 0, 18.9 + 1.2, 8.5, 7.2, 0.18, 0.22, 'neon-gold', segs=16, base=18.9, collide=False)
+    arch(mesh, frame(0, 481.2, 0), 0, 18.9 + 1.2, 7.8, 6.5, 0.16, 0.20, 'fuchsia', segs=16, base=18.9, collide=False)
     # Framed crest backing board anchored down onto the Wishing Arch extrados
     mesh.box(0.0, 481.20, 18.9 + 9.55, 12.4, 0.30, 1.15, 'indigo')
     mesh.box(0.0, 481.20, 18.9 + 10.18, 12.8, 0.38, 0.14, 'gold')
@@ -2773,7 +2775,7 @@ def populate_npcs_and_path_events(layout):
         ('npc-summit-stargazer', 'Astrónoma Luna', '별빛 천문학자', '#70a1ff', 'tophat', 'lantern',
          [(12.0, 474.0, 18.9), (-22.0, 466.0, 18.9)], 18.9, 1.1, 'crystal'),
         ('npc-north-station', 'Conductora Alma', '북쪽역 역무원', '#ff9f43', 'cap', 'lantern',
-         [(84.0, 338.0, 11.7), (84.0, 354.0, 11.7)], 11.7, 1.2, 'conductor'),
+         [(86.0, 338.0, 11.7), (86.0, 354.0, 11.7)], 11.7, 1.2, 'conductor'),
         ('npc-west-station', 'Conductor Pablo', '서쪽역 역무원', '#54a0ff', 'cap', 'lantern',
          [(-144.0, 116.0, 2.7), (-144.0, 130.0, 2.7)], 2.7, 1.2, 'conductor'),
         ('npc-east-station', 'Conductora Inés', '동쪽역 역무원', '#ff6b81', 'cap', 'lantern',
@@ -2792,7 +2794,7 @@ def populate_npcs_and_path_events(layout):
         ('npc-artist-stroll', 'Jimena', '예술가 마을 바이올리니스트', '#ff9f43', 'crown', 'violin',
          [(-104.0, 327.0, 11.7), (-91.0, 345.0, 11.7)], 11.7, 1.25, 'violin'),
         ('npc-balcony-musician', 'Mateo el Trovador', '하늘다리 세레나데 악사', '#e056fd', 'sombrero', 'guitar',
-         [(10.0, 56.5, 9.0), (-11.0, 56.5, 9.0)], 9.0, 0.9, 'guitar'),
+         [(10.0, 55.9, 9.0), (-11.4, 55.9, 9.0)], 9.0, 0.9, 'guitar'),
         # Outdoor Lower City Plaza & Hillside Overlook Terrace NPCs
         ('npc-plaza-abuelita-musician', 'Don Mateo', '할머니 광장 기타리스트', '#e67e22', 'sombrero', 'guitar',
          [(-155.5, 106.5, LOWER_CITY), (-145.5, 106.5, LOWER_CITY), (-145.5, 95.0, LOWER_CITY), (-149.0, 94.0, LOWER_CITY)], LOWER_CITY, 1.15, 'guitar'),
@@ -2912,7 +2914,7 @@ def populate_npcs_and_path_events(layout):
         ('npc-corridor-cenote-teleferico', 'Exploradora Alma', '세노테·케이블카 다리 탐험가', '#00b894', 'fedora', 'lantern',
          [(-36.69, 139.19, 5.407244), (-78.29, 142.93, 5.472545), (-81.96, 152.66, 5.412778), (-76.0, 164.0, 5.4), (-65.84, 163.15, 5.617595), (-47.18, 149.24, 6.569099), (-26.48, 148.46, 7.578035), (-24.11, 152.7, 7.989529), (-26.48, 148.46, 7.578035), (-47.18, 149.24, 6.569099), (-65.84, 163.15, 5.617595), (-76.0, 164.0, 5.4), (-81.96, 152.66, 5.412778), (-78.29, 142.93, 5.472545)], 5.4072, 1.25, 'crystal'),
         ('npc-corridor-rampas-oeste', 'Inspector Diego', '서쪽 역 경사로 순찰원', '#54a0ff', 'cap', 'lantern',
-         [(-132.74, 104.58, -3.362968), (-123.32, 112.63, -1.053891), (-123.98, 117.54, 0.196747), (-132.84, 121.61, 1.866142), (-142.5, 121.5, 2.7), (-142.5, 129.5, 2.7), (-122.89, 133.16, -0.088714), (-119.72, 140.0, -1.666778), (-126.67, 147.02, -2.997993), (-134.66, 147.0, -3.508036), (-126.67, 147.02, -2.997993), (-119.72, 140.0, -1.666778), (-122.89, 133.16, -0.088714), (-142.5, 129.5, 2.7), (-142.5, 121.5, 2.7), (-132.84, 121.61, 1.866142), (-123.98, 117.54, 0.196747), (-123.32, 112.63, -1.053891)], -3.363, 1.25, 'conductor'),
+         [(-132.74, 104.58, -3.362968), (-123.32, 112.63, -1.053891), (-123.98, 117.54, 0.196747), (-132.84, 121.61, 1.866142), (-143.2, 121.5, 2.7), (-143.2, 129.5, 2.7), (-122.89, 133.16, -0.088714), (-119.72, 140.0, -1.666778), (-126.67, 147.02, -2.997993), (-134.66, 147.0, -3.508036), (-126.67, 147.02, -2.997993), (-119.72, 140.0, -1.666778), (-122.89, 133.16, -0.088714), (-143.2, 129.5, 2.7), (-143.2, 121.5, 2.7), (-132.84, 121.61, 1.866142), (-123.98, 117.54, 0.196747), (-123.32, 112.63, -1.053891)], -3.363, 1.25, 'conductor'),
         ('npc-corridor-comercio-consejo', 'Mensajero Hugo', '상점가·의회 언덕 전달원', '#27ae60', 'fedora', 'briefcase',
          [(103.36, 57.93, -3.560944), (124.5, 53.74, -3.34044), (142.0, 58.0, -3.6), (142.0, 74.0, -3.6), (154.13, 83.26, -3.319226), (155.38, 85.26, -2.778698), (164.27, 90.8, -0.612584), (162.3, 100.59, 1.275332), (154.15, 106.73, 2.539021), (162.3, 100.59, 1.275332), (164.27, 90.8, -0.612584), (155.38, 85.26, -2.778698), (154.13, 83.26, -3.319226), (142.0, 74.0, -3.6), (142.0, 58.0, -3.6), (124.5, 53.74, -3.34044)], -3.5609, 1.25, 'market'),
         ('npc-corridor-subida-artistas', 'Pintora Frida', '예술가 언덕길 산책 화가', '#e84393', 'crown', 'marigold',

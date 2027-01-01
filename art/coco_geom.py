@@ -738,7 +738,34 @@ def frame(x, y, angle):
     return lambda u, v, z: (x + u * c - v * s, y + u * s + v * c, z)
 
 
-def arch(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16, base=None):
+ARCH_COLUMN_PLINTH_SCALE = 1.22
+
+
+def place_arch_column(mesh, x, y, z, width, depth, height, shade, name='ac', angle=0.0, collide=True):
+    """Spawns an instanced ArchCol_<shade> column (or box fallback) and registers its plinth collider."""
+    use_inst = (
+        mesh.inst_col is not None
+        and mesh.archetypes is not None
+        and shade in mesh.archetypes.arch_columns
+    )
+    if use_inst:
+        mesh.spawn(mesh.archetypes.arch_columns[shade], name, (x, y, z), rot_z=angle, scale=(width, depth, height))
+    else:
+        mesh.box(x, y, z + height * 0.5, width, depth, height, shade, angle)
+    if collide and mesh.layout is not None:
+        plinth_scale = ARCH_COLUMN_PLINTH_SCALE if use_inst else 1.0
+        mesh.layout.block_obb(
+            x,
+            y,
+            width * plinth_scale * 0.5,
+            depth * plinth_scale * 0.5,
+            angle,
+            z,
+            z + height,
+        )
+
+
+def arch(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16, base=None, collide=True):
     angles = [pi - i * pi / segs for i in range(segs + 1)]
     inner = [(x + rx * cos(t), spring + rz * sin(t)) for t in angles]
     outer = [(x + (rx + width) * cos(t), spring + (rz + width) * sin(t)) for t in angles]
@@ -755,18 +782,10 @@ def arch(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16, base=None
         p1 = point(1.0, 0.0, 0.0)
         angle = atan2(p1[1] - p0[1], p1[0] - p0[0])
         leg_h = spring - base
-        use_inst = (
-            mesh.inst_col is not None
-            and mesh.archetypes is not None
-            and shade in mesh.archetypes.arch_columns
-        )
         for side in (-1, 1):
             u = x + side * (rx + width * 0.5)
             lx, ly, lz = point(u, 0.0, base)
-            if use_inst:
-                mesh.spawn(mesh.archetypes.arch_columns[shade], 'ac', (lx, ly, lz), rot_z=angle, scale=(width, depth, leg_h))
-            else:
-                mesh.box(lx, ly, base + leg_h * 0.5, width, depth, leg_h, shade, angle)
+            place_arch_column(mesh, lx, ly, lz, width, depth, leg_h, shade, name='ac', angle=angle, collide=collide)
 
 
 def fairy_strip(mesh, x0, y0, z0, x1, y1, z1, color='fuchsia', spacing=0.95, bulb_r=0.075):

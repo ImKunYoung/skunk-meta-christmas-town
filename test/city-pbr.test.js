@@ -178,27 +178,21 @@ test('applyPbrMacroVariationShader injects world-space box-projected UVs, analyt
   assert.match(shader.fragmentShader, /cocoMacroMod/);
 });
 
-test('preloadCity().dispose() disposes both DRACOLoader and KTX2Loader workers and disposeBatchedCity cleans up GPU buffers', async () => {
+test('preloadCity().dispose() disposes DRACOLoader workers and disposeBatchedCity cleans up GPU buffers', async () => {
   const origFetch = globalThis.fetch;
   globalThis.fetch = () => new Promise(() => {});
   let preloaded;
   try {
     preloaded = preloadCity();
+    assert.equal('ktx2' in preloaded, false, 'preloadCity() must not expose an unused ktx2 loader');
     let dracoDisposed = 0;
-    let ktx2Disposed = 0;
     const origDracoDispose = preloaded.draco.dispose.bind(preloaded.draco);
-    const origKtx2Dispose = preloaded.ktx2.dispose.bind(preloaded.ktx2);
     preloaded.draco.dispose = () => {
       dracoDisposed += 1;
       return origDracoDispose();
     };
-    preloaded.ktx2.dispose = () => {
-      ktx2Disposed += 1;
-      return origKtx2Dispose();
-    };
     preloaded.dispose();
     assert.ok(dracoDisposed >= 1, 'expected DRACOLoader.dispose() to be invoked');
-    assert.ok(ktx2Disposed >= 1, 'expected KTX2Loader.dispose() to be invoked');
   } finally {
     globalThis.fetch = origFetch;
   }

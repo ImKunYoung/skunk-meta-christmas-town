@@ -5,6 +5,7 @@ import { setLocale } from '../src/i18n.js';
 import { startEarlyRoomJoin } from '../src/room-occupancy.js';
 import { createRoomChipReconciler } from '../src/room-switcher.js';
 import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 const SERVER_OPTIONS = {
   maxConnectionsPerIp: 32,
@@ -486,85 +487,8 @@ test('startEarlyRoomJoin sends passcode in WebSocket join JSON frame and never i
 
 test('createRoomChipReconciler renders occupant previews with +N overflow and lock/passcode indicators while preserving focus', () => {
   const doc = { activeElement: null };
-  function makeEl(tag) {
-    const attrs = new Map();
-    const classes = new Set();
-    const listeners = new Map();
-    const el = {
-      tagName: tag.toUpperCase(),
-      type: '',
-      hidden: false,
-      parentNode: null,
-      childNodes: [],
-      _textContent: '',
-      get textContent() {
-        return this.childNodes.length
-          ? this.childNodes.map((c) => c.textContent).join('')
-          : this._textContent;
-      },
-      set textContent(v) {
-        this._textContent = String(v);
-      },
-      set className(v) {
-        classes.clear();
-        for (const cls of String(v).split(/\s+/).filter(Boolean)) classes.add(cls);
-      },
-      get className() {
-        return [...classes].join(' ');
-      },
-      classList: {
-        add: (...names) => {
-          for (const n of names) classes.add(n);
-        },
-        remove: (...names) => {
-          for (const n of names) classes.delete(n);
-        },
-        toggle: (name, force) => {
-          const next = force === undefined ? !classes.has(name) : Boolean(force);
-          if (next) classes.add(name);
-          else classes.delete(name);
-          return next;
-        },
-        contains: (name) => classes.has(name),
-      },
-      setAttribute: (k, v) => attrs.set(k, String(v)),
-      getAttribute: (k) => attrs.get(k) ?? null,
-      addEventListener: (type, fn) => {
-        if (!listeners.has(type)) listeners.set(type, []);
-        listeners.get(type).push(fn);
-      },
-      focus: () => {
-        doc.activeElement = el;
-      },
-      contains: (node) => node === el || el.childNodes.some((c) => c.contains(node)),
-      insertBefore: (node, ref) => {
-        if (node.parentNode) {
-          const idx = node.parentNode.childNodes.indexOf(node);
-          if (idx !== -1) node.parentNode.childNodes.splice(idx, 1);
-        }
-        node.parentNode = el;
-        const refIdx = ref ? el.childNodes.indexOf(ref) : -1;
-        if (refIdx === -1) el.childNodes.push(node);
-        else el.childNodes.splice(refIdx, 0, node);
-        return node;
-      },
-      removeChild: (child) => {
-        const idx = el.childNodes.indexOf(child);
-        if (idx !== -1) {
-          el.childNodes.splice(idx, 1);
-          child.parentNode = null;
-        }
-        return child;
-      },
-      remove: () => {
-        if (el.parentNode) el.parentNode.removeChild(el);
-      },
-      append: (...nodes) => {
-        for (const n of nodes) el.insertBefore(n, null);
-      },
-    };
-    return el;
-  }
+  const makeEl = (tag) =>
+    createSimpleMockElement(tag, { ownerDocument: doc, textContentMode: 'children' });
   doc.createElement = (tag) => makeEl(tag);
 
   const roomList = makeEl('div');
@@ -648,100 +572,12 @@ test('createHudRoomSwitcherController handles custom privacy options, passcode p
   const prevWindow = globalThis.window;
   const prevWebSocket = globalThis.WebSocket;
 
-  function makeEl(tag, id = '') {
-    const attrs = new Map();
-    const classes = new Set();
-    const listeners = new Map();
-    const el = {
-      tagName: tag.toUpperCase(),
+  const makeEl = (tag, id = '') =>
+    createSimpleMockElement(tag, {
       id,
-      type: '',
-      value: '',
-      checked: false,
-      disabled: false,
-      hidden: false,
-      open: false,
-      dataset: {},
-      parentNode: null,
-      childNodes: [],
-      focusCount: 0,
-      _textContent: '',
-      get textContent() {
-        return this.childNodes.length
-          ? this.childNodes.map((c) => c.textContent).join('')
-          : this._textContent;
-      },
-      set textContent(v) {
-        this._textContent = String(v);
-      },
-      classList: {
-        add: (...names) => {
-          for (const n of names) classes.add(n);
-        },
-        remove: (...names) => {
-          for (const n of names) classes.delete(n);
-        },
-        toggle: (name, force) => {
-          const next = force === undefined ? !classes.has(name) : Boolean(force);
-          if (next) classes.add(name);
-          else classes.delete(name);
-          return next;
-        },
-        contains: (name) => classes.has(name),
-      },
-      setAttribute: (k, v) => attrs.set(k, String(v)),
-      getAttribute: (k) => attrs.get(k) ?? null,
-      hasAttribute: (k) => attrs.has(k),
-      removeAttribute: (k) => attrs.delete(k),
-      addEventListener: (type, fn) => {
-        if (!listeners.has(type)) listeners.set(type, []);
-        listeners.get(type).push(fn);
-      },
-      dispatch: (type, event = {}) => {
-        for (const fn of listeners.get(type) ?? []) {
-          fn({ preventDefault: () => {}, target: el, ...event });
-        }
-      },
-      click: () => {
-        for (const fn of listeners.get('click') ?? []) fn({ target: el });
-      },
-      focus: () => {
-        el.focusCount += 1;
-      },
-      contains: (node) => node === el || el.childNodes.some((c) => c.contains(node)),
-      insertBefore: (node) => {
-        node.parentNode = el;
-        el.childNodes.push(node);
-        return node;
-      },
-      removeChild: (child) => {
-        const idx = el.childNodes.indexOf(child);
-        if (idx !== -1) el.childNodes.splice(idx, 1);
-        child.parentNode = null;
-        return child;
-      },
-      remove: () => {
-        if (el.parentNode) el.parentNode.removeChild(el);
-      },
-      append: (...nodes) => {
-        for (const n of nodes) el.insertBefore(n);
-      },
-      querySelector: (selector) => {
-        if (!selector.startsWith('#')) return null;
-        const targetId = selector.slice(1);
-        const visit = (node) => {
-          if (node.id === targetId) return node;
-          for (const child of node.childNodes) {
-            const found = visit(child);
-            if (found) return found;
-          }
-          return null;
-        };
-        return visit(el);
-      },
-    };
-    return el;
-  }
+      textContentMode: 'children',
+      querySelectorIncludesSelf: true,
+    });
 
   const sockets = [];
   class FakeWS {
@@ -1064,78 +900,8 @@ test('custom room topic supports initial join, host-only live updates, control-c
 
 test('createRoomChipReconciler renders Unlisted, Locked, and Passcode badges together and updates cleanly', () => {
   const doc = { activeElement: null };
-  function makeEl(tag) {
-    const attrs = new Map();
-    const classes = new Set();
-    const el = {
-      tagName: tag.toUpperCase(),
-      type: '',
-      hidden: false,
-      parentNode: null,
-      childNodes: [],
-      _text: '',
-      get textContent() {
-        return this.childNodes.length
-          ? this.childNodes
-              .filter((c) => !c.hidden)
-              .map((c) => c.textContent)
-              .join(' ')
-          : this._text;
-      },
-      set textContent(v) {
-        this._text = String(v);
-      },
-      get className() {
-        return Array.from(classes).join(' ');
-      },
-      set className(v) {
-        classes.clear();
-        for (const cls of String(v).split(/\s+/).filter(Boolean)) classes.add(cls);
-      },
-      classList: {
-        add: (...names) => {
-          for (const n of names) classes.add(n);
-        },
-        remove: (...names) => {
-          for (const n of names) classes.delete(n);
-        },
-        toggle: (name, force) => {
-          const next = force === undefined ? !classes.has(name) : Boolean(force);
-          if (next) classes.add(name);
-          else classes.delete(name);
-          return next;
-        },
-        contains: (name) => classes.has(name),
-      },
-      setAttribute: (k, v) => attrs.set(k, String(v)),
-      getAttribute: (k) => attrs.get(k) ?? null,
-      addEventListener: () => {},
-      contains: (node) => node === el || el.childNodes.some((c) => c.contains(node)),
-      removeChild: (child) => {
-        const idx = el.childNodes.indexOf(child);
-        if (idx !== -1) {
-          el.childNodes.splice(idx, 1);
-          child.parentNode = null;
-        }
-        return child;
-      },
-      insertBefore: (node, ref) => {
-        if (node.parentNode) node.parentNode.removeChild(node);
-        node.parentNode = el;
-        const idx = ref ? el.childNodes.indexOf(ref) : -1;
-        if (idx === -1) el.childNodes.push(node);
-        else el.childNodes.splice(idx, 0, node);
-        return node;
-      },
-      remove: () => {
-        if (el.parentNode) el.parentNode.removeChild(el);
-      },
-      append: (...nodes) => {
-        for (const n of nodes) el.insertBefore(n, null);
-      },
-    };
-    return el;
-  }
+  const makeEl = (tag) =>
+    createSimpleMockElement(tag, { ownerDocument: doc, textContentMode: 'visibleChildren' });
   doc.createElement = (tag) => makeEl(tag);
 
   const roomList = makeEl('div');
@@ -1181,105 +947,12 @@ test('createHudRoomSwitcherController shows live occupancy/badges for non-hosts 
   const prevWindow = globalThis.window;
   const prevWebSocket = globalThis.WebSocket;
 
-  function makeEl(tag, id = '') {
-    const attrs = new Map();
-    const classes = new Set();
-    const listeners = new Map();
-    const el = {
-      tagName: tag.toUpperCase(),
+  const makeEl = (tag, id = '') =>
+    createSimpleMockElement(tag, {
       id,
-      type: '',
-      value: '',
-      disabled: false,
-      hidden: false,
-      open: false,
-      dataset: {},
-      parentNode: null,
-      childNodes: [],
-      _text: '',
-      get textContent() {
-        return this.childNodes.length
-          ? this.childNodes
-              .filter((c) => !c.hidden)
-              .map((c) => c.textContent)
-              .join(' ')
-          : this._text;
-      },
-      set textContent(v) {
-        this._text = String(v);
-      },
-      get className() {
-        return Array.from(classes).join(' ');
-      },
-      set className(v) {
-        classes.clear();
-        for (const cls of String(v).split(/\s+/).filter(Boolean)) classes.add(cls);
-      },
-      classList: {
-        add: (...names) => {
-          for (const n of names) classes.add(n);
-        },
-        remove: (...names) => {
-          for (const n of names) classes.delete(n);
-        },
-        toggle: (name, force) => {
-          const next = force === undefined ? !classes.has(name) : Boolean(force);
-          if (next) classes.add(name);
-          else classes.delete(name);
-          return next;
-        },
-        contains: (name) => classes.has(name),
-      },
-      setAttribute: (k, v) => attrs.set(k, String(v)),
-      getAttribute: (k) => attrs.get(k) ?? null,
-      hasAttribute: (k) => attrs.has(k),
-      removeAttribute: (k) => attrs.delete(k),
-      addEventListener: (type, fn) => {
-        if (!listeners.has(type)) listeners.set(type, []);
-        listeners.get(type).push(fn);
-      },
-      click: () => {
-        for (const fn of listeners.get('click') ?? []) fn({ target: el });
-      },
-      contains: (node) => node === el || el.childNodes.some((c) => c.contains(node)),
-      removeChild: (child) => {
-        const idx = el.childNodes.indexOf(child);
-        if (idx !== -1) {
-          el.childNodes.splice(idx, 1);
-          child.parentNode = null;
-        }
-        return child;
-      },
-      insertBefore: (node, ref) => {
-        if (node.parentNode) node.parentNode.removeChild(node);
-        node.parentNode = el;
-        const idx = ref ? el.childNodes.indexOf(ref) : -1;
-        if (idx === -1) el.childNodes.push(node);
-        else el.childNodes.splice(idx, 0, node);
-        return node;
-      },
-      remove: () => {
-        if (el.parentNode) el.parentNode.removeChild(el);
-      },
-      append: (...nodes) => {
-        for (const n of nodes) el.insertBefore(n, null);
-      },
-      querySelector: (selector) => {
-        if (!selector.startsWith('#')) return null;
-        const targetId = selector.slice(1);
-        const visit = (node) => {
-          if (node.id === targetId) return node;
-          for (const c of node.childNodes) {
-            const found = visit(c);
-            if (found) return found;
-          }
-          return null;
-        };
-        return visit(el);
-      },
-    };
-    return el;
-  }
+      textContentMode: 'visibleChildren',
+      querySelectorIncludesSelf: true,
+    });
 
   let wsOpens = 0;
   class CountingWebSocket {

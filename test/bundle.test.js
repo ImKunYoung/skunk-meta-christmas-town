@@ -957,6 +957,44 @@ test('production build emits a pruned district JSON asset and excludes district.
       `expected an emitted JS chunk to reference ${dracoWrapperFiles[0]}`,
     );
 
+    // KTX2Loader and its Basis/ZSTD decoders must stay out of the production bundle
+    // while ciudad.glb and procedural PBR materials use zero .ktx2 textures.
+    const basisTranscoderFiles = assetFiles.filter((name) => /^basis_transcoder-/.test(name));
+    assert.deepEqual(
+      basisTranscoderFiles,
+      [],
+      `expected 0 basis_transcoder-* assets, found ${basisTranscoderFiles.join(', ')}`,
+    );
+    const threeChunk = outputItems.find(
+      (item) => item.type === 'chunk' && item.fileName === `assets/${threeBundleName}`,
+    );
+    assert.ok(threeChunk, `expected chunk metadata for assets/${threeBundleName}`);
+    const threeModuleIds = (threeChunk.moduleIds ?? []).map((id) =>
+      path.relative(rootDir, id.split('?', 1)[0]).replaceAll('\\', '/'),
+    );
+    const unexpectedKtx2Modules = threeModuleIds.filter((id) => /(?:KTX2Loader|zstddec)/i.test(id));
+    assert.deepEqual(
+      unexpectedKtx2Modules,
+      [],
+      `expected ${threeBundleName} to exclude KTX2Loader and zstddec modules, found ${unexpectedKtx2Modules.join(', ')}`,
+    );
+    const threeBundleJs = await readFile(path.join(assetsDir, threeBundleName), 'utf8');
+    assert.equal(
+      threeBundleJs.includes('THREE.KTX2Loader'),
+      false,
+      `${threeBundleName} must not bundle KTX2Loader`,
+    );
+    assert.equal(
+      /zstddec|ZSTDDecoder/i.test(threeBundleJs),
+      false,
+      `${threeBundleName} must not bundle zstddec`,
+    );
+    assert.equal(
+      threeBundleJs.includes('basis_transcoder'),
+      false,
+      `${threeBundleName} must not reference basis_transcoder`,
+    );
+
     // MediaPipe tasks-vision assets must be emitted in a deterministic hashed directory
     // and that exact base path must be injected into the built webcam-blur chunk.
     assert.equal(
