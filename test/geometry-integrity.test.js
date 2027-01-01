@@ -8,6 +8,7 @@ import {
   deriveOverlayColliders,
   deriveRuntimeBenchColliders,
 } from '../shared/overlay-colliders.js';
+import { clearWizardingGatewayCorridor } from '../src/city-batching.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
 import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
@@ -728,4 +729,218 @@ test('close-up harness covers multi-angle standable viewpoints for ramps, benche
   const decodedDiff = decodePng(changedDiff.diffPng);
   assert.equal(decodedDiff.width, 4);
   assert.equal(decodedDiff.height, 4);
+});
+
+test('Mirador del Café Oeste west railing cutout clears wizarding-gateway-east and separates threshold seam from Mirador deck', async () => {
+  const glbBuffer = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const decoded = await decodeCiudadGlb(glbBuffer, { excludeBenchMesh: true });
+  const scene = new THREE.Scene();
+  const built = buildWizardingVillageModules(scene, district.wizardingModules);
+  try {
+    clearWizardingGatewayCorridor(decoded.root);
+
+    // Calling clearWizardingGatewayCorridor a second time must be an idempotent no-op.
+    const secondPass = clearWizardingGatewayCorridor(decoded.root);
+    assert.equal(secondPass.removedRails, 0, 'second pass must not remove additional rails');
+    assert.equal(secondPass.splitRailTris, 0, 'second pass must not split additional rail bars');
+
+    decoded.root.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    const openingEps = 0.02;
+    const openingMinZ = -223.2 + openingEps;
+    const openingMaxZ = -218.8 - openingEps;
+    const railingHits = [];
+    const miradorSeamPrimitives = [];
+    let seamMatIndex = 10_000;
+
+    decoded.root.traverse((obj) => {
+      if (!obj.isMesh || !obj.visible || !obj.geometry?.attributes?.position) return;
+
+      // Verify split rail geometry introduced zero degenerate or non-finite triangles.
+      if (obj.position.x === 0 && obj.position.y === 0 && obj.position.z === 0) {
+        const triAudit = auditGeometryTriangles(obj.geometry, { label: obj.name || 'ciudad-mesh' });
+        assert.equal(
+          triAudit.nonFiniteCount,
+          0,
+          `${obj.name} has non-finite triangles after clearWizardingGatewayCorridor`,
+        );
+        assert.equal(
+          triAudit.degenerateCount,
+          0,
+          `${obj.name} has degenerate triangles after clearWizardingGatewayCorridor`,
+        );
+      }
+
+      const pos = obj.geometry.attributes.position;
+      const idx = obj.geometry.index;
+      const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+      const seamPositions = [];
+      const seamIndices = [];
+
+      for (let t = 0; t < triCount; t += 1) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        v.fromBufferAttribute(pos, i0).applyMatrix4(obj.matrixWorld);
+        const ax = v.x;
+        const ay = v.y;
+        const az = v.z;
+        v.fromBufferAttribute(pos, i1).applyMatrix4(obj.matrixWorld);
+        const bx = v.x;
+        const by = v.y;
+        const bz = v.z;
+        v.fromBufferAttribute(pos, i2).applyMatrix4(obj.matrixWorld);
+        const cx = v.x;
+        const cy = v.y;
+        const cz = v.z;
+
+        const minX = Math.min(ax, bx, cx);
+        const maxX = Math.max(ax, bx, cx);
+        const minY = Math.min(ay, by, cy);
+        const maxY = Math.max(ay, by, cy);
+        const minZ = Math.min(az, bz, cz);
+        const maxZ = Math.max(az, bz, cz);
+
+        // Check for any railing geometry still intersecting the 4.40 m gateway archway.
+        if (
+          maxX >= -216.25 &&
+          minX <= -215.65 &&
+          maxY >= 8.2 &&
+          minY <= 9.5 &&
+          maxZ > openingMinZ &&
+          minZ < openingMaxZ
+        ) {
+          railingHits.push({
+            mesh: obj.name || obj.parent?.name || 'unnamed',
+            x: [Number(minX.toFixed(3)), Number(maxX.toFixed(3))],
+            y: [Number(minY.toFixed(3)), Number(maxY.toFixed(3))],
+            z: [Number(minZ.toFixed(3)), Number(maxZ.toFixed(3))],
+          });
+        }
+
+        // Collect Mirador deck region triangles near the gateway seam for cross-asset coplanar audit.
+        if (
+          maxX >= -219.5 &&
+          minX <= -214.0 &&
+          maxY >= 7.5 &&
+          minY <= 8.6 &&
+          maxZ >= -225.5 &&
+          minZ <= -216.5
+        ) {
+          const base = seamPositions.length / 3;
+          seamPositions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+          seamIndices.push(base, base + 1, base + 2);
+        }
+      }
+
+      if (seamIndices.length > 0) {
+        miradorSeamPrimitives.push({
+          primitiveIndex: miradorSeamPrimitives.length,
+          materialIndex: seamMatIndex++,
+          materialName: `ciudad:${obj.name || 'mesh'}`,
+          positions: new Float32Array(seamPositions),
+          indices: new Uint32Array(seamIndices),
+        });
+      }
+    });
+
+    assert.equal(
+      railingHits.length,
+      0,
+      `expected zero railing triangles in wizarding-gateway-east opening, found ${railingHits.length}: ${JSON.stringify(railingHits.slice(0, 5))}`,
+    );
+
+    // Include the exact authored Mirador del Café Oeste deck top surface (y = 8.1000 m)
+    // alongside the decoded ciudad.glb seam geometry so both quantized and unquantized decks are audited.
+    miradorSeamPrimitives.push({
+      primitiveIndex: miradorSeamPrimitives.length,
+      materialIndex: seamMatIndex++,
+      materialName: 'mirador-deck-authored-plane',
+      positions: new Float32Array([
+        -216.0, 8.1, -200.0, -182.0, 8.1, -200.0, -182.0, 8.1, -232.0, -216.0, 8.1, -232.0,
+      ]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    });
+
+    // Audit near-LOD Wizarding modules against Mirador deck.
+    const wizNearMeshes = extractBatchedGroupMeshes(built.group, { label: 'wizarding-near' });
+    const nearSeamAudit = auditTriangleMeshesCoplanar(
+      [
+        {
+          meshIndex: 0,
+          name: 'mirador-wizarding-near-seam',
+          primitives: [...wizNearMeshes[0].primitives, ...miradorSeamPrimitives],
+        },
+      ],
+      { normalDotThreshold: 0.99, planeTolerance: 0.004, minOverlapArea: 0.05 },
+    );
+    assert.equal(
+      nearSeamAudit.coplanarDiffMaterialPairCount,
+      0,
+      `expected zero cross-asset coplanar pairs (near-LOD), found ${nearSeamAudit.coplanarDiffMaterialPairCount}: ${JSON.stringify(nearSeamAudit.coplanarDiffMaterialFaces.slice(0, 5))}`,
+    );
+
+    // Also audit far-LOD gateway threshold against Mirador deck.
+    built.group.updateMatrixWorld(true);
+    const farPositions = [];
+    const farIndices = [];
+    const instMat = new THREE.Matrix4();
+    const worldMat = new THREE.Matrix4();
+    const va = new THREE.Vector3();
+    const vb = new THREE.Vector3();
+    const vc = new THREE.Vector3();
+    built.group.traverse((obj) => {
+      if (!obj.isBatchedMesh) return;
+      if (!obj.name.endsWith('_far') && !obj.name.endsWith(':far')) return;
+      const pos = obj.geometry?.attributes?.position;
+      if (!pos) return;
+      const index = obj.geometry.index;
+      for (let i = 0; i < obj.instanceCount; i += 1) {
+        const geoId = obj.getGeometryIdAt(i);
+        const range = obj.getGeometryRangeAt(geoId);
+        if (!range) continue;
+        obj.getMatrixAt(i, instMat);
+        worldMat.multiplyMatrices(obj.matrixWorld, instMat);
+        for (let k = 0; k < range.count; k += 3) {
+          const i0 = index ? index.getX(range.start + k) : range.start + k;
+          const i1 = index ? index.getX(range.start + k + 1) : range.start + k + 1;
+          const i2 = index ? index.getX(range.start + k + 2) : range.start + k + 2;
+          va.fromBufferAttribute(pos, i0).applyMatrix4(worldMat);
+          vb.fromBufferAttribute(pos, i1).applyMatrix4(worldMat);
+          vc.fromBufferAttribute(pos, i2).applyMatrix4(worldMat);
+          const base = farPositions.length / 3;
+          farPositions.push(va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z);
+          farIndices.push(base, base + 1, base + 2);
+        }
+      }
+    });
+    assert.ok(farIndices.length > 0, 'expected far-LOD Wizarding village triangles to audit');
+    const farSeamAudit = auditTriangleMeshesCoplanar(
+      [
+        {
+          meshIndex: 0,
+          name: 'mirador-wizarding-far-seam',
+          primitives: [
+            {
+              primitiveIndex: 0,
+              materialIndex: 0,
+              materialName: 'wizarding-far',
+              positions: new Float32Array(farPositions),
+              indices: new Uint32Array(farIndices),
+            },
+            ...miradorSeamPrimitives,
+          ],
+        },
+      ],
+      { normalDotThreshold: 0.99, planeTolerance: 0.004, minOverlapArea: 0.05 },
+    );
+    assert.equal(
+      farSeamAudit.coplanarDiffMaterialPairCount,
+      0,
+      `expected zero cross-asset coplanar pairs (far-LOD), found ${farSeamAudit.coplanarDiffMaterialPairCount}: ${JSON.stringify(farSeamAudit.coplanarDiffMaterialFaces.slice(0, 5))}`,
+    );
+  } finally {
+    built.dispose();
+    decoded.dispose();
+  }
 });

@@ -908,7 +908,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     deck_rails(
         mesh, -216.0, -182.0, 200.0, 232.0, 8.1,
         openings={
-            'west': [(212.7, 217.3)],
+            'west': [(212.7, 217.3), (218.8, 223.2)],
             'north': [(-200.3, -195.7)],
             'east': [(209.8, 214.2)],
         },
