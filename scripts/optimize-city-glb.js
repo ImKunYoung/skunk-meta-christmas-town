@@ -22,8 +22,8 @@ const FLAT_NORMAL_TOLERANCE = 0.02;
 
 const SPATIAL_GRID_CELL_SIZE = 140;
 const OFFLINE_MIN_SPLIT_TRIANGLES = 2_000;
-const OFFLINE_MIN_CELL_TRIANGLES = 500;
-const SPATIAL_GRID_TIER_VERSION = 4;
+const OFFLINE_MIN_CELL_TRIANGLES = 2_200;
+const SPATIAL_GRID_TIER_VERSION = 5;
 const DEGENERATE_TRIANGLE_AREA_EPSILON = 1e-8;
 const COPLANAR_NORMAL_DOT = 0.99;
 const COPLANAR_PLANE_TOLERANCE = 0.005;
@@ -56,13 +56,14 @@ const UNSUPPORTED_MERGE_MATERIAL_EXTENSIONS = [
   'KHR_materials_volume',
 ];
 
-const NODE_TRS_PRECISION = 10_000;
+const NODE_TRS_PRECISION = 1_000;
+const NODE_ROTATION_PRECISION = 10_000;
 const QUATERNION_UNIT_TOLERANCE = 1e-4;
 
-const DEFAULT_BAKE_MAX_VERTEX_BUDGET = 490_000;
+const DEFAULT_BAKE_MAX_VERTEX_BUDGET = 495_000;
 const DEFAULT_BAKE_BYTES_PER_VERTEX = 2.6;
-const DEFAULT_BAKE_MIN_INSTANCES = 6;
-const DEFAULT_BAKE_MAX_MESH_VERTICES = 128;
+const DEFAULT_BAKE_MIN_INSTANCES = 4;
+const DEFAULT_BAKE_MAX_MESH_VERTICES = 160;
 const DEFAULT_MAX_SKYLINE_SPIRE_ARCHETYPES = 6;
 const MIN_PRESERVED_RAIL_POST_ARCHETYPES = 2;
 
@@ -123,9 +124,8 @@ function quantizePbrScalar(value) {
   return Math.round((Number.isFinite(value) ? value : 0) * 10_000);
 }
 
-function roundNodeFloat(value) {
-  const rounded =
-    Math.round((Number.isFinite(value) ? value : 0) * NODE_TRS_PRECISION) / NODE_TRS_PRECISION;
+function roundNodeFloat(value, precision = NODE_TRS_PRECISION) {
+  const rounded = Math.round((Number.isFinite(value) ? value : 0) * precision) / precision;
   return rounded === 0 ? 0 : rounded;
 }
 
@@ -147,11 +147,18 @@ function compactBoundsMax(values) {
   });
 }
 
+function floorNodeFloat(value, precision = NODE_TRS_PRECISION) {
+  const safe = Number.isFinite(value) ? value : 0;
+  if (Math.abs(safe) * precision < 0.5) return 0;
+  const floored = Math.floor(safe * precision + 1e-9) / precision;
+  return floored === 0 ? 0 : floored;
+}
+
 function compactTranslation(translation) {
   if (!Array.isArray(translation) || translation.length !== 3) return undefined;
   const out = [
     roundNodeFloat(translation[0]),
-    roundNodeFloat(translation[1]),
+    floorNodeFloat(translation[1]),
     roundNodeFloat(translation[2]),
   ];
   if (out[0] === 0 && out[1] === 0 && out[2] === 0) return undefined;
@@ -176,7 +183,12 @@ function compactRotation(rotation) {
     z /= len;
     w /= len;
   }
-  const out = [roundNodeFloat(x), roundNodeFloat(y), roundNodeFloat(z), roundNodeFloat(w)];
+  const out = [
+    roundNodeFloat(x, NODE_ROTATION_PRECISION),
+    roundNodeFloat(y, NODE_ROTATION_PRECISION),
+    roundNodeFloat(z, NODE_ROTATION_PRECISION),
+    roundNodeFloat(w, NODE_ROTATION_PRECISION),
+  ];
   const roundedLen = Math.hypot(out[0], out[1], out[2], out[3]);
   if (Math.abs(roundedLen - 1) > QUATERNION_UNIT_TOLERANCE) {
     let maxIdx = 0;
@@ -188,7 +200,10 @@ function compactRotation(rotation) {
       if (i !== maxIdx) sumOtherSq += out[i] * out[i];
     }
     const sign = out[maxIdx] < 0 ? -1 : 1;
-    out[maxIdx] = roundNodeFloat(sign * Math.sqrt(Math.max(0, 1 - sumOtherSq)));
+    out[maxIdx] = roundNodeFloat(
+      sign * Math.sqrt(Math.max(0, 1 - sumOtherSq)),
+      NODE_ROTATION_PRECISION,
+    );
   }
   if (out[0] === 0 && out[1] === 0 && out[2] === 0 && (out[3] === 1 || out[3] === -1)) {
     return undefined;
@@ -2618,7 +2633,7 @@ export async function optimizeCityGlbBuffer(
     if (!canUseOfflineMaterialMerge(src.prim)) continue;
     if (src.prim.attributes?.NORMAL === undefined) {
       recordFlatMaterialUsage(src.prim.material);
-    } else if (src.prim.extras?.spatialGridTier === SPATIAL_GRID_TIER_VERSION) {
+    } else if (typeof src.prim.extras?.spatialGridTier === 'number') {
       if (src.prim.attributes?.COLOR_0 !== undefined) {
         recordFlatMaterialUsage(src.prim.material);
       }
@@ -3341,7 +3356,7 @@ export async function optimizeCityGlbBuffer(
         });
         bucket.sources.push({ ...src, decoded: null });
       }
-    } else if (prim.extras?.spatialGridTier === SPATIAL_GRID_TIER_VERSION) {
+    } else if (typeof prim.extras?.spatialGridTier === 'number') {
       const isMergedNorm = Boolean(mergedGroup && prim.attributes.COLOR_0 !== undefined);
       const bucket = getOrCreateSingleUseBucket(
         isMergedNorm
@@ -3579,7 +3594,10 @@ export async function optimizeCityGlbBuffer(
         : null;
       let indices = concatTypedArrays(Uint32Array, merged.indexChunks, merged.totalIndices);
 
-      if (bucket.mode === 4 && !normals) {
+      const allSourcesAlreadyConsolidated = bucket.sources.every(
+        (src) => typeof src.prim.extras?.spatialGridTier === 'number',
+      );
+      if (bucket.mode === 4 && !normals && !allSourcesAlreadyConsolidated) {
         const materialName =
           bucket.material !== undefined && bucket.material !== null
             ? gltf.materials?.[bucket.material]?.name

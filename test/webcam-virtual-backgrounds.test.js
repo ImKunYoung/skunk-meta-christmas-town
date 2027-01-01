@@ -13,6 +13,7 @@ import {
   WEBCAM_LOW_BW_HEIGHT,
   WEBCAM_LOW_BW_WIDTH,
 } from '../shared/webcam.js';
+import { createArrivalCameraPreviewController } from '../src/arrival-camera-preview.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 import {
   getWebcamBackgroundPresetLabelKey,
@@ -21,7 +22,9 @@ import {
 } from '../src/webcam-backgrounds.js';
 import { createWebcamBlurProcessor } from '../src/webcam-blur.js';
 import { createWebcamBubblesHudController } from '../src/webcam-bubbles-hud.js';
+import { createWebcamPreviewBlurController } from '../src/webcam-preview-blur.js';
 import { createProximityWebcamController } from '../src/webcam-rtc.js';
+import { createWebcamRuntime } from '../src/webcam-runtime.js';
 
 function createFakeTrack(id = 'track-1', kind = 'video') {
   return {
@@ -904,4 +907,476 @@ test('pre-join index.html and in-room hud-settings-popover.js expose all 4 curat
       assert.match(source, pattern, `${label} must include preset button for ${presetId}`);
     }
   }
+});
+
+function createRuntimeDomFixture() {
+  const createEl = (tag = 'div') => {
+    const attrs = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    const styles = new Map();
+    return {
+      tagName: tag.toUpperCase(),
+      className: '',
+      textContent: '',
+      title: '',
+      hidden: false,
+      disabled: false,
+      srcObject: null,
+      dataset: {},
+      children: [],
+      style: {
+        setProperty(k, v) {
+          styles.set(k, v);
+        },
+      },
+      classList: {
+        add: (...c) => {
+          for (const x of c) classes.add(x);
+        },
+        remove: (...c) => {
+          for (const x of c) classes.delete(x);
+        },
+        toggle: (c, force) => {
+          const on = force === undefined ? !classes.has(c) : Boolean(force);
+          if (on) classes.add(c);
+          else classes.delete(c);
+          return on;
+        },
+        contains: (c) => classes.has(c),
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      append(...nodes) {
+        this.children.push(...nodes);
+      },
+      replaceChildren(...nodes) {
+        this.children = [...nodes];
+      },
+      play: async () => {},
+    };
+  };
+
+  const doc = {
+    createElement: createEl,
+    createElementNS: (_ns, tag) => createEl(tag),
+    addEventListener() {},
+  };
+
+  const blurGate = {
+    root: createEl('div'),
+    titleEl: createEl('p'),
+    bodyEl: createEl('p'),
+    badgeEl: createEl('span'),
+    progressEl: createEl('div'),
+    keepOffBtn: createEl('button'),
+    streamRawBtn: createEl('button'),
+    closeBtn: createEl('button'),
+    videoEl: createEl('video'),
+  };
+  blurGate.root.hidden = true;
+
+  return { doc, strip: createEl('div'), blurGate };
+}
+
+test('setBlurMode recovers cleanly from blur_failed_paused on Off without sharing raw video and retries on another preset', async () => {
+  const prevLocale = 'en';
+  setLocale('en');
+  const { doc, strip, blurGate } = createRuntimeDomFixture();
+  const rawStream = createFakeStream('raw-paused-gate');
+  const processedStream = createFakeStream('processed-retry');
+  const sentStates = [];
+  const announcements = [];
+  let savedBlur = 'candlelit-courtyard';
+  let attempt = 0;
+  let resolveRetry = null;
+
+  const runtime = createWebcamRuntime({
+    strip,
+    blurGate,
+    getSelf: () => ({ id: 'self-1', name: 'Alex', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    getVoice: () => null,
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    getSavedCameraDeviceId: () => '',
+    getSavedWebcamLowBandwidth: () => false,
+    getSavedWebcamBlur: () => savedBlur,
+    setSavedWebcamBlur: (next) => {
+      savedBlur = next;
+    },
+    sendCameraState: (on) => {
+      sentStates.push(on);
+      return true;
+    },
+    sendRtcSignal: () => true,
+    announcer: {
+      announcePolite(msg) {
+        announcements.push(msg);
+      },
+      resetKey() {},
+    },
+    t,
+    doc,
+    win: { isSecureContext: true, location: { hostname: '127.0.0.1' } },
+    mediaDevices: {
+      getUserMedia: async () => rawStream,
+    },
+    loadBlurProcessor:
+      async () =>
+      ({ blurMode }) => ({
+        blurMode,
+        stopped: false,
+        outputStream: null,
+        async start() {
+          attempt += 1;
+          if (attempt === 1) {
+            throw new Error('preset_init_failed');
+          }
+          await new Promise((resolve) => {
+            resolveRetry = resolve;
+          });
+          this.outputStream = processedStream;
+          return processedStream;
+        },
+        setBlurMode(next) {
+          this.blurMode = next;
+        },
+        stop() {
+          this.stopped = true;
+        },
+      }),
+  });
+
+  // 1. Trigger preset failure -> enters blur_failed_paused with preset-specific gate copy
+  const snapshots = [];
+  const unsubscribe = runtime.subscribeSettingsPreview((snap) => snapshots.push(snap));
+  const failRes = await runtime.rtc.enable();
+  assert.equal(failRes.ok, false);
+  assert.equal(runtime.rtc.blurState, 'blur_failed_paused');
+  assert.equal(runtime.rtc.enabled, false);
+  assert.equal(blurGate.root.hidden, false);
+  assert.equal(blurGate.titleEl.textContent, 'Virtual background unavailable');
+  assert.match(blurGate.bodyEl.textContent, /Candlelit Courtyard/);
+  assert.equal(blurGate.streamRawBtn.textContent, 'Stream without background');
+  assert.match(announcements.at(-1), /Virtual background could not start/);
+
+  // 2. Clicking another preset while paused retries on the open rawStream and updates gate copy
+  const retryPromise = runtime.handleBlurModeChange('marigold-bridge');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(runtime.rtc.blurState, 'preparing');
+  assert.equal(runtime.rtc.enabled, false);
+  assert.equal(blurGate.root.hidden, false);
+  assert.equal(blurGate.titleEl.textContent, 'Preparing virtual background');
+  assert.match(blurGate.bodyEl.textContent, /Marigold Bridge/);
+
+  resolveRetry();
+  const retryRes = await retryPromise;
+  assert.equal(retryRes.ok, true);
+  assert.equal(runtime.rtc.blurState, 'active');
+  assert.equal(runtime.rtc.blurMode, 'marigold-bridge');
+  assert.equal(runtime.rtc.enabled, true);
+  assert.equal(runtime.rtc.localStream, processedStream);
+  assert.equal(blurGate.root.hidden, true);
+  assert.deepEqual(sentStates, [true]);
+
+  // 3. Trigger failure again and click Off -> clears paused gate, stops rawStream, keeps camera off
+  const rawStream2 = createFakeStream('raw-paused-off');
+  let failAll = true;
+  const runtime2 = createWebcamRuntime({
+    strip: createRuntimeDomFixture().strip,
+    blurGate,
+    getSelf: () => ({ id: 'self-1', name: 'Alex', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    getVoice: () => null,
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    getSavedCameraDeviceId: () => '',
+    getSavedWebcamLowBandwidth: () => false,
+    getSavedWebcamBlur: () => 'plaza-de-flores',
+    setSavedWebcamBlur: (next) => {
+      savedBlur = next;
+    },
+    sendCameraState: (on) => {
+      sentStates.push(on);
+      return true;
+    },
+    sendRtcSignal: () => true,
+    announcer: {
+      announcePolite() {},
+      resetKey() {},
+    },
+    t,
+    doc,
+    win: { isSecureContext: true, location: { hostname: '127.0.0.1' } },
+    mediaDevices: {
+      getUserMedia: async () => rawStream2,
+    },
+    loadBlurProcessor: async () => () => ({
+      async start() {
+        if (failAll) throw new Error('init_failed');
+        return processedStream;
+      },
+      stop() {},
+    }),
+  });
+
+  const snapshots2 = [];
+  const unsubscribe2 = runtime2.subscribeSettingsPreview((snap) => snapshots2.push(snap));
+  await runtime2.rtc.enable();
+  assert.equal(runtime2.rtc.blurState, 'blur_failed_paused');
+  assert.equal(blurGate.root.hidden, false);
+
+  const offRes = await runtime2.handleBlurModeChange('off');
+  assert.equal(offRes.ok, true);
+  assert.equal(runtime2.rtc.blurState, 'idle');
+  assert.equal(runtime2.rtc.blurPaused, false);
+  assert.equal(runtime2.rtc.blurFailureReason, null);
+  assert.equal(runtime2.rtc.enabled, false);
+  assert.equal(runtime2.rtc.rawStream, null);
+  assert.equal(rawStream2.getVideoTracks()[0].stopped, true);
+  assert.equal(blurGate.root.hidden, true);
+  const latestSnap = snapshots2.at(-1);
+  assert.equal(latestSnap.blurPaused, false);
+  assert.equal(latestSnap.blurMode, 'off');
+  assert.equal(savedBlur, 'off');
+
+  failAll = false;
+  unsubscribe();
+  unsubscribe2();
+  runtime.reset();
+  runtime2.reset();
+  setLocale(prevLocale);
+});
+
+test('shared preview-blur controller cancels overlapping rapid preset switches and syncs fallback in Arrival and Settings', async () => {
+  setLocale('en');
+  const rawStream = createFakeStream('raw-preview');
+
+  // 1. Direct controller test: 3 rapid preset switches -> first 2 stopped on resolve, only 3rd stays active
+  const created = [];
+  const resolvers = [];
+  const streamChanges = [];
+  const fallbacks = [];
+
+  const previewCtrl = createWebcamPreviewBlurController({
+    loadCreateProcessor:
+      async () =>
+      ({ blurMode }) => {
+        const proc = {
+          blurMode,
+          stopped: false,
+          outputStream: createFakeStream(`stream-${blurMode}`),
+          start() {
+            return new Promise((resolve) => {
+              resolvers.push(() => resolve(proc.outputStream));
+            });
+          },
+          setBlurMode(next) {
+            this.blurMode = next;
+          },
+          stop() {
+            this.stopped = true;
+          },
+        };
+        created.push(proc);
+        return proc;
+      },
+    onStreamChange: (s) => streamChanges.push(s),
+    onFallback: (info) => fallbacks.push(info),
+  });
+
+  const p1 = previewCtrl.apply({ rawStream, blurMode: 'plaza-de-flores' });
+  await Promise.resolve();
+  const p2 = previewCtrl.apply({ rawStream, blurMode: 'candlelit-courtyard' });
+  await Promise.resolve();
+  const p3 = previewCtrl.apply({ rawStream, blurMode: 'marigold-bridge' });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(created.length, 3);
+
+  // Resolve out of order: 1st, 2nd, then 3rd
+  resolvers[0]();
+  resolvers[1]();
+  resolvers[2]();
+  const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+  assert.equal(r1.reason, 'cancelled');
+  assert.equal(r2.reason, 'cancelled');
+  assert.equal(r3.ok, true);
+  assert.equal(created[0].stopped, true, 'first stale processor must be stopped');
+  assert.equal(created[1].stopped, true, 'second stale processor must be stopped');
+  assert.equal(created[2].stopped, false, 'latest processor must remain active');
+  assert.equal(streamChanges.at(-1), created[2].outputStream);
+  assert.equal(fallbacks.length, 0);
+  previewCtrl.stop();
+  assert.equal(created[2].stopped, true);
+
+  // 2. Arrival preview fallback resets saved blur to off and announces virtual background copy
+  let arrivalSavedBlur = 'off';
+  const arrivalAnnouncements = [];
+  const arrivalVideo = { srcObject: null, play: async () => {} };
+  const arrivalNote = { hidden: true, textContent: '' };
+  const arrivalCtrl = createArrivalCameraPreviewController({
+    arrivalAudioCheck: { open: true },
+    arrivalCameraPreview: { hidden: true },
+    arrivalCameraPreviewVideo: arrivalVideo,
+    arrivalCameraRecoveryNote: arrivalNote,
+    syncToggleButton() {},
+    populateAudioDeviceSelect() {},
+    announcer: {
+      announcePolite(msg) {
+        arrivalAnnouncements.push(msg);
+      },
+    },
+    t,
+    getSavedCameraDeviceId: () => '',
+    getSavedWebcamLowBandwidth: () => false,
+    getSavedWebcamBlur: () => arrivalSavedBlur,
+    setSavedWebcamBlur: (next) => {
+      arrivalSavedBlur = next;
+    },
+    getHudSession: () => null,
+    openStream: async () => ({ ok: true, stream: rawStream }),
+    stopStream() {},
+    listDevices: async () => [],
+    loadBlurModule: async () => ({
+      createWebcamBlurProcessor: () => ({
+        async start() {
+          throw new Error('arrival_preset_failed');
+        },
+        stop() {},
+      }),
+    }),
+  });
+
+  await arrivalCtrl.start();
+  arrivalSavedBlur = 'candlelit-courtyard';
+  arrivalCtrl.onBlurModeSelected();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(arrivalSavedBlur, 'off', 'failed Arrival preset must reset saved blur to off');
+  assert.equal(arrivalVideo.srcObject, rawStream, 'failed Arrival preset must restore raw stream');
+  assert.match(arrivalNote.textContent, /Virtual background could not start/);
+  assert.ok(arrivalAnnouncements.some((m) => m.includes('Virtual background could not start')));
+  arrivalCtrl.stop();
+
+  // 3. Settings preview fallback resets saved blur AND rtc.blurMode to off and syncs snapshot
+  let settingsSavedBlur = 'off';
+  const settingsAnnouncements = [];
+  const { doc, strip, blurGate } = createRuntimeDomFixture();
+  const runtime = createWebcamRuntime({
+    strip,
+    blurGate,
+    getSelf: () => ({ id: 'self-1', name: 'Alex', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    getVoice: () => null,
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    getSavedCameraDeviceId: () => '',
+    getSavedWebcamLowBandwidth: () => false,
+    getSavedWebcamBlur: () => settingsSavedBlur,
+    setSavedWebcamBlur: (next) => {
+      settingsSavedBlur = next;
+    },
+    sendCameraState: () => true,
+    sendRtcSignal: () => true,
+    announcer: {
+      announcePolite(msg) {
+        settingsAnnouncements.push(msg);
+      },
+      resetKey() {},
+    },
+    t,
+    doc,
+    openStream: async () => ({ ok: true, stream: rawStream }),
+    loadBlurProcessor: async () => () => ({
+      async start() {
+        throw new Error('settings_preset_failed');
+      },
+      stop() {},
+    }),
+  });
+
+  const snaps = [];
+  const unsub = runtime.subscribeSettingsPreview((snap) => snaps.push(snap));
+  await runtime.toggleSettingsPreview();
+  await runtime.handleBlurModeChange('warm-studio');
+  assert.equal(settingsSavedBlur, 'off', 'failed Settings preview must reset saved blur to off');
+  assert.equal(runtime.rtc.blurMode, 'off', 'failed Settings preview must reset rtc.blurMode');
+  assert.equal(snaps.at(-1).blurMode, 'off');
+  assert.equal(snaps.at(-1).stream, rawStream);
+  assert.equal(snaps.at(-1).errorKey, 'webcam.presetFallback');
+  assert.ok(settingsAnnouncements.some((m) => m.includes('Virtual background could not start')));
+
+  unsub();
+  runtime.reset();
+});
+
+test('self-bubble preparing/paused labels and blur gate copy localize for presets in EN and KO', () => {
+  const { doc, strip } = createRuntimeDomFixture();
+  const webcam = {
+    enabled: true,
+    localStream: createFakeStream('self-preset-copy'),
+    mirrored: true,
+    blurMode: 'candlelit-courtyard',
+    preferredBlurMode: 'candlelit-courtyard',
+    blurPending: true,
+    blurPaused: false,
+    blurState: 'preparing',
+    getRemoteStreams: () => new Map(),
+  };
+  const hud = createWebcamBubblesHudController({
+    strip,
+    getSelf: () => ({ id: 'self-1', name: 'Alex', mic: true, speaking: false }),
+    others: new Map(),
+    getWebcam: () => webcam,
+    t,
+    doc,
+  });
+
+  for (const [locale, expectedPrep, expectedPaused] of [
+    ['en', /Preparing virtual background: Candlelit Courtyard/, /Virtual background paused/],
+    ['ko', /가상 배경 준비 중: 촛불 안뜰/, /가상 배경 일시 중지됨/],
+  ]) {
+    setLocale(locale);
+    webcam.blurPending = true;
+    webcam.blurPaused = false;
+    webcam.blurState = 'preparing';
+    hud.sync();
+    const blurBtn = strip.children[0].children[2].children[1];
+    assert.match(blurBtn.getAttribute('aria-label'), expectedPrep);
+
+    webcam.blurPending = false;
+    webcam.blurPaused = true;
+    webcam.blurState = 'blur_failed_paused';
+    hud.sync();
+    assert.match(blurBtn.getAttribute('aria-label'), expectedPaused);
+  }
+  setLocale('en');
+});
+
+test('webcam-presets.css uses a two-column mobile grid with wrapping 11px labels below 480px while preserving desktop 4-column layout', () => {
+  const css = fs.readFileSync(new URL('../src/webcam-presets.css', import.meta.url), 'utf8');
+  assert.match(css, /grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*480px\)\s*\{[\s\S]*?\.webcam-preset-strip\s*\{[\s\S]*?grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
+  );
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*480px\)\s*\{[\s\S]*?\.webcam-preset-name\s*\{[\s\S]*?font-size:\s*11px[\s\S]*?white-space:\s*normal/,
+  );
+  assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?min-width:\s*var\(--touch-min\)/);
 });
