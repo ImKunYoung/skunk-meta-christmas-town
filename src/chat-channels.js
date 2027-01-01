@@ -432,6 +432,19 @@ export function createChatChannelStore({
     return true;
   }
 
+  function getMessageSearchFields(entry) {
+    return [
+      entry.text,
+      entry.name,
+      entry.toName,
+      ...(Array.isArray(entry.toNames) ? entry.toNames : []),
+      entry.attachment?.filename,
+      entry.attachment?.alt,
+      entry.linkPreview?.title,
+      entry.linkPreview?.domain,
+    ];
+  }
+
   function matchesMessage(
     entry,
     { tab = activeTab, query = '', dmPartnerId = activeDmPartnerId, selfId = null } = {},
@@ -440,15 +453,7 @@ export function createChatChannelStore({
     if (!isEntryVisibleInView(entry, { tab, dmPartnerId, selfId })) return false;
     const normalizedQuery = normalizeSearchQuery(query);
     if (!normalizedQuery) return true;
-    return matchesSearchFields(normalizedQuery, [
-      entry.text,
-      entry.name,
-      entry.toName,
-      ...(Array.isArray(entry.toNames) ? entry.toNames : []),
-      entry.attachment?.alt,
-      entry.linkPreview?.title,
-      entry.linkPreview?.domain,
-    ]);
+    return matchesSearchFields(normalizedQuery, getMessageSearchFields(entry));
   }
 
   function appendToBuffer(entry) {
@@ -714,12 +719,7 @@ export function createChatChannelStore({
         if (!thread || thread.key !== activePartner) return false;
       }
       if (normalizedQuery) {
-        return matchesSearchFields(normalizedQuery, [
-          entry.text,
-          entry.name,
-          entry.toName,
-          ...(Array.isArray(entry.toNames) ? entry.toNames : []),
-        ]);
+        return matchesSearchFields(normalizedQuery, getMessageSearchFields(entry));
       }
       return true;
     });

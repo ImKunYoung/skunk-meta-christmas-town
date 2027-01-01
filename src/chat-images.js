@@ -15,9 +15,76 @@ import {
   wireFocusTrap as defaultWireFocusTrap,
   setElementHidden,
 } from './focus.js';
+import { normalizeSearchQuery } from './search.js';
 
 export const DEFAULT_CHAT_IMAGE_BLOB_CACHE_LIMIT = 24;
 export const DEFAULT_CHAT_IMAGE_OBSERVER_ROOT_MARGIN = '120px 0px';
+
+export function renderHighlightedFilename(nameEl, filename, query = '', targetDoc = document) {
+  if (!nameEl) return false;
+  const safeName = typeof filename === 'string' ? filename : '';
+  if (nameEl.dataset) nameEl.dataset.filename = safeName;
+  const normalizedQuery = normalizeSearchQuery(query);
+  const resetPlain = () => {
+    if (nameEl.dataset?.highlightedQuery) {
+      delete nameEl.dataset.highlightedQuery;
+      if (typeof nameEl.replaceChildren === 'function') {
+        nameEl.replaceChildren(
+          typeof targetDoc?.createTextNode === 'function'
+            ? targetDoc.createTextNode(safeName)
+            : safeName,
+        );
+      } else {
+        if (Array.isArray(nameEl.children)) nameEl.children.length = 0;
+        nameEl.textContent = safeName;
+      }
+      return;
+    }
+    if (nameEl.textContent !== safeName) {
+      nameEl.textContent = safeName;
+    }
+  };
+  if (!normalizedQuery || !safeName) {
+    resetPlain();
+    return false;
+  }
+  if (nameEl.dataset?.highlightedQuery === normalizedQuery) {
+    return true;
+  }
+  const lower = safeName.toLowerCase();
+  let matchIdx = lower.indexOf(normalizedQuery);
+  if (matchIdx === -1) {
+    resetPlain();
+    return false;
+  }
+  const mkText = (text) =>
+    typeof targetDoc?.createTextNode === 'function' ? targetDoc.createTextNode(text) : text;
+  const nodes = [];
+  let cursor = 0;
+  while (matchIdx !== -1) {
+    if (matchIdx > cursor) {
+      nodes.push(mkText(safeName.slice(cursor, matchIdx)));
+    }
+    const mark = targetDoc.createElement('mark');
+    mark.className = 'chat-file-name-mark';
+    mark.textContent = safeName.slice(matchIdx, matchIdx + normalizedQuery.length);
+    nodes.push(mark);
+    cursor = matchIdx + normalizedQuery.length;
+    matchIdx = lower.indexOf(normalizedQuery, cursor);
+  }
+  if (cursor < safeName.length) {
+    nodes.push(mkText(safeName.slice(cursor)));
+  }
+  if (typeof nameEl.replaceChildren === 'function') {
+    nameEl.replaceChildren(...nodes);
+  } else {
+    nameEl.textContent = '';
+    if (Array.isArray(nameEl.children)) nameEl.children.length = 0;
+    nameEl.append(...nodes);
+  }
+  if (nameEl.dataset) nameEl.dataset.highlightedQuery = normalizedQuery;
+  return true;
+}
 
 export function createChatImageController({
   hud,
@@ -25,6 +92,7 @@ export function createChatImageController({
   isChatComposerBlocked,
   getActiveRoomId,
   getSessionToken,
+  getChatQuery = null,
   showChatStatus,
   clearChatStatus,
   announcer,
@@ -53,6 +121,7 @@ export function createChatImageController({
   const blobCache = new Map();
   const inFlight = new Map();
   const failedAssets = new Set();
+  const expiredAssetUrls = new Set();
   const retryAnnounceAssets = new Set();
   const trackedThumbs = new Set();
   const observedThumbs = new Set();
@@ -822,6 +891,12 @@ export function createChatImageController({
         if (response.status === 413 || errorCode === 'image_too_large') {
           return { ok: false, errorKey: 'chat.imageTooLarge' };
         }
+        if (errorCode === 'invalid_utf8_encoding') {
+          return { ok: false, errorKey: 'chat.fileInvalidUtf8' };
+        }
+        if (errorCode === 'invalid_json_syntax') {
+          return { ok: false, errorKey: 'chat.fileInvalidJson' };
+        }
         if (response.status === 415 || errorCode === 'unsupported_media_type') {
           return { ok: false, errorKey: 'chat.imageUnsupportedType' };
         }
@@ -1018,6 +1093,21 @@ export function createChatImageController({
     onSent?.({ target, scope });
   }
 
+  function applyExpiredDownloadState(downloadBtn, labelEl, filename) {
+    if (downloadBtn) {
+      downloadBtn.disabled = true;
+      if (downloadBtn.dataset) {
+        delete downloadBtn.dataset.downloading;
+        downloadBtn.dataset.expired = 'true';
+      }
+      downloadBtn.setAttribute?.('aria-label', t('chat.fileDownloadExpired', { name: filename }));
+    }
+    if (labelEl) {
+      if (labelEl.dataset) labelEl.dataset.i18n = 'chat.fileUnavailable';
+      labelEl.textContent = t('chat.fileUnavailable');
+    }
+  }
+
   async function downloadFileAttachment(attachment, downloadBtn, labelEl, targetDoc = doc) {
     const assetUrl = attachment?.url;
     if (typeof assetUrl !== 'string' || !assetUrl) return false;
@@ -1043,12 +1133,25 @@ export function createChatImageController({
     if (labelEl) {
       labelEl.textContent = t('chat.fileDownloading');
     }
+    let expired = false;
     try {
       const res = await fetchFn(assetUrl, {
         headers: {
           'X-Coco-Session-Token': token,
         },
       });
+      if (res?.status === 404) {
+        expired = true;
+        expiredAssetUrls.add(assetUrl);
+        applyExpiredDownloadState(downloadBtn, labelEl, filename);
+        const errMsg = t('chat.fileDownloadExpired', { name: filename });
+        showChatStatus?.(errMsg);
+        announcer?.announcePolite?.(errMsg, {
+          dedupeKey: 'chat-file-download-error',
+          forceRepeat: true,
+        });
+        return false;
+      }
       if (!res?.ok) throw new Error('file_download_failed');
       const blob = await res.blob();
       if (!blob) throw new Error('file_download_empty');
@@ -1078,12 +1181,14 @@ export function createChatImageController({
       });
       return false;
     } finally {
-      if (downloadBtn) {
-        downloadBtn.disabled = false;
-        if (downloadBtn.dataset) delete downloadBtn.dataset.downloading;
-      }
-      if (labelEl) {
-        labelEl.textContent = t('chat.fileDownload');
+      if (!expired) {
+        if (downloadBtn) {
+          downloadBtn.disabled = false;
+          if (downloadBtn.dataset) delete downloadBtn.dataset.downloading;
+        }
+        if (labelEl) {
+          labelEl.textContent = t('chat.fileDownload');
+        }
       }
     }
   }
@@ -1130,8 +1235,14 @@ export function createChatImageController({
 
       const nameEl = targetDoc.createElement('span');
       nameEl.className = 'chat-file-name';
-      nameEl.textContent = filename;
       nameEl.title = filename;
+      const activeQuery =
+        typeof payload?.searchQuery === 'string'
+          ? payload.searchQuery
+          : typeof getChatQuery === 'function'
+            ? getChatQuery()
+            : '';
+      renderHighlightedFilename(nameEl, filename, activeQuery, targetDoc);
 
       infoEl.append(nameEl);
       if (sizeLabel) {
@@ -1185,6 +1296,9 @@ export function createChatImageController({
         event?.stopPropagation?.();
         void downloadFileAttachment(attachment, downloadBtn, dlLabel, targetDoc);
       });
+      if (expiredAssetUrls.has(attachment.url)) {
+        applyExpiredDownloadState(downloadBtn, dlLabel, filename);
+      }
 
       card.append(badgeEl, infoEl, downloadBtn);
       mediaWrap.append(card);
@@ -1340,10 +1454,25 @@ export function createChatImageController({
     retryAsset,
     openLightbox,
     renderAttachment,
+    syncFilenameHighlights(
+      container = chatLog,
+      query = typeof getChatQuery === 'function' ? getChatQuery() : '',
+      targetDoc = doc,
+    ) {
+      if (!container || typeof container.querySelectorAll !== 'function') return;
+      const nameEls = container.querySelectorAll('.chat-file-name');
+      for (const nameEl of nameEls) {
+        const filename = nameEl.dataset?.filename || nameEl.title || nameEl.textContent || '';
+        renderHighlightedFilename(nameEl, filename, query, targetDoc);
+      }
+    },
     unobserveContainer,
     syncVisibleAttachments,
     handleMessageDeleted(messageId, assetUrl) {
-      if (assetUrl) revokeAssetBlob(assetUrl);
+      if (assetUrl) {
+        revokeAssetBlob(assetUrl);
+        expiredAssetUrls.delete(assetUrl);
+      }
       if (activeLightboxMessageId && messageId === activeLightboxMessageId) {
         overlayManager?.close('chat-lightbox', { reason: 'programmatic' });
       }
@@ -1355,6 +1484,7 @@ export function createChatImageController({
       observedThumbs.clear();
       pendingFallback.clear();
       trackedThumbs.clear();
+      expiredAssetUrls.clear();
       clearStaged({ announce: false });
       for (const url of detachedPreviewUrls) {
         URL.revokeObjectURL(url);

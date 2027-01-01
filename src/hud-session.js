@@ -1,3 +1,9 @@
+import {
+  getChatAttachmentBadgeLabel,
+  isAllowedChatImageMime,
+  normalizeChatAttachmentAlt,
+  sanitizeChatAttachmentFilename,
+} from '../shared/chat-attachments.js';
 import { MAX_GROUP_DM_RECIPIENTS } from '../shared/chat-dm.js';
 import {
   CHAT_PIN_LIMIT,
@@ -528,6 +534,63 @@ export function createChatLogLiveRegionController(
   };
 }
 
+export function resolveChatReplyTargetPreview(entry, tFn = (key) => key) {
+  const rawText = typeof entry?.text === 'string' ? entry.text.trim() : '';
+  const att = entry?.attachment && typeof entry.attachment === 'object' ? entry.attachment : null;
+  const isImage = att
+    ? att.kind
+      ? att.kind === 'image'
+      : !att.mimeType || isAllowedChatImageMime(att.mimeType)
+    : false;
+  const isFile = Boolean(att && !isImage);
+  const altText = att ? normalizeChatAttachmentAlt(att.alt) : '';
+  const filename =
+    att && typeof att.filename === 'string' && att.filename.trim()
+      ? sanitizeChatAttachmentFilename(att.filename, att.mimeType)
+      : '';
+  const attachmentBadge = isFile ? getChatAttachmentBadgeLabel(att.mimeType, filename) : '';
+  if (rawText) {
+    return {
+      text: truncateChatSnippet(rawText, CHAT_SNIPPET_MAX_LENGTH),
+      fallbackKey: null,
+      attachmentBadge,
+    };
+  }
+  if (altText) {
+    return {
+      text: truncateChatSnippet(altText, CHAT_SNIPPET_MAX_LENGTH),
+      fallbackKey: null,
+      attachmentBadge,
+    };
+  }
+  if (filename) {
+    return {
+      text: truncateChatSnippet(filename, CHAT_SNIPPET_MAX_LENGTH),
+      fallbackKey: null,
+      attachmentBadge,
+    };
+  }
+  if (isFile) {
+    return {
+      text: truncateChatSnippet(tFn('chat.fileAltFallback'), CHAT_SNIPPET_MAX_LENGTH),
+      fallbackKey: 'chat.fileAltFallback',
+      attachmentBadge,
+    };
+  }
+  if (isImage) {
+    return {
+      text: truncateChatSnippet(tFn('chat.imageAltFallback'), CHAT_SNIPPET_MAX_LENGTH),
+      fallbackKey: 'chat.imageAltFallback',
+      attachmentBadge: '',
+    };
+  }
+  return {
+    text: '',
+    fallbackKey: null,
+    attachmentBadge: '',
+  };
+}
+
 export function createHudSession(bridge) {
   const {
     get,
@@ -733,6 +796,7 @@ export function createHudSession(bridge) {
   let chatRecipientPicker = null;
   let chatReplyTargetBar = document.getElementById?.('chat-reply-target') ?? null;
   let chatReplyTargetLabel = null;
+  let chatReplyTargetBadge = null;
   let chatReplyTargetSnippet = null;
   let chatReplyTargetClear = null;
   const chatScopeBar = get('chat-scope');
@@ -2220,8 +2284,11 @@ export function createHudSession(bridge) {
     } else {
       applyHiddenUpdates();
     }
-    if (unhidAny && typeof chatImageController !== 'undefined') {
-      chatImageController?.syncVisibleAttachments?.();
+    if (typeof chatImageController !== 'undefined') {
+      chatImageController?.syncFilenameHighlights?.(chatLog, query, document);
+      if (unhidAny) {
+        chatImageController?.syncVisibleAttachments?.();
+      }
     }
     const summary = updateChatEmptyState({ count: visibleCount, total: totalCount });
     if (scrollToBottom) {
@@ -6466,6 +6533,7 @@ export function createHudSession(bridge) {
             isChatComposerBlocked,
             getActiveRoomId,
             getSessionToken: () => resumeToken,
+            getChatQuery: () => chatQuery,
             showChatStatus,
             clearChatStatus,
             announcer,
@@ -8913,11 +8981,21 @@ export function createHudSession(bridge) {
     chatReplyTargetLabel.id = 'chat-reply-target-label';
     chatReplyTargetLabel.className = 'chat-reply-target-label';
 
+    const snippetRowEl = ce('div');
+    snippetRowEl.className = 'chat-reply-target-snippet-row';
+
+    chatReplyTargetBadge = ce('span');
+    chatReplyTargetBadge.id = 'chat-reply-target-badge';
+    chatReplyTargetBadge.className = 'chat-reply-target-badge';
+    chatReplyTargetBadge.setAttribute('aria-hidden', 'true');
+    chatReplyTargetBadge.hidden = true;
+
     chatReplyTargetSnippet = ce('span');
     chatReplyTargetSnippet.id = 'chat-reply-target-snippet';
     chatReplyTargetSnippet.className = 'chat-reply-target-snippet';
 
-    contentEl.append(chatReplyTargetLabel, chatReplyTargetSnippet);
+    snippetRowEl.append(chatReplyTargetBadge, chatReplyTargetSnippet);
+    contentEl.append(chatReplyTargetLabel, snippetRowEl);
 
     chatReplyTargetClear = ce('button');
     chatReplyTargetClear.type = 'button';
@@ -8974,6 +9052,10 @@ export function createHudSession(bridge) {
       }
       chatReplyTargetBar.hidden = true;
       if (chatReplyTargetLabel) chatReplyTargetLabel.textContent = '';
+      if (chatReplyTargetBadge) {
+        chatReplyTargetBadge.hidden = true;
+        chatReplyTargetBadge.textContent = '';
+      }
       if (chatReplyTargetSnippet) chatReplyTargetSnippet.textContent = '';
       return;
     }
@@ -8987,8 +9069,15 @@ export function createHudSession(bridge) {
         name: chatReplyTarget.name ?? '',
       });
     }
+    if (chatReplyTargetBadge) {
+      const badge = chatReplyTarget.attachmentBadge ?? '';
+      chatReplyTargetBadge.hidden = !badge;
+      chatReplyTargetBadge.textContent = badge;
+    }
     if (chatReplyTargetSnippet) {
-      chatReplyTargetSnippet.textContent = chatReplyTarget.text ?? '';
+      chatReplyTargetSnippet.textContent = chatReplyTarget.fallbackKey
+        ? t(chatReplyTarget.fallbackKey)
+        : (chatReplyTarget.text ?? '');
     }
     if (chatReplyTargetClear) {
       const clearLabel = t('chat.replyTargetClearAria');
@@ -9016,6 +9105,7 @@ export function createHudSession(bridge) {
     if (!entry || typeof entry.messageId !== 'string' || !entry.messageId || entry.deleted) return;
     const isDm = Boolean(entry.dm);
     const scope = !isDm && entry.scope === 'nearby' ? 'nearby' : 'room';
+    const preview = resolveChatReplyTargetPreview(entry, t);
     let partnerId = null;
     if (isDm) {
       const resolved = resolveDmReplySelection({
@@ -9036,7 +9126,9 @@ export function createHudSession(bridge) {
         messageId: entry.messageId,
         id: entry.id ?? '',
         name: entry.name ?? '',
-        text: truncateChatSnippet(entry.text ?? '', CHAT_SNIPPET_MAX_LENGTH),
+        text: preview.text,
+        fallbackKey: preview.fallbackKey,
+        attachmentBadge: preview.attachmentBadge,
         dm: true,
         scope: 'room',
         partnerId,
@@ -9054,7 +9146,9 @@ export function createHudSession(bridge) {
         messageId: entry.messageId,
         id: entry.id ?? '',
         name: entry.name ?? '',
-        text: truncateChatSnippet(entry.text ?? '', CHAT_SNIPPET_MAX_LENGTH),
+        text: preview.text,
+        fallbackKey: preview.fallbackKey,
+        attachmentBadge: preview.attachmentBadge,
         dm: false,
         scope,
         partnerId: null,
@@ -9314,7 +9408,11 @@ export function createHudSession(bridge) {
       packet?.messageId === chatReplyTarget.messageId &&
       typeof packet.text === 'string'
     ) {
-      chatReplyTarget.text = truncateChatSnippet(packet.text, CHAT_SNIPPET_MAX_LENGTH);
+      const updatedEntry = chatChannels.getMessageById(packet.messageId) ?? { text: packet.text };
+      const preview = resolveChatReplyTargetPreview(updatedEntry, t);
+      chatReplyTarget.text = preview.text;
+      chatReplyTarget.fallbackKey = preview.fallbackKey;
+      chatReplyTarget.attachmentBadge = preview.attachmentBadge;
       renderChatReplyTarget();
     }
     return updated || Boolean(editResult?.pinUpdated || editResult?.affectedReplyIds?.length);
