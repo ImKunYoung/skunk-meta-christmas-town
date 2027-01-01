@@ -152,6 +152,7 @@ const AUDIO_STORAGE_KEYS = {
   speakerDeviceId: 'coco.speakerDeviceId',
   cameraDeviceId: 'coco.cameraDeviceId',
   webcamLowBandwidth: 'coco.webcamLowBandwidth',
+  webcamHideIncomingVideo: 'coco.webcamHideIncomingVideo',
   webcamBlur: 'coco.webcamBlur',
   micMode: 'coco.micMode',
   pttKey: 'coco.pttKey',
@@ -387,6 +388,8 @@ function normalizeSavedWebcamBlur(value) {
 
 let savedCameraDeviceId = readStorage(AUDIO_STORAGE_KEYS.cameraDeviceId) || '';
 let savedWebcamLowBandwidth = readStorage(AUDIO_STORAGE_KEYS.webcamLowBandwidth) === 'true';
+let savedWebcamHideIncomingVideo =
+  readStorage(AUDIO_STORAGE_KEYS.webcamHideIncomingVideo) === 'true';
 let savedWebcamBlur = normalizeSavedWebcamBlur(readStorage(AUDIO_STORAGE_KEYS.webcamBlur));
 let arrivalJoinCameraOff = true;
 let arrivalMediaCheck = null;
@@ -1366,6 +1369,14 @@ const ensureHudSession = createSingleFlightLoader(
           setSavedWebcamLowBandwidth: (value) => {
             savedWebcamLowBandwidth = Boolean(value);
             writeStorage(AUDIO_STORAGE_KEYS.webcamLowBandwidth, String(savedWebcamLowBandwidth));
+          },
+          getSavedWebcamHideIncomingVideo: () => savedWebcamHideIncomingVideo,
+          setSavedWebcamHideIncomingVideo: (value) => {
+            savedWebcamHideIncomingVideo = Boolean(value);
+            writeStorage(
+              AUDIO_STORAGE_KEYS.webcamHideIncomingVideo,
+              String(savedWebcamHideIncomingVideo),
+            );
           },
           getSavedWebcamBlur: () => savedWebcamBlur,
           setSavedWebcamBlur: (value) => {

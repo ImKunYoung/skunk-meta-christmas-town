@@ -112,6 +112,8 @@ export function createWebcamRuntime({
   isCamerasLockedForSelf,
   getSavedCameraDeviceId,
   getSavedWebcamLowBandwidth,
+  getSavedWebcamHideIncomingVideo = null,
+  setSavedWebcamHideIncomingVideo = null,
   getSavedWebcamBlur,
   setSavedWebcamBlur,
   refreshCameraDevices,
@@ -301,6 +303,7 @@ export function createWebcamRuntime({
       stream: activeStream,
       errorKey: settingsErrorKey,
       lowBandwidth: Boolean(rtc.lowBandwidth),
+      hideIncomingVideo: Boolean(rtc.hideIncomingVideo),
       blurMode: rtc.blurMode || 'off',
       blurPending: Boolean(rtc.blurPending),
       blurPaused: Boolean(rtc.blurPaused),
@@ -384,6 +387,7 @@ export function createWebcamRuntime({
   const initialDeviceId = getSavedCameraDeviceId?.() || '';
   if (initialDeviceId) void rtc.setDeviceId(initialDeviceId);
   if (getSavedWebcamLowBandwidth?.()) void rtc.setLowBandwidth(true);
+  if (getSavedWebcamHideIncomingVideo?.()) rtc.setHideIncomingVideo(true);
   const initialBlur = normalizeWebcamBlurMode(getSavedWebcamBlur?.());
   if (initialBlur !== 'off') void rtc.setBlurMode(initialBlur);
 
@@ -405,6 +409,11 @@ export function createWebcamRuntime({
     onToggleBlur: () => {
       const nextMode = rtc.blurMode === 'off' ? rtc.preferredBlurMode : 'off';
       void handleBlurModeChange(nextMode, { announceToggle: true });
+    },
+    onToggleHideIncomingVideo: (nextValue) => {
+      handleHideIncomingVideoChange(
+        nextValue === undefined ? !rtc.hideIncomingVideo : Boolean(nextValue),
+      );
     },
     onGalleryStateChange: (nextState) => {
       rtc.setGalleryState(nextState, { rangeByPeer: activeRangeByPeer });
@@ -568,6 +577,21 @@ export function createWebcamRuntime({
     renderSettingsUI();
   }
 
+  function handleHideIncomingVideoChange(nextValue) {
+    const next = Boolean(nextValue);
+    setSavedWebcamHideIncomingVideo?.(next);
+    rtc.setHideIncomingVideo(next);
+    bubblesHud.sync(
+      activeRangeByPeer ? { rangeByPeer: activeRangeByPeer, selfZone: activeSelfZone } : undefined,
+    );
+    renderSettingsUI();
+    announcer?.announcePolite?.(
+      t(next ? 'webcam.incomingVideoPausedAnnounce' : 'webcam.incomingVideoResumedAnnounce'),
+      { dedupeKey: 'webcam-hide-incoming-video', forceRepeat: true },
+    );
+    return next;
+  }
+
   function keepCameraOff() {
     rtc.disable({ notifyServer: true });
     syncBlurGateUI();
@@ -693,6 +717,7 @@ export function createWebcamRuntime({
     handleDeviceChange,
     handleBlurModeChange,
     handleLowBandwidthChange,
+    handleHideIncomingVideoChange,
     syncProximity,
     refreshLocale() {
       bubblesHud.refreshLocale();

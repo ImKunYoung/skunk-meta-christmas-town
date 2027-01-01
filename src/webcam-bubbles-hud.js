@@ -36,6 +36,8 @@ const GALLERY_CONTROLS_ENTRY_KEY = '__gallery_controls__';
 const PREV_PAGE_ENTRY_KEY = '__prev_page__';
 const NEXT_PAGE_ENTRY_KEY = '__next_page__';
 const GALLERY_COLLAPSE_ENTRY_KEY = '__gallery_collapse__';
+const INCOMING_VIDEO_TOGGLE_ENTRY_KEY = '__incoming_video_toggle__';
+const INCOMING_VIDEO_RESUME_ENTRY_KEY = '__incoming_video_resume__';
 
 const INLINE_ICON_PATHS = {
   'icon-camera-flip': [
@@ -51,6 +53,11 @@ const INLINE_ICON_PATHS = {
   'icon-chevron-left': ['M15 6l-6 6 6 6'],
   'icon-chevron-right': ['M9 6l6 6-6 6'],
   'icon-chevron-up': ['M6 15l6-6 6 6'],
+  'icon-video-off': [
+    'M10.66 6H14a2 2 0 0 1 2 2v2.34l1 1L22 8v8',
+    'M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2',
+    'M2 2l20 20',
+  ],
 };
 
 function createSvgIcon(doc, symbolId, className = '') {
@@ -110,6 +117,7 @@ export function createWebcamBubblesHudController({
   onLocateVisitor = () => {},
   onToggleMirror = () => {},
   onToggleBlur = () => {},
+  onToggleHideIncomingVideo = () => {},
   onGalleryStateChange = null,
   announcer = null,
   fallbackTargets = [],
@@ -137,12 +145,24 @@ export function createWebcamBubblesHudController({
   let collapseBtn = null;
   let collapseCache = null;
   let galleryControlsEl = null;
+  let galleryIncomingSlotEl = null;
+  let galleryIncomingToggleBtn = null;
+  let galleryIncomingToggleLabelEl = null;
+  let galleryPausedPillEl = null;
+  let galleryPausedLabelEl = null;
+  let galleryResumeBtn = null;
   let galleryPrevBtn = null;
   let galleryPageStatusEl = null;
   let galleryNextBtn = null;
   let galleryCollapseBtn = null;
   let galleryCollapseLabelEl = null;
   let galleryControlsCache = null;
+  let compactIncomingToggleBtn = null;
+  let compactIncomingCache = null;
+  let compactPausedPillEl = null;
+  let compactPausedLabelEl = null;
+  let compactResumeBtn = null;
+  let compactPausedCache = null;
   const stripState = {
     hidden: null,
     expanded: null,
@@ -274,6 +294,15 @@ export function createWebcamBubblesHudController({
     if (node === galleryControlsEl || node.classList?.contains?.('webcam-gallery-controls')) {
       return GALLERY_CONTROLS_ENTRY_KEY;
     }
+    if (
+      node === compactIncomingToggleBtn ||
+      node.classList?.contains?.('webcam-bubble-incoming-toggle')
+    ) {
+      return INCOMING_VIDEO_TOGGLE_ENTRY_KEY;
+    }
+    if (node === compactPausedPillEl || node.classList?.contains?.('webcam-incoming-paused-pill')) {
+      return INCOMING_VIDEO_RESUME_ENTRY_KEY;
+    }
     return null;
   }
 
@@ -284,6 +313,12 @@ export function createWebcamBubblesHudController({
     if (activeEl === galleryPrevBtn) return PREV_PAGE_ENTRY_KEY;
     if (activeEl === galleryNextBtn) return NEXT_PAGE_ENTRY_KEY;
     if (activeEl === galleryCollapseBtn) return GALLERY_COLLAPSE_ENTRY_KEY;
+    if (activeEl === galleryIncomingToggleBtn || activeEl === compactIncomingToggleBtn) {
+      return INCOMING_VIDEO_TOGGLE_ENTRY_KEY;
+    }
+    if (activeEl === galleryResumeBtn || activeEl === compactResumeBtn) {
+      return INCOMING_VIDEO_RESUME_ENTRY_KEY;
+    }
     for (const [key, tile] of tileNodes) {
       if (tile.el === activeEl || tile.el?.contains?.(activeEl)) {
         return key;
@@ -309,12 +344,24 @@ export function createWebcamBubblesHudController({
     collapseBtn = null;
     collapseCache = null;
     galleryControlsEl = null;
+    galleryIncomingSlotEl = null;
+    galleryIncomingToggleBtn = null;
+    galleryIncomingToggleLabelEl = null;
+    galleryPausedPillEl = null;
+    galleryPausedLabelEl = null;
+    galleryResumeBtn = null;
     galleryPrevBtn = null;
     galleryPageStatusEl = null;
     galleryNextBtn = null;
     galleryCollapseBtn = null;
     galleryCollapseLabelEl = null;
     galleryControlsCache = null;
+    compactIncomingToggleBtn = null;
+    compactIncomingCache = null;
+    compactPausedPillEl = null;
+    compactPausedLabelEl = null;
+    compactResumeBtn = null;
+    compactPausedCache = null;
     if (stripState.hidden !== true) {
       strip.hidden = true;
       stripState.hidden = true;
@@ -600,7 +647,7 @@ export function createWebcamBubblesHudController({
         range = computeRange(self, peer, rangeOpts);
       }
       if (!range.inRange && !range.outboundInRange) continue;
-      const audioOnly = peer.camera !== true;
+      const audioOnly = Boolean(webcam?.hideIncomingVideo) || peer.camera !== true;
       entries.push({
         peer,
         range,
@@ -619,9 +666,46 @@ export function createWebcamBubblesHudController({
     galleryControlsEl = doc.createElement('div');
     galleryControlsEl.className = 'webcam-gallery-controls';
 
-    const spacer = doc.createElement('div');
-    spacer.className = 'webcam-gallery-spacer';
-    spacer.setAttribute('aria-hidden', 'true');
+    galleryIncomingSlotEl = doc.createElement('div');
+    galleryIncomingSlotEl.className = 'webcam-gallery-incoming-slot';
+
+    galleryIncomingToggleBtn = doc.createElement('button');
+    galleryIncomingToggleBtn.type = 'button';
+    galleryIncomingToggleBtn.className = 'webcam-gallery-incoming-toggle target-min';
+    galleryIncomingToggleBtn.setAttribute('aria-pressed', 'false');
+    galleryIncomingToggleBtn.append(
+      createSvgIcon(doc, 'icon-video-off', 'webcam-bubble-action-icon'),
+    );
+    galleryIncomingToggleLabelEl = doc.createElement('span');
+    galleryIncomingToggleLabelEl.className = 'webcam-gallery-incoming-toggle-label';
+    galleryIncomingToggleBtn.append(galleryIncomingToggleLabelEl);
+    galleryIncomingToggleBtn.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      onToggleHideIncomingVideo(true);
+    });
+
+    galleryPausedPillEl = doc.createElement('div');
+    galleryPausedPillEl.className = 'webcam-incoming-paused-pill';
+    galleryPausedPillEl.setAttribute('role', 'status');
+    galleryPausedPillEl.hidden = true;
+
+    const dot = doc.createElement('span');
+    dot.className = 'webcam-incoming-paused-dot';
+    dot.setAttribute('aria-hidden', 'true');
+
+    galleryPausedLabelEl = doc.createElement('span');
+    galleryPausedLabelEl.className = 'webcam-incoming-paused-label';
+
+    galleryResumeBtn = doc.createElement('button');
+    galleryResumeBtn.type = 'button';
+    galleryResumeBtn.className = 'webcam-incoming-resume-btn target-min';
+    galleryResumeBtn.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      onToggleHideIncomingVideo(false);
+    });
+
+    galleryPausedPillEl.append(dot, galleryPausedLabelEl, galleryResumeBtn);
+    galleryIncomingSlotEl.append(galleryIncomingToggleBtn, galleryPausedPillEl);
 
     const pagination = doc.createElement('div');
     pagination.className = 'webcam-gallery-pagination';
@@ -670,7 +754,7 @@ export function createWebcamBubblesHudController({
       announceGalleryState('collapsed');
     });
 
-    galleryControlsEl.append(spacer, pagination, galleryCollapseBtn);
+    galleryControlsEl.append(galleryIncomingSlotEl, pagination, galleryCollapseBtn);
     galleryControlsCache = {
       prevLabel: null,
       prevDisabled: null,
@@ -680,6 +764,12 @@ export function createWebcamBubblesHudController({
       collapseLabel: null,
       collapseAria: null,
       collapseExpanded: null,
+      incomingToggleLabel: null,
+      incomingToggleHidden: null,
+      pausedPillHidden: null,
+      pausedLabel: null,
+      resumeLabel: null,
+      resumeAria: null,
     };
   }
 
@@ -697,6 +787,7 @@ export function createWebcamBubblesHudController({
     }
     const self = getSelf?.() ?? null;
     const webcam = getWebcam?.() ?? null;
+    const hideIncomingVideo = Boolean(webcam?.hideIncomingVideo);
     const hasSelf = Boolean(self && webcam?.enabled && webcam?.localStream);
     const remoteEntries = getEligibleRemoteEntries({ rangeByPeer, selfZone });
 
@@ -1047,7 +1138,57 @@ export function createWebcamBubblesHudController({
         galleryControlsCache.collapseExpanded = expandedStr;
       }
 
+      const incomingToggleLabel = t('webcam.pauseIncomingVideo');
+      if (galleryControlsCache.incomingToggleLabel !== incomingToggleLabel) {
+        galleryIncomingToggleLabelEl.textContent = incomingToggleLabel;
+        galleryIncomingToggleBtn.title = incomingToggleLabel;
+        galleryControlsCache.incomingToggleLabel = incomingToggleLabel;
+      }
+      const pausedLabel = t('webcam.incomingVideoPaused');
+      if (galleryControlsCache.pausedLabel !== pausedLabel) {
+        galleryPausedLabelEl.textContent = pausedLabel;
+        galleryControlsCache.pausedLabel = pausedLabel;
+      }
+      const resumeLabel = t('webcam.resumeIncomingVideo');
+      if (galleryControlsCache.resumeLabel !== resumeLabel) {
+        galleryResumeBtn.textContent = resumeLabel;
+        galleryControlsCache.resumeLabel = resumeLabel;
+      }
+      const resumeAria = t('webcam.resumeIncomingVideoAria');
+      if (galleryControlsCache.resumeAria !== resumeAria) {
+        galleryResumeBtn.setAttribute('aria-label', resumeAria);
+        galleryResumeBtn.title = resumeAria;
+        galleryControlsCache.resumeAria = resumeAria;
+      }
+      const incomingToggleHidden = hideIncomingVideo || remoteEntries.length === 0;
+      const pausedPillHidden = !hideIncomingVideo;
+      if (galleryControlsCache.pausedPillHidden !== pausedPillHidden && !pausedPillHidden) {
+        galleryPausedPillEl.hidden = false;
+        galleryControlsCache.pausedPillHidden = false;
+      }
+      if (
+        galleryControlsCache.incomingToggleHidden !== incomingToggleHidden &&
+        !incomingToggleHidden
+      ) {
+        galleryIncomingToggleBtn.hidden = false;
+        galleryControlsCache.incomingToggleHidden = false;
+      }
+      if (galleryControlsCache.incomingToggleHidden !== incomingToggleHidden) {
+        galleryIncomingToggleBtn.hidden = incomingToggleHidden;
+        galleryControlsCache.incomingToggleHidden = incomingToggleHidden;
+      }
+      if (galleryControlsCache.pausedPillHidden !== pausedPillHidden) {
+        galleryPausedPillEl.hidden = pausedPillHidden;
+        galleryControlsCache.pausedPillHidden = pausedPillHidden;
+      }
+
       orderedNodes.push(galleryControlsEl);
+      if (!incomingToggleHidden) {
+        nextFocusMap.set(INCOMING_VIDEO_TOGGLE_ENTRY_KEY, galleryIncomingToggleBtn);
+      }
+      if (!pausedPillHidden) {
+        nextFocusMap.set(INCOMING_VIDEO_RESUME_ENTRY_KEY, galleryResumeBtn);
+      }
       if (!prevDisabled) nextFocusMap.set(PREV_PAGE_ENTRY_KEY, galleryPrevBtn);
       if (!nextDisabled) nextFocusMap.set(NEXT_PAGE_ENTRY_KEY, galleryNextBtn);
       nextFocusMap.set(GALLERY_COLLAPSE_ENTRY_KEY, galleryCollapseBtn);
@@ -1119,6 +1260,76 @@ export function createWebcamBubblesHudController({
       nextFocusMap.set(COLLAPSE_ENTRY_KEY, collapseBtn);
     }
 
+    if (!galleryExpanded) {
+      if (hideIncomingVideo) {
+        if (!compactPausedPillEl) {
+          compactPausedPillEl = doc.createElement('div');
+          compactPausedPillEl.className =
+            'webcam-incoming-paused-pill webcam-incoming-paused-pill-compact';
+          compactPausedPillEl.setAttribute('role', 'status');
+
+          const dot = doc.createElement('span');
+          dot.className = 'webcam-incoming-paused-dot';
+          dot.setAttribute('aria-hidden', 'true');
+
+          compactPausedLabelEl = doc.createElement('span');
+          compactPausedLabelEl.className = 'webcam-incoming-paused-label';
+
+          compactResumeBtn = doc.createElement('button');
+          compactResumeBtn.type = 'button';
+          compactResumeBtn.className = 'webcam-incoming-resume-btn target-min';
+          compactResumeBtn.addEventListener('click', (event) => {
+            event?.stopPropagation?.();
+            onToggleHideIncomingVideo(false);
+          });
+
+          compactPausedPillEl.append(dot, compactPausedLabelEl, compactResumeBtn);
+          compactPausedCache = { pausedLabel: null, resumeLabel: null, resumeAria: null };
+        }
+        const pausedLabel = t('webcam.incomingVideoPaused');
+        if (compactPausedCache.pausedLabel !== pausedLabel) {
+          compactPausedLabelEl.textContent = pausedLabel;
+          compactPausedCache.pausedLabel = pausedLabel;
+        }
+        const resumeLabel = t('webcam.resumeIncomingVideo');
+        if (compactPausedCache.resumeLabel !== resumeLabel) {
+          compactResumeBtn.textContent = resumeLabel;
+          compactPausedCache.resumeLabel = resumeLabel;
+        }
+        const resumeAria = t('webcam.resumeIncomingVideoAria');
+        if (compactPausedCache.resumeAria !== resumeAria) {
+          compactResumeBtn.setAttribute('aria-label', resumeAria);
+          compactResumeBtn.title = resumeAria;
+          compactPausedCache.resumeAria = resumeAria;
+        }
+        orderedNodes.push(compactPausedPillEl);
+        nextFocusMap.set(INCOMING_VIDEO_RESUME_ENTRY_KEY, compactResumeBtn);
+      } else if (remoteEntries.length > 0) {
+        if (!compactIncomingToggleBtn) {
+          compactIncomingToggleBtn = doc.createElement('button');
+          compactIncomingToggleBtn.type = 'button';
+          compactIncomingToggleBtn.className = 'webcam-bubble-incoming-toggle target-min';
+          compactIncomingToggleBtn.setAttribute('aria-pressed', 'false');
+          compactIncomingToggleBtn.append(
+            createSvgIcon(doc, 'icon-video-off', 'webcam-bubble-action-icon'),
+          );
+          compactIncomingToggleBtn.addEventListener('click', (event) => {
+            event?.stopPropagation?.();
+            onToggleHideIncomingVideo(true);
+          });
+          compactIncomingCache = { label: null };
+        }
+        const pauseLabel = t('webcam.pauseIncomingVideo');
+        if (compactIncomingCache.label !== pauseLabel) {
+          compactIncomingToggleBtn.setAttribute('aria-label', pauseLabel);
+          compactIncomingToggleBtn.title = pauseLabel;
+          compactIncomingCache.label = pauseLabel;
+        }
+        orderedNodes.push(compactIncomingToggleBtn);
+        nextFocusMap.set(INCOMING_VIDEO_TOGGLE_ENTRY_KEY, compactIncomingToggleBtn);
+      }
+    }
+
     // Reconcile DOM children without tearing down existing video elements unnecessarily
     const currentChildren = Array.from(strip.children ?? []);
     const sameOrder =
@@ -1176,6 +1387,21 @@ export function createWebcamBubblesHudController({
             nextFocusMap.has(OVERFLOW_ENTRY_KEY)
           ) {
             candidates.push(nextFocusMap.get(OVERFLOW_ENTRY_KEY));
+          } else if (
+            focusedEntryKey === INCOMING_VIDEO_TOGGLE_ENTRY_KEY &&
+            nextFocusMap.has(INCOMING_VIDEO_RESUME_ENTRY_KEY)
+          ) {
+            candidates.push(nextFocusMap.get(INCOMING_VIDEO_RESUME_ENTRY_KEY));
+          } else if (
+            focusedEntryKey === INCOMING_VIDEO_RESUME_ENTRY_KEY &&
+            nextFocusMap.has(INCOMING_VIDEO_TOGGLE_ENTRY_KEY)
+          ) {
+            candidates.push(nextFocusMap.get(INCOMING_VIDEO_TOGGLE_ENTRY_KEY));
+          }
+          if (focusedEntryKey.startsWith('peer:')) {
+            const tileKeys = previousEntryKeys.filter((k) => k === 'self' || k.startsWith('peer:'));
+            const adjacentTile = findAdjacentEntry(tileKeys, focusedEntryKey, nextFocusMap);
+            if (adjacentTile) candidates.push(adjacentTile);
           }
           const adjacent = findAdjacentEntry(previousEntryKeys, focusedEntryKey, nextFocusMap);
           if (adjacent) candidates.push(adjacent);
@@ -1266,12 +1492,22 @@ export function createWebcamBubblesHudController({
     }
     if (overflowCache) overflowCache.label = null;
     if (collapseCache) collapseCache.label = null;
+    if (compactIncomingCache) compactIncomingCache.label = null;
+    if (compactPausedCache) {
+      compactPausedCache.pausedLabel = null;
+      compactPausedCache.resumeLabel = null;
+      compactPausedCache.resumeAria = null;
+    }
     if (galleryControlsCache) {
       galleryControlsCache.prevLabel = null;
       galleryControlsCache.nextLabel = null;
       galleryControlsCache.statusText = null;
       galleryControlsCache.collapseLabel = null;
       galleryControlsCache.collapseAria = null;
+      galleryControlsCache.incomingToggleLabel = null;
+      galleryControlsCache.pausedLabel = null;
+      galleryControlsCache.resumeLabel = null;
+      galleryControlsCache.resumeAria = null;
     }
     sync();
   }

@@ -67,4 +67,11 @@ export const MESSAGES_EN_WEBCAM = {
   'webcam.cameraOnAnnounce': 'Camera turned on.',
   'webcam.cameraOffAnnounce': 'Camera turned off.',
   'webcam.disconnected': 'Camera disconnected.',
+  'webcam.pauseIncomingVideo': 'Pause incoming video',
+  'webcam.incomingVideoPaused': 'Incoming video paused',
+  'webcam.resumeIncomingVideo': 'Resume',
+  'webcam.resumeIncomingVideoAria': 'Resume incoming video',
+  'webcam.incomingVideoPausedAnnounce':
+    'Incoming video paused. Spatial voice and audio-only tiles stay active.',
+  'webcam.incomingVideoResumedAnnounce': 'Incoming video resumed.',
 };

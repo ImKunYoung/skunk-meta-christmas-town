@@ -66,4 +66,11 @@ export const MESSAGES_KO_WEBCAM = {
   'webcam.cameraOnAnnounce': '카메라를 켰습니다.',
   'webcam.cameraOffAnnounce': '카메라를 껐습니다.',
   'webcam.disconnected': '카메라 연결이 끊겼습니다.',
+  'webcam.pauseIncomingVideo': '수신 비디오 일시 중지',
+  'webcam.incomingVideoPaused': '수신 비디오 일시 중지됨',
+  'webcam.resumeIncomingVideo': '재개',
+  'webcam.resumeIncomingVideoAria': '수신 비디오 재개',
+  'webcam.incomingVideoPausedAnnounce':
+    '수신 비디오가 일시 중지되었습니다. 공간 음성과 음성 전용 타일은 계속 유지됩니다.',
+  'webcam.incomingVideoResumedAnnounce': '수신 비디오가 재개되었습니다.',
 };

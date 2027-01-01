@@ -272,6 +272,11 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
           <span data-i18n="hud.webcamLowBandwidth">Low-bandwidth video (180p · 15 fps)</span>
         </label>
         <p class="audio-field-note" data-i18n="hud.webcamLowBandwidthHint">Reduces video resolution and bitrate for smoother 3D frame rates.</p>
+        <label class="settings-checkbox" for="webcam-hide-incoming-video">
+          <input id="webcam-hide-incoming-video" name="webcam-hide-incoming-video" type="checkbox" />
+          <span data-i18n="hud.webcamHideIncomingVideo">Pause incoming video</span>
+        </label>
+        <p class="audio-field-note" data-i18n="hud.webcamHideIncomingVideoHint">Hide remote camera feeds while keeping spatial voice and avatar tiles active.</p>
       </div>
     </div>
   </div>
@@ -537,6 +542,8 @@ export function createHudSettingsPopoverController(bridge) {
     setSavedCameraDeviceId,
     getSavedWebcamLowBandwidth,
     setSavedWebcamLowBandwidth,
+    getSavedWebcamHideIncomingVideo,
+    setSavedWebcamHideIncomingVideo,
     getSavedWebcamBlur,
     setSavedWebcamBlur,
     refreshCameraDevices,
@@ -607,6 +614,7 @@ export function createHudSettingsPopoverController(bridge) {
   const webcamSettingsRecovery = get('webcam-settings-recovery');
   const webcamBlurGroup = get('webcam-blur-group');
   const webcamLowBandwidthInput = get('webcam-low-bandwidth');
+  const webcamHideIncomingVideoInput = get('webcam-hide-incoming-video');
   const lookSensitivityInput = get('look-sensitivity');
   const lookSensitivityValue = get('look-sensitivity-value');
   const invertYInput = get('invert-y');
@@ -1048,6 +1056,9 @@ export function createHudSettingsPopoverController(bridge) {
     if (webcamLowBandwidthInput) {
       webcamLowBandwidthInput.checked = Boolean(snapshot.lowBandwidth);
     }
+    if (webcamHideIncomingVideoInput) {
+      webcamHideIncomingVideoInput.checked = Boolean(snapshot.hideIncomingVideo);
+    }
     syncWebcamBlurButtons(
       snapshot.blurPending || snapshot.blurPaused ? null : snapshot.blurMode || 'off',
     );
@@ -1088,6 +1099,11 @@ export function createHudSettingsPopoverController(bridge) {
     setSavedWebcamLowBandwidth?.(next);
     void getWebcamRuntime?.()?.handleLowBandwidthChange(next);
   });
+  webcamHideIncomingVideoInput?.addEventListener('change', () => {
+    const next = Boolean(webcamHideIncomingVideoInput.checked);
+    setSavedWebcamHideIncomingVideo?.(next);
+    getWebcamRuntime?.()?.handleHideIncomingVideoChange(next);
+  });
   audioSettings?.addEventListener('toggle', () => {
     if (audioSettings.open) {
       if (webcamLowBandwidthInput) {
@@ -1095,6 +1111,13 @@ export function createHudSettingsPopoverController(bridge) {
           getWebcamRuntime?.()
             ? getWebcamRuntime().rtc.lowBandwidth
             : getSavedWebcamLowBandwidth?.(),
+        );
+      }
+      if (webcamHideIncomingVideoInput) {
+        webcamHideIncomingVideoInput.checked = Boolean(
+          getWebcamRuntime?.()
+            ? getWebcamRuntime().rtc.hideIncomingVideo
+            : getSavedWebcamHideIncomingVideo?.(),
         );
       }
       const rt = getWebcamRuntime?.();

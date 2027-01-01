@@ -861,6 +861,9 @@ export const MESSAGES_KO_HUD = {
   'hud.webcamLowBandwidth': '저대역폭 비디오 (180p · 15 fps)',
   'hud.webcamLowBandwidthHint':
     '3D 프레임을 부드럽게 유지하기 위해 해상도와 비트레이트를 낮춥니다.',
+  'hud.webcamHideIncomingVideo': '수신 비디오 일시 중지',
+  'hud.webcamHideIncomingVideoHint':
+    '공간 음성과 아바타 타일은 유지하면서 상대방 카메라 영상을 숨깁니다.',
   'arrival.stopCameraPreview': '미리보기 중지',
   'webcam.stripAria': '주변 웹캠 비디오',
   'webcam.recoveryRegionAria': '카메라 복구 안내',
