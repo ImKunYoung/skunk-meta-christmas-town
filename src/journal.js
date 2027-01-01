@@ -64,19 +64,80 @@ const HILLS_SUBAREA_RE = /^(West|East) (?:Hills · Terrace|Terrace) \d+(?: Casa)
 const CASA_SUBAREA_RE = /^(.+) Casa$/;
 const KOREAN_SUFFIX_RE = /\s*·\s*[^·]*[가-힣][^·]*/g;
 
-export function resolveResidentParentDistrict(rawDistrict, knownDistricts = null) {
+const RESIDENT_NEIGHBORHOOD_ROLLUPS = Object.freeze({
+  'Estación Puerta Sur': 'Arrival Gate',
+
+  'Lantern Street': 'Plaza of Memories',
+  'Lantern Balcony': 'Plaza of Memories',
+  Plaza: 'Plaza of Memories',
+  'Café Marigold': 'Plaza of Memories',
+  'Belfry Court': 'Plaza of Memories',
+  'Palacio de los Recuerdos': 'Plaza of Memories',
+
+  'Teleférico Corona': 'Crown Overlook',
+  'West Gallery': 'Crown Overlook',
+  'East Gallery': 'Crown Overlook',
+  'Sendero del Cenote': 'Crown Overlook',
+  'East Rest Lounge': 'Crown Overlook',
+  'Puente de Cristal': 'Crown Overlook',
+
+  'Avenida de la Estación': 'Estación Central',
+  'Café de la Estación': 'Estación Central',
+  'Callejón del Reloj': 'Estación Central',
+
+  'Estación Ciudad Baja': 'Lower City',
+  'Rampa de la Ciudad Baja': 'Lower City',
+  'Plaza Supermercado': 'Lower City',
+  'Supermercado Cempasúchil': 'Lower City',
+
+  'Plaza del Consejo': 'Casa del Consejo',
+  'Paseo del Comercio': 'Casa del Consejo',
+
+  'Mercado Express': 'Plaza Mercado Oeste',
+  'Estación Mercado Oeste': 'Plaza Mercado Oeste',
+  'Rampa Estación Oeste': 'Plaza Mercado Oeste',
+  'Plaza Abuelita': 'Plaza Mercado Oeste',
+  'Panadería & Café Abuelita': 'Plaza Mercado Oeste',
+  'Callejón de los Sueños': 'Plaza Mercado Oeste',
+  'Avenida del Mercado': 'Plaza Mercado Oeste',
+
+  'Estación Terrazas Oeste': 'West Hills',
+
+  'Mirador del Café Oeste': 'West Cliffs',
+  'Café del Mirador': 'West Cliffs',
+  'Estación Mirador Oeste': 'West Cliffs',
+  'Mirador del Acantilado Sur': 'West Cliffs',
+  'Mirador del Acantilado Norte': 'West Cliffs',
+  'Chocolatería del Acantilado': 'West Cliffs',
+  'Sendero de los Alebrijes': 'West Cliffs',
+
+  'Mirador del Consejo': 'Camino de las Linternas',
+  'Sala Mirador': 'Camino de las Linternas',
+
+  'Mausoleo de las Velas': 'Gran Panteón de las Velas',
+  'Café de las Velas': 'Gran Panteón de las Velas',
+  'Camino del Panteón': 'Gran Panteón de las Velas',
+  'Subida del Panteón Este': 'Gran Panteón de las Velas',
+  'Estación Panteón Norte': 'Gran Panteón de las Velas',
+  'Estación Mirador Velas': 'Gran Panteón de las Velas',
+
+  'Subida de los Artistas': 'Barrio de los Artistas',
+  'Café Estrella Norte': 'Barrio de los Artistas',
+  'Estación Acantilado Noroeste': 'Barrio de los Artistas',
+
+  'Café Mirador de las Estrellas': 'Mirador de las Estrellas',
+  'Arco de las Estrellas Oeste': 'Mirador de las Estrellas',
+  'Arco de las Estrellas Este': 'Mirador de las Estrellas',
+});
+
+export function resolveResidentParentDistrict(rawDistrict) {
   if (!rawDistrict) return 'Land of the Dead';
   const hillsMatch = HILLS_SUBAREA_RE.exec(rawDistrict);
   if (hillsMatch) return `${hillsMatch[1]} Hills`;
-  const stripped = rawDistrict.replace(KOREAN_SUFFIX_RE, '').trim();
-  if (stripped && stripped !== rawDistrict && knownDistricts?.has(stripped)) {
-    return stripped;
-  }
-  const casaMatch = CASA_SUBAREA_RE.exec(rawDistrict);
-  if (casaMatch && knownDistricts?.has(casaMatch[1])) {
-    return casaMatch[1];
-  }
-  return rawDistrict;
+  const withoutKorean = rawDistrict.replace(KOREAN_SUFFIX_RE, '').trim() || rawDistrict;
+  const casaMatch = CASA_SUBAREA_RE.exec(withoutKorean);
+  const normalized = casaMatch ? casaMatch[1] : withoutKorean;
+  return RESIDENT_NEIGHBORHOOD_ROLLUPS[normalized] ?? normalized;
 }
 
 export function buildResidentDistrictOptions(
@@ -84,13 +145,9 @@ export function buildResidentDistrictOptions(
   localizeDistrict = (d) => d,
   { minGroupSize = 2 } = {},
 ) {
-  const knownDistricts = new Set();
-  for (const item of items) {
-    if (item?.district) knownDistricts.add(item.district);
-  }
   const counts = new Map();
   for (const item of items) {
-    const parent = resolveResidentParentDistrict(item?.district, knownDistricts);
+    const parent = resolveResidentParentDistrict(item?.district);
     counts.set(parent, (counts.get(parent) ?? 0) + 1);
   }
   const majorGroups = [];
@@ -124,7 +181,7 @@ export function buildResidentDistrictOptions(
       : majorGroups;
   const matchDistrict = (rawDistrict, filterValue) => {
     if (!filterValue || filterValue === 'all') return true;
-    const parent = resolveResidentParentDistrict(rawDistrict, knownDistricts);
+    const parent = resolveResidentParentDistrict(rawDistrict);
     if (filterValue === RESIDENT_OTHER_DISTRICT_KEY) {
       return otherParents.has(parent);
     }

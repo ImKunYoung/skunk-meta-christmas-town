@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import * as THREE from 'three';
 import { alebrijes, allTransitPlatforms, events, npcs, spots } from '../shared/navigation.js';
-import { getLocale, localizeNpc, setLocale, t } from '../src/i18n.js';
+import { getLocale, localizeNpc, localizeRegion, setLocale, t } from '../src/i18n.js';
 import {
   buildResidentDistrictOptions,
   districtOf,
@@ -12,10 +12,12 @@ import {
   loadProgress,
   nearestTransitPlatform,
   RESIDENT_OTHER_DISTRICT_KEY,
+  resolveResidentParentDistrict,
   STORAGE_KEY,
   saveProgress,
   spotCategory,
 } from '../src/journal.js';
+import { REGION_LABELS } from '../src/locale-data-shared.js';
 import {
   isMusicalPerformer,
   MUSICAL_SOUNDS,
@@ -905,6 +907,7 @@ test('finishNpcTalk unlocks Talk 1 context.repeat for syncMetNpcs-restored resid
 });
 
 test('buildResidentDistrictOptions collapses single-resident sub-areas and accurately partitions all NPCs', () => {
+  const HANGUL = /[가-힣]/;
   const enriched = npcs.map((n) => {
     const home = n.path?.[0] ?? [0, 0, n.floor ?? 0];
     return {
@@ -913,19 +916,43 @@ test('buildResidentDistrictOptions collapses single-resident sub-areas and accur
     };
   });
   const rawDistinct = new Set(enriched.map((n) => n.district));
-  const { options, matchDistrict } = buildResidentDistrictOptions(enriched, (d) => d);
+  const { options, matchDistrict } = buildResidentDistrictOptions(
+    enriched,
+    (d) => localizeRegion(d, 'en').location || d,
+  );
 
   assert.ok(
     options.length < rawDistinct.size / 2,
     `expected grouped options (${options.length}) to sharply reduce raw distinct districts (${rawDistinct.size})`,
   );
+  assert.ok(
+    options.length < 20,
+    `expected fewer than 20 resident neighborhood options, got ${options.length}`,
+  );
   const otherOption = options.find((o) => o.value === RESIDENT_OTHER_DISTRICT_KEY);
-  assert.ok(otherOption?.isOther && otherOption.count > 0);
+  const otherCount = otherOption?.count ?? 0;
+  assert.ok(
+    otherCount / enriched.length < 0.1,
+    `expected __other__ resident share < 10%, got ${otherCount}/${enriched.length} (${((otherCount / enriched.length) * 100).toFixed(1)}%)`,
+  );
 
   let totalCount = 0;
   for (const opt of options) {
+    assert.ok(
+      !HANGUL.test(opt.value),
+      `option value must not contain Hangul characters: ${opt.value}`,
+    );
+    assert.ok(!opt.value.endsWith(' Casa'), `option value must not end with " Casa": ${opt.value}`);
     if (!opt.isOther) {
       assert.ok(opt.count >= 2, `expected multi-resident group for ${opt.value}, got ${opt.count}`);
+      assert.ok(
+        !HANGUL.test(opt.label),
+        `English option label must not contain Hangul characters: ${opt.label}`,
+      );
+      assert.ok(
+        !opt.label.endsWith(' Casa'),
+        `English option label must not end with " Casa": ${opt.label}`,
+      );
     }
     const matched = enriched.filter((n) => matchDistrict(n.district, opt.value));
     assert.equal(matched.length, opt.count, `count mismatch for ${opt.value}`);
@@ -937,4 +964,43 @@ test('buildResidentDistrictOptions collapses single-resident sub-areas and accur
     'grouped buckets must partition every NPC exactly once',
   );
   assert.equal(enriched.filter((n) => matchDistrict(n.district, 'all')).length, enriched.length);
+
+  // Unconditional normalization of bilingual and interior Casa suffixes without knownDistricts.
+  assert.equal(
+    resolveResidentParentDistrict('Casa del Consejo · 대회의실 센터'),
+    'Casa del Consejo',
+  );
+  assert.equal(
+    resolveResidentParentDistrict('Supermercado Cempasúchil · 코코 슈퍼마켓'),
+    'Lower City',
+  );
+  assert.equal(resolveResidentParentDistrict('Belfry Court Casa'), 'Plaza of Memories');
+  assert.equal(resolveResidentParentDistrict('Unlisted Hall · 미등록 홀'), 'Unlisted Hall');
+  assert.equal(resolveResidentParentDistrict('Unlisted Courtyard Casa'), 'Unlisted Courtyard');
+
+  // Every raw NPC district and alebrije district must have a direct EN/KO entry in REGION_LABELS.
+  for (const districtName of rawDistinct) {
+    const entry = REGION_LABELS[districtName];
+    assert.ok(entry, `missing direct REGION_LABELS entry for NPC district: ${districtName}`);
+    assert.ok(
+      Array.isArray(entry.en) && entry.en.length === 2,
+      `invalid EN tuple in REGION_LABELS for NPC district: ${districtName}`,
+    );
+    assert.ok(
+      Array.isArray(entry.ko) && entry.ko.length === 2,
+      `invalid KO tuple in REGION_LABELS for NPC district: ${districtName}`,
+    );
+  }
+  for (const al of alebrijes) {
+    const entry = REGION_LABELS[al.district];
+    assert.ok(entry, `missing direct REGION_LABELS entry for alebrije district: ${al.district}`);
+    assert.ok(
+      Array.isArray(entry.en) && entry.en.length === 2,
+      `invalid EN tuple in REGION_LABELS for alebrije district: ${al.district}`,
+    );
+    assert.ok(
+      Array.isArray(entry.ko) && entry.ko.length === 2,
+      `invalid KO tuple in REGION_LABELS for alebrije district: ${al.district}`,
+    );
+  }
 });

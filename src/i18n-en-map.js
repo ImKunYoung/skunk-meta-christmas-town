@@ -20,6 +20,8 @@ export const MESSAGES_EN_MAP = {
   'map.otherNeighborhoods': 'Other areas ({count})',
   'map.neighborhoodEastHills': 'East Hills',
   'map.neighborhoodWestHills': 'West Hills',
+  'map.neighborhoodWestCliffs': 'West Cliffs',
+  'map.neighborhoodCasaDelConsejo': 'Casa del Consejo',
   'map.journalCompleteBadge': 'Complete',
   'map.journalNoMatches': 'No entries match this filter.',
   'map.searchPlaceholder': 'Search landmarks, events, residents, alebrijes…',

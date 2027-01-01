@@ -20,6 +20,8 @@ export const MESSAGES_KO_MAP = {
   'map.otherNeighborhoods': '기타 구역 ({count})',
   'map.neighborhoodEastHills': '동쪽 언덕',
   'map.neighborhoodWestHills': '서쪽 언덕',
+  'map.neighborhoodWestCliffs': '서쪽 절벽',
+  'map.neighborhoodCasaDelConsejo': '대회의실 센터',
   'map.journalCompleteBadge': '완료',
   'map.journalNoMatches': '일치하는 항목이 없습니다.',
   'map.searchPlaceholder': '명소, 이벤트, 주민, 알레브리헤 검색…',
