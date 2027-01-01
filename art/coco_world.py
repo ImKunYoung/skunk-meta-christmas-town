@@ -1533,16 +1533,16 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
         {
             'id': 'gothic-rampart-north-west', 'kind': 'crenellated-parapet',
-            'x': -8.69, 'north': 610.2, 'floor': 23.7, 'length': 13.82,
+            'x': -8.89, 'north': 610.2, 'floor': 23.7, 'length': 13.42,
             'height': 1.45, 'thickness': 0.56, 'walkwayWidth': 3.6,
-            'southParapet': True, 'southOpening': 4.56, 'southOpeningOffset': -4.81,
+            'southParapet': True, 'southOpening': 4.56, 'southOpeningOffset': -4.61,
             'pierBase': -20.25, 'region': 'Almena Norte',
         },
         {
             'id': 'gothic-rampart-north-east', 'kind': 'crenellated-parapet',
-            'x': 8.69, 'north': 610.2, 'floor': 23.7, 'length': 13.82,
+            'x': 8.89, 'north': 610.2, 'floor': 23.7, 'length': 13.42,
             'height': 1.45, 'thickness': 0.56, 'walkwayWidth': 3.6,
-            'southParapet': True, 'southOpening': 4.56, 'southOpeningOffset': 4.81,
+            'southParapet': True, 'southOpening': 4.56, 'southOpeningOffset': 4.61,
             'pierBase': -20.25, 'region': 'Almena Norte',
         },
         {
@@ -1558,7 +1558,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         {
             'id': 'gothic-stair-tower', 'kind': 'gothic-staircase',
             'x': 0, 'north': 613.5, 'floor': 23.7, 'width': 3.8, 'run': 9.0,
-            'rise': 6.0, 'landingDepth': 2.8, 'pierBase': -20.25,
+            'rise': 6.0, 'landingDepth': 2.8, 'topLandingDepth': 1.8, 'pierBase': -20.25,
             'groundBottomLanding': True, 'glassColor': '#5c8cff',
             'region': 'Escalera de la Torre',
         },
@@ -1583,13 +1583,13 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
         {
             'id': 'gothic-turret-nw', 'kind': 'conical-turret',
-            'x': -18.8, 'north': 614, 'floor': 18.9, 'foundationBase': -20.25,
+            'x': -18.8, 'north': 613.38, 'floor': 18.9, 'foundationBase': -20.25,
             'radius': 3.4, 'shaftHeight': 16.5, 'spireHeight': 12.0,
             'walkableDeck': False, 'glassColor': '#5c8cff', 'farLod': True,
         },
         {
             'id': 'gothic-turret-ne', 'kind': 'conical-turret',
-            'x': 18.8, 'north': 614, 'floor': 18.9, 'foundationBase': -20.25,
+            'x': 18.8, 'north': 613.38, 'floor': 18.9, 'foundationBase': -20.25,
             'radius': 3.4, 'shaftHeight': 16.5, 'spireHeight': 12.0,
             'walkableDeck': False, 'glassColor': '#d9487b', 'farLod': True,
         },
