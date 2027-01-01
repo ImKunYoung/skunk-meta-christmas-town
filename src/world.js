@@ -1314,6 +1314,8 @@ export function createWorld(canvas, names, initialGraphics) {
   let cityRoot = null;
   let cityPbr = null;
   let cityFarLod = null;
+  let cityTriplanarApplied = false;
+  let cityTriplanarHelpers = null;
   let moodController = null;
   const altitudeFogStrength = { value: 1 };
   canvas.__renderInfo = () => ({
@@ -2080,6 +2082,37 @@ export function createWorld(canvas, names, initialGraphics) {
         anisotropy: effectiveAnisotropy,
         softwareRenderer,
       });
+      if (
+        cityRoot &&
+        !cityTriplanarApplied &&
+        !softwareRenderer &&
+        cityTriplanarHelpers?.isTriplanarEnabledForPreset(graphics.preset, { softwareRenderer })
+      ) {
+        cityTriplanarApplied = true;
+        const { applyCityTriplanarShader, getCityTriplanarLutsAsync, isEligibleTriplanarMaterial } =
+          cityTriplanarHelpers;
+        getCityTriplanarLutsAsync().then((luts) => {
+          if (disposed || !cityRoot || !luts) return;
+          const patched = new Set();
+          cityRoot.traverse((obj) => {
+            if (!obj.isMesh || !obj.material) return;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const mat of mats) {
+              if (
+                !mat ||
+                patched.has(mat) ||
+                mat.userData?.cityTriplanarShaderApplied ||
+                !isEligibleTriplanarMaterial(mat)
+              ) {
+                continue;
+              }
+              patched.add(mat);
+              applyCityTriplanarShader(mat, { luts });
+              mat.needsUpdate = true;
+            }
+          });
+        });
+      }
       expansionOverlays?.updateLod?.(camera.position, graphics);
       gothicCastle?.updateLod?.(camera.position, graphics);
       wizardingVillage?.updateLod?.(camera.position, graphics);
@@ -2361,7 +2394,11 @@ export function createWorld(canvas, names, initialGraphics) {
           { scene: city },
           {
             applyCityRim,
+            applyCityTriplanarShader,
             clearGothicCastleCorridor,
+            getCityTriplanarLutsAsync,
+            isEligibleTriplanarMaterial,
+            isTriplanarEnabledForPreset,
             optimizeInstancingAsync,
             applyAltitudeFogToCity,
             createCityFarLodController,
@@ -2369,6 +2406,12 @@ export function createWorld(canvas, names, initialGraphics) {
           },
           { createCityPbrManager },
         ] = await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
+        cityTriplanarHelpers = {
+          applyCityTriplanarShader,
+          getCityTriplanarLutsAsync,
+          isEligibleTriplanarMaterial,
+          isTriplanarEnabledForPreset,
+        };
         moodController = createMoodAtmosphereController({
           scene,
           renderer,
@@ -2411,12 +2454,17 @@ export function createWorld(canvas, names, initialGraphics) {
           disposeObjectSubtree(city);
           return;
         }
+        const initialTriplanarEnabled = isTriplanarEnabledForPreset(graphics.preset, {
+          softwareRenderer,
+        });
         await optimizeInstancingAsync(city, {
           softwareRenderer,
+          graphicsPreset: graphics.preset,
           onProgress: ({ ratio }) => {
             report({ stage: 'optimize', ratio: 0.92 + 0.04 * ratio });
           },
         });
+        cityTriplanarApplied = initialTriplanarEnabled;
         if (disposed) {
           disposeObjectSubtree(city);
           return;
@@ -2695,6 +2743,8 @@ export function createWorld(canvas, names, initialGraphics) {
         cityRoot = null;
         cityStats = { batches: 0, nodes: 0 };
       }
+      cityTriplanarApplied = false;
+      cityTriplanarHelpers = null;
       unregisterDirectDitherMaterial(sky.material);
 
       releaseCharacterPbrLifecycle();

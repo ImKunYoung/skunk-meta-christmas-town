@@ -18,7 +18,10 @@ import {
   CITY_TRIPLANAR_QUALITY,
   disposeCityTriplanarLuts,
   getCityTriplanarLuts,
+  getCityTriplanarLutsAsync,
+  hasCachedCityTriplanarLuts,
   isEligibleTriplanarMaterial,
+  isTriplanarEnabledForPreset,
   SHARED_CITY_TRIPLANAR_UNIFORMS,
   syncCityTriplanarQuality,
 } from './city-triplanar.js';
@@ -31,7 +34,10 @@ export {
   CITY_TRIPLANAR_QUALITY,
   disposeCityTriplanarLuts,
   getCityTriplanarLuts,
+  getCityTriplanarLutsAsync,
+  hasCachedCityTriplanarLuts,
   isEligibleTriplanarMaterial,
+  isTriplanarEnabledForPreset,
   SHARED_CITY_TRIPLANAR_UNIFORMS,
   syncCityTriplanarQuality,
 };
@@ -288,7 +294,11 @@ function classifyStaticMaterial(material, materialCache) {
   return info;
 }
 
-function createMergedBatchMaterial(template, info, { triplanar = true } = {}) {
+function createMergedBatchMaterial(
+  template,
+  info,
+  { triplanar = true, triplanarLuts = null } = {},
+) {
   const isEmissive = info.emissiveMode === 'vcolor';
   const sideTag = info.side === THREE.DoubleSide ? 'Double' : 'Front';
   const rTag = Math.round((template.roughness ?? 0) * 100);
@@ -331,7 +341,7 @@ function createMergedBatchMaterial(template, info, { triplanar = true } = {}) {
     applyEmissiveVColorShader(material);
   }
   if (triplanar) {
-    applyCityTriplanarShader(material);
+    applyCityTriplanarShader(material, { luts: triplanarLuts });
   }
   applyAtmosphericFogShader(material);
   return material;
@@ -366,6 +376,7 @@ function createInstancingBucketContext(
     minCoarseTriangles = SPATIAL_BATCH_MIN_COARSE_TRIS,
     triplanar = true,
     softwareRenderer = false,
+    graphicsPreset = 'high',
   } = {},
 ) {
   const meshes = [];
@@ -379,12 +390,26 @@ function createInstancingBucketContext(
     minMaterialTriangles,
     minCellTriangles,
     minCoarseTriangles,
-    triplanar: triplanar && !softwareRenderer,
+    triplanar:
+      triplanar &&
+      !softwareRenderer &&
+      isTriplanarEnabledForPreset(graphicsPreset, { softwareRenderer }),
+    triplanarLuts: null,
     meshBox: new THREE.Box3(),
     signatureCache: new Map(),
     materialCache: new Map(),
     materialGroups: new Map(),
   };
+}
+
+function hasEligibleTriplanarGroup(materialGroups) {
+  for (const group of materialGroups.values()) {
+    const sampleMaterial = group.allMeshes[0]?.material;
+    if (isEligibleTriplanarMaterial(sampleMaterial)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function bucketStaticMesh(mesh, ctx) {
@@ -459,6 +484,7 @@ function finalizeInstancingBuckets(root, ctx) {
     minCellTriangles,
     minCoarseTriangles,
     triplanar,
+    triplanarLuts,
     materialCache,
     materialGroups,
   } = ctx;
@@ -468,7 +494,10 @@ function finalizeInstancingBuckets(root, ctx) {
   for (const group of materialGroups.values()) {
     const isMerged = group.materialInfo.mergeable && group.sourceMaterials.size > 1;
     const mergedMaterial = isMerged
-      ? createMergedBatchMaterial(group.allMeshes[0].material, group.materialInfo, { triplanar })
+      ? createMergedBatchMaterial(group.allMeshes[0].material, group.materialInfo, {
+          triplanar,
+          triplanarLuts,
+        })
       : null;
     if (mergedMaterial) {
       createdMergedMaterials.add(mergedMaterial);
@@ -478,7 +507,7 @@ function finalizeInstancingBuckets(root, ctx) {
     } else if (triplanar) {
       const singleMaterial = group.allMeshes[0]?.material;
       if (isEligibleTriplanarMaterial(singleMaterial)) {
-        applyCityTriplanarShader(singleMaterial);
+        applyCityTriplanarShader(singleMaterial, { luts: triplanarLuts });
       }
     }
     const isEmissiveMerged = isMerged && group.materialInfo.emissiveMode === 'vcolor';
@@ -720,6 +749,22 @@ export async function optimizeInstancingAsync(
     }
   }
 
+  if (bucketCtx.triplanar && hasEligibleTriplanarGroup(bucketCtx.materialGroups)) {
+    const prebakedLuts = await getCityTriplanarLutsAsync({
+      frameBudgetMs: budget,
+      sliceStart,
+      yieldFrame: async () => {
+        await yieldFrame();
+        sliceStart = now();
+      },
+    });
+    if (prebakedLuts) {
+      bucketCtx.triplanarLuts = prebakedLuts;
+    } else {
+      bucketCtx.triplanar = false;
+    }
+  }
+
   const state = finalizeInstancingBuckets(root, bucketCtx);
 
   const totalBuckets = state.buckets.length;
@@ -917,7 +962,7 @@ export function applyAltitudeFogShader(material, { altitudeFogStrengthUniform } 
         )
         .replace(
           'float fogEffectiveDensity = uFogDensity * mix( 0.78, 1.0, fogHeightWeight );',
-          `float cocoHeightT = smoothstep( ${baseY}, ${topY}, vFogWorldY );\n  float cocoDensityScale = mix( 1.0, ${minScale}, cocoHeightT * uAltitudeFogStrength );\n  float fogEffectiveDensity = uFogDensity * mix( 0.78, 1.0, fogHeightWeight ) * cocoDensityScale;`,
+          `float cocoHeightT = smoothstep( ${baseY}, ${topY}, fogWorldY );\n  float cocoDensityScale = mix( 1.0, ${minScale}, cocoHeightT * uAltitudeFogStrength );\n  float fogEffectiveDensity = uFogDensity * mix( 0.78, 1.0, fogHeightWeight ) * cocoDensityScale;`,
         );
       return;
     }
