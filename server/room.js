@@ -870,6 +870,142 @@ export function estimateMeetingWhiteboardSingleFrameMinBytes(board) {
   return minBytes;
 }
 
+function serializeMeetingWhiteboardItem(item) {
+  if (item.type === 'arrow') {
+    return {
+      id: item.id,
+      type: 'arrow',
+      x: item.x,
+      y: item.y,
+      x2: item.x2,
+      y2: item.y2,
+      color: item.color,
+      text: item.text ?? '',
+      authorId: item.authorId ?? null,
+      authorName: item.authorName ?? '',
+      createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
+      updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : null,
+    };
+  }
+  return {
+    id: item.id,
+    type: item.type,
+    x: item.x,
+    y: item.y,
+    w: item.w,
+    h: item.h,
+    color: item.color,
+    text: item.text ?? '',
+    authorId: item.authorId ?? null,
+    authorName: item.authorName ?? '',
+    createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
+    updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : null,
+  };
+}
+
+function stringifyMeetingWhiteboardStroke(stroke) {
+  return JSON.stringify({
+    id: stroke.id,
+    tool: stroke.tool,
+    color: stroke.color,
+    width: stroke.width,
+    points: Array.isArray(stroke.points) ? stroke.points : [],
+    authorId: stroke.authorId ?? null,
+    authorName: stroke.authorName ?? '',
+    createdAt: Number.isFinite(stroke.createdAt) ? stroke.createdAt : null,
+  });
+}
+
+export function buildMeetingWhiteboardSyncChunks(spotId, board) {
+  const pages =
+    Array.isArray(board?.pages) && board.pages.length > 0
+      ? board.pages
+      : [
+          {
+            id: 'page-1',
+            title: 'Page 1',
+            strokes: Array.isArray(board?.strokes) ? board.strokes : [],
+            items: Array.isArray(board?.items) ? board.items : [],
+          },
+        ];
+  const pagesMeta = pages.map((page, index) => ({
+    id: page.id,
+    title: normalizeMeetingWhiteboardPageTitle(page.title, index),
+  }));
+  const pagesMetaJson = JSON.stringify(pagesMeta);
+  const baseOverhead = 256 + Buffer.byteLength(pagesMetaJson, 'utf8');
+  const activePage = pages.find((page) => page.id === board?.activePageId) ?? pages[0];
+  const activePageId = activePage.id;
+  const revision = Number.isInteger(board?.revision) && board.revision >= 0 ? board.revision : 0;
+  const updatedById = board?.updatedById ?? null;
+  const updatedByName = board?.updatedByName ?? '';
+  const updatedAt = Number.isFinite(board?.updatedAt) ? board.updatedAt : null;
+
+  const groups = [];
+  let firstPageIdJson = null;
+  for (let p = 0; p < pages.length; p += 1) {
+    const page = pages[p];
+    const pageIdJson = JSON.stringify(page.id);
+    if (p === 0) firstPageIdJson = pageIdJson;
+    const strokes = Array.isArray(page.strokes) ? page.strokes : [];
+    const items = Array.isArray(page.items) ? page.items : [];
+    let currentGroup = { pageIdJson, strokeJsons: [], itemJsons: [] };
+    let currentBytes = baseOverhead;
+    for (let i = 0; i < strokes.length; i += 1) {
+      const strokeJson = stringifyMeetingWhiteboardStroke(strokes[i]);
+      const strokeBytes = Buffer.byteLength(strokeJson, 'utf8') + 1;
+      if (
+        currentGroup.strokeJsons.length > 0 &&
+        (currentGroup.strokeJsons.length >= MEETING_WHITEBOARD_SYNC_CHUNK_MAX_STROKES ||
+          currentBytes + strokeBytes > MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES)
+      ) {
+        groups.push(currentGroup);
+        currentGroup = { pageIdJson, strokeJsons: [], itemJsons: [] };
+        currentBytes = baseOverhead;
+      }
+      currentGroup.strokeJsons.push(strokeJson);
+      currentBytes += strokeBytes;
+    }
+    for (let i = 0; i < items.length; i += 1) {
+      const itemJson = JSON.stringify(serializeMeetingWhiteboardItem(items[i]));
+      const itemBytes = Buffer.byteLength(itemJson, 'utf8') + 1;
+      if (
+        (currentGroup.strokeJsons.length > 0 || currentGroup.itemJsons.length > 0) &&
+        currentBytes + itemBytes > MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES
+      ) {
+        groups.push(currentGroup);
+        currentGroup = { pageIdJson, strokeJsons: [], itemJsons: [] };
+        currentBytes = baseOverhead;
+      }
+      currentGroup.itemJsons.push(itemJson);
+      currentBytes += itemBytes;
+    }
+    if (currentGroup.strokeJsons.length > 0 || currentGroup.itemJsons.length > 0) {
+      groups.push(currentGroup);
+    }
+  }
+  if (groups.length === 0) {
+    groups.push({
+      pageIdJson: firstPageIdJson ?? JSON.stringify(pages[0].id),
+      strokeJsons: [],
+      itemJsons: [],
+    });
+  }
+  const chunkCount = groups.length;
+  const spotIdSegment = spotId !== undefined ? `,"spotId":${JSON.stringify(spotId)}` : '';
+  const framePrefix = `{"type":"meeting_whiteboard","action":"sync"${spotIdSegment},"revision":${revision},"chunkIndex":`;
+  const chunkCountSegment = `,"chunkCount":${chunkCount},"pageId":`;
+  const metaSegment = `,"pagesMeta":${pagesMetaJson},"activePageId":${JSON.stringify(activePageId)},"strokes":[`;
+  const itemsSegment = '],"items":[';
+  const frameSuffix = `],"updatedById":${JSON.stringify(updatedById)},"updatedByName":${JSON.stringify(updatedByName)},"updatedAt":${JSON.stringify(updatedAt)}}`;
+  return groups.map((group, chunkIndex) =>
+    Buffer.from(
+      `${framePrefix}${chunkIndex}${chunkCountSegment}${group.pageIdJson}${metaSegment}${group.strokeJsons.join(',')}${itemsSegment}${group.itemJsons.join(',')}${frameSuffix}`,
+      'utf8',
+    ),
+  );
+}
+
 export function attachRoom(http, publicOrigin, options = {}) {
   const maxRooms = Math.max(1, options.maxRooms ?? MAX_ROOMS);
   const maxConnections =
@@ -2436,39 +2572,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
       );
     }
 
-    function serializeMeetingWhiteboardItem(item) {
-      if (item.type === 'arrow') {
-        return {
-          id: item.id,
-          type: 'arrow',
-          x: item.x,
-          y: item.y,
-          x2: item.x2,
-          y2: item.y2,
-          color: item.color,
-          text: item.text ?? '',
-          authorId: item.authorId ?? null,
-          authorName: item.authorName ?? '',
-          createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
-          updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : null,
-        };
-      }
-      return {
-        id: item.id,
-        type: item.type,
-        x: item.x,
-        y: item.y,
-        w: item.w,
-        h: item.h,
-        color: item.color,
-        text: item.text ?? '',
-        authorId: item.authorId ?? null,
-        authorName: item.authorName ?? '',
-        createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
-        updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : null,
-      };
-    }
-
     function getWhiteboardUserHistory(spotId, peerId, pageId) {
       let spotMap = meetingWhiteboardHistory[spotId];
       if (!spotMap) {
@@ -3287,87 +3390,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
-    function buildMeetingWhiteboardSyncChunks(spotId, serializedBoard) {
-      const pages =
-        Array.isArray(serializedBoard.pages) && serializedBoard.pages.length > 0
-          ? serializedBoard.pages
-          : [
-              {
-                id: 'page-1',
-                title: 'Page 1',
-                strokes: Array.isArray(serializedBoard.strokes) ? serializedBoard.strokes : [],
-                items: Array.isArray(serializedBoard.items) ? serializedBoard.items : [],
-              },
-            ];
-      const pagesMeta = pages.map((page) => ({ id: page.id, title: page.title }));
-      const baseOverhead = 256 + Buffer.byteLength(JSON.stringify(pagesMeta), 'utf8');
-      const groups = [];
-      for (let p = 0; p < pages.length; p += 1) {
-        const page = pages[p];
-        const strokes = Array.isArray(page.strokes) ? page.strokes : [];
-        const items = Array.isArray(page.items) ? page.items : [];
-        let currentGroup = { pageId: page.id, strokes: [], items: [] };
-        let currentBytes = baseOverhead;
-        for (let i = 0; i < strokes.length; i += 1) {
-          const stroke = strokes[i];
-          const strokeBytes = Buffer.byteLength(JSON.stringify(stroke), 'utf8') + 1;
-          if (
-            currentGroup.strokes.length > 0 &&
-            (currentGroup.strokes.length >= MEETING_WHITEBOARD_SYNC_CHUNK_MAX_STROKES ||
-              currentBytes + strokeBytes > MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES)
-          ) {
-            groups.push(currentGroup);
-            currentGroup = { pageId: page.id, strokes: [], items: [] };
-            currentBytes = baseOverhead;
-          }
-          currentGroup.strokes.push(stroke);
-          currentBytes += strokeBytes;
-        }
-        for (let i = 0; i < items.length; i += 1) {
-          const item = items[i];
-          const itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
-          if (
-            (currentGroup.strokes.length > 0 || currentGroup.items.length > 0) &&
-            currentBytes + itemBytes > MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES
-          ) {
-            groups.push(currentGroup);
-            currentGroup = { pageId: page.id, strokes: [], items: [] };
-            currentBytes = baseOverhead;
-          }
-          currentGroup.items.push(item);
-          currentBytes += itemBytes;
-        }
-        if (currentGroup.strokes.length > 0 || currentGroup.items.length > 0) {
-          groups.push(currentGroup);
-        }
-      }
-      if (groups.length === 0) {
-        groups.push({ pageId: pages[0].id, strokes: [], items: [] });
-      }
-      const chunkCount = groups.length;
-      return groups.map((group, chunkIndex) =>
-        Buffer.from(
-          JSON.stringify({
-            type: 'meeting_whiteboard',
-            action: 'sync',
-            spotId,
-            revision: serializedBoard.revision,
-            chunkIndex,
-            chunkCount,
-            pageId: group.pageId,
-            pagesMeta,
-            activePageId: serializedBoard.activePageId ?? pages[0].id,
-            strokes: group.strokes,
-            items: group.items,
-            updatedById: serializedBoard.updatedById,
-            updatedByName: serializedBoard.updatedByName,
-            updatedAt: serializedBoard.updatedAt,
-          }),
-          'utf8',
-        ),
-      );
-    }
-
     function pumpMeetingWhiteboardSync(socket, peer, spot, frames, revision) {
       cancelPendingWhiteboardSync(peer, spot.id);
       const state = {
@@ -3493,11 +3515,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function buildMeetingWhiteboardSyncCacheEntry(spotId, board) {
-      const serialized = serializeMeetingWhiteboard(board);
+      const current = ensureMeetingWhiteboardPages(board ?? createEmptyMeetingWhiteboard());
+      const revision =
+        Number.isInteger(current.revision) && current.revision >= 0 ? current.revision : 0;
       if (
-        estimateMeetingWhiteboardSingleFrameMinBytes(serialized) <=
+        estimateMeetingWhiteboardSingleFrameMinBytes(current) <=
         MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES
       ) {
+        const serialized = serializeMeetingWhiteboard(current);
         const singleFrame = Buffer.from(
           JSON.stringify({
             type: 'meeting_whiteboard',
@@ -3515,11 +3540,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
             isSingleFrame: true,
           };
         }
+        return {
+          revision: serialized.revision,
+          frames: buildMeetingWhiteboardSyncChunks(spotId, serialized),
+          isSingleFrame: false,
+        };
       }
-      const chunkFrames = buildMeetingWhiteboardSyncChunks(spotId, serialized);
       return {
-        revision: serialized.revision,
-        frames: chunkFrames,
+        revision,
+        frames: buildMeetingWhiteboardSyncChunks(spotId, current),
         isSingleFrame: false,
       };
     }

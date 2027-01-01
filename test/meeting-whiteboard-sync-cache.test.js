@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { estimateMeetingWhiteboardSingleFrameMinBytes } from '../server/room.js';
+import {
+  buildMeetingWhiteboardSyncChunks,
+  estimateMeetingWhiteboardSingleFrameMinBytes,
+} from '../server/room.js';
 import {
   MEETING_WHITEBOARD_COLORS,
   MEETING_WHITEBOARD_MAX_ITEMS,
   MEETING_WHITEBOARD_MAX_PAGES,
   MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE,
   MEETING_WHITEBOARD_MAX_STROKES,
+  normalizeMeetingWhiteboardPageTitle,
 } from '../shared/meeting.js';
 import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
@@ -379,4 +383,394 @@ test('24 peers joining a chunked multi-page board receive identical cached sync 
       `peer ${i + 1} must receive byte-identical cached chunks`,
     );
   }
+});
+
+function referenceBuildMeetingWhiteboardSyncChunks(spotId, board) {
+  const SYNC_CHUNK_MAX_STROKES = 16;
+  const rawPages =
+    Array.isArray(board?.pages) && board.pages.length > 0
+      ? board.pages
+      : [
+          {
+            id: 'page-1',
+            title: 'Page 1',
+            strokes: Array.isArray(board?.strokes) ? board.strokes : [],
+            items: Array.isArray(board?.items) ? board.items : [],
+          },
+        ];
+  const pages = rawPages.map((page, index) => ({
+    id: page.id,
+    title: normalizeMeetingWhiteboardPageTitle(page.title, index),
+    strokes: Array.isArray(page.strokes)
+      ? page.strokes.map((stroke) => ({
+          id: stroke.id,
+          tool: stroke.tool,
+          color: stroke.color,
+          width: stroke.width,
+          points: Array.isArray(stroke.points) ? stroke.points.map((pt) => [pt[0], pt[1]]) : [],
+          authorId: stroke.authorId ?? null,
+          authorName: stroke.authorName ?? '',
+          createdAt: Number.isFinite(stroke.createdAt) ? stroke.createdAt : null,
+        }))
+      : [],
+    items: Array.isArray(page.items)
+      ? page.items.map((item) =>
+          item.type === 'arrow'
+            ? {
+                id: item.id,
+                type: 'arrow',
+                x: item.x,
+                y: item.y,
+                x2: item.x2,
+                y2: item.y2,
+                color: item.color,
+                text: item.text ?? '',
+                authorId: item.authorId ?? null,
+                authorName: item.authorName ?? '',
+                createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
+                updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : null,
+              }
+            : {
+                id: item.id,
+                type: item.type,
+                x: item.x,
+                y: item.y,
+                w: item.w,
+                h: item.h,
+                color: item.color,
+                text: item.text ?? '',
+                authorId: item.authorId ?? null,
+                authorName: item.authorName ?? '',
+                createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
+                updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : null,
+              },
+        )
+      : [],
+  }));
+  const activePage = pages.find((page) => page.id === board?.activePageId) ?? pages[0];
+  const revision = Number.isInteger(board?.revision) && board.revision >= 0 ? board.revision : 0;
+  const updatedById = board?.updatedById ?? null;
+  const updatedByName = board?.updatedByName ?? '';
+  const updatedAt = Number.isFinite(board?.updatedAt) ? board.updatedAt : null;
+
+  const pagesMeta = pages.map((page) => ({ id: page.id, title: page.title }));
+  const baseOverhead = 256 + Buffer.byteLength(JSON.stringify(pagesMeta), 'utf8');
+  const groups = [];
+  for (let p = 0; p < pages.length; p += 1) {
+    const page = pages[p];
+    let currentGroup = { pageId: page.id, strokes: [], items: [] };
+    let currentBytes = baseOverhead;
+    for (let i = 0; i < page.strokes.length; i += 1) {
+      const stroke = page.strokes[i];
+      const strokeBytes = Buffer.byteLength(JSON.stringify(stroke), 'utf8') + 1;
+      if (
+        currentGroup.strokes.length > 0 &&
+        (currentGroup.strokes.length >= SYNC_CHUNK_MAX_STROKES ||
+          currentBytes + strokeBytes > SYNC_CHUNK_MAX_BYTES)
+      ) {
+        groups.push(currentGroup);
+        currentGroup = { pageId: page.id, strokes: [], items: [] };
+        currentBytes = baseOverhead;
+      }
+      currentGroup.strokes.push(stroke);
+      currentBytes += strokeBytes;
+    }
+    for (let i = 0; i < page.items.length; i += 1) {
+      const item = page.items[i];
+      const itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+      if (
+        (currentGroup.strokes.length > 0 || currentGroup.items.length > 0) &&
+        currentBytes + itemBytes > SYNC_CHUNK_MAX_BYTES
+      ) {
+        groups.push(currentGroup);
+        currentGroup = { pageId: page.id, strokes: [], items: [] };
+        currentBytes = baseOverhead;
+      }
+      currentGroup.items.push(item);
+      currentBytes += itemBytes;
+    }
+    if (currentGroup.strokes.length > 0 || currentGroup.items.length > 0) {
+      groups.push(currentGroup);
+    }
+  }
+  if (groups.length === 0) {
+    groups.push({ pageId: pages[0].id, strokes: [], items: [] });
+  }
+  const chunkCount = groups.length;
+  return groups.map((group, chunkIndex) =>
+    Buffer.from(
+      JSON.stringify({
+        type: 'meeting_whiteboard',
+        action: 'sync',
+        spotId,
+        revision,
+        chunkIndex,
+        chunkCount,
+        pageId: group.pageId,
+        pagesMeta,
+        activePageId: activePage.id,
+        strokes: group.strokes,
+        items: group.items,
+        updatedById,
+        updatedByName,
+        updatedAt,
+      }),
+      'utf8',
+    ),
+  );
+}
+
+test('buildMeetingWhiteboardSyncChunks produces byte-identical frames to reference JSON.stringify across chunk limits, escaping, and edge cases', () => {
+  // Multi-page populated board hitting both max strokes (16) and max bytes (32 KiB) chunk boundaries
+  const densePoints = Array.from({ length: 128 }, (_, i) => [
+    Number(((i % 16) * 0.0623).toFixed(4)),
+    Number((Math.floor(i / 16) * 0.1234).toFixed(4)),
+  ]);
+  const multiPageBoard = {
+    pages: [
+      {
+        id: 'page-1',
+        title: 'Main "Board" \\ 🎄',
+        strokes: Array.from({ length: 35 }, (_, i) => ({
+          id: `s-${i}`,
+          tool: i % 5 === 0 ? 'eraser' : 'pen',
+          color: MEETING_WHITEBOARD_COLORS[i % MEETING_WHITEBOARD_COLORS.length],
+          width: 2.5,
+          points: densePoints,
+          authorId: i % 2 === 0 ? `peer-"${i}"` : undefined,
+          authorName: i % 2 === 0 ? `User\\${i} ✨` : undefined,
+          createdAt: i % 3 === 0 ? Number.NaN : 1_700_000_000_000 + i,
+        })),
+        items: [
+          {
+            id: 'arrow-1',
+            type: 'arrow',
+            x: 0.1,
+            y: 0.2,
+            x2: 0.8,
+            y2: 0.7,
+            color: '#3ce8c9',
+            text: 'Line 1\n"Quoted" \\ arrow ➡️',
+            authorId: 'u-1',
+            authorName: 'Alice "A" \\ 🎄',
+            createdAt: 1_700_000_001_000,
+            updatedAt: Number.POSITIVE_INFINITY,
+          },
+          ...Array.from({ length: 180 }, (_, i) => ({
+            id: `sticky-${i}`,
+            type: 'sticky',
+            x: 0.2,
+            y: 0.3,
+            w: 0.22,
+            h: 0.2,
+            color: '#fabc45',
+            text: `Note #${i}: "hello" \\ world 🌍 ${'x'.repeat(120)}`,
+            authorId: null,
+            authorName: '',
+            createdAt: 1_700_000_002_000 + i,
+            updatedAt: 1_700_000_002_500 + i,
+          })),
+        ],
+      },
+      {
+        id: 'page-"2"\\✨',
+        title: '   ',
+        strokes: [],
+        items: [],
+      },
+      {
+        id: 'page-3',
+        title: 'Notes & Diagrams',
+        strokes: [makeSerializedStroke(99, 8)],
+        items: [makeSerializedItem(99, 'Third page item')],
+      },
+    ],
+    activePageId: 'page-"2"\\✨',
+    revision: 77,
+    updatedById: 'actor-"7"\\id',
+    updatedByName: 'Bob "Builder" \\ 👩‍💻',
+    updatedAt: 1_700_000_123_456,
+  };
+
+  const spotId = 'spot-"consejo"\\🎄';
+  const actualFrames = buildMeetingWhiteboardSyncChunks(spotId, multiPageBoard);
+  const expectedFrames = referenceBuildMeetingWhiteboardSyncChunks(spotId, multiPageBoard);
+
+  assert.ok(actualFrames.length > 4, `expected > 4 chunks, got ${actualFrames.length}`);
+  assert.equal(actualFrames.length, expectedFrames.length);
+  for (let i = 0; i < actualFrames.length; i += 1) {
+    assert.equal(
+      Buffer.compare(actualFrames[i], expectedFrames[i]),
+      0,
+      `chunk ${i} must be byte-for-byte identical to reference JSON.stringify`,
+    );
+    const parsed = JSON.parse(actualFrames[i].toString('utf8'));
+    assert.equal(parsed.chunkIndex, i);
+    assert.equal(parsed.chunkCount, actualFrames.length);
+    assert.ok(parsed.strokes.length <= 16, `chunk ${i} exceeded max strokes per chunk`);
+  }
+
+  // Edge cases: null board, empty board, legacy board without pages, missing/unmatched activePageId, non-finite timestamps
+  const edgeCases = [
+    ['empty-null', null],
+    ['empty-obj', {}],
+    [
+      'empty-pages',
+      {
+        pages: [{ id: 'page-1', title: 'Page 1', strokes: [], items: [] }],
+        activePageId: 'non-existent',
+        revision: -5,
+        updatedAt: Number.NaN,
+      },
+    ],
+    [
+      'legacy-no-pages',
+      {
+        strokes: [makeSerializedStroke(0, 4)],
+        items: [makeSerializedItem(0, 'legacy "text" \\ 🎉')],
+        revision: 3,
+        updatedById: undefined,
+        updatedByName: undefined,
+        updatedAt: Number.POSITIVE_INFINITY,
+      },
+    ],
+  ];
+
+  for (const [label, board] of edgeCases) {
+    const actual = buildMeetingWhiteboardSyncChunks('meeting-consejo', board);
+    const expected = referenceBuildMeetingWhiteboardSyncChunks('meeting-consejo', board);
+    assert.equal(actual.length, expected.length, `${label}: chunk count mismatch`);
+    for (let i = 0; i < actual.length; i += 1) {
+      assert.equal(
+        Buffer.compare(actual[i], expected[i]),
+        0,
+        `${label}: chunk ${i} must be byte-for-byte identical`,
+      );
+    }
+  }
+});
+
+test('buildMeetingWhiteboardSyncChunks serializes strokes, items, and pagesMeta in a single JSON.stringify pass', () => {
+  const strokeCount = 40;
+  const itemCount = 20;
+  const pageCount = 2;
+  const pages = Array.from({ length: pageCount }, (_, p) => ({
+    id: `page-${p + 1}`,
+    title: `Page ${p + 1}`,
+    strokes: Array.from({ length: strokeCount / pageCount }, (_, i) =>
+      makeSerializedStroke(p * 100 + i, 32),
+    ),
+    items: Array.from({ length: itemCount / pageCount }, (_, i) =>
+      makeSerializedItem(p * 100 + i, `Item ${p}-${i}`),
+    ),
+  }));
+  const board = {
+    pages,
+    activePageId: 'page-1',
+    revision: 12,
+    updatedById: 'peer-1',
+    updatedByName: 'Tester',
+    updatedAt: 1_700_000_000_000,
+  };
+
+  const originalStringify = JSON.stringify;
+  let stringifyCalls = 0;
+  JSON.stringify = (...args) => {
+    stringifyCalls += 1;
+    return originalStringify(...args);
+  };
+  let frames;
+  try {
+    frames = buildMeetingWhiteboardSyncChunks('meeting-consejo', board);
+  } finally {
+    JSON.stringify = originalStringify;
+  }
+
+  assert.ok(frames.length >= 4, `expected multi-chunk output, got ${frames.length}`);
+  // Expected: 1 (pagesMeta) + pageCount (pageId) + strokeCount + itemCount + 5 (spotId, activePageId, updatedById, updatedByName, updatedAt)
+  const expectedCalls = 1 + pageCount + strokeCount + itemCount + 5;
+  assert.equal(
+    stringifyCalls,
+    expectedCalls,
+    `expected exactly ${expectedCalls} JSON.stringify calls (single pass), got ${stringifyCalls}`,
+  );
+});
+
+test('board whose single-frame estimate is <= 32 KiB but serialized single frame exceeds 32 KiB falls back to chunked sync', async (tCtx) => {
+  const { origin } = await startRoomServer(tCtx, {
+    teleportIntervalMs: 0,
+    meetingWhiteboardIntervalMs: 0,
+    meetingWhiteboardBurst: 200,
+  });
+
+  const author = await joinRoomClient(tCtx, origin, 'AuthorName123456');
+  const peer = await joinRoomClient(tCtx, origin, 'Peer');
+  tCtx.after(() => {
+    author.ws.close();
+    peer.ws.close();
+  });
+
+  await teleportToSpot(author, 'meeting-consejo');
+
+  // Craft sticky notes with multi-byte Unicode text + quotes so estimate (which uses .length and min item bytes) stays <= 32 KiB while actual UTF-8 single frame exceeds 32 KiB
+  const escapedPayload = `${'🎄'.repeat(40)}${'"'.repeat(40)}`;
+  let added = 0;
+  for (let i = 0; i < 48; i += 1) {
+    author.send({
+      type: 'meeting_whiteboard',
+      action: 'item_add',
+      spotId: 'meeting-consejo',
+      item: {
+        type: 'sticky',
+        x: 0.1 + (i % 8) * 0.05,
+        y: 0.1 + Math.floor(i / 8) * 0.05,
+        color: '#fabc45',
+        text: escapedPayload,
+      },
+    });
+    await author.nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'item_add');
+    added += 1;
+  }
+
+  // Verify our test payload really hits the estimate <= 32 KiB && actual > 32 KiB window
+  const probeItems = Array.from({ length: added }, (_, i) => makeSerializedItem(i, escapedPayload));
+  const probePage = { id: 'page-1', title: 'Page 1', strokes: [], items: probeItems };
+  const probeBoard = {
+    pages: [probePage],
+    activePageId: 'page-1',
+    strokes: [],
+    items: probeItems,
+    revision: added,
+    updatedById: 'author-id',
+    updatedByName: 'AuthorName123456',
+    updatedAt: Date.now(),
+  };
+  assert.ok(
+    estimateMeetingWhiteboardSingleFrameMinBytes(probeBoard) <= SYNC_CHUNK_MAX_BYTES,
+    'probe board estimate must stay <= 32 KiB',
+  );
+  assert.ok(
+    measureActualSingleFrameBytes('meeting-consejo', probeBoard) > SYNC_CHUNK_MAX_BYTES,
+    'probe board actual single frame must exceed 32 KiB',
+  );
+
+  await teleportToSpot(peer, 'meeting-consejo');
+  const first = await peer.nextPacket(
+    (p) => p.type === 'meeting_whiteboard' && p.action === 'sync' && p.spotId === 'meeting-consejo',
+  );
+  assert.ok(
+    Number.isInteger(first.chunkCount) && first.chunkCount >= 1,
+    'expected chunked sync fallback when actual single frame exceeds 32 KiB',
+  );
+  const chunks = [first];
+  while (chunks.length < first.chunkCount) {
+    chunks.push(
+      await peer.nextPacket(
+        (p) =>
+          p.type === 'meeting_whiteboard' && p.action === 'sync' && p.spotId === 'meeting-consejo',
+      ),
+    );
+  }
+  const totalItems = chunks.reduce((sum, c) => sum + c.items.length, 0);
+  assert.equal(totalItems, added);
 });
