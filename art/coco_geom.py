@@ -1532,17 +1532,18 @@ def skull(mesh, x, y, z, scale):
         gem(a, -0.43 + abs(a) * 0.2, -0.57, 0.048, 0.075, 0.078, 'bone')
 
 
-def bunting(mesh, x0, y0, x1, y1, z, sway=0.9):
+def bunting(mesh, x0, y0, x1, y1, z, sway=0.9, end_z=None):
     """Colorful festive Papel Picado banner line between any two 3D points."""
     dist = sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2)
     angle = atan2(y1 - y0, x1 - x0)
     pt = frame(x0, y0, angle)
+    z1 = z if end_z is None else end_z
     count = max(3, round(dist / 0.95))
     shades = ('fuchsia', 'neon-gold', 'aqua', 'rose', 'peach', 'violet', 'petal3')
     for i in range(count):
         t = (i + 0.5) / count
         u = t * dist
-        top = z - sway * sin(pi * t)
+        top = z + (z1 - z) * t - sway * sin(pi * t)
         mesh.box(*pt(u, 0, top + 0.03), dist / count + 0.02, 0.035, 0.04, 'bronze', angle)
         shade = shades[i % len(shades)]
         mesh.box(*pt(u, 0, top - 0.26), 0.62, 0.035, 0.46, shade, angle)
