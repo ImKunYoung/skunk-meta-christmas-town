@@ -8,11 +8,13 @@ import {
   createChatTabsController,
   formatUnreadBadgeCount,
   parseSavedChatChannelMutes,
+  resolveChatDraftKey,
   resolveDmPartner,
   resolveMessageChannel,
   serializeChatChannelMutes,
 } from '../src/chat-channels.js';
 import { populateChatLine } from '../src/chat-format.js';
+import { renderChatDmThreadChips } from '../src/hud-deferred-ui.js';
 import { createChatLogLiveRegionController } from '../src/hud-session.js';
 import { MESSAGES } from '../src/i18n.js';
 import { createChatFakeDom } from './helpers/chat-fake-dom.js';
@@ -872,4 +874,218 @@ test('createChatTabsController dims muted tab badges and updates localized muted
   assert.equal(nearbyBtn.classList.contains('is-muted'), false);
   assert.equal(nearbyBadge.classList.contains('is-muted'), false);
   assert.equal(nearbyBtn.getAttribute('aria-label'), 'Nearby, 2 unread');
+});
+
+test('resolveChatDraftKey and createChatChannelStore isolate Room, Nearby, 1:1 DM, and group DM drafts', () => {
+  assert.equal(resolveChatDraftKey({ target: null, scope: 'room', blocked: false }), 'room');
+  assert.equal(resolveChatDraftKey({ target: null, scope: 'nearby', blocked: false }), 'nearby');
+  assert.equal(
+    resolveChatDraftKey({ target: { id: 'mina', threadKey: 'mina' }, scope: 'room' }),
+    'dm:mina',
+  );
+  assert.equal(
+    resolveChatDraftKey({
+      target: { id: 'group:alex,sam', threadKey: 'group:alex,sam', isGroup: true },
+      scope: 'room',
+    }),
+    'dm:group:alex,sam',
+  );
+  assert.equal(resolveChatDraftKey({ target: null, scope: 'room', blocked: true }), null);
+
+  const store = createChatChannelStore();
+  assert.equal(store.hasDraft('room'), false);
+  assert.equal(store.hasAnyDmDraft(), false);
+
+  const pdfAttachment = { kind: 'file', filename: 'schedule.pdf', size: 1024 };
+  const reply = { messageId: 'm1', name: 'Mina', text: '3pm sync?', dm: true, partnerId: 'mina' };
+
+  store.setDraft('room', { text: 'Public note', replyTarget: null, stagedAttachment: null });
+  store.setDraft('nearby', { text: 'Whisper nearby', replyTarget: null, stagedAttachment: null });
+  store.setDraft('dm:mina', {
+    text: 'Can we move to 3:30?',
+    replyTarget: reply,
+    stagedAttachment: pdfAttachment,
+  });
+  store.setDraft('dm:group:alex,sam', {
+    text: 'Group draft',
+    replyTarget: null,
+    stagedAttachment: null,
+  });
+
+  assert.equal(store.hasDraft('room'), true);
+  assert.equal(store.hasDraft('nearby'), true);
+  assert.equal(store.hasDraft('dm:mina'), true);
+  assert.equal(store.hasDraft('dm:group:alex,sam'), true);
+  assert.equal(store.hasAnyDmDraft(), true);
+  assert.deepEqual(store.getDraft('dm:mina'), {
+    text: 'Can we move to 3:30?',
+    replyTarget: reply,
+    stagedAttachment: pdfAttachment,
+  });
+
+  // Setting whitespace-only empty draft removes the key and returns previous draft
+  const evicted = store.setDraft('room', {
+    text: '   ',
+    replyTarget: null,
+    stagedAttachment: null,
+  });
+  assert.equal(evicted.text, 'Public note');
+  assert.equal(store.hasDraft('room'), false);
+  assert.equal(store.getDraft('room'), null);
+
+  // Clearing one DM draft keeps other DM drafts active
+  const clearedMina = store.clearDraft('dm:mina');
+  assert.equal(clearedMina.stagedAttachment, pdfAttachment);
+  assert.equal(store.hasDraft('dm:mina'), false);
+  assert.equal(store.hasAnyDmDraft(), true);
+
+  // reset() clears all stored drafts
+  store.reset();
+  assert.equal(store.hasDraft('nearby'), false);
+  assert.equal(store.hasDraft('dm:group:alex,sam'), false);
+  assert.equal(store.hasAnyDmDraft(), false);
+  assert.deepEqual(store.getDraftKeys(), []);
+});
+
+test('createChatTabsController.syncBadges and renderChatDmThreadChips render Draft pills on inactive tabs and DM chips', () => {
+  const allBtn = createMockTabButton('chat-tab-all');
+  const roomBtn = createMockTabButton('chat-tab-room');
+  const nearbyBtn = createMockTabButton('chat-tab-nearby');
+  const dmBtn = createMockTabButton('chat-tab-dm');
+
+  const makeEl = (cls, initialText = '') => {
+    const attrs = new Map();
+    return {
+      textContent: initialText,
+      hidden: true,
+      classList: createMockClassList([cls]),
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+    };
+  };
+
+  const roomBadge = makeEl('chat-tab-badge', '0');
+  const nearbyBadge = makeEl('chat-tab-badge', '0');
+  const dmBadge = makeEl('chat-tab-badge', '0');
+  const roomDraft = makeEl('chat-tab-draft', 'Draft');
+  const nearbyDraft = makeEl('chat-tab-draft', 'Draft');
+  const dmDraft = makeEl('chat-tab-draft', 'Draft');
+
+  const controller = createChatTabsController({
+    initialTab: 'dm',
+    tabs: [
+      { id: 'all', button: allBtn, badge: null, draftBadge: null },
+      { id: 'room', button: roomBtn, badge: roomBadge, draftBadge: roomDraft },
+      { id: 'nearby', button: nearbyBtn, badge: nearbyBadge, draftBadge: nearbyDraft },
+      { id: 'dm', button: dmBtn, badge: dmBadge, draftBadge: dmDraft },
+    ],
+  });
+
+  controller.syncBadges(
+    { room: 0, nearby: 2, dm: 0 },
+    {
+      getTabLabel: (id) => ({ all: 'All', room: 'Room', nearby: 'Nearby', dm: 'DMs' })[id],
+      formatUnreadAria: (tab, count) => `${tab}, ${count} unread`,
+      draftTabs: { room: true, nearby: true, dm: true },
+      draftLabel: 'Draft',
+      formatDraftAria: (tab) => `${tab}, has unsent draft`,
+      formatUnreadDraftAria: (tab, count) => `${tab}, ${count} unread, has unsent draft`,
+    },
+  );
+
+  // Room (inactive, draft only) shows Draft badge
+  assert.equal(roomDraft.hidden, false);
+  assert.equal(roomDraft.textContent, 'Draft');
+  assert.equal(roomBtn.classList.contains('has-draft'), true);
+  assert.equal(roomBtn.getAttribute('aria-label'), 'Room, has unsent draft');
+
+  // Nearby (inactive, unread + draft) shows both pills and combined aria-label
+  assert.equal(nearbyDraft.hidden, false);
+  assert.equal(nearbyBadge.hidden, false);
+  assert.equal(nearbyBadge.textContent, '2');
+  assert.equal(nearbyBtn.getAttribute('aria-label'), 'Nearby, 2 unread, has unsent draft');
+
+  // DMs (active tab) hides Draft badge
+  assert.equal(dmDraft.hidden, true);
+  assert.equal(dmBtn.classList.contains('has-draft'), false);
+
+  // DM thread chips: Mina is selected (no Draft pill), Alex & Sam group is inactive with draft (shows Draft pill)
+  const store = createChatChannelStore();
+  store.setActiveTab('dm', { chatOpen: true });
+  store.addMessage(
+    { id: 'mina', name: 'Mina', text: 'Hey Elena!', timestamp: 100, dm: true, to: 'self' },
+    { isRemoteLive: true, chatOpen: true, selfId: 'self' },
+  );
+  store.addMessage(
+    {
+      id: 'alex',
+      name: 'Alex',
+      text: 'Group check-in',
+      timestamp: 200,
+      dm: true,
+      toIds: ['alex', 'sam', 'self'],
+      toNames: ['Alex', 'Sam', 'Elena'],
+    },
+    { isRemoteLive: true, chatOpen: true, selfId: 'self' },
+  );
+  const partners = store.getDmPartners('self');
+  const groupPartner = partners.find((p) => p.isGroup);
+  assert.ok(groupPartner, 'expected group DM partner');
+
+  store.setActiveDmPartner('mina', { chatOpen: true });
+  store.setDraft('dm:mina', { text: 'Active draft', replyTarget: null, stagedAttachment: null });
+  store.setDraft(`dm:${groupPartner.id}`, {
+    text: 'Saved group draft',
+    replyTarget: null,
+    stagedAttachment: null,
+  });
+
+  const fakeDoc = createChatFakeDom();
+  const container = fakeDoc.createElement('div');
+  const others = new Map([
+    ['mina', { id: 'mina', name: 'Mina' }],
+    ['alex', { id: 'alex', name: 'Alex' }],
+    ['sam', { id: 'sam', name: 'Sam' }],
+  ]);
+  const tFn = (key, vars = {}) => {
+    let msg = MESSAGES.en[key] ?? key;
+    for (const [k, v] of Object.entries(vars)) {
+      msg = msg.replaceAll(`{${k}}`, String(v));
+    }
+    return msg;
+  };
+
+  renderChatDmThreadChips({
+    chatDmThreads: container,
+    chatChannels: store,
+    self: { id: 'self', name: 'Elena' },
+    others,
+    chatMuteUi: { createMutedChipIcon: () => fakeDoc.createElement('span') },
+    t: tFn,
+    doc: fakeDoc,
+  });
+
+  assert.equal(container.hidden, false);
+  const chips = container.children;
+  const minaChip = chips.find((c) => c.dataset.dmPartner === 'mina');
+  const groupChip = chips.find((c) => c.dataset.dmPartner === groupPartner.id);
+  assert.ok(minaChip && groupChip);
+  assert.equal(minaChip.getAttribute('aria-pressed'), 'true');
+  assert.equal(
+    minaChip.children.some((c) => c.className === 'chat-dm-chip-draft'),
+    false,
+    'active DM chip must not show Draft pill',
+  );
+  assert.equal(groupChip.getAttribute('aria-pressed'), 'false');
+  const groupDraftPill = groupChip.children.find((c) => c.className === 'chat-dm-chip-draft');
+  assert.ok(groupDraftPill, 'inactive DM chip with saved draft must render Draft pill');
+  assert.equal(groupDraftPill.textContent, 'Draft');
+  assert.match(groupChip.getAttribute('aria-label') ?? '', /has unsent draft/);
 });

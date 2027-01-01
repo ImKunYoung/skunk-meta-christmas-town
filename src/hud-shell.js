@@ -262,14 +262,17 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 </button>
 <button type="button" id="chat-tab-room" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="room">
 <span class="chat-tab-label" data-i18n="chat.tabRoom">Room</span>
+<span id="chat-tab-room-draft" class="chat-tab-draft" aria-hidden="true" data-i18n="chat.draftBadge" hidden>Draft</span>
 <span id="chat-tab-room-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
 </button>
 <button type="button" id="chat-tab-nearby" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="nearby">
 <span id="chat-tab-nearby-label" class="chat-tab-label" data-i18n="chat.tabNearby">Nearby</span>
+<span id="chat-tab-nearby-draft" class="chat-tab-draft" aria-hidden="true" data-i18n="chat.draftBadge" hidden>Draft</span>
 <span id="chat-tab-nearby-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
 </button>
 <button type="button" id="chat-tab-dm" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="dm">
 <span class="chat-tab-label" data-i18n="chat.tabDm">DMs</span>
+<span id="chat-tab-dm-draft" class="chat-tab-draft" aria-hidden="true" data-i18n="chat.draftBadge" hidden>Draft</span>
 <span id="chat-tab-dm-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
 </button>
 </div>

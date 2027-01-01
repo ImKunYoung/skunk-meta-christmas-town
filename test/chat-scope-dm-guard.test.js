@@ -298,3 +298,64 @@ test('hud-shell markup, mobile CSS order, and EN/KO i18n keys anchor labeled #ch
   }
   setLocale('en');
 });
+
+test('hud-session.js scopes drafts across tab/scope/target switches and suppresses phantom typing on setChatScope', () => {
+  const scopeFn = hudSessionJs.match(/function setChatScope\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(scopeFn, 'expected setChatScope() in src/hud-session.js');
+  assert.match(scopeFn[1], /runChatDraftTransition/);
+  assert.doesNotMatch(
+    scopeFn[1],
+    /handleLocalChatInput\(/,
+    'setChatScope() must not call handleLocalChatInput() and emit phantom typing indicators',
+  );
+  assert.match(scopeFn[1], /syncChatComposerUi\(\)/);
+
+  const tabFn = hudSessionJs.match(
+    /function applyChatTabSelection\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(tabFn, 'expected applyChatTabSelection() in src/hud-session.js');
+  assert.match(tabFn[1], /runChatDraftTransition/);
+
+  const setTargetFn = hudSessionJs.match(/function setChatTarget\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(setTargetFn, 'expected setChatTarget() in src/hud-session.js');
+  assert.match(setTargetFn[1], /runChatDraftTransition/);
+
+  const clearTargetFn = hudSessionJs.match(
+    /function clearChatTarget\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(clearTargetFn, 'expected clearChatTarget() in src/hud-session.js');
+  assert.match(clearTargetFn[1], /runChatDraftTransition/);
+
+  const completeSentFn = hudSessionJs.match(
+    /function completeSentChatMessage\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(completeSentFn, 'expected completeSentChatMessage() in src/hud-session.js');
+  assert.match(completeSentFn[1], /clearChatDraftForKey\(/);
+
+  const submitFn = hudSessionJs.match(
+    /chatForm\.addEventListener\('submit',\s*\(event\)\s*=>\s*\{([\s\S]*?)\n {2}\}\);/,
+  );
+  assert.ok(submitFn, 'expected chatForm submit listener in src/hud-session.js');
+  assert.match(submitFn[1], /clearChatDraftForKey\(getActiveChatDraftKey\(\)\)/);
+
+  assert.match(hudShellJs, /id="chat-tab-room-draft"[^>]*class="chat-tab-draft"/);
+  assert.match(hudShellJs, /id="chat-tab-nearby-draft"[^>]*class="chat-tab-draft"/);
+  assert.match(hudShellJs, /id="chat-tab-dm-draft"[^>]*class="chat-tab-draft"/);
+  assert.match(hudShellCss, /\.chat-tab-draft,\s*\.chat-dm-chip-draft\s*\{/);
+
+  for (const key of [
+    'chat.draftBadge',
+    'chat.tabDraftAria',
+    'chat.tabUnreadDraftAria',
+    'chat.tabMutedDraftAria',
+    'chat.tabMutedUnreadDraftAria',
+    'chat.dmThreadDraftAria',
+    'chat.dmThreadUnreadDraftAria',
+    'chat.dmThreadMutedDraftAria',
+    'chat.dmThreadMutedUnreadDraftAria',
+  ]) {
+    assert.ok(MESSAGES.en[key], `Missing EN message for ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing KO message for ${key}`);
+    assert.ok(/[가-힣]/.test(MESSAGES.ko[key]), `Expected Hangul in KO message for ${key}`);
+  }
+});

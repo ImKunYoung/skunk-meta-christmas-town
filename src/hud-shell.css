@@ -958,8 +958,26 @@
   height: 12px;
   flex: none;
 }
-.chat-tab-badge[hidden] {
+.chat-tab-badge[hidden],
+.chat-tab-draft[hidden] {
   display: none;
+}
+.chat-tab-draft,
+.chat-dm-chip-draft {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  background: #f6ba701a;
+  color: #ffcf87;
+  border: 1px solid #c9934c;
 }
 .chat-room-topic {
   display: flex;

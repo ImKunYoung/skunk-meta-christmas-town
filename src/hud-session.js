@@ -80,6 +80,7 @@ import {
   createChatChannelStore,
   createChatTabsController,
   formatUnreadBadgeCount,
+  resolveChatDraftKey,
   resolveDmThread,
   serializeChatChannelMutes,
 } from './chat-channels.js';
@@ -691,6 +692,9 @@ export function createHudSession(bridge) {
   const chatTabRoomBadge = get('chat-tab-room-badge');
   const chatTabNearbyBadge = get('chat-tab-nearby-badge');
   const chatTabDmBadge = get('chat-tab-dm-badge');
+  const chatTabRoomDraft = get('chat-tab-room-draft');
+  const chatTabNearbyDraft = get('chat-tab-nearby-draft');
+  const chatTabDmDraft = get('chat-tab-dm-draft');
   const chatSearchInput = get('chat-search');
   const chatSearchClear = get('chat-search-clear');
   const chatDmThreads = get('chat-dm-threads');
@@ -2202,6 +2206,16 @@ export function createHudSession(bridge) {
       mutedChannels: chatChannels.getMuteState(),
       formatMutedAria: (tab) => t('chat.tabMutedAria', { tab }),
       formatMutedUnreadAria: (tab, count) => t('chat.tabMutedUnreadAria', { tab, count }),
+      draftTabs: {
+        room: chatChannels.hasDraft('room'),
+        nearby: chatChannels.hasDraft('nearby'),
+        dm: chatChannels.hasAnyDmDraft(),
+      },
+      draftLabel: t('chat.draftBadge'),
+      formatDraftAria: (tab) => t('chat.tabDraftAria', { tab }),
+      formatUnreadDraftAria: (tab, count) => t('chat.tabUnreadDraftAria', { tab, count }),
+      formatMutedDraftAria: (tab) => t('chat.tabMutedDraftAria', { tab }),
+      formatMutedUnreadDraftAria: (tab, count) => t('chat.tabMutedUnreadDraftAria', { tab, count }),
     });
   }
 
@@ -2209,52 +2223,189 @@ export function createHudSession(bridge) {
     return !chatTarget && chatChannels.getActiveTab() === 'dm';
   }
 
-  function applyChatTabSelection(nextTab, { announce = false } = {}) {
-    const { changed, activeTab } = chatChannels.setActiveTab(nextTab, {
-      chatOpen: !chatBody.hidden,
+  let syncingChatDraft = false;
+  let preserveChatDraftOnNextTransition = false;
+
+  function runWithPreservedChatDraft(fn) {
+    const prev = preserveChatDraftOnNextTransition;
+    preserveChatDraftOnNextTransition = true;
+    try {
+      return fn();
+    } finally {
+      preserveChatDraftOnNextTransition = prev;
+    }
+  }
+
+  function getActiveChatDraftKey() {
+    return resolveChatDraftKey({
+      target: chatTarget,
+      scope: chatScope,
+      blocked: isChatComposerBlocked(),
     });
-    if (activeTab === 'room') {
-      if (chatTarget) clearChatTarget({ announce: false });
-      else chatChannels.setActiveDmPartner?.(null, { chatOpen: !chatBody.hidden });
-      setChatScope('room', { announce: false });
-    } else if (activeTab === 'nearby') {
-      if (chatTarget) clearChatTarget({ announce: false });
-      else chatChannels.setActiveDmPartner?.(null, { chatOpen: !chatBody.hidden });
-      setChatScope('nearby', { announce: false });
-    } else {
-      if (activeTab === 'dm' && chatTarget) {
-        chatChannels.setActiveDmPartner?.(chatTarget.id, { chatOpen: !chatBody.hidden });
+  }
+
+  function disposeDraftAttachment(draft) {
+    if (draft?.stagedAttachment) {
+      chatImageController?.disposeDetachedStaged?.(draft.stagedAttachment);
+    }
+  }
+
+  function clearChatDraftForKey(key) {
+    if (!key) return;
+    const removed = chatChannels.clearDraft?.(key);
+    disposeDraftAttachment(removed);
+  }
+
+  function restoreChatDraftForKey(key) {
+    const draft = key ? (chatChannels.getDraft?.(key) ?? null) : null;
+    if (key) {
+      chatChannels.clearDraft?.(key);
+    }
+    chatInput.value = draft?.text ?? '';
+    let nextReplyTarget = null;
+    if (draft?.replyTarget?.messageId) {
+      const referenced = chatChannels.getMessageById?.(draft.replyTarget.messageId) ?? null;
+      if (referenced && !referenced.deleted) {
+        nextReplyTarget = {
+          ...draft.replyTarget,
+          text: truncateChatSnippet(
+            referenced.text ?? draft.replyTarget.text ?? '',
+            CHAT_SNIPPET_MAX_LENGTH,
+          ),
+        };
       }
-      if (isChatComposerBlocked()) {
-        stopLocalTyping({ send: true });
+    }
+    chatReplyTarget = nextReplyTarget;
+    renderChatReplyTarget();
+    if (draft?.stagedAttachment) {
+      if (chatImageController) {
+        chatImageController.restoreStaged?.(draft.stagedAttachment);
+      } else {
+        void ensureChatImageController().then((ctrl) => {
+          if (getActiveChatDraftKey() === key) {
+            ctrl?.restoreStaged?.(draft.stagedAttachment);
+          } else {
+            ctrl?.disposeDetachedStaged?.(draft.stagedAttachment);
+          }
+        });
       }
-      renderChatTarget();
-    }
-    if (typeof renderChatDmThreads === 'function') {
-      renderChatDmThreads();
-    }
-    if (chatBody.hidden) {
-      chatLogDirty = true;
     } else {
-      renderChatLogForActiveTab();
+      chatImageController?.clearStaged?.({ announce: false });
     }
-    updateUnread();
-    if (announce && changed) {
-      announcer.announcePolite(t('chat.tabSwitchedAnnounce', { tab: getChatTabLabel(activeTab) }), {
-        dedupeKey: 'chat-tab',
-        forceRepeat: true,
+    syncChatComposerUi();
+  }
+
+  function runChatDraftTransition(fn) {
+    if (syncingChatDraft || chatImageController?.isUploading?.()) {
+      return fn();
+    }
+    const preserveDraft = preserveChatDraftOnNextTransition;
+    const prevTab = chatChannels.getActiveTab();
+    const outgoingKey = getActiveChatDraftKey();
+    const outgoingText = chatInput.value;
+    const outgoingReplyTarget = chatReplyTarget ? { ...chatReplyTarget } : null;
+    const prevDeferDmChipSync = deferDmChipSync;
+    syncingChatDraft = true;
+    deferDmChipSync = true;
+    let dmChipsNeedSync = false;
+    try {
+      const result = fn();
+      const incomingKey = getActiveChatDraftKey();
+      const nextTab = chatChannels.getActiveTab();
+      if (incomingKey !== outgoingKey) {
+        if (preserveDraft && incomingKey) {
+          if (outgoingKey) {
+            clearChatDraftForKey(outgoingKey);
+          }
+        } else {
+          const outgoingAttachment = chatImageController?.detachStaged?.() ?? null;
+          if (outgoingKey) {
+            const prev = chatChannels.setDraft?.(outgoingKey, {
+              text: outgoingText,
+              replyTarget: outgoingReplyTarget,
+              stagedAttachment: outgoingAttachment,
+            });
+            if (prev?.stagedAttachment && prev.stagedAttachment !== outgoingAttachment) {
+              disposeDraftAttachment(prev);
+            }
+          } else if (outgoingAttachment) {
+            chatImageController?.disposeDetachedStaged?.(outgoingAttachment);
+          }
+          restoreChatDraftForKey(incomingKey);
+        }
+        syncChatTabBadges();
+        dmChipsNeedSync = nextTab === 'dm' || prevTab === 'dm';
+      } else if (nextTab !== prevTab && (nextTab === 'dm' || prevTab === 'dm')) {
+        dmChipsNeedSync = true;
+      }
+      return result;
+    } finally {
+      syncingChatDraft = false;
+      deferDmChipSync = prevDeferDmChipSync;
+      if (dmChipsNeedSync && !deferDmChipSync && typeof renderChatDmThreads === 'function') {
+        renderChatDmThreads();
+      }
+    }
+  }
+
+  function applyChatTabSelection(nextTab, { announce = false } = {}) {
+    const runTransition =
+      typeof runChatDraftTransition === 'function' ? runChatDraftTransition : (fn) => fn();
+    runTransition(() => {
+      const { changed, activeTab } = chatChannels.setActiveTab(nextTab, {
+        chatOpen: !chatBody.hidden,
       });
-    }
+      if (activeTab === 'room') {
+        if (chatTarget) clearChatTarget({ announce: false });
+        else chatChannels.setActiveDmPartner?.(null, { chatOpen: !chatBody.hidden });
+        setChatScope('room', { announce: false });
+      } else if (activeTab === 'nearby') {
+        if (chatTarget) clearChatTarget({ announce: false });
+        else chatChannels.setActiveDmPartner?.(null, { chatOpen: !chatBody.hidden });
+        setChatScope('nearby', { announce: false });
+      } else {
+        if (activeTab === 'dm' && chatTarget) {
+          chatChannels.setActiveDmPartner?.(chatTarget.id, { chatOpen: !chatBody.hidden });
+        }
+        if (isChatComposerBlocked()) {
+          stopLocalTyping({ send: true });
+        }
+        renderChatTarget();
+      }
+      if (typeof renderChatDmThreads === 'function' && !deferDmChipSync) {
+        renderChatDmThreads();
+      }
+      if (chatBody.hidden) {
+        chatLogDirty = true;
+      } else {
+        renderChatLogForActiveTab();
+      }
+      updateUnread();
+      if (announce && changed) {
+        announcer.announcePolite(
+          t('chat.tabSwitchedAnnounce', { tab: getChatTabLabel(activeTab) }),
+          {
+            dedupeKey: 'chat-tab',
+            forceRepeat: true,
+          },
+        );
+      }
+    });
   }
 
   const chatTabsController = createChatTabsController({
     initialTab: 'all',
     panel: chatTabpanel,
     tabs: [
-      { id: 'all', button: chatTabAll, badge: null },
-      { id: 'room', button: chatTabRoom, badge: chatTabRoomBadge },
-      { id: 'nearby', button: chatTabNearby, badge: chatTabNearbyBadge },
-      { id: 'dm', button: chatTabDm, badge: chatTabDmBadge },
+      { id: 'all', button: chatTabAll, badge: null, draftBadge: null },
+      { id: 'room', button: chatTabRoom, badge: chatTabRoomBadge, draftBadge: chatTabRoomDraft },
+      {
+        id: 'nearby',
+        button: chatTabNearby,
+        badge: chatTabNearbyBadge,
+        draftBadge: chatTabNearbyDraft,
+      },
+      { id: 'dm', button: chatTabDm, badge: chatTabDmBadge, draftBadge: chatTabDmDraft },
     ],
     onSelect: (tab) => {
       applyChatTabSelection(tab, { announce: true });
@@ -2436,33 +2587,44 @@ export function createHudSession(bridge) {
   }
 
   function setChatScope(nextScope, { announce = false } = {}) {
-    const normalized = nextScope === 'nearby' ? 'nearby' : 'room';
-    const changed = chatScope !== normalized;
-    chatScope = normalized;
-    if (changed && chatReplyTarget && (chatReplyTarget.dm || chatReplyTarget.scope !== chatScope)) {
-      clearChatReplyTarget({ announce: false });
-    }
-    if (changed && !chatTarget && localTypingActive) {
-      stopLocalTyping({ send: true });
-      if (chatInput.value.trim().length > 0) {
-        handleLocalChatInput();
+    const runTransition =
+      typeof runChatDraftTransition === 'function' ? runChatDraftTransition : (fn) => fn();
+    runTransition(() => {
+      const normalized = nextScope === 'nearby' ? 'nearby' : 'room';
+      const changed = chatScope !== normalized;
+      chatScope = normalized;
+      if (
+        changed &&
+        chatReplyTarget &&
+        (chatReplyTarget.dm || chatReplyTarget.scope !== chatScope)
+      ) {
+        clearChatReplyTarget({ announce: false });
       }
-    }
-    renderChatTarget();
-    if (announce && changed) {
-      const privateZone = getActivePrivateZone();
-      announcer.announcePolite(
-        chatScope === 'nearby'
-          ? privateZone
-            ? t('chat.scopePrivateAnnounce', {
-                count: getNearbyChatCount(),
-                name: localizeSpot(privateZone).name,
-              })
-            : t('chat.scopeNearbyAnnounce', { count: getNearbyChatCount(), metres: SILENT_METRES })
-          : t('chat.scopeRoomAnnounce'),
-        { dedupeKey: 'chat-scope', forceRepeat: true },
-      );
-    }
+      if (changed && !chatTarget && localTypingActive) {
+        stopLocalTyping({ send: true });
+      }
+      if (changed) {
+        syncChatComposerUi();
+      }
+      renderChatTarget();
+      if (announce && changed) {
+        const privateZone = getActivePrivateZone();
+        announcer.announcePolite(
+          chatScope === 'nearby'
+            ? privateZone
+              ? t('chat.scopePrivateAnnounce', {
+                  count: getNearbyChatCount(),
+                  name: localizeSpot(privateZone).name,
+                })
+              : t('chat.scopeNearbyAnnounce', {
+                  count: getNearbyChatCount(),
+                  metres: SILENT_METRES,
+                })
+            : t('chat.scopeRoomAnnounce'),
+          { dedupeKey: 'chat-scope', forceRepeat: true },
+        );
+      }
+    });
   }
 
   const ensureChatRecipientPicker = createDeferredLoader(
@@ -2583,7 +2745,9 @@ export function createHudSession(bridge) {
   function removeChatTargetRecipient(peerId, { announce = true } = {}) {
     if (!peerId || !chatTarget) return;
     const remaining = getChatTargetRecipients(chatTarget).filter((r) => r.id !== peerId);
-    setChatTargets(remaining, { announce });
+    runWithPreservedChatDraft(() => {
+      setChatTargets(remaining, { announce });
+    });
   }
 
   function setChatTarget(player, { announce = false } = {}) {
@@ -2591,42 +2755,86 @@ export function createHudSession(bridge) {
       clearChatTarget({ announce });
       return;
     }
-    const prevTargetId = chatTarget?.id ?? null;
-    if (localTypingActive && prevTargetId !== player.id) {
-      stopLocalTyping();
-    }
-    if (
-      chatReplyTarget &&
-      (!chatReplyTarget.dm ||
-        (chatReplyTarget.partnerId && chatReplyTarget.partnerId !== player.id))
-    ) {
-      clearChatReplyTarget({ announce: false });
-    }
-    chatTarget = Array.isArray(player.recipients)
-      ? player
-      : {
-          id: player.id,
-          name: player.name,
-          color: player.color,
-          ids: [player.id],
-          recipients: [{ id: player.id, name: player.name, color: player.color }],
-          isGroup: false,
-          threadKey: player.id,
-        };
-    const partnerResult = chatChannels.setActiveDmPartner?.(player.id, {
-      chatOpen: !chatBody.hidden,
+    const runTransition =
+      typeof runChatDraftTransition === 'function' ? runChatDraftTransition : (fn) => fn();
+    runTransition(() => {
+      const prevTargetId = chatTarget?.id ?? null;
+      if (localTypingActive && prevTargetId !== player.id) {
+        stopLocalTyping();
+      }
+      if (
+        chatReplyTarget &&
+        (!chatReplyTarget.dm ||
+          (chatReplyTarget.partnerId && chatReplyTarget.partnerId !== player.id))
+      ) {
+        clearChatReplyTarget({ announce: false });
+      }
+      chatTarget = Array.isArray(player.recipients)
+        ? player
+        : {
+            id: player.id,
+            name: player.name,
+            color: player.color,
+            ids: [player.id],
+            recipients: [{ id: player.id, name: player.name, color: player.color }],
+            isGroup: false,
+            threadKey: player.id,
+          };
+      const partnerResult = chatChannels.setActiveDmPartner?.(player.id, {
+        chatOpen: !chatBody.hidden,
+      });
+      const currentTab = chatChannels.getActiveTab();
+      if (currentTab === 'room' || currentTab === 'nearby') {
+        chatTabsController.setActiveTab('dm', { focus: false, notify: false });
+        applyChatTabSelection('dm', { announce: false });
+      } else {
+        renderChatTarget();
+        if (currentTab === 'dm') {
+          if (!deferDmChipSync) {
+            renderChatDmThreads();
+          }
+          if (!deferDmChipSync && partnerResult?.changed) {
+            if (chatBody.hidden) {
+              chatLogDirty = true;
+            } else {
+              applyChatLogFilter();
+            }
+          }
+          updateUnread();
+        }
+      }
+      if (announce) {
+        announcer.announcePolite(t('chat.dmTarget', { name: chatTarget.name }), {
+          dedupeKey: 'chat-target',
+          forceRepeat: true,
+        });
+      }
     });
-    const currentTab = chatChannels.getActiveTab();
-    if (currentTab === 'room' || currentTab === 'nearby') {
-      chatTabsController.setActiveTab('dm', { focus: false, notify: false });
-      applyChatTabSelection('dm', { announce: false });
-    } else {
-      renderChatTarget();
-      if (currentTab === 'dm') {
+  }
+
+  function clearChatTarget({ announce = false } = {}) {
+    const runTransition =
+      typeof runChatDraftTransition === 'function' ? runChatDraftTransition : (fn) => fn();
+    runTransition(() => {
+      const hadTarget = chatTarget !== null;
+      if (typeof chatRecipientPicker !== 'undefined') {
+        chatRecipientPicker?.close({ restoreFocus: false });
+      }
+      if (localTypingActive && hadTarget) {
+        stopLocalTyping();
+      }
+      if (chatReplyTarget?.dm) {
+        clearChatReplyTarget({ announce: false });
+      }
+      chatTarget = null;
+      const partnerResult = chatChannels.setActiveDmPartner?.(null, {
+        chatOpen: !chatBody.hidden,
+      });
+      if (partnerResult?.changed && chatChannels.getActiveTab() === 'dm') {
         if (!deferDmChipSync) {
           renderChatDmThreads();
         }
-        if (!deferDmChipSync && partnerResult?.changed) {
+        if (!deferDmChipSync) {
           if (chatBody.hidden) {
             chatLogDirty = true;
           } else {
@@ -2635,68 +2843,32 @@ export function createHudSession(bridge) {
         }
         updateUnread();
       }
-    }
-    if (announce) {
-      announcer.announcePolite(t('chat.dmTarget', { name: chatTarget.name }), {
-        dedupeKey: 'chat-target',
-        forceRepeat: true,
-      });
-    }
-  }
-
-  function clearChatTarget({ announce = false } = {}) {
-    const hadTarget = chatTarget !== null;
-    if (typeof chatRecipientPicker !== 'undefined') {
-      chatRecipientPicker?.close({ restoreFocus: false });
-    }
-    if (localTypingActive && hadTarget) {
-      stopLocalTyping();
-    }
-    if (chatReplyTarget?.dm) {
-      clearChatReplyTarget({ announce: false });
-    }
-    chatTarget = null;
-    const partnerResult = chatChannels.setActiveDmPartner?.(null, {
-      chatOpen: !chatBody.hidden,
-    });
-    if (partnerResult?.changed && chatChannels.getActiveTab() === 'dm') {
-      if (!deferDmChipSync) {
-        renderChatDmThreads();
-      }
-      if (!deferDmChipSync) {
-        if (chatBody.hidden) {
-          chatLogDirty = true;
-        } else {
-          applyChatLogFilter();
-        }
-      }
-      updateUnread();
-    }
-    renderChatTarget();
-    if (announce && hadTarget) {
-      if (isChatComposerBlocked()) {
-        announcer.announcePolite(t('chat.dmCleared'), {
-          dedupeKey: 'chat-target',
-          forceRepeat: true,
-        });
-      } else if (chatScope === 'nearby') {
-        const privateZone = getActivePrivateZone();
-        announcer.announcePolite(
-          privateZone
-            ? t('chat.returnedToPrivate', { name: localizeSpot(privateZone).name })
-            : t('chat.returnedToNearby', { metres: SILENT_METRES }),
-          {
+      renderChatTarget();
+      if (announce && hadTarget) {
+        if (isChatComposerBlocked()) {
+          announcer.announcePolite(t('chat.dmCleared'), {
             dedupeKey: 'chat-target',
             forceRepeat: true,
-          },
-        );
-      } else {
-        announcer.announcePolite(t('chat.returnedToPublic'), {
-          dedupeKey: 'chat-target',
-          forceRepeat: true,
-        });
+          });
+        } else if (chatScope === 'nearby') {
+          const privateZone = getActivePrivateZone();
+          announcer.announcePolite(
+            privateZone
+              ? t('chat.returnedToPrivate', { name: localizeSpot(privateZone).name })
+              : t('chat.returnedToNearby', { metres: SILENT_METRES }),
+            {
+              dedupeKey: 'chat-target',
+              forceRepeat: true,
+            },
+          );
+        } else {
+          announcer.announcePolite(t('chat.returnedToPublic'), {
+            dedupeKey: 'chat-target',
+            forceRepeat: true,
+          });
+        }
       }
-    }
+    });
   }
 
   function getUnavailableDmMessage(reason, name = '') {
@@ -8732,6 +8904,7 @@ export function createHudSession(bridge) {
         return;
       }
       partnerId = resolved.partnerId;
+      setChatTarget(resolved.target, { announce: false });
       chatReplyTarget = {
         messageId: entry.messageId,
         id: entry.id ?? '',
@@ -8741,8 +8914,15 @@ export function createHudSession(bridge) {
         scope: 'room',
         partnerId,
       };
-      setChatTarget(resolved.target, { announce: false });
     } else {
+      runChatDraftTransition(() => {
+        if (chatTarget) {
+          clearChatTarget({ announce: false });
+        }
+        if (chatScope !== scope) {
+          setChatScope(scope, { announce: false });
+        }
+      });
       chatReplyTarget = {
         messageId: entry.messageId,
         id: entry.id ?? '',
@@ -8752,12 +8932,6 @@ export function createHudSession(bridge) {
         scope,
         partnerId: null,
       };
-      if (chatTarget) {
-        clearChatTarget({ announce: false });
-      }
-      if (chatScope !== scope) {
-        setChatScope(scope, { announce: false });
-      }
     }
     renderChatReplyTarget();
     setChatOpen(true);
@@ -9885,22 +10059,29 @@ export function createHudSession(bridge) {
     clearOfflineOutbox = false,
   } = {}) {
     rosterUi?.reset();
-    if (stopTypingBeforeClearTarget) {
-      stopLocalTyping({ send: false });
-      chatChannels.reset();
-      clearChatSearch();
-      chatTabsController.setActiveTab('all', { focus: false, notify: false });
-      renderChatDmThreads();
-      clearChatTarget();
-    } else {
-      clearChatTarget();
-      chatChannels.reset();
-      clearChatSearch();
-      chatTabsController.setActiveTab('all', { focus: false, notify: false });
-      renderChatDmThreads();
+    const prevSyncingDraft = syncingChatDraft;
+    syncingChatDraft = true;
+    try {
+      if (stopTypingBeforeClearTarget) {
+        stopLocalTyping({ send: false });
+        chatChannels.reset();
+        clearChatSearch();
+        chatTabsController.setActiveTab('all', { focus: false, notify: false });
+        renderChatDmThreads();
+        clearChatTarget();
+      } else {
+        clearChatTarget();
+        chatChannels.reset();
+        clearChatSearch();
+        chatTabsController.setActiveTab('all', { focus: false, notify: false });
+        renderChatDmThreads();
+      }
+    } finally {
+      syncingChatDraft = prevSyncingDraft;
     }
     renderedChatKeys.clear();
     chatImageController?.reset();
+    syncChatTabBadges();
     if (clearOfflineOutbox) {
       outbox.clear();
     }
@@ -10279,7 +10460,11 @@ export function createHudSession(bridge) {
     if (isReconnect && chatTarget) {
       const recon = resolveReconnectedTargetRecipients({ chatTarget, others, blockedPeers });
       if (recon?.action === 'clear') clearChatTarget({ announce: true });
-      else if (recon?.action === 'update') setChatTargets(recon.recipients, { announce: false });
+      else if (recon?.action === 'update') {
+        runWithPreservedChatDraft(() => {
+          setChatTargets(recon.recipients, { announce: false });
+        });
+      }
     }
     replayChatHistory(packet.history);
     chatChannels.setPinnedMessages(packet.pinnedMessages ?? []);
@@ -11672,7 +11857,11 @@ export function createHudSession(bridge) {
   });
   chatImageInput?.addEventListener('change', () => {
     const file = chatImageInput.files?.[0];
-    if (file) void ensureChatImageController().then((ctrl) => ctrl?.stageFile(file));
+    if (!file) return;
+    const originDraftKey = getActiveChatDraftKey();
+    void ensureChatImageController().then((ctrl) => {
+      if (getActiveChatDraftKey() === originDraftKey) ctrl?.stageFile(file);
+    });
   });
   chatInput.addEventListener('paste', (event) => {
     const cd = event.clipboardData;
@@ -11680,7 +11869,10 @@ export function createHudSession(bridge) {
     const pastedFile = item?.getAsFile() || [...(cd?.files || [])][0] || null;
     if (pastedFile) {
       event.preventDefault();
-      void ensureChatImageController().then((ctrl) => ctrl?.stageFile(pastedFile));
+      const originDraftKey = getActiveChatDraftKey();
+      void ensureChatImageController().then((ctrl) => {
+        if (getActiveChatDraftKey() === originDraftKey) ctrl?.stageFile(pastedFile);
+      });
     }
   });
   function completeSentChatMessage({ target, scope }) {
@@ -11692,6 +11884,8 @@ export function createHudSession(bridge) {
     setEmojiPopoverOpen(false);
     stopLocalTyping({ send: false });
     clearChatReplyTarget({ announce: false });
+    const sentKey = resolveChatDraftKey({ target, scope, blocked: false });
+    clearChatDraftForKey(sentKey);
     completeOnboardingStep('communicate');
     if (!target && scope === 'nearby' && getNearbyChatCount() === 0) {
       const privateZone = getActivePrivateZone();
@@ -11703,6 +11897,10 @@ export function createHudSession(bridge) {
     }
     chatInput.value = '';
     syncChatComposerUi();
+    syncChatTabBadges();
+    if (chatChannels.getActiveTab() === 'dm') {
+      renderChatDmThreads();
+    }
   }
   chatForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -11756,8 +11954,13 @@ export function createHudSession(bridge) {
       setEmojiPopoverOpen(false);
       stopLocalTyping({ send: false });
       clearChatReplyTarget({ announce: false });
+      clearChatDraftForKey(getActiveChatDraftKey());
       chatInput.value = '';
       syncChatComposerUi();
+      syncChatTabBadges();
+      if (chatChannels.getActiveTab() === 'dm') {
+        renderChatDmThreads();
+      }
       announceChatStatus(
         t('chat.offlineQueued', { count: queued.count, max: MAX_OFFLINE_CHAT_OUTBOX }),
         'chat-offline-queued',

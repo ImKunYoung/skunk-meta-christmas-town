@@ -591,11 +591,9 @@ export function createChatImageController({
     return loadAttachmentSrc(assetUrl, null, { forceRetry: true });
   }
 
-  function clearStaged({ announce = false } = {}) {
-    if (stagedChatImage?.previewUrl) {
-      URL.revokeObjectURL(stagedChatImage.previewUrl);
-    }
-    stagedChatImage = null;
+  const detachedPreviewUrls = new Set();
+
+  function clearStagedDom() {
     if (chatImageInput) chatImageInput.value = '';
     if (stagedThumb) {
       stagedThumb.removeAttribute('src');
@@ -617,6 +615,67 @@ export function createChatImageController({
       if (stagedEl.dataset) delete stagedEl.dataset.kind;
     }
     if (chatAttachBtn) delete chatAttachBtn.dataset.staged;
+  }
+
+  function renderStagedDom(staged) {
+    const isImage = staged.kind === 'image';
+    const sizeLabel = formatChatFileSize(staged.size);
+    if (isImage) {
+      if (stagedThumb) {
+        stagedThumb.hidden = false;
+        stagedThumb.onload = () => {
+          if (stagedChatImage === staged) {
+            staged.width = stagedThumb.naturalWidth || null;
+            staged.height = stagedThumb.naturalHeight || null;
+          }
+        };
+        stagedThumb.src = staged.previewUrl;
+        stagedThumb.alt = '';
+      }
+      if (stagedFileIcon) stagedFileIcon.hidden = true;
+      if (stagedAltRow) stagedAltRow.hidden = false;
+      if (stagedAltInput) {
+        stagedAltInput.value = typeof staged.alt === 'string' ? staged.alt : '';
+        stagedAltInput.disabled = false;
+      }
+    } else {
+      if (stagedThumb) {
+        stagedThumb.removeAttribute('src');
+        stagedThumb.alt = '';
+        stagedThumb.hidden = true;
+      }
+      if (stagedFileIcon) {
+        stagedFileIcon.hidden = false;
+        if (stagedFileIcon.dataset) {
+          stagedFileIcon.dataset.badge = getChatAttachmentBadgeLabel(
+            staged.mimeType,
+            staged.filename,
+          );
+        }
+      }
+      if (stagedAltRow) stagedAltRow.hidden = true;
+      if (stagedAltInput) {
+        stagedAltInput.value = '';
+        stagedAltInput.disabled = false;
+      }
+    }
+    if (stagedMeta) {
+      stagedMeta.textContent = `${staged.filename} (${sizeLabel})`;
+    }
+    if (stagedEl) {
+      if (stagedEl.dataset) stagedEl.dataset.kind = staged.kind;
+      stagedEl.hidden = false;
+    }
+    if (chatAttachBtn) chatAttachBtn.dataset.staged = 'true';
+  }
+
+  function clearStaged({ announce = false } = {}) {
+    if (stagedChatImage?.previewUrl) {
+      detachedPreviewUrls.delete(stagedChatImage.previewUrl);
+      URL.revokeObjectURL(stagedChatImage.previewUrl);
+    }
+    stagedChatImage = null;
+    clearStagedDom();
     if (announce) {
       clearChatStatus?.();
       announcer?.announcePolite(t('chat.stagedRemovedAnnounce'), {
@@ -624,6 +683,44 @@ export function createChatImageController({
         forceRepeat: true,
       });
     }
+  }
+
+  function detachStaged() {
+    if (!stagedChatImage || uploading) return null;
+    const detached = stagedChatImage;
+    if (detached.kind === 'image' && stagedAltInput && typeof stagedAltInput.value === 'string') {
+      detached.alt = stagedAltInput.value;
+    }
+    if (detached.previewUrl) {
+      detachedPreviewUrls.add(detached.previewUrl);
+    }
+    stagedChatImage = null;
+    clearStagedDom();
+    return detached;
+  }
+
+  function restoreStaged(staged) {
+    if (uploading) return false;
+    if (!staged) {
+      clearStaged({ announce: false });
+      return false;
+    }
+    if (stagedChatImage && stagedChatImage !== staged) {
+      clearStaged({ announce: false });
+    }
+    if (staged.previewUrl) {
+      detachedPreviewUrls.delete(staged.previewUrl);
+    }
+    stagedChatImage = staged;
+    renderStagedDom(staged);
+    return true;
+  }
+
+  function disposeDetachedStaged(staged) {
+    const previewUrl = staged?.previewUrl;
+    if (!previewUrl || staged === stagedChatImage) return;
+    detachedPreviewUrls.delete(previewUrl);
+    URL.revokeObjectURL(previewUrl);
   }
 
   function stageFile(file) {
@@ -675,50 +772,7 @@ export function createChatImageController({
       height: null,
     };
     stagedChatImage = staged;
-    if (isImage) {
-      if (stagedThumb) {
-        stagedThumb.hidden = false;
-        stagedThumb.onload = () => {
-          if (stagedChatImage === staged) {
-            staged.width = stagedThumb.naturalWidth || null;
-            staged.height = stagedThumb.naturalHeight || null;
-          }
-        };
-        stagedThumb.src = previewUrl;
-        stagedThumb.alt = '';
-      }
-      if (stagedFileIcon) stagedFileIcon.hidden = true;
-      if (stagedAltRow) stagedAltRow.hidden = false;
-      if (stagedAltInput) {
-        stagedAltInput.value = '';
-        stagedAltInput.disabled = false;
-      }
-    } else {
-      if (stagedThumb) {
-        stagedThumb.removeAttribute('src');
-        stagedThumb.alt = '';
-        stagedThumb.hidden = true;
-      }
-      if (stagedFileIcon) {
-        stagedFileIcon.hidden = false;
-        if (stagedFileIcon.dataset) {
-          stagedFileIcon.dataset.badge = getChatAttachmentBadgeLabel(resolvedMime, filename);
-        }
-      }
-      if (stagedAltRow) stagedAltRow.hidden = true;
-      if (stagedAltInput) {
-        stagedAltInput.value = '';
-        stagedAltInput.disabled = false;
-      }
-    }
-    if (stagedMeta) {
-      stagedMeta.textContent = `${filename} (${sizeLabel})`;
-    }
-    if (stagedEl) {
-      if (stagedEl.dataset) stagedEl.dataset.kind = kind;
-      stagedEl.hidden = false;
-    }
-    if (chatAttachBtn) chatAttachBtn.dataset.staged = 'true';
+    renderStagedDom(staged);
     clearChatStatus?.();
     announcer?.announcePolite(
       t(isImage ? 'chat.stagedAnnounce' : 'chat.stagedFileAnnounce', {
@@ -1292,6 +1346,9 @@ export function createChatImageController({
     getLightboxState: () => lightboxState,
     stageFile,
     clearStaged,
+    detachStaged,
+    restoreStaged,
+    disposeDetachedStaged,
     uploadStaged,
     submitStaged,
     loadAttachmentSrc,
@@ -1314,6 +1371,10 @@ export function createChatImageController({
       pendingFallback.clear();
       trackedThumbs.clear();
       clearStaged({ announce: false });
+      for (const url of detachedPreviewUrls) {
+        URL.revokeObjectURL(url);
+      }
+      detachedPreviewUrls.clear();
       clearBlobCache();
       overlayManager?.close('chat-lightbox', { reason: 'programmatic', restoreFocus: false });
     },
