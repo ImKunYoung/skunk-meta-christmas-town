@@ -1869,6 +1869,10 @@ test('AFK return and Away join interactive toasts persist, deduplicate in place,
   assert.match(hudSessionSrc, /resolveJoinMicAction\(\{/);
   assert.match(hudSessionSrc, /key: PRESENCE_MIC_PROMPT_TOAST_KEY/);
   assert.match(hudSessionSrc, /case 'mic_rejected':/);
+  assert.match(
+    hudSessionSrc,
+    /function ensureActiveBeforeUnmute\(\) \{[\s\S]*?if \(self\?\.afk\) \{[\s\S]*?markLocalActivity\(\);/,
+  );
 });
 
 test('server rejects mic: true when peer is AFK or Away, broadcasts mic: false, sends mic_rejected, and allows unmute once active', async (t) => {
