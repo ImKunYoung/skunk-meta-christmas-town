@@ -1186,6 +1186,16 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
         messages['hud.languageToggleAria'],
       ],
       ['#photo-shutter', messages['photo.shutter'], messages['photo.shutterAria']],
+      [
+        '#photo-shutter (Space badge)',
+        `${messages['photo.shutter']} Space`,
+        messages['photo.shutterAria'],
+      ],
+      [
+        '#photo-shutter (Enter badge)',
+        `${messages['photo.shutter']} Enter`,
+        messages['photo.shutterAriaEnter'],
+      ],
       ['#photo-exit', messages['photo.exit'], messages['photo.exitAria']],
     ];
     for (const [name, visibleRaw, ariaRaw] of leadingStaticChecks) {

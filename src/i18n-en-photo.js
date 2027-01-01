@@ -1,8 +1,8 @@
 export const MESSAGES_EN_PHOTO = {
   'photo.toolbarAria': 'Photo mode controls',
   'photo.shutter': 'Shutter',
-  'photo.shutterAria': 'Shutter, take photo snapshot (Space)',
-  'photo.shutterAriaEnter': 'Shutter, take photo snapshot (Enter)',
+  'photo.shutterAria': 'Shutter Space, take photo snapshot',
+  'photo.shutterAriaEnter': 'Shutter Enter, take photo snapshot',
   'photo.cancelCountdown': 'Cancel',
   'photo.cancelCountdownAria': 'Cancel, stop photo countdown (Esc)',
   'photo.timer': '3s timer',

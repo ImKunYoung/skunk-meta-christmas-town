@@ -55,7 +55,7 @@ export function syncPhotoCaptureControls(
 }
 
 export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" role="toolbar" aria-label="Photo mode controls" data-i18n-aria-label="photo.toolbarAria" hidden>
-  <button id="photo-shutter" type="button" class="photo-btn photo-btn-shutter reflow-btn" aria-label="Shutter, take photo snapshot (Space)" data-i18n-aria-label="photo.shutterAria">
+  <button id="photo-shutter" type="button" class="photo-btn photo-btn-shutter reflow-btn" aria-label="Shutter Space, take photo snapshot" data-i18n-aria-label="photo.shutterAria">
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
     <span id="photo-shutter-label" data-i18n="photo.shutter">Shutter</span>
     <kbd id="photo-shutter-key" class="photo-key-badge" aria-hidden="true">Space</kbd>

@@ -1,8 +1,8 @@
 export const MESSAGES_KO_PHOTO = {
   'photo.toolbarAria': '사진 모드 컨트롤',
   'photo.shutter': '촬영',
-  'photo.shutterAria': '촬영, 스냅샷 (Space)',
-  'photo.shutterAriaEnter': '촬영, 스냅샷 (Enter)',
+  'photo.shutterAria': '촬영 Space, 스냅샷',
+  'photo.shutterAriaEnter': '촬영 Enter, 스냅샷',
   'photo.cancelCountdown': '취소',
   'photo.cancelCountdownAria': '취소, 사진 카운트다운 중지 (Esc)',
   'photo.timer': '3초 타이머',
