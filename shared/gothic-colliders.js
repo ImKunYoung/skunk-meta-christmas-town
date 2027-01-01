@@ -1,6 +1,6 @@
-// Pure Gothic castle collider & walkable surface derivation and module
-// definition validation. Shared by client and server navigation
-// (shared/navigation-core.js) with zero Three.js dependency.
+// Pure Gothic castle collider & walkable surface derivation.
+// Shared by client and server navigation (shared/navigation-core.js)
+// with zero Three.js dependency.
 
 import {
   finiteOr,
@@ -1490,124 +1490,6 @@ const GOTHIC_COLLIDER_BUILDERS = new Map([
 ]);
 
 export const GOTHIC_MODULE_KINDS = Object.freeze(Array.from(GOTHIC_COLLIDER_BUILDERS.keys()));
-
-export function validateGothicModule(def) {
-  const errors = [];
-  if (!def || typeof def !== 'object') {
-    return ['gothic module must be an object'];
-  }
-  const id = typeof def.id === 'string' && def.id.trim() ? def.id : '<missing-id>';
-  if (typeof def.id !== 'string' || !def.id.trim()) {
-    errors.push('gothic module must specify a non-empty string id');
-  }
-  if (!GOTHIC_COLLIDER_BUILDERS.has(def.kind)) {
-    errors.push(`gothic module "${id}" has unsupported kind "${def.kind}"`);
-    return errors;
-  }
-  for (const coord of ['x', 'north', 'floor']) {
-    if (def[coord] !== undefined && !Number.isFinite(def[coord])) {
-      errors.push(`gothic module "${id}" has non-finite ${coord}`);
-    }
-  }
-  if (def.yaw !== undefined && !Number.isFinite(def.yaw)) {
-    errors.push(`gothic module "${id}" has non-finite yaw`);
-  }
-
-  // Enforce player-scale clearances when explicit dimensions are provided.
-  if (def.kind === 'pointed-archway') {
-    if (def.openingWidth !== undefined && def.openingWidth < GOTHIC_CLEARANCE.MIN_ARCH_WIDTH) {
-      errors.push(
-        `gothic module "${id}" openingWidth (${def.openingWidth}) must be >= ${GOTHIC_CLEARANCE.MIN_ARCH_WIDTH}m`,
-      );
-    }
-    if (def.height !== undefined && def.height < GOTHIC_CLEARANCE.MIN_ARCH_HEIGHT) {
-      errors.push(
-        `gothic module "${id}" height (${def.height}) must be >= ${GOTHIC_CLEARANCE.MIN_ARCH_HEIGHT}m`,
-      );
-    }
-  } else if (def.kind === 'ribbed-corridor' || def.kind === 'candlelit-hall') {
-    if (def.width !== undefined && def.width < GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH) {
-      errors.push(
-        `gothic module "${id}" width (${def.width}) must be >= ${GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH}m`,
-      );
-    }
-    if (def.height !== undefined && def.height < GOTHIC_CLEARANCE.MIN_CORRIDOR_HEIGHT) {
-      errors.push(
-        `gothic module "${id}" height (${def.height}) must be >= ${GOTHIC_CLEARANCE.MIN_CORRIDOR_HEIGHT}m`,
-      );
-    }
-  } else if (def.kind === 'arched-viaduct') {
-    if (def.width !== undefined && def.width < GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH) {
-      errors.push(
-        `gothic module "${id}" width (${def.width}) must be >= ${GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH}m`,
-      );
-    }
-  } else if (def.kind === 'gothic-staircase') {
-    if (def.width !== undefined && def.width < GOTHIC_CLEARANCE.MIN_STAIR_WIDTH) {
-      errors.push(
-        `gothic module "${id}" width (${def.width}) must be >= ${GOTHIC_CLEARANCE.MIN_STAIR_WIDTH}m`,
-      );
-    }
-    const run = positiveOr(def.run, 7.2);
-    const rise = finiteOr(def.rise, 3.6);
-    if (Math.abs(rise) / run > GOTHIC_CLEARANCE.MAX_STAIR_SLOPE) {
-      errors.push(
-        `gothic module "${id}" stair slope (${(Math.abs(rise) / run).toFixed(2)}) exceeds max ${GOTHIC_CLEARANCE.MAX_STAIR_SLOPE}`,
-      );
-    }
-  } else if (def.kind === 'clock-astronomy-tower') {
-    if (def.upperDeckHeight !== undefined) {
-      if (!Number.isFinite(def.upperDeckHeight) || def.upperDeckHeight <= 0) {
-        errors.push(`gothic module "${id}" upperDeckHeight must be a positive finite number`);
-      } else {
-        const width = Math.max(4.4, positiveOr(def.width, 6.4));
-        const wallT = positiveOr(def.wallThickness, 0.52);
-        const innerHalf = Math.max(1.4, width * 0.5 - wallT);
-        if (innerHalf < GOTHIC_CLEARANCE.MIN_STAIR_WIDTH + 0.5) {
-          errors.push(
-            `gothic module "${id}" width (${width}) is too narrow for an upper belfry helical stair`,
-          );
-        }
-      }
-    }
-  } else if (def.kind === 'gothic-balcony') {
-    if (def.width !== undefined && def.width < GOTHIC_CLEARANCE.MIN_BALCONY_WIDTH) {
-      errors.push(
-        `gothic module "${id}" width (${def.width}) must be >= ${GOTHIC_CLEARANCE.MIN_BALCONY_WIDTH}m`,
-      );
-    }
-    if (def.depth !== undefined && def.depth < GOTHIC_CLEARANCE.MIN_BALCONY_DEPTH) {
-      errors.push(
-        `gothic module "${id}" depth (${def.depth}) must be >= ${GOTHIC_CLEARANCE.MIN_BALCONY_DEPTH}m`,
-      );
-    }
-  }
-
-  return errors;
-}
-
-export function validateGothicModules(modules = []) {
-  if (!Array.isArray(modules)) {
-    return { valid: false, errors: ['gothicModules must be an array'] };
-  }
-  const errors = [];
-  const seenIds = new Set();
-  for (let i = 0; i < modules.length; i++) {
-    const def = modules[i];
-    const modErrors = validateGothicModule(def);
-    for (let j = 0; j < modErrors.length; j++) {
-      errors.push(modErrors[j]);
-    }
-    if (typeof def?.id === 'string' && def.id.trim()) {
-      if (seenIds.has(def.id)) {
-        errors.push(`duplicate gothic module id "${def.id}"`);
-      } else {
-        seenIds.add(def.id);
-      }
-    }
-  }
-  return { valid: errors.length === 0, errors };
-}
 
 export function deriveGothicColliders(modules = []) {
   const out = { boxes: [], obbs: [], circles: [], walks: [], quads: [] };

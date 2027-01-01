@@ -10,11 +10,7 @@ import {
   overlays,
   spots,
 } from '../shared/navigation.js';
-import {
-  deriveOverlayColliders,
-  OVERLAY_COLLIDER_KINDS,
-  validateOverlayDiscovery,
-} from '../shared/overlay-colliders.js';
+import { deriveOverlayColliders, OVERLAY_COLLIDER_KINDS } from '../shared/overlay-colliders.js';
 import {
   getTrolleyInfillLandingPiers,
   TROLLEY_INFILL_STATION_SPEC,
@@ -30,6 +26,7 @@ import '../src/i18n.js';
 import { SPOT_EN } from '../src/locale-data-en.js';
 import { SPOT_KO } from '../src/locale-data-ko.js';
 import { CABLE_CAR_ACCENT_PALETTE, resolveCableCarAccentColor } from '../src/transit.js';
+import { validateOverlayDiscovery } from './helpers/collider-validators.js';
 import { countOverlaysByKind, worldCounts } from './helpers/world-manifest.js';
 
 test('normalizeTrolleySpecs computes evenly spaced route offsets when entries omit offset', () => {

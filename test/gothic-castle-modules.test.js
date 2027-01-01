@@ -6,8 +6,6 @@ import {
   deriveGothicColliders,
   GOTHIC_CLEARANCE,
   GOTHIC_MODULE_KINDS,
-  validateGothicModule,
-  validateGothicModules,
 } from '../shared/gothic-colliders.js';
 import * as serverNav from '../shared/navigation.js';
 import { createNavigation } from '../shared/navigation-core.js';
@@ -24,6 +22,7 @@ import {
   GOTHIC_TRIANGLE_CEILING,
 } from '../src/gothic-castle-modules.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
+import { validateGothicModule, validateGothicModules } from './helpers/collider-validators.js';
 
 function createSampleCastleDistrict() {
   return [

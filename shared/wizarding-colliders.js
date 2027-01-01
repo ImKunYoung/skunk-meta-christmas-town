@@ -1,7 +1,6 @@
-// Pure wizarding village collider & walkable surface derivation and module
-// definition validation. Shared by client and server navigation
-// (shared/navigation-core.js) and district maps (src/map-geometry.js) with
-// zero Three.js dependency.
+// Pure wizarding village collider & walkable surface derivation.
+// Shared by client and server navigation (shared/navigation-core.js)
+// and district maps (src/map-geometry.js) with zero Three.js dependency.
 
 import {
   finiteOr,
@@ -386,101 +385,6 @@ const WIZARDING_COLLIDER_BUILDERS = new Map([
 ]);
 
 export const WIZARDING_MODULE_KINDS = Object.freeze(Array.from(WIZARDING_COLLIDER_BUILDERS.keys()));
-
-export function validateWizardingModule(def) {
-  const errors = [];
-  if (!def || typeof def !== 'object') {
-    return ['wizarding module must be an object'];
-  }
-  const id = typeof def.id === 'string' && def.id.trim() ? def.id : '<missing-id>';
-  if (typeof def.id !== 'string' || !def.id.trim()) {
-    errors.push('wizarding module must specify a non-empty string id');
-  }
-  if (!WIZARDING_COLLIDER_BUILDERS.has(def.kind)) {
-    errors.push(`wizarding module "${id}" has unsupported kind "${def.kind}"`);
-    return errors;
-  }
-  for (const coord of ['x', 'north', 'floor', 'yaw']) {
-    if (def[coord] !== undefined && !Number.isFinite(def[coord])) {
-      errors.push(`wizarding module "${id}" has non-finite ${coord}`);
-    }
-  }
-
-  if (def.kind === 'village-gateway') {
-    if (
-      def.openingWidth !== undefined &&
-      def.openingWidth < WIZARDING_CLEARANCE.MIN_GATEWAY_WIDTH
-    ) {
-      errors.push(
-        `wizarding module "${id}" openingWidth (${def.openingWidth}) must be >= ${WIZARDING_CLEARANCE.MIN_GATEWAY_WIDTH}m`,
-      );
-    }
-    if (def.height !== undefined && def.height < WIZARDING_CLEARANCE.MIN_GATEWAY_HEIGHT) {
-      errors.push(
-        `wizarding module "${id}" height (${def.height}) must be >= ${WIZARDING_CLEARANCE.MIN_GATEWAY_HEIGHT}m`,
-      );
-    }
-  } else if (def.kind === 'cobble-street') {
-    if (def.width !== undefined && def.width < WIZARDING_CLEARANCE.MIN_STREET_WIDTH) {
-      errors.push(
-        `wizarding module "${id}" width (${def.width}) must be >= ${WIZARDING_CLEARANCE.MIN_STREET_WIDTH}m`,
-      );
-    }
-    if (def.points !== undefined) {
-      if (!Array.isArray(def.points) || def.points.length < 2) {
-        errors.push(`wizarding module "${id}" points must be an array of at least 2 waypoints`);
-      } else {
-        for (let i = 0; i < def.points.length; i++) {
-          const pt = def.points[i];
-          if (
-            !Array.isArray(pt) ||
-            pt.length < 2 ||
-            !Number.isFinite(pt[0]) ||
-            !Number.isFinite(pt[1])
-          ) {
-            errors.push(`wizarding module "${id}" has invalid waypoint at index ${i}`);
-          }
-        }
-      }
-    }
-  } else if (def.kind === 'village-square') {
-    if (def.width !== undefined && def.width < WIZARDING_CLEARANCE.MIN_SQUARE_WIDTH) {
-      errors.push(
-        `wizarding module "${id}" width (${def.width}) must be >= ${WIZARDING_CLEARANCE.MIN_SQUARE_WIDTH}m`,
-      );
-    }
-    if (def.depth !== undefined && def.depth < WIZARDING_CLEARANCE.MIN_SQUARE_DEPTH) {
-      errors.push(
-        `wizarding module "${id}" depth (${def.depth}) must be >= ${WIZARDING_CLEARANCE.MIN_SQUARE_DEPTH}m`,
-      );
-    }
-  }
-
-  return errors;
-}
-
-export function validateWizardingModules(modules = []) {
-  if (!Array.isArray(modules)) {
-    return { valid: false, errors: ['wizardingModules must be an array'] };
-  }
-  const errors = [];
-  const seenIds = new Set();
-  for (let i = 0; i < modules.length; i++) {
-    const def = modules[i];
-    const modErrors = validateWizardingModule(def);
-    for (let j = 0; j < modErrors.length; j++) {
-      errors.push(modErrors[j]);
-    }
-    if (typeof def?.id === 'string' && def.id.trim()) {
-      if (seenIds.has(def.id)) {
-        errors.push(`duplicate wizarding module id "${def.id}"`);
-      } else {
-        seenIds.add(def.id);
-      }
-    }
-  }
-  return { valid: errors.length === 0, errors };
-}
 
 export function deriveWizardingColliders(modules = []) {
   const out = { boxes: [], obbs: [], circles: [], walks: [], quads: [] };

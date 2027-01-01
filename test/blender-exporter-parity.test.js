@@ -5,12 +5,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import district from '../shared/district.json' with { type: 'json' };
 import { allTransitPlatforms } from '../shared/navigation.js';
-import {
-  deriveOverlayColliders,
-  OVERLAY_COLLIDER_KINDS,
-  validateOverlayDiscovery,
-} from '../shared/overlay-colliders.js';
+import { deriveOverlayColliders, OVERLAY_COLLIDER_KINDS } from '../shared/overlay-colliders.js';
 import { createExpansionOverlayRegistry } from '../src/expansion-overlays.js';
+import { validateOverlayDiscovery } from './helpers/collider-validators.js';
 import { countOverlaysByKind, getOverlaysByKind, worldCounts } from './helpers/world-manifest.js';
 
 const buildCitySrc = readFileSync(new URL('../art/build_city.py', import.meta.url), 'utf8');
