@@ -1,11 +1,12 @@
 import { transit } from './navigation.js';
+import { CABLE_CABIN_OFFSET_Y } from './transit-platform-specs.js';
 
 export const TROLLEY_SPEED = 12.0; // metres/sec along the scenic viaduct loop
 export const STATION_DWELL = 6.0; // seconds paused at each station
 export const CABLE_CYCLE = 52.0; // seconds one-way + dwell
 
 export const TROLLEY_DECK_OFFSET_Y = 0.81;
-export const CABLE_CABIN_OFFSET_Y = -4.07;
+export { CABLE_CABIN_OFFSET_Y };
 export const CABLE_PASSING_OFFSET = 2.4; // metres peak lateral separation at midpoint (u = 0.5), clearing Mid Canyon Tower shaft
 export const CABLE_ESTE_PASSING_OFFSETS = Object.freeze([-1.4, -5.0]); // biased +north / -x away from East Terrace 6 Casa (Hill_E162L5)
 export const CABLE_NORTE_DEPARTURE_LIFT = 0; // Crown Hub anchor (-20.5, 157.5) clears Hillside Stair laterally with zero ad-hoc lift
