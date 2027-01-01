@@ -22,6 +22,11 @@ import {
   DEFAULT_SPOTLIGHT_VOICE_ZONES,
 } from './voice-range.js';
 import { getWebcamBackgroundPresetLabelKey } from './webcam-backgrounds.js';
+import {
+  isWebcamGalleryEligiblePeer,
+  paginateWebcamGalleryEntries,
+  sortWebcamGalleryEntries,
+} from './webcam-gallery-order.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SELF_ACTIONS_ID = 'webcam-self-actions';
@@ -573,7 +578,7 @@ export function createWebcamBubblesHudController({
     const entries = [];
     for (const peer of others.values()) {
       if (!peer || peer.id === self.id) continue;
-      if (peer.camera !== true && peer.mic !== true && peer.speaking !== true) continue;
+      if (!isWebcamGalleryEligiblePeer(peer)) continue;
       if (blockedPeers?.has?.(peer.id)) continue;
       if (voice?.isPeerMuted?.(peer.id)) continue;
       let range = rangeByPeer?.get?.(peer.id);
@@ -599,23 +604,7 @@ export function createWebcamBubblesHudController({
       });
     }
 
-    entries.sort((a, b) => {
-      const aPinned = a.peer.id === pinnedPeerId ? 1 : 0;
-      const bPinned = b.peer.id === pinnedPeerId ? 1 : 0;
-      if (aPinned !== bPinned) return bPinned - aPinned;
-      const aCam = a.audioOnly ? 0 : 1;
-      const bCam = b.audioOnly ? 0 : 1;
-      if (aCam !== bCam) return bCam - aCam;
-      const aSpeaking = a.speaking ? 1 : 0;
-      const bSpeaking = b.speaking ? 1 : 0;
-      if (aSpeaking !== bSpeaking) return bSpeaking - aSpeaking;
-      if (a.range.distance !== b.range.distance) return a.range.distance - b.range.distance;
-      const nameDiff = String(a.peer.name ?? '').localeCompare(String(b.peer.name ?? ''));
-      if (nameDiff !== 0) return nameDiff;
-      return String(a.peer.id ?? '').localeCompare(String(b.peer.id ?? ''));
-    });
-
-    return entries;
+    return sortWebcamGalleryEntries(entries, { pinnedPeerId });
   }
 
   function ensureGalleryControls() {
@@ -731,32 +720,17 @@ export function createWebcamBubblesHudController({
       ? WEBCAM_MAX_REMOTE_EXPANDED_NARROW
       : WEBCAM_MAX_REMOTE_EXPANDED_DESKTOP;
 
-    let visibleRemote;
-    if (galleryExpanded) {
-      const pinnedEntry =
-        pinnedPeerId && expandedMax > 1
-          ? remoteEntries.find((entry) => entry.peer.id === pinnedPeerId)
-          : null;
-      if (pinnedEntry) {
-        const unpinned = remoteEntries.filter((entry) => entry.peer.id !== pinnedPeerId);
-        const perPage = Math.max(1, expandedMax - 1);
-        totalPages = Math.max(1, Math.ceil(unpinned.length / perPage));
-        pageIndex = Math.max(0, Math.min(pageIndex, totalPages - 1));
-        const start = pageIndex * perPage;
-        visibleRemote = [pinnedEntry, ...unpinned.slice(start, start + perPage)];
-      } else {
-        totalPages = Math.max(1, Math.ceil(remoteEntries.length / expandedMax));
-        pageIndex = Math.max(0, Math.min(pageIndex, totalPages - 1));
-        const start = pageIndex * expandedMax;
-        visibleRemote = remoteEntries.slice(start, start + expandedMax);
-      }
-    } else {
-      pageIndex = 0;
-      totalPages = 1;
-      visibleRemote = remoteEntries.slice(0, compactMax);
-    }
-
-    const overflowCount = Math.max(0, remoteEntries.length - visibleRemote.length);
+    const pageState = paginateWebcamGalleryEntries(remoteEntries, {
+      galleryExpanded,
+      pageIndex,
+      pinnedPeerId,
+      compactMax,
+      expandedMax,
+    });
+    pageIndex = pageState.pageIndex;
+    totalPages = pageState.totalPages;
+    const visibleRemote = pageState.visibleEntries;
+    const overflowCount = pageState.overflowCount;
     const totalInCall = remoteEntries.length + (hasSelf ? 1 : 0);
     const resolvedSelfZone =
       selfZone !== undefined ? selfZone : self ? resolvePrivateVoiceZone(self, zones) : null;

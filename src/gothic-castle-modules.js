@@ -2321,7 +2321,12 @@ export function buildGothicCastleModules(
 export function buildGothicCastleRuntime(
   scene,
   moduleDefs = [],
-  { pointScale = 1, particleDensity = 1, cellSize = 48, ...castleOptions } = {},
+  {
+    pointScale = 1,
+    particleDensity = 1,
+    cellSize = GOTHIC_SPATIAL_CELL_SIZE,
+    ...castleOptions
+  } = {},
 ) {
   const castle = buildGothicCastleModules(scene, moduleDefs, undefined, {
     cellSize,

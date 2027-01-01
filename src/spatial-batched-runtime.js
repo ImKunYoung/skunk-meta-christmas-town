@@ -202,6 +202,63 @@ export function createSpatialBatchedRuntime({
       return seen.size;
     };
 
+    const countUniqueSpatialKeys = () => {
+      const seen = new Set();
+      for (const c of coords.values()) {
+        seen.add(formatCoordKey(c));
+      }
+      return seen.size;
+    };
+
+    const stepCoarsen = (c, minKx, minKz) => {
+      if (c.level === 0) {
+        c.kx = Math.floor((c.kx - minKx) / 2);
+        c.kz = Math.floor((c.kz - minKz) / 2);
+      } else {
+        c.kx = Math.floor(c.kx / 2);
+        c.kz = Math.floor(c.kz / 2);
+      }
+      c.level += 1;
+    };
+
+    const coarsenToBudget = (sparseKeysToPreCoarsen = null) => {
+      let mergedCount = countMergedBuckets();
+      if (mergedCount <= maxChunks) return;
+
+      let minKx = Number.POSITIVE_INFINITY;
+      let minKz = Number.POSITIVE_INFINITY;
+      for (const c of coords.values()) {
+        if (c.kx < minKx) minKx = c.kx;
+        if (c.kz < minKz) minKz = c.kz;
+      }
+
+      if (sparseKeysToPreCoarsen && sparseKeysToPreCoarsen.length > 0) {
+        for (const sparseKey of sparseKeysToPreCoarsen) {
+          const c = coords.get(sparseKey);
+          if (c && c.level === 0) {
+            stepCoarsen(c, minKx, minKz);
+          }
+        }
+        mergedCount = countMergedBuckets();
+      }
+
+      while (mergedCount > maxChunks) {
+        if (countUniqueSpatialKeys() <= 1) break;
+
+        let minLevel = Number.POSITIVE_INFINITY;
+        for (const c of coords.values()) {
+          if (c.level < minLevel) minLevel = c.level;
+        }
+
+        for (const c of coords.values()) {
+          if (c.level === minLevel) {
+            stepCoarsen(c, minKx, minKz);
+          }
+        }
+        mergedCount = countMergedBuckets();
+      }
+    };
+
     if (sparseCellMergePolicy === 'adjacent-radius') {
       const cellBounds = new Map();
       const populatedKeys = [];
@@ -288,29 +345,7 @@ export function createSpatialBatchedRuntime({
         }
       }
 
-      let mergedCount = countMergedBuckets();
-      if (mergedCount > maxChunks) {
-        for (const sparseKey of sparseKeys) {
-          const c = coords.get(sparseKey);
-          if (c.level === 0) {
-            c.kx = Math.floor(c.kx / 2);
-            c.kz = Math.floor(c.kz / 2);
-            c.level = 1;
-          }
-        }
-        mergedCount = countMergedBuckets();
-      }
-
-      while (mergedCount > maxChunks) {
-        for (const c of coords.values()) {
-          c.kx = Math.floor(c.kx / 2);
-          c.kz = Math.floor(c.kz / 2);
-          c.level += 1;
-        }
-        const nextCount = countMergedBuckets();
-        if (nextCount >= mergedCount) break;
-        mergedCount = nextCount;
-      }
+      coarsenToBudget(sparseKeys);
     } else {
       let rawBucketCount = 0;
       for (const rawCell of rawCells.values()) {
@@ -324,29 +359,15 @@ export function createSpatialBatchedRuntime({
         return cellKeyMap;
       }
 
+      const sparseKeys = [];
       for (const [key, rawCell] of rawCells) {
+        coords.set(key, { kx: rawCell.gx, kz: rawCell.gz, level: 0 });
         if (rawCell.totalInstances < minCellInstances) {
-          coords.set(key, {
-            kx: Math.floor(rawCell.gx / 2),
-            kz: Math.floor(rawCell.gz / 2),
-            level: 1,
-          });
-        } else {
-          coords.set(key, { kx: rawCell.gx, kz: rawCell.gz, level: 0 });
+          sparseKeys.push(key);
         }
       }
 
-      let mergedCount = countMergedBuckets();
-      while (mergedCount > maxChunks) {
-        for (const c of coords.values()) {
-          c.kx = Math.floor(c.kx / 2);
-          c.kz = Math.floor(c.kz / 2);
-          c.level += 1;
-        }
-        const nextCount = countMergedBuckets();
-        if (nextCount >= mergedCount) break;
-        mergedCount = nextCount;
-      }
+      coarsenToBudget(sparseKeys);
     }
 
     for (const [key, c] of coords) {

@@ -990,7 +990,7 @@ test('bridge and station stair walks are derived from OVERLAYS without HILLSIDE_
   );
 });
 
-test('art/build_city.py and art/coco_geom.py enable glTF UV/tangent export and bind shared PBR texture sets with proper color spaces', () => {
+test('art/build_city.py and art/coco_geom.py enable glTF UV/tangent export and tag PBR sets without loading webp textures', () => {
   const buildCitySrc = readFileSync(new URL('../art/build_city.py', import.meta.url), 'utf8');
   const cocoGeomSrc = readFileSync(new URL('../art/coco_geom.py', import.meta.url), 'utf8');
 
@@ -1002,11 +1002,8 @@ test('art/build_city.py and art/coco_geom.py enable glTF UV/tangent export and b
   assert.match(cocoGeomSrc, /def _assign_box_projected_uvs\(/);
   assert.match(cocoGeomSrc, /uv_layers\.new\(name=['"]UVMap['"]\)/);
   assert.match(cocoGeomSrc, /uv_layers\.new\(name=['"]UVMap_AO['"]\)/);
-  assert.match(cocoGeomSrc, /PBR_TEXTURE_SETS\s*=/);
   assert.match(cocoGeomSrc, /PALETTE_PBR_SET\s*=/);
-  assert.match(cocoGeomSrc, /colorspace_settings\.name\s*=\s*colorspace/);
-  assert.match(cocoGeomSrc, /_load_pbr_image\(pbr_set,\s*'albedo',\s*'sRGB'\)/);
-  assert.match(cocoGeomSrc, /_load_pbr_image\(pbr_set,\s*'normal',\s*'Non-Color'\)/);
-  assert.match(cocoGeomSrc, /_load_pbr_image\(pbr_set,\s*'orm',\s*'Non-Color'\)/);
   assert.match(cocoGeomSrc, /mat\[['"]pbrSet['"]\]\s*=\s*pbr_set/);
+  assert.doesNotMatch(cocoGeomSrc, /_load_pbr_image/);
+  assert.doesNotMatch(cocoGeomSrc, /PBR_TEXTURES_DIR/);
 });

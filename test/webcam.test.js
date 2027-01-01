@@ -2987,3 +2987,280 @@ test('createProximityWebcamController closes peers and ignores offers in ghost m
 
   ctrl.disable();
 });
+
+test('HUD and WebRTC select identical visible camera peer IDs on pages 1 and 2 when an audio-only peer is pinned', async () => {
+  const mockDoc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+  const strip = createMockElement('section');
+  let narrow = false;
+  const activePcs = new Map();
+  class TrackingPC extends FakeRTCPeerConnection {
+    close() {
+      super.close();
+      for (const [id, pc] of activePcs) {
+        if (pc === this) activePcs.delete(id);
+      }
+    }
+  }
+
+  const peers = new Map();
+  const audioPinnedId = '00000000-0000-4000-8000-0000000000a1';
+  peers.set(audioPinnedId, {
+    id: audioPinnedId,
+    name: 'Mateo',
+    x: 2.0,
+    north: 0,
+    floor: 0,
+    camera: false,
+    mic: true,
+    speaking: true,
+  });
+  for (let i = 1; i <= 7; i += 1) {
+    const id = `00000000-0000-4000-8000-00000000000${i}`;
+    peers.set(id, {
+      id,
+      name: `Camera ${i}`,
+      x: i * 1.0,
+      north: 0,
+      floor: 0,
+      camera: true,
+      mic: true,
+      speaking: false,
+    });
+  }
+
+  const selfPeer = {
+    id: '00000000-0000-4000-8000-000000000000',
+    name: 'Alma',
+    x: 0,
+    north: 0,
+    floor: 0,
+    camera: false,
+    mic: true,
+  };
+
+  const offeredIds = new Set();
+  const runtime = createWebcamRuntime({
+    strip,
+    getSelf: () => selfPeer,
+    others: peers,
+    getVoice: () => null,
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    sendCameraState: () => true,
+    sendRtcSignal: (sig) => {
+      if (sig.type === 'rtc_offer') offeredIds.add(sig.targetId);
+      return true;
+    },
+    announcer: { announcePolite() {} },
+    t: (k) => MESSAGES_EN_WEBCAM[k] ?? k,
+    doc: mockDoc,
+    narrowWebcamQuery: {
+      get matches() {
+        return narrow;
+      },
+      addEventListener() {},
+    },
+    PeerConnection: TrackingPC,
+  });
+
+  // Expand gallery and pin audio-only speaker Mateo on desktop (6 max -> 1 pinned + 5 unpinned per page)
+  runtime.bubblesHud.setGalleryExpanded(true);
+  const page1Hud = runtime.bubblesHud.setPinnedPeer(audioPinnedId);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const page1CameraIds = page1Hud.visibleRemote
+    .filter((peer) => peer.camera === true)
+    .map((peer) => peer.id);
+  assert.equal(page1Hud.visibleRemote[0].id, audioPinnedId, 'audio-only Mateo must stay pinned');
+  assert.equal(page1CameraIds.length, WEBCAM_MAX_REMOTE_EXPANDED_DESKTOP - 1);
+  assert.deepEqual(
+    [...offeredIds].sort(),
+    [...page1CameraIds].sort(),
+    'Page 1 WebRTC camera connections must match HUD visible camera peers',
+  );
+  assert.equal(
+    offeredIds.has(audioPinnedId),
+    false,
+    'no WebRTC PC for audio-only peer when self cam off',
+  );
+  assert.equal(runtime.rtc.getState().peerCount, page1CameraIds.length);
+
+  // Advance to Page 2: Mateo stays pinned, remaining 2 camera peers (cam-6, cam-7) must both connect
+  offeredIds.clear();
+  const page2Hud = runtime.bubblesHud.nextPage();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const page2CameraIds = page2Hud.visibleRemote
+    .filter((peer) => peer.camera === true)
+    .map((peer) => peer.id);
+  assert.equal(page2Hud.pageIndex, 1);
+  assert.equal(page2Hud.visibleRemote[0].id, audioPinnedId, 'Mateo stays pinned on page 2');
+  assert.deepEqual(page2CameraIds, [
+    '00000000-0000-4000-8000-000000000006',
+    '00000000-0000-4000-8000-000000000007',
+  ]);
+  assert.deepEqual(
+    [...offeredIds].sort(),
+    [...page2CameraIds].sort(),
+    'Page 2 WebRTC camera connections must match HUD visible camera peers when audio-only peer is pinned',
+  );
+  assert.equal(runtime.rtc.getState().peerCount, page2CameraIds.length);
+
+  // Narrow viewport (4 max -> 1 pinned + 3 unpinned per page): go back to page 0 then page 1
+  narrow = true;
+  runtime.bubblesHud.setPageIndex(0);
+  runtime.rtc.reconcilePeers();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  offeredIds.clear();
+  const narrowPage2Hud = runtime.bubblesHud.nextPage();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const narrowPage2CameraIds = narrowPage2Hud.visibleRemote
+    .filter((peer) => peer.camera === true)
+    .map((peer) => peer.id);
+  assert.equal(narrowPage2CameraIds.length, WEBCAM_MAX_REMOTE_EXPANDED_NARROW - 1);
+  assert.deepEqual(narrowPage2CameraIds, [
+    '00000000-0000-4000-8000-000000000004',
+    '00000000-0000-4000-8000-000000000005',
+    '00000000-0000-4000-8000-000000000006',
+  ]);
+  assert.equal(runtime.rtc.getState().peerCount, narrowPage2CameraIds.length);
+  assert.deepEqual([...offeredIds].sort(), [...narrowPage2CameraIds].sort());
+});
+
+test('HUD and WebRTC share mic-gated speaking and name/id tiebreakers across pages when peers share equal distances', async () => {
+  const mockDoc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+  const strip = createMockElement('section');
+
+  // All 8 camera peers sit at exact same distance (x: 3, north: 0), with conflicting ID vs Name order
+  // and a muted peer with stale speaking: true flag that must NOT outrank mic-on speakers or alphabetical peers.
+  const peerList = [
+    { id: '00000000-0000-4000-8000-000000000001', name: 'Zara', mic: false, speaking: true },
+    { id: '00000000-0000-4000-8000-000000000002', name: 'Yago', mic: true, speaking: true },
+    { id: '00000000-0000-4000-8000-000000000008', name: 'Ana', mic: true, speaking: false },
+    { id: '00000000-0000-4000-8000-000000000007', name: 'Beto', mic: true, speaking: false },
+    { id: '00000000-0000-4000-8000-000000000006', name: 'Clara', mic: true, speaking: false },
+    { id: '00000000-0000-4000-8000-000000000005', name: 'Diego', mic: true, speaking: false },
+    { id: '00000000-0000-4000-8000-000000000004', name: 'Elena', mic: true, speaking: false },
+    { id: '00000000-0000-4000-8000-000000000003', name: 'Elena', mic: true, speaking: false },
+  ];
+  const peers = new Map();
+  for (const p of peerList) {
+    peers.set(p.id, { ...p, x: 3, north: 0, floor: 0, camera: true });
+  }
+
+  const offeredIds = new Set();
+  const runtime = createWebcamRuntime({
+    strip,
+    getSelf: () => ({
+      id: '00000000-0000-4000-8000-000000000000',
+      name: 'Alma',
+      x: 0,
+      north: 0,
+      floor: 0,
+      camera: false,
+      mic: true,
+    }),
+    others: peers,
+    getVoice: () => null,
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    sendCameraState: () => true,
+    sendRtcSignal: (sig) => {
+      if (sig.type === 'rtc_offer') offeredIds.add(sig.targetId);
+      return true;
+    },
+    announcer: { announcePolite() {} },
+    t: (k) => MESSAGES_EN_WEBCAM[k] ?? k,
+    doc: mockDoc,
+    PeerConnection: FakeRTCPeerConnection,
+  });
+
+  // Expected order: Yago (mic+speaking), Ana, Beto, Clara, Diego, Elena (..003), Elena (..004), Zara (mic:false)
+  const page1 = runtime.bubblesHud.setGalleryExpanded(true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const expectedPage1 = [
+    '00000000-0000-4000-8000-000000000002', // Yago (mic-gated speaker)
+    '00000000-0000-4000-8000-000000000008', // Ana
+    '00000000-0000-4000-8000-000000000007', // Beto
+    '00000000-0000-4000-8000-000000000006', // Clara
+    '00000000-0000-4000-8000-000000000005', // Diego
+    '00000000-0000-4000-8000-000000000003', // Elena (id ..003 < ..004)
+  ];
+  assert.deepEqual(
+    page1.visibleRemote.map((p) => p.id),
+    expectedPage1,
+  );
+  assert.deepEqual([...offeredIds].sort(), [...expectedPage1].sort());
+
+  offeredIds.clear();
+  const page2 = runtime.bubblesHud.nextPage();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const expectedPage2 = [
+    '00000000-0000-4000-8000-000000000004', // Elena (..004)
+    '00000000-0000-4000-8000-000000000001', // Zara (muted speaking:true must not jump to page 1)
+  ];
+  assert.deepEqual(
+    page2.visibleRemote.map((p) => p.id),
+    expectedPage2,
+  );
+  assert.deepEqual([...offeredIds].sort(), [...expectedPage2].sort());
+});
+
+test('webcam-bubbles.css enforces aspect-safe top-aligned scrollable grid, sticky controls, and in-tile coarse-pointer self controls', () => {
+  const cssSource = readFileSync(new URL('../src/webcam-bubbles.css', import.meta.url), 'utf8');
+
+  assert.match(
+    cssSource,
+    /\.webcam-bubble-strip\[data-expanded="true"\]\s*\{[^}]*align-items:\s*start;[^}]*max-height:\s*calc\(100dvh - 140px\);[^}]*overflow-y:\s*auto;/,
+    'expanded gallery must align items to start, cap height to viewport, and scroll vertically',
+  );
+  assert.match(
+    cssSource,
+    /\.webcam-bubble-strip\[data-expanded="true"\]\s+\.webcam-bubble\[data-pinned="true"\]\s*\{[^}]*height:\s*auto;[^}]*aspect-ratio:\s*16 \/ 9;/,
+    'pinned tile in expanded gallery must use height: auto with 16/9 aspect ratio',
+  );
+  assert.match(
+    cssSource,
+    /\.webcam-gallery-controls\s*\{[^}]*position:\s*sticky;[^}]*bottom:\s*0;/,
+    'gallery pagination controls must stay sticky at bottom of scroll area',
+  );
+
+  const coarseStart = cssSource.indexOf('@media (pointer: coarse)');
+  assert.ok(coarseStart > 0, 'expected @media (pointer: coarse) block in webcam-bubbles.css');
+  const coarseCss = cssSource.slice(coarseStart);
+
+  assert.doesNotMatch(
+    coarseCss,
+    /left:\s*calc\(100%\s*\+/,
+    'coarse-pointer self controls must not be positioned outside the self tile',
+  );
+  assert.match(
+    coarseCss,
+    /\.webcam-bubble-strip\[data-expanded="true"\]\s+\.webcam-bubble-self\s*\{[^}]*overflow:\s*hidden;/,
+    'expanded coarse-pointer self tile must keep overflow: hidden',
+  );
+  assert.match(
+    coarseCss,
+    /\.webcam-bubble-self\s+\.webcam-bubble-actions\s*\{[^}]*right:\s*[^;]+;[^}]*left:\s*auto;/,
+    'coarse-pointer self controls must sit inside top-right bounds of the self tile',
+  );
+  assert.match(
+    coarseCss,
+    /\.webcam-bubble-action\s*\{[^}]*width:\s*var\(--touch-min\);[^}]*height:\s*var\(--touch-min\);/,
+    'coarse-pointer self controls must preserve 44px touch targets',
+  );
+});

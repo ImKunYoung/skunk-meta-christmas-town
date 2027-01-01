@@ -1,27 +1,13 @@
 """Core geometry primitives, Coco material palette, layout registry, and instanced archetypes."""
 import random
 from math import atan2, cos, pi, sin, sqrt
-from pathlib import Path
 
 import bpy
 
 SCENE = 'Coco · Ciudad de los Muertos'
 RNG = random.Random()
-PBR_TEXTURES_DIR = Path(__file__).resolve().parent.parent / 'public' / 'assets' / 'textures'
 PBR_UV_SCALE_METERS = 2.0
-
-PBR_TEXTURE_SETS = ('plaster', 'masonry', 'paving', 'wood', 'metal', 'fabric')
 SMOOTH_CREASE_ANGLE_RAD = (45.0 * pi / 180.0) + 1e-3
-
-# Decoded mean (roughness_g, metalness_b) of public/assets/textures/<set>/orm.webp
-PBR_ORM_MEANS = {
-    'plaster': (0.9836, 1.0),
-    'masonry': (0.9001, 1.0),
-    'paving': (0.8779, 1.0),
-    'wood': (0.8838, 1.0),
-    'metal': (0.9474, 0.9394),
-    'fabric': (0.9769, 1.0),
-}
 
 PALETTE_PBR_SET = {
     'basalt': 'masonry',
@@ -220,70 +206,6 @@ def rgb(hex_color):
     return tuple(linear((hex_color >> n) & 255) for n in (16, 8, 0)) + (1.0,)
 
 
-def _load_pbr_image(set_name, channel, colorspace):
-    key = f'CocoPBR_{set_name}_{channel}'
-    existing = bpy.data.images.get(key)
-    if existing is not None:
-        return existing
-    img_path = PBR_TEXTURES_DIR / set_name / f'{channel}.webp'
-    if img_path.exists() and hasattr(bpy.data.images, 'load'):
-        img = bpy.data.images.load(str(img_path), check_existing=True)
-        img.name = key
-    else:
-        img = bpy.data.images.new(key, width=4, height=4)
-        img.filepath = str(img_path)
-    if hasattr(img, 'colorspace_settings') and img.colorspace_settings is not None:
-        img.colorspace_settings.name = colorspace
-    return img
-
-
-def _bind_pbr_texture_set(mat, shader, col, roughness, pbr_set, metallic=0.0):
-    tree = mat.node_tree
-    nodes = tree.nodes
-    links = tree.links
-
-    albedo_node = nodes.new('ShaderNodeTexImage')
-    albedo_node.image = _load_pbr_image(pbr_set, 'albedo', 'sRGB')
-    mix_node = nodes.new('ShaderNodeMix')
-    mix_node.data_type = 'RGBA'
-    mix_node.blend_type = 'MULTIPLY'
-    mix_node.inputs['Factor'].default_value = 1.0
-    mix_node.inputs['A'].default_value = col
-    links.new(albedo_node.outputs['Color'], mix_node.inputs['B'])
-    links.new(mix_node.outputs['Result'], shader.inputs['Base Color'])
-
-    normal_tex = nodes.new('ShaderNodeTexImage')
-    normal_tex.image = _load_pbr_image(pbr_set, 'normal', 'Non-Color')
-    normal_map = nodes.new('ShaderNodeNormalMap')
-    normal_map.inputs['Strength'].default_value = 0.75 if pbr_set in ('masonry', 'paving') else 0.55
-    links.new(normal_tex.outputs['Color'], normal_map.inputs['Color'])
-    links.new(normal_map.outputs['Normal'], shader.inputs['Normal'])
-
-    orm_tex = nodes.new('ShaderNodeTexImage')
-    orm_tex.image = _load_pbr_image(pbr_set, 'orm', 'Non-Color')
-    sep = nodes.new('ShaderNodeSeparateColor')
-    links.new(orm_tex.outputs['Color'], sep.inputs['Color'])
-
-    rough_mean, metal_mean = PBR_ORM_MEANS.get(pbr_set, (1.0, 1.0))
-    rough_mul = nodes.new('ShaderNodeMath')
-    rough_mul.operation = 'MULTIPLY'
-    rough_mul.inputs[1].default_value = min(1.0, roughness / rough_mean) if rough_mean > 0.0 else roughness
-    links.new(sep.outputs['Green'], rough_mul.inputs[0])
-    links.new(rough_mul.outputs['Value'], shader.inputs['Roughness'])
-    if pbr_set == 'metal':
-        base_metal = metallic if metallic > 0.0 else 1.0
-        metal_mul = nodes.new('ShaderNodeMath')
-        metal_mul.operation = 'MULTIPLY'
-        metal_mul.inputs[1].default_value = min(1.0, base_metal / metal_mean) if metal_mean > 0.0 else base_metal
-        links.new(sep.outputs['Blue'], metal_mul.inputs[0])
-        links.new(metal_mul.outputs['Value'], shader.inputs['Metallic'])
-    else:
-        shader.inputs['Metallic'].default_value = metallic
-
-    # Expose shared PBR set identifier in glTF material.extras.pbrSet
-    mat['pbrSet'] = pbr_set
-
-
 def make_materials():
     materials = {}
     for name, spec in PALETTE.items():
@@ -300,7 +222,8 @@ def make_materials():
         shader.inputs['Metallic'].default_value = metallic
         pbr_set = PALETTE_PBR_SET.get(name)
         if pbr_set is not None:
-            _bind_pbr_texture_set(mat, shader, col, roughness, pbr_set, metallic)
+            # Expose shared PBR set identifier in glTF material.extras.pbrSet
+            mat['pbrSet'] = pbr_set
         if emission > 0:
             shader.inputs['Emission Color'].default_value = col
             shader.inputs['Emission Strength'].default_value = emission
@@ -738,7 +661,34 @@ def frame(x, y, angle):
     return lambda u, v, z: (x + u * c - v * s, y + u * s + v * c, z)
 
 
-def arch(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16, base=None):
+ARCH_COLUMN_PLINTH_SCALE = 1.22
+
+
+def place_arch_column(mesh, x, y, z, width, depth, height, shade, name='ac', angle=0.0, collide=True):
+    """Spawns an instanced ArchCol_<shade> column (or box fallback) and registers its plinth collider."""
+    use_inst = (
+        mesh.inst_col is not None
+        and mesh.archetypes is not None
+        and shade in mesh.archetypes.arch_columns
+    )
+    if use_inst:
+        mesh.spawn(mesh.archetypes.arch_columns[shade], name, (x, y, z), rot_z=angle, scale=(width, depth, height))
+    else:
+        mesh.box(x, y, z + height * 0.5, width, depth, height, shade, angle)
+    if collide and mesh.layout is not None:
+        plinth_scale = ARCH_COLUMN_PLINTH_SCALE if use_inst else 1.0
+        mesh.layout.block_obb(
+            x,
+            y,
+            width * plinth_scale * 0.5,
+            depth * plinth_scale * 0.5,
+            angle,
+            z,
+            z + height,
+        )
+
+
+def arch(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16, base=None, collide=True):
     angles = [pi - i * pi / segs for i in range(segs + 1)]
     inner = [(x + rx * cos(t), spring + rz * sin(t)) for t in angles]
     outer = [(x + (rx + width) * cos(t), spring + (rz + width) * sin(t)) for t in angles]
@@ -755,18 +705,10 @@ def arch(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16, base=None
         p1 = point(1.0, 0.0, 0.0)
         angle = atan2(p1[1] - p0[1], p1[0] - p0[0])
         leg_h = spring - base
-        use_inst = (
-            mesh.inst_col is not None
-            and mesh.archetypes is not None
-            and shade in mesh.archetypes.arch_columns
-        )
         for side in (-1, 1):
             u = x + side * (rx + width * 0.5)
             lx, ly, lz = point(u, 0.0, base)
-            if use_inst:
-                mesh.spawn(mesh.archetypes.arch_columns[shade], 'ac', (lx, ly, lz), rot_z=angle, scale=(width, depth, leg_h))
-            else:
-                mesh.box(lx, ly, base + leg_h * 0.5, width, depth, leg_h, shade, angle)
+            place_arch_column(mesh, lx, ly, lz, width, depth, leg_h, shade, name='ac', angle=angle, collide=collide)
 
 
 def fairy_strip(mesh, x0, y0, z0, x1, y1, z1, color='fuchsia', spacing=0.95, bulb_r=0.075):

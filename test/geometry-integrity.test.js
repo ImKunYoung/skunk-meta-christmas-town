@@ -95,6 +95,129 @@ test('ciudad.glb passes degenerate-triangle, positive-determinant, and walkable-
   }
 });
 
+test('every walkable Archetype | ArchCol_* node in ciudad.glb is covered by a merged navigation collider', () => {
+  const glbBuffer = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const jsonLen = glbBuffer.readUInt32LE(12);
+  const gltf = JSON.parse(glbBuffer.subarray(20, 20 + jsonLen).toString('utf8'));
+
+  const archColMeshes = new Map();
+  for (let i = 0; i < (gltf.meshes?.length ?? 0); i += 1) {
+    const name = gltf.meshes[i]?.name ?? '';
+    if (name.startsWith('Archetype | ArchCol_')) {
+      archColMeshes.set(i, name);
+    }
+  }
+  assert.ok(archColMeshes.size > 0, 'expected Archetype | ArchCol_* meshes in ciudad.glb');
+
+  function pointInsideCollider(x, north, zBottom, zTop) {
+    for (const b of district.boxes ?? []) {
+      if (
+        x >= b[0] &&
+        x <= b[1] &&
+        north >= b[2] &&
+        north <= b[3] &&
+        zTop > b[4] &&
+        zBottom < b[5]
+      ) {
+        return true;
+      }
+    }
+    for (const o of district.obbs ?? []) {
+      if (zTop <= o[6] || zBottom >= o[7]) continue;
+      const dx = x - o[0];
+      const dy = north - o[1];
+      const lx = dx * o[4] + dy * o[5];
+      const ly = -dx * o[5] + dy * o[4];
+      if (Math.abs(lx) <= o[2] && Math.abs(ly) <= o[3]) {
+        return true;
+      }
+    }
+    for (const c of district.circles ?? []) {
+      if (zTop <= c[3] || zBottom >= c[4]) continue;
+      if (Math.hypot(x - c[0], north - c[1]) <= c[2]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const walkableColumns = [];
+  const uncollided = [];
+  const standableCenters = [];
+
+  const localMat = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3();
+
+  function visitNode(nodeIdx, parentMat) {
+    const def = gltf.nodes[nodeIdx];
+    if (def.matrix) {
+      localMat.fromArray(def.matrix);
+    } else {
+      pos.fromArray(def.translation ?? [0, 0, 0]);
+      quat.fromArray(def.rotation ?? [0, 0, 0, 1]);
+      scl.fromArray(def.scale ?? [1, 1, 1]);
+      localMat.compose(pos, quat, scl);
+    }
+    const worldMat = parentMat.clone().multiply(localMat);
+
+    if (def.mesh !== undefined && archColMeshes.has(def.mesh)) {
+      const worldPos = new THREE.Vector3();
+      const worldQuat = new THREE.Quaternion();
+      const worldScale = new THREE.Vector3();
+      worldMat.decompose(worldPos, worldQuat, worldScale);
+
+      const navX = worldPos.x;
+      const navNorth = -worldPos.z;
+      const navFloor = worldPos.y;
+      const height = Math.abs(worldScale.y);
+      const resolvedFloor = floorAt(navX, navNorth, navFloor);
+      if (resolvedFloor !== undefined && Math.abs(resolvedFloor - navFloor) <= 0.25) {
+        const entry = {
+          nodeIdx,
+          mesh: archColMeshes.get(def.mesh),
+          x: Number(navX.toFixed(3)),
+          north: Number(navNorth.toFixed(3)),
+          floor: Number(resolvedFloor.toFixed(3)),
+        };
+        walkableColumns.push(entry);
+        if (!pointInsideCollider(navX, navNorth, navFloor, navFloor + height)) {
+          uncollided.push(entry);
+        }
+        if (canStand(navX, navNorth, resolvedFloor)) {
+          standableCenters.push(entry);
+        }
+      }
+    }
+
+    for (const childIdx of def.children ?? []) {
+      visitNode(childIdx, worldMat);
+    }
+  }
+
+  const identity = new THREE.Matrix4();
+  for (const rootIdx of gltf.scenes[gltf.scene ?? 0].nodes ?? []) {
+    visitNode(rootIdx, identity);
+  }
+
+  assert.equal(
+    walkableColumns.length,
+    21,
+    `expected 21 walkable Archetype | ArchCol_* nodes in ciudad.glb, found ${walkableColumns.length}`,
+  );
+  assert.equal(
+    uncollided.length,
+    0,
+    `found uncollided walkable Archetype | ArchCol_* nodes: ${JSON.stringify(uncollided)}`,
+  );
+  assert.equal(
+    standableCenters.length,
+    0,
+    `canStand returned true at Archetype | ArchCol_* centers: ${JSON.stringify(standableCenters)}`,
+  );
+});
+
 test('expansion overlays and runtime benches pass grounding, collider parity, winding, and determinant audits', () => {
   const grounding = auditOverlayAndBenchGrounding({
     overlays: district.overlays,
