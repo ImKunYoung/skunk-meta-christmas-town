@@ -429,6 +429,8 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button id="meeting-board-tool-rect" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="rect" aria-pressed="false" data-i18n="meeting.boardToolRect">Rect</button>
         <button id="meeting-board-tool-circle" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="circle" aria-pressed="false" data-i18n="meeting.boardToolCircle">Circle</button>
         <button id="meeting-board-tool-arrow" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="arrow" aria-pressed="false" data-i18n="meeting.boardToolArrow">Arrow</button>
+        <button id="meeting-board-tool-image" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-i18n="meeting.boardToolImage">Image</button>
+        <input id="meeting-board-image-input" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload whiteboard image" data-i18n-aria-label="meeting.boardImageInputAria" hidden tabindex="-1" />
       </div>
       <div class="meeting-board-colors" role="group" aria-label="Stroke colors" data-i18n-aria-label="meeting.boardColorsAria">
         <button type="button" class="meeting-board-swatch target-min reflow-btn" data-board-color="#3ce8c9" aria-pressed="true" aria-label="Mint cyan" data-i18n-aria-label="meeting.boardColorMint"><span class="meeting-board-swatch-dot" aria-hidden="true"></span></button>
@@ -471,6 +473,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </div>
     </div>
     <div id="meeting-board-stage" class="meeting-board-stage">
+      <div id="meeting-board-images-layer" class="meeting-board-images-layer" aria-hidden="true"></div>
       <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria" aria-describedby="meeting-board-hint"></canvas>
       <div id="meeting-board-items-layer" class="meeting-board-items-layer" role="group" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
       <div id="meeting-board-cursors-layer" class="meeting-board-cursors-layer" aria-hidden="true"></div>
@@ -489,7 +492,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </div>
     <div class="meeting-board-footer reflow-row">
       <p id="meeting-board-status" class="meeting-board-status" role="status" aria-live="polite" aria-atomic="true" data-state="synced">Shared board · Empty · Synced</p>
-      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Arrows to move · Space/Enter to draw · Hand tool or minimap + Arrows/Home to pan · Scroll or Space + drag to pan · Ctrl/Cmd + scroll to zoom</span>
+      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Paste (Ctrl+V) or drop PNG, JPEG, WebP · Arrows to move · Space/Enter to draw · Hand tool or minimap + Arrows/Home to pan · Scroll or Space + drag to pan · Ctrl/Cmd + scroll to zoom</span>
     </div>
   </div>
 </div>`;

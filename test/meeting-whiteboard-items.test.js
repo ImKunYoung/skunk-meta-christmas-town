@@ -24,7 +24,14 @@ import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-
 test('shared/meeting.js validates structured whiteboard items, sanitizes text, and caps items at 250', () => {
   assert.equal(MEETING_WHITEBOARD_MAX_ITEMS, 250);
   assert.equal(MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH, 160);
-  assert.deepEqual(MEETING_WHITEBOARD_ITEM_TYPES, ['sticky', 'text', 'rect', 'circle', 'arrow']);
+  assert.deepEqual(MEETING_WHITEBOARD_ITEM_TYPES, [
+    'sticky',
+    'text',
+    'rect',
+    'circle',
+    'arrow',
+    'image',
+  ]);
 
   // Text sanitization strips control chars and caps at 160
   const dirty = `  Hello\x00\u202e\r\nWorld\x07${'a'.repeat(200)}  `;

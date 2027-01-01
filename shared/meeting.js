@@ -25,7 +25,16 @@ const MEETING_SLIDE_SUBTITLE_MAX_LENGTH = 140;
 const MEETING_SLIDE_BULLET_MAX_LENGTH = 160;
 const MEETING_SLIDE_MAX_BULLETS = 6;
 export const MEETING_SLIDE_ALT_MAX_LENGTH = 200;
-const MEETING_DECK_ALLOWED_IMAGE_MIMES = Object.freeze(['image/png', 'image/jpeg', 'image/webp']);
+export const MEETING_DECK_ALLOWED_IMAGE_MIMES = Object.freeze([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+export const MEETING_WHITEBOARD_ALLOWED_IMAGE_MIMES = MEETING_DECK_ALLOWED_IMAGE_MIMES;
+export const MEETING_WHITEBOARD_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const MEETING_WHITEBOARD_ASSETS_MAX_ROOM_BYTES = 20 * 1024 * 1024;
+export const MEETING_WHITEBOARD_IMAGE_ALT_MAX_LENGTH = MEETING_SLIDE_ALT_MAX_LENGTH;
+export const MEETING_WHITEBOARD_IMAGE_MAX_DIM = 8192;
 
 export const MEETING_WHITEBOARD_MAX_STROKES = 600;
 export const MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE = 128;
@@ -64,6 +73,7 @@ export const MEETING_WHITEBOARD_ITEM_TYPES = Object.freeze([
   'rect',
   'circle',
   'arrow',
+  'image',
 ]);
 export const MEETING_WHITEBOARD_INTERACTION_TOOLS = Object.freeze([
   'select',
@@ -82,6 +92,7 @@ export const MEETING_WHITEBOARD_ITEM_DEFAULTS = Object.freeze({
   rect: Object.freeze({ w: 0.18, h: 0.16 }),
   circle: Object.freeze({ w: 0.16, h: 0.16 }),
   arrow: Object.freeze({ dx: 0.18, dy: 0 }),
+  image: Object.freeze({ w: 0.42, h: 0.32 }),
 });
 const MEETING_WHITEBOARD_ITEM_MIN_SIZE = 0.04;
 const MEETING_WHITEBOARD_MIN_WIDTH = 1;
@@ -107,6 +118,8 @@ const MARKDOWN_EM_STAR_RE = /\*([^*]+)\*/g;
 const MARKDOWN_EM_UNDER_RE = /_([^_]+)_/g;
 const SAFE_DECK_ASSET_URL_RE =
   /^\/api\/rooms\/[A-Za-z0-9._~%-]+\/meeting-spots\/[A-Za-z0-9._~%-]+\/deck\/[A-Za-z0-9-]+\/assets\/[A-Za-z0-9-]+$/;
+export const SAFE_WHITEBOARD_ASSET_URL_RE =
+  /^\/api\/rooms\/([A-Za-z0-9._~%-]+)\/meeting-spots\/([A-Za-z0-9._~%-]+)\/whiteboard\/assets\/([A-Za-z0-9-]+)$/;
 
 const CONTROL_CHARS_RE = /[\p{Cc}\p{Cf}]+/gu;
 const NOTES_DISALLOWED_CONTROL_RE = /(?:(?!\n)[\p{Cc}\p{Cf}])+/gu;
@@ -819,6 +832,25 @@ export function validateMeetingWhiteboardCursor(rawCursor, options = null) {
   };
 }
 
+export function isSafeMeetingWhiteboardAssetUrl(url) {
+  return typeof url === 'string' && SAFE_WHITEBOARD_ASSET_URL_RE.test(url.trim());
+}
+
+export function parseMeetingWhiteboardAssetUrl(url) {
+  if (typeof url !== 'string') return null;
+  const match = SAFE_WHITEBOARD_ASSET_URL_RE.exec(url.trim());
+  if (!match) return null;
+  return {
+    encodedRoomId: match[1],
+    encodedSpotId: match[2],
+    assetId: match[3],
+  };
+}
+
+export function normalizeMeetingWhiteboardImageAlt(value) {
+  return normalizePollText(value, MEETING_WHITEBOARD_IMAGE_ALT_MAX_LENGTH);
+}
+
 export function validateMeetingWhiteboardItem(rawItem) {
   if (!rawItem || typeof rawItem !== 'object') {
     return { ok: false, error: 'item_invalid' };
@@ -888,6 +920,58 @@ export function validateMeetingWhiteboardItem(rawItem) {
   }
   const w = roundNormalizedCoord(rawW);
   const h = roundNormalizedCoord(rawH);
+
+  if (type === 'image') {
+    const assetUrl = typeof rawItem.assetUrl === 'string' ? rawItem.assetUrl.trim() : '';
+    if (!SAFE_WHITEBOARD_ASSET_URL_RE.test(assetUrl)) {
+      return { ok: false, error: 'item_asset_url_invalid' };
+    }
+    const rawNatW = rawItem.naturalWidth;
+    const rawNatH = rawItem.naturalHeight;
+    if (
+      typeof rawNatW !== 'number' ||
+      typeof rawNatH !== 'number' ||
+      !Number.isFinite(rawNatW) ||
+      !Number.isFinite(rawNatH)
+    ) {
+      return { ok: false, error: 'item_dimensions_invalid' };
+    }
+    const naturalWidth = Math.round(rawNatW);
+    const naturalHeight = Math.round(rawNatH);
+    if (
+      naturalWidth < 1 ||
+      naturalWidth > MEETING_WHITEBOARD_IMAGE_MAX_DIM ||
+      naturalHeight < 1 ||
+      naturalHeight > MEETING_WHITEBOARD_IMAGE_MAX_DIM
+    ) {
+      return { ok: false, error: 'item_dimensions_invalid' };
+    }
+    if (rawItem.alt !== undefined && typeof rawItem.alt !== 'string') {
+      return { ok: false, error: 'item_alt_invalid' };
+    }
+    const alt = normalizeMeetingWhiteboardImageAlt(rawItem.alt ?? '');
+    return {
+      ok: true,
+      item: {
+        type: 'image',
+        x: roundNormalizedCoord(
+          Math.min(x, Math.max(MEETING_WHITEBOARD_WORLD_MIN, MEETING_WHITEBOARD_WORLD_MAX - w)),
+        ),
+        y: roundNormalizedCoord(
+          Math.min(y, Math.max(MEETING_WHITEBOARD_WORLD_MIN, MEETING_WHITEBOARD_WORLD_MAX - h)),
+        ),
+        w,
+        h,
+        color,
+        text,
+        assetUrl,
+        naturalWidth,
+        naturalHeight,
+        alt,
+      },
+    };
+  }
+
   return {
     ok: true,
     item: {
@@ -928,6 +1012,12 @@ export function validateMeetingWhiteboardItemPatch(rawPatch, existingItem) {
   } else {
     merged.w = rawPatch.w !== undefined ? rawPatch.w : existingItem.w;
     merged.h = rawPatch.h !== undefined ? rawPatch.h : existingItem.h;
+    if (existingItem.type === 'image') {
+      merged.assetUrl = existingItem.assetUrl;
+      merged.naturalWidth = existingItem.naturalWidth;
+      merged.naturalHeight = existingItem.naturalHeight;
+      merged.alt = rawPatch.alt !== undefined ? rawPatch.alt : (existingItem.alt ?? '');
+    }
   }
   return validateMeetingWhiteboardItem(merged);
 }

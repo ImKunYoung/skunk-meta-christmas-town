@@ -234,6 +234,19 @@ export const MESSAGES_EN_MEETING = {
   'meeting.boardToolRect': 'Rect',
   'meeting.boardToolCircle': 'Circle',
   'meeting.boardToolArrow': 'Arrow',
+  'meeting.boardToolImage': 'Image',
+  'meeting.boardImageInputAria': 'Upload whiteboard image',
+  'meeting.boardImageAltAria': 'Image alt text',
+  'meeting.boardImageAltPlaceholder': 'Describe image (alt text)…',
+  'meeting.boardImageDeleteAria': 'Delete selected image',
+  'meeting.boardImageUploading': 'Uploading image…',
+  'meeting.boardImageUploadFailed': 'Could not upload whiteboard image.',
+  'meeting.boardImageUnsupportedType': 'Only PNG, JPEG, and WebP images are supported.',
+  'meeting.boardImageTooLarge': 'Image is too large (max 5 MB).',
+  'meeting.boardImageStorageFull':
+    'Whiteboard image storage is full for this room. Clear or delete unused images.',
+  'meeting.boardImageLocked': 'Board is locked by presenter.',
+  'meeting.boardImageRateLimited': 'Uploading too fast. Please wait a moment.',
   'meeting.boardPagesAria': 'Whiteboard pages',
   'meeting.boardPageActionsAria': 'Active whiteboard page actions',
   'meeting.boardPageCount': '{count} / {max} pages',
@@ -283,7 +296,7 @@ export const MESSAGES_EN_MEETING = {
   'meeting.boardItemDeleteAria': 'Delete board item',
   'meeting.boardItemEditPlaceholder': 'Type note or label…',
   'meeting.boardKeyboardHint':
-    'Arrows to move · Space/Enter to draw · Hand tool or minimap + Arrows/Home to pan · Scroll or Space + drag to pan · Ctrl/Cmd + scroll to zoom',
+    'Paste (Ctrl+V) or drop PNG, JPEG, WebP · Arrows to move · Space/Enter to draw · Hand tool or minimap + Arrows/Home to pan · Scroll or Space + drag to pan · Ctrl/Cmd + scroll to zoom',
   'meeting.boardKeyboardPanAnnounce': 'Whiteboard view moved ({x}%, {y}%).',
   'meeting.boardKeyboardPanResetAnnounce': 'Whiteboard view reset to center.',
   'meeting.boardKeyboardStrokeStartedAnnounce':

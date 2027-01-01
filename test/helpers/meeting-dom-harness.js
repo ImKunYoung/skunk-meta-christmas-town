@@ -112,8 +112,11 @@ const BOARD_ITEMS_IDS = [
   'meeting-board-tool-rect',
   'meeting-board-tool-circle',
   'meeting-board-tool-arrow',
+  'meeting-board-tool-image',
+  'meeting-board-image-input',
   'meeting-board-add-center',
   'meeting-board-redo',
+  'meeting-board-images-layer',
   'meeting-board-items-layer',
 ];
 
