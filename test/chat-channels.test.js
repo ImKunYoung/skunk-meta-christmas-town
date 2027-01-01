@@ -723,24 +723,21 @@ test('createChatChannelStore groups DM partners by recency, tracks per-partner u
   assert.deepEqual(store.getUnreadCounts(), { room: 0, nearby: 0, dm: 0 });
 });
 
-test('parseSavedChatChannelMutes and serializeChatChannelMutes handle valid, missing, and malformed storage values', () => {
+test('parseSavedChatChannelMutes and serializeChatChannelMutes persist only channel mutes and drop legacy dmPartners', () => {
   assert.deepEqual(parseSavedChatChannelMutes(null), {
     room: false,
     nearby: false,
     dm: false,
-    dmPartners: [],
   });
   assert.deepEqual(parseSavedChatChannelMutes('{not-valid-json'), {
     room: false,
     nearby: false,
     dm: false,
-    dmPartners: [],
   });
   assert.deepEqual(parseSavedChatChannelMutes('123'), {
     room: false,
     nearby: false,
     dm: false,
-    dmPartners: [],
   });
 
   const serialized = serializeChatChannelMutes({
@@ -749,21 +746,30 @@ test('parseSavedChatChannelMutes and serializeChatChannelMutes handle valid, mis
     dm: true,
     dmPartners: ['p1', 'p2', 'p1', '', 42],
   });
+  assert.deepEqual(JSON.parse(serialized), {
+    room: true,
+    nearby: false,
+    dm: true,
+  });
   assert.deepEqual(parseSavedChatChannelMutes(serialized), {
     room: true,
     nearby: false,
     dm: true,
-    dmPartners: ['p1', 'p2'],
   });
 });
 
-test('createChatChannelStore tracks per-channel and per-DM mutes and excludes muted channels from unmuted unread totals', () => {
+test('createChatChannelStore drops legacy dmPartners on load, tracks session DM mutes, supports clearMutedDmPartners, and clears on reset', () => {
   const store = createChatChannelStore({
-    initialMutes: JSON.stringify({ room: true, nearby: false, dm: false, dmPartners: ['p-elena'] }),
+    initialMutes: JSON.stringify({ room: true, nearby: false, dm: false, dmPartners: ['p-stale'] }),
   });
 
   assert.equal(store.isChannelMuted('room'), true);
   assert.equal(store.isChannelMuted('nearby'), false);
+  assert.equal(store.isDmPartnerMuted('p-stale'), false);
+  assert.deepEqual(store.getMuteState().dmPartners, []);
+
+  // Mute an active DM partner in session memory
+  store.setDmPartnerMuted('p-elena', true);
   assert.equal(store.isDmPartnerMuted('p-elena'), true);
   assert.equal(store.isDmPartnerMuted('p-mateo'), false);
   assert.equal(store.hasAnyMuted(), true);
@@ -815,6 +821,24 @@ test('createChatChannelStore tracks per-channel and per-DM mutes and excludes mu
   store.setDmPartnerMuted('p-elena', false);
   assert.equal(store.getUnmutedUnreadTotal(), 4);
   assert.equal(store.hasAnyMuted(), false);
+
+  // clearMutedDmPartners clears all session DM mutes at once
+  store.setDmPartnerMuted('p-elena', true);
+  store.setDmPartnerMuted('p-mateo', true);
+  assert.deepEqual(store.getMuteState().dmPartners, ['p-elena', 'p-mateo']);
+  const cleared = store.clearMutedDmPartners();
+  assert.equal(cleared.changed, true);
+  assert.equal(cleared.clearedCount, 2);
+  assert.deepEqual(store.getMuteState().dmPartners, []);
+  assert.equal(store.hasAnyMuted(), false);
+  assert.equal(store.clearMutedDmPartners().changed, false);
+
+  // reset() clears ephemeral mutedDmPartners while preserving durable channel mutes
+  store.setChannelMuted('nearby', true);
+  store.setDmPartnerMuted('p-elena', true);
+  store.reset();
+  assert.deepEqual(store.getMuteState().dmPartners, []);
+  assert.equal(store.isChannelMuted('nearby'), true);
 });
 
 test('createChatTabsController dims muted tab badges and updates localized muted aria labels', () => {

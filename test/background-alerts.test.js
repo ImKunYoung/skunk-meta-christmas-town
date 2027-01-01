@@ -607,7 +607,23 @@ test('recordBackgroundChat filters muted channels and DMs while preserving direc
   assert.equal(h.doc.title, 'Coco · Land of the Dead');
   assert.equal(h.notifications.length, 0);
 
-  // Direct @mention bypasses channel mute when global chatAlertsEnabled is true and not DND
+  // Muted DM stays silenced even when it contains a direct @self mention
+  assert.equal(
+    h.controller.recordBackgroundChat({
+      id: 'peer-1',
+      name: 'Elena',
+      text: 'Muted DM ping @Luna',
+      dm: true,
+      hasSelfMention: true,
+      chatAlertsEnabled: true,
+      isMuted: true,
+    }),
+    false,
+  );
+  assert.equal(h.doc.title, 'Coco · Land of the Dead');
+  assert.equal(h.notifications.length, 0);
+
+  // Direct @mention bypasses channel mute on public channels when global chatAlertsEnabled is true and not DND
   const mentionRes = h.controller.recordBackgroundChat({
     id: 'peer-2',
     name: 'Mateo',

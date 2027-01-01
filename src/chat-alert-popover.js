@@ -46,6 +46,10 @@ export const CHAT_ALERT_POPOVER_HTML = `<div id="chat-alert-popover" class="chat
       <button type="button" id="chat-alert-switch-dm" class="chat-alert-switch" role="switch" aria-checked="true" data-alert-switch="dm" aria-label="DMs" data-i18n-aria-label="chat.tabDm"><span class="chat-alert-switch-knob" aria-hidden="true"></span></button>
     </div>
   </div>
+  <div id="chat-alert-muted-dms" class="chat-alert-popover-footer" hidden>
+    <span id="chat-alert-muted-dms-count" class="chat-alert-muted-dms-count"></span>
+    <button type="button" id="chat-alert-unmute-dms" class="chat-alert-unmute-dms" data-alert-action="unmute-dms" data-i18n="chat.alertUnmuteAllDms">Unmute all</button>
+  </div>
 </div>`;
 
 export function mountChatAlertPopover(chatHeader = null, doc = document) {
@@ -69,12 +73,16 @@ export function createChatAlertPopoverController({
   getState = () => ({ enabled: true, room: false, nearby: false, dm: false, dmPartners: [] }),
   onToggleGlobal = () => {},
   onToggleChannel = () => {},
+  onClearMutedDms = () => {},
 } = {}) {
   if (!popover) return null;
   const badgeEl = popover.querySelector?.('#chat-alert-popover-badge') ?? null;
   const titleEl = popover.querySelector?.('.chat-alert-popover-title') ?? null;
   const allSwitch = popover.querySelector?.('[data-alert-switch="all"]') ?? null;
   const allLabel = popover.querySelector?.('[data-alert-row="all"] .chat-alert-row-label') ?? null;
+  const mutedDmsRow = popover.querySelector?.('#chat-alert-muted-dms') ?? null;
+  const mutedDmsCountEl = popover.querySelector?.('#chat-alert-muted-dms-count') ?? null;
+  const unmuteDmsBtn = popover.querySelector?.('#chat-alert-unmute-dms') ?? null;
   const channelRows = CHANNELS.map((ch) => ({
     ...ch,
     row: popover.querySelector?.(`[data-alert-row="${ch.id}"]`) ?? null,
@@ -138,9 +146,70 @@ export function createChatAlertPopoverController({
         ch.toggle.disabled = !globalOn;
       }
     }
+    const mutedDmCount = Array.isArray(state.dmPartners) ? state.dmPartners.length : 0;
+    if (mutedDmsRow) {
+      mutedDmsRow.hidden = mutedDmCount === 0;
+    }
+    if (mutedDmsCountEl) {
+      mutedDmsCountEl.textContent =
+        mutedDmCount > 0 ? t('chat.alertMutedDmsCount', { count: mutedDmCount }) : '';
+    }
+    if (unmuteDmsBtn) {
+      unmuteDmsBtn.textContent = t('chat.alertUnmuteAllDms');
+    }
+  }
+
+  function clampToViewport() {
+    if (popover.hidden) return;
+    if (popover.style) {
+      popover.style.transform = '';
+    }
+    if (
+      typeof popover.getBoundingClientRect !== 'function' ||
+      typeof window === 'undefined' ||
+      !Number.isFinite(window.innerWidth) ||
+      window.innerWidth <= 0
+    ) {
+      return;
+    }
+    const rect = popover.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const margin = 8;
+    const maxRight = window.innerWidth - margin;
+    let dx = 0;
+    if (rect.left < margin) {
+      dx = margin - rect.left;
+      if (rect.right + dx > maxRight) {
+        dx = Math.max(margin - rect.left, maxRight - rect.right);
+      }
+    } else if (rect.right > maxRight) {
+      dx = maxRight - rect.right;
+      if (rect.left + dx < margin) {
+        dx = margin - rect.left;
+      }
+    }
+    if (dx !== 0 && popover.style) {
+      popover.style.transform = `translateX(${Math.round(dx)}px)`;
+    }
+  }
+
+  function handleResize() {
+    if (!popover.hidden) {
+      clampToViewport();
+    }
   }
 
   function handleClick(event) {
+    const actionBtn = event?.target?.closest?.('[data-alert-action]');
+    if (actionBtn && !actionBtn.disabled) {
+      event.stopPropagation?.();
+      if (actionBtn.dataset?.alertAction === 'unmute-dms') {
+        onClearMutedDms();
+        sync();
+        allSwitch?.focus?.({ preventScroll: true });
+      }
+      return;
+    }
     const btn = event?.target?.closest?.('[data-alert-switch]');
     if (!btn || btn.disabled) return;
     event.stopPropagation?.();
@@ -155,22 +224,33 @@ export function createChatAlertPopoverController({
   }
 
   popover.addEventListener?.('click', handleClick);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', handleResize);
+  }
   sync();
 
   return {
     element: popover,
     sync,
+    clampToViewport,
     isOpen: () => !popover.hidden,
     open: () => {
       sync();
       popover.hidden = false;
+      clampToViewport();
       allSwitch?.focus?.({ preventScroll: true });
     },
     close: () => {
       popover.hidden = true;
+      if (popover.style) {
+        popover.style.transform = '';
+      }
     },
     destroy: () => {
       popover.removeEventListener?.('click', handleClick);
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('resize', handleResize);
+      }
     },
   };
 }

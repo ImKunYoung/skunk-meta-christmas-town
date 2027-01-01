@@ -1782,9 +1782,16 @@ export function createHudSession(bridge) {
   let lastEmoteFeedbackReason = null;
   let lastEmoteFeedbackAt = -Infinity;
   const EMOTE_OFFLINE_FEEDBACK_DEDUPE_MS = 2500;
+  const rawSavedChatMutes = readStorage(AUDIO_STORAGE_KEYS.chatChannelMutes);
   const chatChannels = createChatChannelStore({
-    initialMutes: readStorage(AUDIO_STORAGE_KEYS.chatChannelMutes),
+    initialMutes: rawSavedChatMutes,
   });
+  if (rawSavedChatMutes?.includes('dmPartners')) {
+    writeStorage(
+      AUDIO_STORAGE_KEYS.chatChannelMutes,
+      serializeChatChannelMutes(chatChannels.getMuteState()),
+    );
+  }
   let lastAnnouncedUnreadCount = 0;
   let chatTarget = null;
   let deferDmChipSync = false;
@@ -2747,16 +2754,8 @@ export function createHudSession(bridge) {
     { name: 'chat-recipient-picker' },
   );
 
-  function toggleRecipientPopover(opener = null) {
-    if (chatRecipientPicker) {
-      chatRecipientPicker.toggle(opener);
-      return;
-    }
-    void ensureChatRecipientPicker().then((picker) => {
-      if (!picker) return;
-      if (chatTarget) picker.renderChips(getChatTargetRecipients(chatTarget));
-      picker.open(opener);
-    });
+  function toggleRecipientPopover(opener = null, reason = 'programmatic') {
+    overlayManager.toggle('chat-recipient-popover', { opener, reason });
   }
 
   function renderChatTarget() {
@@ -2916,7 +2915,12 @@ export function createHudSession(bridge) {
       typeof runChatDraftTransition === 'function' ? runChatDraftTransition : (fn) => fn();
     runTransition(() => {
       const hadTarget = chatTarget !== null;
-      if (typeof chatRecipientPicker !== 'undefined') {
+      if (typeof overlayManager !== 'undefined') {
+        overlayManager.close('chat-recipient-popover', {
+          reason: 'programmatic',
+          restoreFocus: false,
+        });
+      } else if (typeof chatRecipientPicker !== 'undefined') {
         chatRecipientPicker?.close({ restoreFocus: false });
       }
       if (localTypingActive && hadTarget) {
@@ -6587,6 +6591,35 @@ export function createHudSession(bridge) {
     releaseHudFocus,
   });
 
+  let pendingRecipientPopoverOpen = false;
+  const chatRecipientOverlay = overlayManager.register('chat-recipient-popover', {
+    element: null,
+    trigger: chatDmAdd,
+    triggerSelector: '#chat-target-add',
+    fallbackTrigger: chatInput,
+    isOpen: () => Boolean(pendingRecipientPopoverOpen || chatRecipientPicker?.isOpen?.()),
+    open: ({ opener = null } = {}) => {
+      if (chatRecipientPicker) {
+        chatRecipientPicker.open(opener);
+        chatRecipientOverlay.element = chatRecipientPicker.getElement?.() ?? null;
+      } else {
+        pendingRecipientPopoverOpen = true;
+        void ensureChatRecipientPicker().then((picker) => {
+          if (!pendingRecipientPopoverOpen) return;
+          pendingRecipientPopoverOpen = false;
+          if (!picker) return;
+          if (chatTarget) picker.renderChips(getChatTargetRecipients(chatTarget));
+          picker.open(opener);
+          chatRecipientOverlay.element = picker.getElement?.() ?? null;
+        });
+      }
+    },
+    close: ({ restoreFocus = false } = {}) => {
+      pendingRecipientPopoverOpen = false;
+      chatRecipientPicker?.close({ restoreFocus });
+    },
+  });
+
   let chatEmojiPopover = null;
   const chatEmojiOverlay = overlayManager.register('chat-emoji-popover', {
     element: chatEmojiPopover,
@@ -9599,7 +9632,13 @@ export function createHudSession(bridge) {
       messageHasGroupMention = groupMention;
       messageGroupMentionKind = groupKind;
       const isMentioned = selfMention || groupMention;
-      if (!chatBody.hidden && (dm || isMentioned)) {
+      const isMessageMuted = chatChannels.isMessageMuted({
+        channel: storeResult.channel,
+        partnerId: storeResult.partnerId,
+      });
+      const isDmChannel = storeResult.channel === 'dm' || Boolean(dm);
+      const allowMutedSelfMention = !isDmChannel && selfMention;
+      if (!chatBody.hidden && (dm || isMentioned) && (!isMessageMuted || allowMutedSelfMention)) {
         const announceKey = dm
           ? 'chat.dmReceivedAnnounce'
           : selfMention
@@ -9609,13 +9648,9 @@ export function createHudSession(bridge) {
               : 'chat.groupMentionRoomAnnounce';
         announcer.announcePolite(t(announceKey, { name: name ?? '' }));
       }
-      const isMessageMuted = chatChannels.isMessageMuted({
-        channel: storeResult.channel,
-        partnerId: storeResult.partnerId,
-      });
       if (chatAlertsEnabled && !quietMode && self?.status !== 'busy') {
         const kind = isMessageMuted
-          ? selfMention
+          ? allowMutedSelfMention
             ? 'mention'
             : null
           : dm
@@ -10306,6 +10341,7 @@ export function createHudSession(bridge) {
     }
     renderedChatKeys.clear();
     chatImageController?.reset();
+    chatMuteUi.syncAlertButton();
     syncChatTabBadges();
     if (clearOfflineOutbox) {
       outbox.clear();
@@ -11483,6 +11519,9 @@ export function createHudSession(bridge) {
           const departed = others.get(packet.id);
           others.delete(packet.id);
           invalidateMentionNamesCache();
+          if (chatChannels.isDmPartnerMuted(packet.id)) {
+            chatMuteUi.setDmPartnerMuted(packet.id, false, { persist: false, announce: false });
+          }
           presenceCountdownController.forgetPeer(packet.id);
           if (departed?.statusExpiresAt !== null && departed?.statusExpiresAt !== undefined) {
             scheduleStatusExpiryTimer();
@@ -12092,13 +12131,15 @@ export function createHudSession(bridge) {
   });
   chatDmAdd?.addEventListener('click', (event) => {
     event.stopPropagation();
-    toggleRecipientPopover(chatDmAdd);
+    const reason = event.detail === 0 ? 'keyboard' : 'programmatic';
+    toggleRecipientPopover(chatDmAdd, reason);
   });
   chatTargetChips?.addEventListener('click', (event) => {
     const addBtn = event.target?.closest?.('#chat-target-add');
     if (addBtn && chatTargetChips.contains(addBtn)) {
       event.stopPropagation();
-      toggleRecipientPopover(addBtn);
+      const reason = event.detail === 0 ? 'keyboard' : 'programmatic';
+      toggleRecipientPopover(addBtn, reason);
       return;
     }
     const removeBtn = event.target?.closest?.('[data-remove-recipient-id]');
