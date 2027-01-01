@@ -22,11 +22,14 @@ import {
 } from '../scripts/optimize-city-glb.js';
 import district from '../shared/district.json' with { type: 'json' };
 import {
+  applyAltitudeFogToCity,
   CITY_TRIPLANAR_CACHE_KEY,
   CITY_TRIPLANAR_QUALITY,
   createCityFarLodController,
   disposeCityTriplanarLuts,
   getCityTriplanarLuts,
+  getCityTriplanarLutsAsync,
+  hasCachedCityTriplanarLuts,
   isEligibleTriplanarMaterial,
   optimizeInstancingAsync,
   SHARED_CITY_TRIPLANAR_UNIFORMS,
@@ -4423,4 +4426,251 @@ test('art/coco_geom.py declares explicit roughness on all 73 PALETTE entries and
     [],
     `expected all PALETTE entries to declare explicit roughness, missing: ${missingRoughness.join(', ')}`,
   );
+});
+
+test('getCityTriplanarLutsAsync yields across row bands, matches synchronous LUT texels identically, shares cache, and aborts cleanly on mid-yield disposal', async () => {
+  disposeCityTriplanarLuts();
+  const syncLuts = getCityTriplanarLuts();
+  const expectedNoise = Buffer.from(syncLuts.noiseLut.image.data);
+  const expectedNormal = Buffer.from(syncLuts.normalLut.image.data);
+
+  disposeCityTriplanarLuts();
+  assert.equal(hasCachedCityTriplanarLuts(), false);
+
+  let yieldCount = 0;
+  const asyncLuts = await getCityTriplanarLutsAsync({
+    frameBudgetMs: 0,
+    rowBandSize: 16,
+    yieldFrame: () => {
+      yieldCount++;
+      return Promise.resolve();
+    },
+  });
+
+  assert.ok(asyncLuts, 'expected async LUT bundle');
+  assert.ok(
+    yieldCount >= 16,
+    `expected getCityTriplanarLutsAsync to yield across row bands (>=16 yields), got ${yieldCount}`,
+  );
+  assert.equal(hasCachedCityTriplanarLuts(), true);
+  assert.strictEqual(
+    getCityTriplanarLuts(),
+    asyncLuts,
+    'sync getCityTriplanarLuts must share cache with async builder',
+  );
+  assert.equal(
+    Buffer.compare(Buffer.from(asyncLuts.noiseLut.image.data), expectedNoise),
+    0,
+    'async noise LUT texels must be byte-for-byte identical to synchronous build',
+  );
+  assert.equal(
+    Buffer.compare(Buffer.from(asyncLuts.normalLut.image.data), expectedNormal),
+    0,
+    'async normal LUT texels must be byte-for-byte identical to synchronous build',
+  );
+
+  // Mid-yield disposal must abort cleanly without populating cache or leaking textures
+  disposeCityTriplanarLuts();
+  let disposalYields = 0;
+  const aborted = await getCityTriplanarLutsAsync({
+    frameBudgetMs: 0,
+    rowBandSize: 32,
+    yieldFrame: () => {
+      disposalYields++;
+      if (disposalYields === 2) {
+        disposeCityTriplanarLuts();
+      }
+      return Promise.resolve();
+    },
+  });
+  assert.equal(aborted, null, 'mid-yield disposeCityTriplanarLuts must abort async build cleanly');
+  assert.equal(
+    hasCachedCityTriplanarLuts(),
+    false,
+    'aborted async build must not populate cachedTriplanarLuts',
+  );
+});
+
+test('low graphics preset zeroes triplanar uniforms and skips triplanar LUT allocation during optimizeInstancingAsync', async () => {
+  assert.equal(CITY_TRIPLANAR_QUALITY.low.detailStrength, 0);
+  assert.equal(CITY_TRIPLANAR_QUALITY.low.normalStrength, 0);
+
+  syncCityTriplanarQuality('low', 8);
+  assert.equal(SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value, 0);
+  assert.equal(SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value, 0);
+
+  disposeCityTriplanarLuts();
+  assert.equal(hasCachedCityTriplanarLuts(), false);
+
+  const boxGeo = new THREE.BoxGeometry(2, 2, 2);
+  const lowRoot = new THREE.Group();
+  lowRoot.add(
+    new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({ name: 'low-a', color: 0xc8b89a })),
+    new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({ name: 'low-b', color: 0x9c8b70 })),
+  );
+
+  await optimizeInstancingAsync(lowRoot, { graphicsPreset: 'low' });
+  assert.equal(
+    hasCachedCityTriplanarLuts(),
+    false,
+    'starting optimizeInstancingAsync on low preset must not allocate triplanar LUTs',
+  );
+  lowRoot.traverse((obj) => {
+    if (obj.isBatchedMesh) {
+      assert.equal(obj.material.userData?.cityTriplanarShaderApplied, undefined);
+    }
+  });
+
+  // High preset with zero eligible untextured batches must also skip LUT allocation
+  const ineligibleRoot = new THREE.Group();
+  ineligibleRoot.add(
+    new THREE.Mesh(
+      boxGeo,
+      new THREE.MeshStandardMaterial({
+        name: 'emissive-only',
+        color: 0xffaa22,
+        emissive: 0xffaa22,
+        emissiveIntensity: 1.5,
+      }),
+    ),
+    new THREE.Mesh(
+      boxGeo,
+      new THREE.MeshStandardMaterial({
+        name: 'transparent-only',
+        color: 0x88ccff,
+        transparent: true,
+        opacity: 0.5,
+      }),
+    ),
+  );
+  await optimizeInstancingAsync(ineligibleRoot, { graphicsPreset: 'high' });
+  assert.equal(
+    hasCachedCityTriplanarLuts(),
+    false,
+    'optimizeInstancingAsync with no eligible untextured batches must not allocate triplanar LUTs',
+  );
+
+  syncCityTriplanarQuality('high', 8);
+  boxGeo.dispose();
+});
+
+test('optimizeInstancingAsync yields LUT baking and shares world-position varyings across PBR+fog and triplanar+fog batches on ciudad.glb', async () => {
+  disposeCityTriplanarLuts();
+  const { city } = reconstructCiudadScene();
+  const pbr = createCityPbrManager({
+    renderer: { capabilities: { getMaxAnisotropy: () => 8 } },
+    maxAnisotropy: 8,
+  });
+  await pbr.applyToScene(city);
+
+  let yieldCount = 0;
+  await optimizeInstancingAsync(city, {
+    frameBudgetMs: 12,
+    graphicsPreset: 'high',
+    yieldFrame: () => {
+      yieldCount++;
+      return new Promise((resolve) => setTimeout(resolve, 0));
+    },
+  });
+  applyAltitudeFogToCity(city, { value: 1 });
+
+  assert.equal(hasCachedCityTriplanarLuts(), true);
+  assert.ok(
+    yieldCount >= 2,
+    `expected multi-slice yielding during optimizeInstancingAsync, got ${yieldCount}`,
+  );
+
+  let pbrBatchCount = 0;
+  let triplanarBatchCount = 0;
+  let standaloneFogBatchCount = 0;
+
+  city.traverse((obj) => {
+    if (!obj.isBatchedMesh || !obj.material) return;
+    const mat = obj.material;
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    mat.onBeforeCompile(shader, null);
+
+    const worldTransformChains = (shader.vertexShader.match(/batchingMatrix \*/g) ?? []).length;
+    const hasCocoWorldPos = /varying vec3 vCocoWorldPos;/.test(shader.vertexShader);
+    const hasTriWorldPos = /varying vec3 vTriWorldPos;/.test(shader.vertexShader);
+    const hasFogWorldY = /varying float vFogWorldY;/.test(shader.vertexShader);
+    const worldPosVaryingFloats =
+      (hasCocoWorldPos ? 3 : 0) + (hasTriWorldPos ? 3 : 0) + (hasFogWorldY ? 1 : 0);
+
+    if (mat.userData?.pbrWorldSpaceShaderApplied) {
+      pbrBatchCount++;
+      assert.equal(
+        worldTransformChains,
+        1,
+        `PBR batch "${obj.name}" must run exactly 1 world-position transform chain, got ${worldTransformChains}`,
+      );
+      assert.equal(
+        worldPosVaryingFloats,
+        3,
+        `PBR batch "${obj.name}" must emit 3 world-position varying floats, got ${worldPosVaryingFloats}`,
+      );
+      assert.equal(hasFogWorldY, false, `PBR batch "${obj.name}" must not declare vFogWorldY`);
+      assert.ok(
+        shader.fragmentShader.includes('float fogWorldY = vCocoWorldPos.y;'),
+        `PBR batch "${obj.name}" must read vCocoWorldPos.y for fog height`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('smoothstep( 14.0, 62.0, fogWorldY )'),
+        `PBR batch "${obj.name}" altitude fog must read shared fogWorldY`,
+      );
+    } else if (mat.userData?.cityTriplanarShaderApplied) {
+      triplanarBatchCount++;
+      assert.equal(
+        worldTransformChains,
+        1,
+        `triplanar batch "${obj.name}" must run exactly 1 world-position transform chain, got ${worldTransformChains}`,
+      );
+      assert.equal(
+        worldPosVaryingFloats,
+        3,
+        `triplanar batch "${obj.name}" must emit 3 world-position varying floats, got ${worldPosVaryingFloats}`,
+      );
+      assert.equal(
+        hasFogWorldY,
+        false,
+        `triplanar batch "${obj.name}" must not declare vFogWorldY`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('float fogWorldY = vTriWorldPos.y;'),
+        `triplanar batch "${obj.name}" must read vTriWorldPos.y for fog height`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('smoothstep( 14.0, 62.0, fogWorldY )'),
+        `triplanar batch "${obj.name}" altitude fog must read shared fogWorldY`,
+      );
+    } else if (mat.fog !== false) {
+      standaloneFogBatchCount++;
+      assert.equal(
+        hasFogWorldY,
+        true,
+        `non-PBR/non-triplanar batch "${obj.name}" must still emit vFogWorldY`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('float fogWorldY = vFogWorldY;'),
+        `non-PBR/non-triplanar batch "${obj.name}" must read vFogWorldY for fog height`,
+      );
+    }
+  });
+
+  assert.ok(pbrBatchCount > 100, `expected >100 PBR batches on ciudad.glb, got ${pbrBatchCount}`);
+  assert.equal(
+    triplanarBatchCount,
+    5,
+    `expected 5 triplanar batches on ciudad.glb, got ${triplanarBatchCount}`,
+  );
+  assert.ok(
+    standaloneFogBatchCount > 0,
+    `expected standalone fog batches on ciudad.glb, got ${standaloneFogBatchCount}`,
+  );
+
+  pbr.dispose();
 });

@@ -4,11 +4,18 @@ import { parseGraphicsPreset } from './graphics.js';
 
 export const CITY_TRIPLANAR_LUT_SIZE = 256;
 export const CITY_TRIPLANAR_CACHE_KEY = 'city-triplanar-lut-v1';
+const DEFAULT_TRIPLANAR_FRAME_BUDGET_MS = 12;
+const DEFAULT_TRIPLANAR_ROW_BAND_SIZE = 4;
+
+const nextPaint = () =>
+  typeof globalThis.requestAnimationFrame === 'function'
+    ? new Promise((resolve) => globalThis.requestAnimationFrame(resolve))
+    : new Promise((resolve) => setTimeout(resolve, 0));
 
 export const CITY_TRIPLANAR_QUALITY = Object.freeze({
   low: Object.freeze({
-    detailStrength: 0.55,
-    normalStrength: 0.16,
+    detailStrength: 0,
+    normalStrength: 0,
     microFadeStart: 12.0,
     microFadeEnd: 48.0,
     macroFadeStart: 60.0,
@@ -53,7 +60,20 @@ export const SHARED_CITY_TRIPLANAR_UNIFORMS = Object.freeze({
 });
 
 let cachedTriplanarLuts = null;
+let pendingTriplanarLutsPromise = null;
+let triplanarBuildGeneration = 0;
 let syncedAnisotropy = CITY_TRIPLANAR_QUALITY.medium.anisotropy;
+
+export function isTriplanarEnabledForPreset(preset = 'high', { softwareRenderer = false } = {}) {
+  if (softwareRenderer) return false;
+  const key = parseGraphicsPreset(preset);
+  const tier = CITY_TRIPLANAR_QUALITY[key] ?? CITY_TRIPLANAR_QUALITY.high;
+  return tier.detailStrength > 0.001 || tier.normalStrength > 0.001;
+}
+
+export function hasCachedCityTriplanarLuts() {
+  return Boolean(cachedTriplanarLuts);
+}
 
 function hash2PeriodicFast(ix, iy, period, seed) {
   const x = ((ix % period) + period) % period;
@@ -121,34 +141,57 @@ function configureTriplanarLut(texture, name) {
   return texture;
 }
 
-function buildCityTriplanarLuts(size = CITY_TRIPLANAR_LUT_SIZE) {
+function createTriplanarBuildState(size = CITY_TRIPLANAR_LUT_SIZE) {
   const texelCount = size * size;
-  const noiseData = new Uint8Array(texelCount * 4);
-  const normalData = new Uint8Array(texelCount * 4);
-  const heightField = new Float32Array(texelCount);
+  return {
+    size,
+    noiseData: new Uint8Array(texelCount * 4),
+    normalData: new Uint8Array(texelCount * 4),
+    heightField: new Float32Array(texelCount),
+    t4: buildPeriodicOctaveTable(size, 4),
+    t8: buildPeriodicOctaveTable(size, 8),
+    t16: buildPeriodicOctaveTable(size, 16),
+    t32: buildPeriodicOctaveTable(size, 32),
+    t64: buildPeriodicOctaveTable(size, 64),
+    fG0: buildPeriodicNoiseGrid(8, 11),
+    fG1: buildPeriodicNoiseGrid(16, 12),
+    fG2: buildPeriodicNoiseGrid(32, 13),
+    fG3: buildPeriodicNoiseGrid(64, 14),
+    mG0: buildPeriodicNoiseGrid(4, 47),
+    mG1: buildPeriodicNoiseGrid(8, 48),
+    mG2: buildPeriodicNoiseGrid(16, 49),
+    gG0: buildPeriodicNoiseGrid(16, 91),
+    gG1: buildPeriodicNoiseGrid(32, 92),
+    gG2: buildPeriodicNoiseGrid(64, 93),
+  };
+}
 
-  const t4 = buildPeriodicOctaveTable(size, 4);
-  const t8 = buildPeriodicOctaveTable(size, 8);
-  const t16 = buildPeriodicOctaveTable(size, 16);
-  const t32 = buildPeriodicOctaveTable(size, 32);
-  const t64 = buildPeriodicOctaveTable(size, 64);
-
-  const fG0 = buildPeriodicNoiseGrid(8, 11);
-  const fG1 = buildPeriodicNoiseGrid(16, 12);
-  const fG2 = buildPeriodicNoiseGrid(32, 13);
-  const fG3 = buildPeriodicNoiseGrid(64, 14);
-  const mG0 = buildPeriodicNoiseGrid(4, 47);
-  const mG1 = buildPeriodicNoiseGrid(8, 48);
-  const mG2 = buildPeriodicNoiseGrid(16, 49);
-  const gG0 = buildPeriodicNoiseGrid(16, 91);
-  const gG1 = buildPeriodicNoiseGrid(32, 92);
-  const gG2 = buildPeriodicNoiseGrid(64, 93);
-
+function fillTriplanarNoiseRows(state, yStart, yEnd) {
+  const {
+    size,
+    noiseData,
+    heightField,
+    t4,
+    t8,
+    t16,
+    t32,
+    t64,
+    fG0,
+    fG1,
+    fG2,
+    fG3,
+    mG0,
+    mG1,
+    mG2,
+    gG0,
+    gG1,
+    gG2,
+  } = state;
   const fineNorm = 1 / 0.9375;
   const macroNorm = 1 / 0.875;
   const grainNorm = 1 / 0.875;
 
-  for (let y = 0; y < size; y++) {
+  for (let y = yStart; y < yEnd; y++) {
     const rowOffset = y * size;
     for (let x = 0; x < size; x++) {
       const idx = rowOffset + x;
@@ -179,9 +222,12 @@ function buildCityTriplanarLuts(size = CITY_TRIPLANAR_LUT_SIZE) {
       noiseData[base + 3] = Math.round(roughness * 255);
     }
   }
+}
 
+function fillTriplanarNormalRows(state, yStart, yEnd) {
+  const { size, normalData, heightField } = state;
   const slopeStrength = 1.1;
-  for (let y = 0; y < size; y++) {
+  for (let y = yStart; y < yEnd; y++) {
     const ym = (y - 1 + size) % size;
     const yp = (y + 1) % size;
     const rowOffset = y * size;
@@ -208,7 +254,10 @@ function buildCityTriplanarLuts(size = CITY_TRIPLANAR_LUT_SIZE) {
       normalData[base + 3] = Math.round(heightField[rowOffset + x] * 255);
     }
   }
+}
 
+function finalizeTriplanarLuts(state) {
+  const { size, noiseData, normalData } = state;
   const noiseLut = configureTriplanarLut(
     new THREE.DataTexture(noiseData, size, size, THREE.RGBAFormat, THREE.UnsignedByteType),
     'CocoCityTriplanarNoiseLut',
@@ -221,14 +270,104 @@ function buildCityTriplanarLuts(size = CITY_TRIPLANAR_LUT_SIZE) {
   return Object.freeze({ noiseLut, normalLut, size });
 }
 
+function buildCityTriplanarLuts(size = CITY_TRIPLANAR_LUT_SIZE) {
+  const state = createTriplanarBuildState(size);
+  fillTriplanarNoiseRows(state, 0, size);
+  fillTriplanarNormalRows(state, 0, size);
+  return finalizeTriplanarLuts(state);
+}
+
 export function getCityTriplanarLuts() {
   if (!cachedTriplanarLuts) {
+    triplanarBuildGeneration++;
     cachedTriplanarLuts = buildCityTriplanarLuts(CITY_TRIPLANAR_LUT_SIZE);
+    pendingTriplanarLutsPromise = null;
   }
   return cachedTriplanarLuts;
 }
 
+export function getCityTriplanarLutsAsync({
+  frameBudgetMs = DEFAULT_TRIPLANAR_FRAME_BUDGET_MS,
+  yieldFrame = nextPaint,
+  rowBandSize = DEFAULT_TRIPLANAR_ROW_BAND_SIZE,
+  sliceStart = null,
+} = {}) {
+  if (cachedTriplanarLuts) {
+    return Promise.resolve(cachedTriplanarLuts);
+  }
+  if (pendingTriplanarLutsPromise) {
+    return pendingTriplanarLutsPromise;
+  }
+
+  const budget =
+    Number.isFinite(frameBudgetMs) && frameBudgetMs >= 0
+      ? frameBudgetMs
+      : DEFAULT_TRIPLANAR_FRAME_BUDGET_MS;
+  const band =
+    Number.isFinite(rowBandSize) && rowBandSize >= 1
+      ? Math.floor(rowBandSize)
+      : DEFAULT_TRIPLANAR_ROW_BAND_SIZE;
+  const now = () => globalThis.performance?.now?.() ?? Date.now();
+  const generation = ++triplanarBuildGeneration;
+
+  const buildPromise = (async () => {
+    let currentSliceStart =
+      typeof sliceStart === 'number' && Number.isFinite(sliceStart) ? sliceStart : now();
+
+    const maybeYield = async () => {
+      if (now() - currentSliceStart >= budget) {
+        await yieldFrame();
+        currentSliceStart = now();
+        if (generation !== triplanarBuildGeneration) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (await maybeYield()) {
+      return cachedTriplanarLuts;
+    }
+
+    const size = CITY_TRIPLANAR_LUT_SIZE;
+    const state = createTriplanarBuildState(size);
+
+    for (let y = 0; y < size; y += band) {
+      const yEnd = Math.min(size, y + band);
+      fillTriplanarNoiseRows(state, y, yEnd);
+      if (await maybeYield()) {
+        return cachedTriplanarLuts;
+      }
+    }
+
+    for (let y = 0; y < size; y += band) {
+      const yEnd = Math.min(size, y + band);
+      fillTriplanarNormalRows(state, y, yEnd);
+      if (yEnd < size && (await maybeYield())) {
+        return cachedTriplanarLuts;
+      }
+    }
+
+    if (generation !== triplanarBuildGeneration) {
+      return cachedTriplanarLuts;
+    }
+
+    cachedTriplanarLuts = finalizeTriplanarLuts(state);
+    return cachedTriplanarLuts;
+  })();
+
+  pendingTriplanarLutsPromise = buildPromise.finally(() => {
+    if (pendingTriplanarLutsPromise === buildPromise) {
+      pendingTriplanarLutsPromise = null;
+    }
+  });
+
+  return pendingTriplanarLutsPromise;
+}
+
 export function disposeCityTriplanarLuts() {
+  triplanarBuildGeneration++;
+  pendingTriplanarLutsPromise = null;
   if (!cachedTriplanarLuts) return;
   cachedTriplanarLuts.noiseLut?.dispose?.();
   cachedTriplanarLuts.normalLut?.dispose?.();
