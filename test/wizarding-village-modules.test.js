@@ -832,3 +832,294 @@ test('far-LOD structural Wizarding Village modules ground to foundationBase with
     `synthetic village-gateway without foundationBase far min Y (${ungroundedMinY.toFixed(4)}) should stop at threshold underside (${expectedThresholdUnderside.toFixed(4)})`,
   );
 });
+
+function inspectSingleWizardingModuleInstances(def) {
+  const scene = new THREE.Scene();
+  const built = buildWizardingVillageModules(scene, [def]);
+  const matrix = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+  const nearInstances = [];
+
+  for (const child of built.group.children) {
+    if (!child.isBatchedMesh || !child.name.endsWith(':near')) continue;
+    const mat = child.material;
+    const matKind = mat.userData?.wizardingBatchedEmissiveApplied
+      ? 'glow'
+      : mat.metalness > 0.7
+        ? 'iron'
+        : mat.color.getHex() === 0x3a2820
+          ? 'timber'
+          : mat.color.getHex() === 0x736b7b
+            ? 'stone'
+            : mat.color.getHex() === 0x262e42
+              ? 'slate'
+              : 'brick';
+    const pos = child.geometry.getAttribute('position');
+    const idx = child.geometry.getIndex();
+    for (let instId = 0; instId < child.instanceCount; instId++) {
+      const geoId = child.getGeometryIdAt(instId);
+      const range = child.getGeometryRangeAt(geoId);
+      child.getMatrixAt(instId, matrix);
+      const box = new THREE.Box3();
+      const verts = [];
+      for (let k = range.start; k < range.start + range.count; k++) {
+        const vi = idx ? idx.getX(k) : k;
+        v.fromBufferAttribute(pos, vi).applyMatrix4(matrix);
+        box.expandByPoint(v);
+        verts.push([v.x, v.y, v.z]);
+      }
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(size);
+      nearInstances.push({
+        matKind,
+        box,
+        center,
+        size,
+        triCount: range.count / 3,
+        verts,
+      });
+    }
+  }
+
+  built.dispose();
+  return nearInstances;
+}
+
+function worldToModuleLocal(def, wx, wy, wz) {
+  const cosY = Math.cos(def.yaw ?? 0);
+  const sinY = Math.sin(def.yaw ?? 0);
+  const dx = wx - (def.x ?? 0);
+  const dz = wz - -(def.north ?? 0);
+  const lx = dx * cosY - dz * sinY;
+  const ln = -dx * sinY - dz * cosY;
+  return [lx, wy, ln];
+}
+
+test('buildVillageGateway anchors all 4 lantern brackets into stone piers and connects stems/hoods to orbs', () => {
+  const gatewayDef = district.wizardingModules.find((m) => m.id === 'wizarding-gateway-east');
+  assert.ok(gatewayDef, 'expected wizarding-gateway-east');
+  const instances = inspectSingleWizardingModuleInstances(gatewayDef);
+
+  const piers = instances.filter(
+    (inst) =>
+      inst.matKind === 'stone' &&
+      Math.abs(inst.size.y - gatewayDef.height) < 0.05 &&
+      Math.abs(inst.box.min.y - gatewayDef.floor) < 0.05,
+  );
+  assert.equal(piers.length, 2, 'expected 2 stone masonry piers');
+
+  const hangingOrbs = instances.filter(
+    (inst) => inst.matKind === 'glow' && Math.abs(inst.center.y - (gatewayDef.floor + 3.16)) < 0.1,
+  );
+  assert.equal(hangingOrbs.length, 4, 'expected 4 hanging gateway lantern orbs');
+
+  const brackets = instances.filter(
+    (inst) =>
+      inst.matKind === 'iron' &&
+      Math.abs(inst.center.y - (gatewayDef.floor + 3.45)) < 0.03 &&
+      Math.max(inst.size.x, inst.size.z) > 0.3,
+  );
+  assert.equal(brackets.length, 4, 'expected 4 wrought-iron gateway lantern brackets');
+
+  for (const bracket of brackets) {
+    const hostPier = piers.find((p) => p.box.intersectsBox(bracket.box));
+    assert.ok(hostPier, 'every gateway lantern bracket must intersect its stone pier');
+
+    const matchedOrb = hangingOrbs.find(
+      (orb) => Math.hypot(orb.center.x - bracket.center.x, orb.center.z - bracket.center.z) < 0.35,
+    );
+    assert.ok(matchedOrb, 'every gateway lantern bracket must have a paired glowing orb');
+
+    const connectors = instances.filter(
+      (inst) =>
+        inst.matKind === 'iron' &&
+        inst !== bracket &&
+        inst.box.intersectsBox(bracket.box) &&
+        inst.box.intersectsBox(matchedOrb.box),
+    );
+    assert.ok(
+      connectors.length >= 2,
+      `expected stem + hood iron connectors bridging bracket and orb, found ${connectors.length}`,
+    );
+  }
+});
+
+test('buildCobbleStreet seats every streetlamp plinth flush on top of the timber curb coping', () => {
+  const streetDef = district.wizardingModules.find((m) => m.id === 'wizarding-high-street');
+  assert.ok(streetDef, 'expected wizarding-high-street');
+  const instances = inspectSingleWizardingModuleInstances(streetDef);
+  const curbH = streetDef.curbHeight ?? WIZARDING_CLEARANCE.CURB_HEIGHT;
+  const curbT = streetDef.curbThickness ?? WIZARDING_CLEARANCE.CURB_THICKNESS;
+  const halfW = streetDef.width * 0.5;
+  const pts = streetDef.points;
+
+  const ironPlinths = instances.filter(
+    (inst) => inst.matKind === 'iron' && Math.abs(inst.size.y - 0.44) < 0.02,
+  );
+  assert.equal(
+    ironPlinths.length,
+    pts.length - 1,
+    `expected ${pts.length - 1} cast-iron streetlamp plinths`,
+  );
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const midY = ((p0[2] ?? streetDef.floor) + (p1[2] ?? streetDef.floor)) * 0.5;
+    const dx = p1[0] - p0[0];
+    const dn = p1[1] - p0[1];
+    const segLen = Math.hypot(dx, dn);
+    const segYaw = Math.atan2(-dx / segLen, dn / segLen);
+    const midX = (p0[0] + p1[0]) * 0.5;
+    const midN = (p0[1] + p1[1]) * 0.5;
+    const lanternSide = i % 2 === 0 ? -1 : 1;
+    const offset = lanternSide * (halfW + curbT * 0.5);
+    const lx = midX + offset * Math.cos(segYaw);
+    const lz = -midN - offset * Math.sin(segYaw);
+
+    const expectedCopingTop = midY + (i % 2 === 0 ? 0 : 0.012) + curbH + 0.12;
+    const plinth = ironPlinths.find((p) => Math.hypot(p.center.x - lx, p.center.z - lz) < 0.15);
+    assert.ok(plinth, `expected cast-iron streetlamp plinth on segment ${i}`);
+    assert.ok(
+      Math.abs(plinth.box.min.y - expectedCopingTop) < 0.005,
+      `segment ${i}: plinth bottom (${plinth.box.min.y.toFixed(4)}) must rest flush on coping top (${expectedCopingTop.toFixed(4)})`,
+    );
+  }
+});
+
+test('buildCrookedStorefront anchors shop signs, adds underside corbels, and keeps leaning upper studs flush', () => {
+  const storefronts = district.wizardingModules.filter((m) => m.kind === 'crooked-storefront');
+  assert.equal(storefronts.length, 11, 'expected 11 crooked-storefront modules');
+
+  for (const shop of storefronts) {
+    const instances = inspectSingleWizardingModuleInstances(shop);
+    const frontLn = shop.depth * 0.5;
+    const storyHeight = shop.storyHeight ?? 3.3;
+    const stories = shop.stories ?? 2;
+    const lean = shop.lean ?? 0.045;
+
+    const toLocalBounds = (inst) => {
+      let minLx = Infinity;
+      let maxLx = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let minLn = Infinity;
+      let maxLn = -Infinity;
+      for (const [vx, vy, vz] of inst.verts) {
+        const [lx, y, ln] = worldToModuleLocal(shop, vx, vy, vz);
+        if (lx < minLx) minLx = lx;
+        if (lx > maxLx) maxLx = lx;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (ln < minLn) minLn = ln;
+        if (ln > maxLn) maxLn = ln;
+      }
+      return { minLx, maxLx, minY, maxY, minLn, maxLn };
+    };
+
+    // 1. Wall-anchored shop sign bracket, twin hangers, and connected lantern hood + stem
+    const signBracket = instances.find(
+      (inst) =>
+        inst.matKind === 'iron' &&
+        Math.abs(inst.center.y - (shop.floor + 2.95)) < 0.02 &&
+        Math.max(inst.size.x, inst.size.z) > 1.0,
+    );
+    assert.ok(signBracket, `${shop.id}: expected wrought-iron shop sign bracket`);
+    const bracketLocal = toLocalBounds(signBracket);
+    assert.ok(
+      bracketLocal.minLn <= frontLn - 0.08,
+      `${shop.id}: sign bracket inner end (${bracketLocal.minLn.toFixed(3)}) must embed into frontLn (${frontLn.toFixed(3)})`,
+    );
+
+    const signBoard = instances.find(
+      (inst) =>
+        inst.matKind === 'timber' &&
+        Math.abs(inst.center.y - (shop.floor + 2.52)) < 0.02 &&
+        Math.abs(inst.size.y - 0.58) < 0.02,
+    );
+    assert.ok(signBoard, `${shop.id}: expected timber shop sign board`);
+    const hangers = instances.filter(
+      (inst) =>
+        inst.matKind === 'iron' &&
+        inst !== signBracket &&
+        inst.box.intersectsBox(signBracket.box) &&
+        inst.box.intersectsBox(signBoard.box),
+    );
+    assert.equal(hangers.length, 2, `${shop.id}: expected twin iron hangers connecting sign board`);
+
+    const signOrb = instances.find(
+      (inst) => inst.matKind === 'glow' && Math.abs(inst.center.y - (shop.floor + 2.7)) < 0.05,
+    );
+    assert.ok(signOrb, `${shop.id}: expected hanging shop lantern orb`);
+    const orbConnectors = instances.filter(
+      (inst) =>
+        inst.matKind === 'iron' &&
+        inst !== signBracket &&
+        inst.box.intersectsBox(signBracket.box) &&
+        inst.box.intersectsBox(signOrb.box),
+    );
+    assert.ok(
+      orbConnectors.length >= 2,
+      `${shop.id}: expected stem + hood connecting bracket to shop lantern orb`,
+    );
+
+    // 2. Underside timber corbels under bay window and upper-story overhangs
+    const bayCorbels = instances.filter((inst) => {
+      if (inst.matKind !== 'timber' || Math.abs(inst.size.y - 0.3) > 0.02) return false;
+      const b = toLocalBounds(inst);
+      return b.minLn < frontLn && b.maxLn > frontLn + 0.35 && b.maxY >= shop.floor + 0.47;
+    });
+    assert.equal(bayCorbels.length, 2, `${shop.id}: expected 2 bay-window underside corbels`);
+
+    const overhangCorbels = instances.filter((inst) => {
+      if (inst.matKind !== 'timber' || Math.abs(inst.size.y - 0.28) > 0.02) return false;
+      const b = toLocalBounds(inst);
+      return b.maxLx - b.minLx < 0.2 && b.maxLn - b.minLn > 0.3 && b.minY > shop.floor + 2.5;
+    });
+    assert.equal(
+      overhangCorbels.length,
+      3 * (stories - 1),
+      `${shop.id}: expected ${3 * (stories - 1)} upper-story overhang corbels`,
+    );
+
+    // 3. Leaning upper-story studs stay flush between tilted sill and top plate
+    let topY = shop.floor + storyHeight;
+    for (let s = 1; s < stories; s++) {
+      const overhang = 0.28 * s;
+      const rearOffset = 0.03 * s;
+      const storyD = shop.depth + overhang - rearOffset;
+      const storyLn = overhang * 0.5 + rearOffset * 0.5;
+      const uFrontLn = storyLn + storyD * 0.5 + 0.04;
+      const storyLean = lean * (s % 2 === 1 ? 1 : -0.85);
+      const storyCenterLx = storyLean * 1.4;
+      const centerY = topY + storyHeight * 0.5;
+      const cosL = Math.cos(storyLean);
+      const sinL = Math.sin(storyLean);
+
+      const studs = instances.filter((inst) => {
+        if (inst.matKind !== 'timber' || inst.size.y < storyHeight * 0.8) return false;
+        const b = toLocalBounds(inst);
+        const midLn = (b.minLn + b.maxLn) * 0.5;
+        return Math.abs(midLn - uFrontLn) < 0.05 && Math.abs(inst.center.y - centerY) < 0.5;
+      });
+      assert.equal(studs.length, 4, `${shop.id} story ${s}: expected 4 front half-timber studs`);
+
+      for (const stud of studs) {
+        for (const [vx, vy, vz] of stud.verts) {
+          const [lx, y] = worldToModuleLocal(shop, vx, vy, vz);
+          const dx = lx - storyCenterLx;
+          const dy = y - centerY;
+          const storyLocalY = -dx * sinL + dy * cosL;
+          assert.ok(
+            Math.abs(storyLocalY) <= storyHeight * 0.5 + 0.005,
+            `${shop.id} story ${s}: stud vertex storyLocalY (${storyLocalY.toFixed(4)}) exceeds ±${(storyHeight * 0.5).toFixed(4)}`,
+          );
+        }
+      }
+
+      topY += storyHeight;
+    }
+  }
+});

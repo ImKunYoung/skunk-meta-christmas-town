@@ -194,6 +194,81 @@ function createLocalTransform(x, north, yaw) {
   };
 }
 
+function addWallMountedFixture(
+  collector,
+  geometries,
+  materials,
+  toWorldXZ,
+  {
+    lx,
+    wallLn,
+    faceSign = 1,
+    bracketY,
+    yaw,
+    embed = 0.12,
+    outreach = 0.36,
+    bracketWidth = 0.08,
+    bracketHeight = 0.08,
+    hangingBoard = null,
+    lantern = null,
+  },
+) {
+  const ironMat = getMaterial(materials, 'wrought-iron');
+  const bracketLen = embed + outreach;
+  const bracketCenterLn = wallLn + faceSign * (outreach - embed) * 0.5;
+  const [bx, bz] = toWorldXZ(lx, bracketCenterLn);
+  collector.pushBox([bx, bracketY, bz], [bracketWidth, bracketHeight, bracketLen], ironMat, {
+    rotation: [0, yaw, 0],
+  });
+
+  if (hangingBoard) {
+    const boardLn = wallLn + faceSign * hangingBoard.offsetLn;
+    const [sx, sz] = toWorldXZ(lx, boardLn);
+    collector.pushBox([sx, hangingBoard.y, sz], hangingBoard.size, hangingBoard.material, {
+      rotation: [0, yaw, 0],
+    });
+    const boardTop = hangingBoard.y + hangingBoard.size[1] * 0.5;
+    const rodBottom = boardTop - 0.03;
+    const rodTop = bracketY;
+    const rodH = Math.max(0.04, rodTop - rodBottom);
+    const rodCenterY = (rodTop + rodBottom) * 0.5;
+    const rodT = hangingBoard.rodThickness ?? 0.04;
+    const halfSpan = hangingBoard.hangerSpacing ?? hangingBoard.size[2] * 0.32;
+    for (const hangerSign of [-1, 1]) {
+      const [hx, hz] = toWorldXZ(lx, boardLn + hangerSign * halfSpan);
+      collector.pushBox([hx, rodCenterY, hz], [rodT, rodH, rodT], ironMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
+  }
+
+  if (lantern) {
+    const capGeo = getGeometry(geometries, 'spire-cap');
+    const orbGeo = getGeometry(geometries, 'lantern-orb');
+    const glowMat = getMaterial(materials, 'bay-window-glow');
+    const orbLn = wallLn + faceSign * (lantern.offsetLn ?? outreach - 0.06);
+    const [ox, oz] = toWorldXZ(lx, orbLn);
+    const [sx, sy, sz] = lantern.scale ?? [0.95, 1.15, 0.95];
+    const orbTop = lantern.y + 0.18 * sy;
+    const stemBottom = orbTop - 0.02;
+    const stemTop = bracketY;
+    const stemH = Math.max(0.04, stemTop - stemBottom);
+    const stemT = lantern.stemThickness ?? 0.04;
+    collector.pushBox([ox, (stemTop + stemBottom) * 0.5, oz], [stemT, stemH, stemT], ironMat, {
+      rotation: [0, yaw, 0],
+    });
+    const hoodScale = lantern.hoodScale ?? [0.3 * sx, 0.16, 0.3 * sz];
+    const hoodY = orbTop + hoodScale[1] * 0.15;
+    collector.push(capGeo, ironMat, [ox, hoodY, oz], {
+      scale: hoodScale,
+    });
+    collector.push(orbGeo, glowMat, [ox, lantern.y, oz], {
+      scale: [sx, sy, sz],
+      color: lantern.color,
+    });
+  }
+}
+
 function addLanternAssembly(
   collector,
   geometries,
@@ -271,7 +346,6 @@ function buildVillageGateway(def, { geometries, materials }) {
   const stoneMat = getMaterial(materials, 'cobble-stone');
   const timberMat = getMaterial(materials, 'dark-timber');
   const slateMat = getMaterial(materials, 'slate-roof');
-  const ironMat = getMaterial(materials, 'wrought-iron');
   const glowMat = getMaterial(materials, 'bay-window-glow');
 
   const { toWorldXZ } = createLocalTransform(x, north, yaw);
@@ -321,18 +395,25 @@ function buildVillageGateway(def, { geometries, materials }) {
       scale: [pierWidth * 0.95, 1.35, depth * 0.6],
     });
 
-    // Hanging wrought-iron lantern on inner-east and inner-west faces of each pier
+    // Hanging wrought-iron lantern anchored into the east and west faces of each pier
+    const bracketLx = side * (openingWidth * 0.5 + Math.min(0.22, pierWidth * 0.5));
+    const bracketEmbed = Math.min(0.12, depth * 0.25);
     for (const faceSign of [-1, 1]) {
-      const [lx, lz] = toWorldXZ(
-        side * (openingWidth * 0.5 - 0.22),
-        faceSign * (depth * 0.5 + 0.25),
-      );
-      collector.pushBox([lx, floor + 3.45, lz], [0.46, 0.08, 0.08], ironMat, {
-        rotation: [0, yaw, 0],
-      });
-      collector.push(orbGeo, glowMat, [lx, floor + 3.16, lz], {
-        scale: [0.95, 1.15, 0.95],
-        color: glowColor,
+      addWallMountedFixture(collector, geometries, materials, toWorldXZ, {
+        lx: bracketLx,
+        wallLn: faceSign * (depth * 0.5),
+        faceSign,
+        bracketY: floor + 3.45,
+        yaw,
+        embed: bracketEmbed,
+        outreach: 0.34,
+        lantern: {
+          offsetLn: 0.28,
+          y: floor + 3.16,
+          scale: [0.95, 1.15, 0.95],
+          hoodScale: [0.28, 0.16, 0.28],
+          color: glowColor,
+        },
       });
     }
 
@@ -487,9 +568,9 @@ function buildCobbleStreet(def, { geometries, materials }) {
     }
 
     // Flanking low stone curbs / parapets matching collider positions
+    const curbBaseY = midY + (i % 2 === 0 ? 0 : 0.012);
     if (def.curbs !== false) {
       const curbOffset = halfW + curbT * 0.5;
-      const curbBaseY = midY + (i % 2 === 0 ? 0 : 0.012);
       for (const side of [-1, 1]) {
         const [bx, bz] = toWorldXZ(side * curbOffset, 0);
         collector.pushBox(
@@ -511,16 +592,17 @@ function buildCobbleStreet(def, { geometries, materials }) {
       }
     }
 
-    // Alternating wrought-iron streetlamps along the curved cobblestone lane
+    // Alternating wrought-iron streetlamps seated flush atop the timber curb coping
     if (def.lanterns !== false) {
       const lanternSide = i % 2 === 0 ? -1 : 1;
       const [lx, lz] = toWorldXZ(lanternSide * (halfW + curbT * 0.5), 0);
+      const lanternBaseY = def.curbs !== false ? curbBaseY + curbH + 0.12 : midY;
       addLanternAssembly(
         collector,
         geometries,
         materials,
         lx,
-        midY + curbH * 0.5,
+        lanternBaseY,
         lz,
         segYaw,
         glowColor,
@@ -575,12 +657,10 @@ function buildCrookedStorefront(def, { geometries, materials }) {
       : null;
 
   const boxGeo = getGeometry(geometries, 'unit-box');
-  const orbGeo = getGeometry(geometries, 'lantern-orb');
   const stoneMat = getMaterial(materials, 'cobble-stone');
   const brickMat = getMaterial(materials, 'aged-brick');
   const timberMat = getMaterial(materials, 'dark-timber');
   const slateMat = getMaterial(materials, 'slate-roof');
-  const ironMat = getMaterial(materials, 'wrought-iron');
   const glowMat = getMaterial(materials, 'bay-window-glow');
 
   const { toWorldXZ } = createLocalTransform(x, north, yaw);
@@ -650,10 +730,16 @@ function buildCrookedStorefront(def, { geometries, materials }) {
     rotation: [0, yaw, 0],
     color: windowColor,
   });
-  // Bay window timber frame, sill, mullions, and tiny slate awning
+  // Bay window timber frame, sill, underside corbels, mullions, and tiny slate awning
   collector.pushBox([bwx, floor + 0.55, bwz], [bayW + 0.18, 0.16, bayD + 0.14], timberMat, {
     rotation: [0, yaw, 0],
   });
+  for (const corbelSign of [-1, 1]) {
+    const [bcx, bcz] = toWorldXZ(bayLx + corbelSign * (bayW * 0.38), frontLn + bayD * 0.38);
+    collector.pushBox([bcx, floor + 0.34, bcz], [0.14, 0.3, 0.52], timberMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
   collector.pushBox([bwx, floor + 2.58, bwz], [bayW + 0.22, 0.16, bayD + 0.18], slateMat, {
     rotation: [0.22, yaw, 0],
   });
@@ -679,21 +765,32 @@ function buildCrookedStorefront(def, { geometries, materials }) {
     color: windowColor,
   });
 
-  // Hanging wrought-iron shop sign & lantern jutting over the street
-  const [signX, signZ] = toWorldXZ(doorLx, frontLn + 0.72);
-  collector.pushBox([signX, floor + 2.95, signZ], [0.08, 0.08, 1.1], ironMat, {
-    rotation: [0, yaw, 0],
-  });
-  collector.pushBox([signX, floor + 2.52, signZ + 0.0], [0.1, 0.58, 0.72], timberMat, {
-    rotation: [0, yaw, 0],
-  });
-  const [slx, slz] = toWorldXZ(doorLx, frontLn + 1.18);
-  collector.push(orbGeo, glowMat, [slx, floor + 2.7, slz], {
-    scale: [0.85, 1.0, 0.85],
-    color: DEFAULT_LANTERN_GLOW,
+  // Hanging wrought-iron shop sign & lantern anchored into frontLn
+  addWallMountedFixture(collector, geometries, materials, toWorldXZ, {
+    lx: doorLx,
+    wallLn: frontLn,
+    faceSign: 1,
+    bracketY: floor + 2.95,
+    yaw,
+    embed: 0.12,
+    outreach: 1.26,
+    hangingBoard: {
+      offsetLn: 0.56,
+      y: floor + 2.52,
+      size: [0.1, 0.58, 0.72],
+      material: timberMat,
+      hangerSpacing: 0.24,
+    },
+    lantern: {
+      offsetLn: 1.18,
+      y: floor + 2.7,
+      scale: [0.85, 1.0, 0.85],
+      hoodScale: [0.26, 0.16, 0.26],
+      color: DEFAULT_LANTERN_GLOW,
+    },
   });
 
-  // Crooked cantilevered upper stories with half-timber beams & glowing upper windows
+  // Crooked cantilevered upper stories with half-timber beams, rotated trim & underside corbels
   let topY = floor + storyHeight;
   for (let s = 1; s < stories; s++) {
     const overhang = 0.28 * s;
@@ -702,46 +799,78 @@ function buildCrookedStorefront(def, { geometries, materials }) {
     const storyD = depth + overhang - rearOffset;
     const storyLn = overhang * 0.5 + rearOffset * 0.5;
     const storyLean = lean * (s % 2 === 1 ? 1 : -0.85);
-    const [ux, uz] = toWorldXZ(storyLean * 1.4, storyLn);
+    const storyCenterLx = storyLean * 1.4;
+    const [ux, uz] = toWorldXZ(storyCenterLx, storyLn);
     const centerY = topY + storyHeight * 0.5;
+    const cosL = Math.cos(storyLean);
+    const sinL = Math.sin(storyLean);
+    const toStoryWorld = (localX, localY, ln) => {
+      const rotLx = storyCenterLx + localX * cosL - localY * sinL;
+      const rotY = centerY + localX * sinL + localY * cosL;
+      const [wx, wz] = toWorldXZ(rotLx, ln);
+      return [wx, rotY, wz];
+    };
 
     collector.pushBox([ux, centerY, uz], [storyW, storyHeight, storyD], brickMat, {
       rotation: [0, yaw, storyLean],
       color: upperColor,
     });
 
-    // Half-timber horizontal sill, top plate, and vertical studs on front face
+    // Timber corbels supporting the cantilevered front overhang
+    const prevFrontLn = frontLn + 0.28 * (s - 1);
+    const corbelLn = prevFrontLn + 0.09;
+    const corbelH = 0.28;
+    for (const corbelFrac of [-0.38, 0, 0.38]) {
+      const [ocx, undersideY, ocz] = toStoryWorld(corbelFrac * width, -storyHeight * 0.5, corbelLn);
+      collector.pushBox(
+        [ocx, undersideY - corbelH * 0.5 + 0.06, ocz],
+        [0.14, corbelH, 0.34],
+        timberMat,
+        { rotation: [0, yaw, 0] },
+      );
+    }
+
+    // Half-timber horizontal sill, top plate, and vertical studs rotated in the story frame
     const uFrontLn = storyLn + storyD * 0.5 + 0.04;
-    const [ufx, ufz] = toWorldXZ(storyLean * 1.4, uFrontLn);
-    collector.pushBox([ufx, topY + 0.12, ufz], [storyW + 0.16, 0.22, 0.18], timberMat, {
-      rotation: [0, yaw, storyLean],
-    });
     collector.pushBox(
-      [ufx, topY + storyHeight - 0.12, ufz],
+      toStoryWorld(0, -storyHeight * 0.5 + 0.12, uFrontLn),
       [storyW + 0.16, 0.22, 0.18],
       timberMat,
       {
         rotation: [0, yaw, storyLean],
       },
     );
-    for (const studFrac of [-0.46, -0.15, 0.15, 0.46]) {
-      const [stx, stz] = toWorldXZ(storyLean * 1.4 + studFrac * storyW, uFrontLn);
-      collector.pushBox([stx, centerY, stz], [0.16, storyHeight, 0.16], timberMat, {
+    collector.pushBox(
+      toStoryWorld(0, storyHeight * 0.5 - 0.12, uFrontLn),
+      [storyW + 0.16, 0.22, 0.18],
+      timberMat,
+      {
         rotation: [0, yaw, storyLean],
-      });
+      },
+    );
+    const studHeight = Math.max(0.1, storyHeight - 0.04);
+    for (const studFrac of [-0.46, -0.15, 0.15, 0.46]) {
+      collector.pushBox(
+        toStoryWorld(studFrac * storyW, 0, uFrontLn),
+        [0.16, studHeight, 0.16],
+        timberMat,
+        {
+          rotation: [0, yaw, storyLean],
+        },
+      );
     }
 
-    // Two glowing mullioned upper windows
+    // Two glowing mullioned upper windows rotated in the story frame
     for (const wxFrac of [-0.28, 0.28]) {
-      const [uwx, uwz] = toWorldXZ(storyLean * 1.4 + wxFrac * storyW, uFrontLn + 0.05);
-      collector.pushBox([uwx, centerY + 0.05, uwz], [1.18, 1.38, 0.16], glowMat, {
+      const winPos = toStoryWorld(wxFrac * storyW, 0.05, uFrontLn + 0.05);
+      collector.pushBox(winPos, [1.18, 1.38, 0.16], glowMat, {
         rotation: [0, yaw, storyLean],
         color: windowColor,
       });
-      collector.pushBox([uwx, centerY + 0.05, uwz], [0.09, 1.42, 0.22], timberMat, {
+      collector.pushBox(winPos, [0.09, 1.42, 0.22], timberMat, {
         rotation: [0, yaw, storyLean],
       });
-      collector.pushBox([uwx, centerY + 0.05, uwz], [1.22, 0.09, 0.22], timberMat, {
+      collector.pushBox(winPos, [1.22, 0.09, 0.22], timberMat, {
         rotation: [0, yaw, storyLean],
       });
     }
