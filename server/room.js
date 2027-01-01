@@ -8627,14 +8627,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
               continue;
             }
             if (!isPeerAvailableTo(target.peer, peer.player.id)) {
-              const reason = target.peer.blockedIds.has(peer.player.id)
-                ? 'blocked'
-                : target.peer.quietMode
-                  ? 'quiet'
-                  : target.peer.player.status === 'busy'
-                    ? 'busy'
-                    : 'unavailable';
-              skipped.push({ id: recipientId, name: target.peer.player.name, reason });
+              skipped.push({
+                id: recipientId,
+                name: target.peer.player.name,
+                reason: 'unavailable',
+              });
               continue;
             }
             deliverableTargets.push(target);
