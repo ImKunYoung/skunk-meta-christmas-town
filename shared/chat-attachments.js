@@ -40,7 +40,6 @@ export const CHAT_IMAGE_MAX_DIMENSION = 4096;
 export const CHAT_ATTACHMENT_FILENAME_MAX_LENGTH = 120;
 
 const CHAT_IMAGE_ALLOWED_MIME_SET = new Set(CHAT_IMAGE_ALLOWED_MIMES);
-const CHAT_DOCUMENT_ALLOWED_MIME_SET = new Set(CHAT_DOCUMENT_ALLOWED_MIMES);
 const CHAT_ATTACHMENT_ALLOWED_MIME_SET = new Set(CHAT_ATTACHMENT_ALLOWED_MIMES);
 
 const CHAT_MIME_META = Object.freeze({
@@ -110,16 +109,6 @@ function extractExtension(filename) {
 
 export function isAllowedChatImageMime(mimeType) {
   return typeof mimeType === 'string' && CHAT_IMAGE_ALLOWED_MIME_SET.has(mimeType);
-}
-
-export function isAllowedChatDocumentMime(mimeType) {
-  const normalized = normalizeMimeToken(mimeType);
-  return Boolean(normalized && CHAT_DOCUMENT_ALLOWED_MIME_SET.has(normalized));
-}
-
-export function isAllowedChatAttachmentMime(mimeType) {
-  const normalized = normalizeMimeToken(mimeType);
-  return Boolean(normalized && CHAT_ATTACHMENT_ALLOWED_MIME_SET.has(normalized));
 }
 
 export function getChatAttachmentKind(mimeType) {
@@ -216,40 +205,6 @@ export function normalizeChatImageDimension(value) {
   const rounded = Math.round(value);
   if (rounded < 1 || rounded > CHAT_IMAGE_MAX_DIMENSION) return null;
   return rounded;
-}
-
-export function normalizeChatAttachmentBytes(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
-  const rounded = Math.round(value);
-  if (rounded < 0 || rounded > CHAT_IMAGE_MAX_BYTES) return null;
-  return rounded;
-}
-
-export function normalizeChatAttachmentMetadata(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const assetId = typeof raw.assetId === 'string' ? raw.assetId.trim() : '';
-  const url = typeof raw.url === 'string' ? raw.url.trim() : '';
-  const mimeType = normalizeMimeToken(raw.mimeType);
-  const kind = getChatAttachmentKind(mimeType);
-  if (!isValidChatAssetId(assetId) || !url.startsWith('/api/rooms/') || !kind) {
-    return null;
-  }
-  const filename = sanitizeChatAttachmentFilename(raw.filename ?? '', mimeType);
-  const bytes = normalizeChatAttachmentBytes(raw.bytes);
-  const width = kind === 'image' ? normalizeChatImageDimension(raw.width) : null;
-  const height = kind === 'image' ? normalizeChatImageDimension(raw.height) : null;
-  const alt = normalizeChatAttachmentAlt(raw.alt ?? '');
-  return {
-    assetId,
-    url,
-    mimeType,
-    kind,
-    filename,
-    ...(bytes !== null ? { bytes } : {}),
-    ...(width !== null ? { width } : {}),
-    ...(height !== null ? { height } : {}),
-    alt,
-  };
 }
 
 export function formatChatFileSize(bytes) {

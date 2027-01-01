@@ -5,10 +5,7 @@ import {
   formatContentDispositionAttachment,
   getChatAttachmentBadgeLabel,
   getChatAttachmentKind,
-  isAllowedChatAttachmentMime,
-  isAllowedChatDocumentMime,
   isAllowedChatImageMime,
-  normalizeChatAttachmentMetadata,
   resolveChatAttachmentMime,
   sanitizeChatAttachmentFilename,
 } from '../shared/chat-attachments.js';
@@ -40,17 +37,22 @@ async function uploadAsset(origin, roomId, sessionToken, body, extraHeaders = {}
   });
 }
 
-test('shared chat-attachments contract validates document MIMEs, filenames, Content-Disposition, and metadata', () => {
+test('shared chat-attachments contract validates document MIMEs, filenames, and Content-Disposition', () => {
   // Image allowlist remains strictly PNG/JPEG/WebP
   assert.equal(isAllowedChatImageMime('application/pdf'), false);
-  assert.equal(isAllowedChatDocumentMime('application/pdf'), true);
-  assert.equal(isAllowedChatDocumentMime('text/plain; charset=utf-8'), true);
-  assert.equal(isAllowedChatDocumentMime('text/markdown'), true);
-  assert.equal(isAllowedChatDocumentMime('text/csv'), true);
-  assert.equal(isAllowedChatDocumentMime('application/json'), true);
-  assert.equal(isAllowedChatDocumentMime(DOCX_MIME), true);
-  assert.equal(isAllowedChatDocumentMime(XLSX_MIME), true);
-  assert.equal(isAllowedChatDocumentMime(PPTX_MIME), true);
+  for (const [mime, expected] of [
+    ['application/pdf', 'application/pdf'],
+    ['text/plain; charset=utf-8', 'text/plain'],
+    ['text/markdown', 'text/markdown'],
+    ['text/csv', 'text/csv'],
+    ['application/json', 'application/json'],
+    [DOCX_MIME, DOCX_MIME],
+    [XLSX_MIME, XLSX_MIME],
+    [PPTX_MIME, PPTX_MIME],
+  ]) {
+    assert.equal(resolveChatAttachmentMime(mime), expected);
+    assert.equal(getChatAttachmentKind(mime), 'file');
+  }
 
   // Disallowed active/executable formats
   for (const blocked of [
@@ -61,7 +63,8 @@ test('shared chat-attachments contract validates document MIMEs, filenames, Cont
     'application/x-msdownload',
     'application/octet-stream',
   ]) {
-    assert.equal(isAllowedChatAttachmentMime(blocked), false, `expected ${blocked} to be blocked`);
+    assert.equal(resolveChatAttachmentMime(blocked), '', `expected ${blocked} to be blocked`);
+    assert.equal(getChatAttachmentKind(blocked), null, `expected ${blocked} to have no kind`);
   }
 
   assert.equal(getChatAttachmentKind('image/png'), 'image');
@@ -99,58 +102,6 @@ test('shared chat-attachments contract validates document MIMEs, filenames, Cont
   const disposition = formatContentDispositionAttachment('회의록 2026.pdf', 'application/pdf');
   assert.match(disposition, /^attachment; filename="[^"]+"; filename\*=UTF-8''/);
   assert.ok(disposition.includes(encodeURIComponent('회의록 2026.pdf')));
-
-  // Normalized attachment metadata preserves image dimensions and strips them for files
-  const normDoc = normalizeChatAttachmentMetadata({
-    assetId: 'doc-1',
-    url: '/api/rooms/main/chat-assets/doc-1',
-    mimeType: 'application/pdf',
-    filename: '../Q4-Agenda.pdf',
-    bytes: 2048,
-    width: 640,
-    height: 480,
-    alt: '',
-  });
-  assert.deepEqual(normDoc, {
-    assetId: 'doc-1',
-    url: '/api/rooms/main/chat-assets/doc-1',
-    mimeType: 'application/pdf',
-    kind: 'file',
-    filename: 'Q4-Agenda.pdf',
-    bytes: 2048,
-    alt: '',
-  });
-
-  const normImg = normalizeChatAttachmentMetadata({
-    assetId: 'img-1',
-    url: '/api/rooms/main/chat-assets/img-1',
-    mimeType: 'image/png',
-    filename: 'plaza.png',
-    bytes: 1024,
-    width: 800,
-    height: 600,
-    alt: 'Plaza lanterns',
-  });
-  assert.deepEqual(normImg, {
-    assetId: 'img-1',
-    url: '/api/rooms/main/chat-assets/img-1',
-    mimeType: 'image/png',
-    kind: 'image',
-    filename: 'plaza.png',
-    bytes: 1024,
-    width: 800,
-    height: 600,
-    alt: 'Plaza lanterns',
-  });
-
-  assert.equal(
-    normalizeChatAttachmentMetadata({
-      assetId: 'bad-1',
-      url: '/api/rooms/main/chat-assets/bad-1',
-      mimeType: 'text/html',
-    }),
-    null,
-  );
 });
 
 test('POST /api/rooms/:roomId/chat-assets accepts safe documents (201) and rejects spoofed, disallowed, and oversized files (415/413)', async (t) => {
