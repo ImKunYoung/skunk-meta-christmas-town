@@ -213,7 +213,8 @@ function classifyStaticMaterial(material, materialCache) {
     hasCustomMaterialShader(material) &&
     !material.userData?.emissiveVColorShaderApplied &&
     !material.userData?.pbrMacroShaderApplied &&
-    !material.userData?.pbrWorldSpaceShaderApplied;
+    !material.userData?.pbrWorldSpaceShaderApplied &&
+    !material.userData?.contactAoEdgeWearApplied;
 
   if (
     !material.isMeshStandardMaterial ||

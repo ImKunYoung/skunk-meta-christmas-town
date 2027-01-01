@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
 import { applySharedCityPbrToMaterial } from './city-pbr.js';
+import { applyContactAoEdgeWearShader } from './contact-ao-edge-wear.js';
 import { GRAPHICS_PRESETS, scaleParticleCount } from './graphics.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
@@ -1634,7 +1635,8 @@ export function buildWizardingVillageModules(scene, moduleDefs = [], options = {
     onCreateMaterial(material, key) {
       const pbrSet = WIZARDING_MATERIAL_PBR_SETS[key];
       if (pbrSet) {
-        applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true });
+        applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true, contactAo: false });
+        applyContactAoEdgeWearShader(material, { mode: 'object-base' });
       }
       if (WIZARDING_EMISSIVE_MATERIALS.has(key)) {
         material.userData.altitudeFogEmissive = true;

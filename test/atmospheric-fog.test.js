@@ -269,10 +269,10 @@ test('optimizeInstancingAsync merges standard and emissive materials before appl
     assert.match(mockShader.fragmentShader, /uFogHorizonColor/);
   }
 
-  // Only 3 distinct bounded program cache keys: transparent fog + opaque triplanar|fog + emissive-vcolor|fog
+  // Only 3 distinct bounded program cache keys: transparent fog + opaque triplanar|contact-ao|fog + emissive-vcolor|fog
   assert.deepEqual([...cacheKeys].sort(), [
     'city-batch-emissive-vcolor|coco-atmospheric-fog-v1',
-    'city-triplanar-lut-v1|coco-atmospheric-fog-v1',
+    'city-triplanar-lut-v1|coco-contact-ao-wear-v1:world-terrace|coco-atmospheric-fog-v1',
     'coco-atmospheric-fog-v1',
   ]);
 
@@ -328,8 +328,8 @@ test('runtime materials apply atmospheric fog with stable cache keys while firma
     }
   });
   assert.deepEqual([...overlayKeys].sort(), [
-    'city-pbr-macro|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
-    'overlay-batched-emissive-vcolor|city-pbr-macro|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
+    'city-pbr-macro|coco-contact-ao-wear-v1:object-base|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
+    'overlay-batched-emissive-vcolor|city-pbr-macro|coco-contact-ao-wear-v1:object-base|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
     'overlay-batched-emissive-vcolor|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
   ]);
   overlays.dispose();

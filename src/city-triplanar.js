@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { registerCityTriplanarDisposal } from './city-triplanar-lifecycle.js';
+import { applyContactAoEdgeWearShader } from './contact-ao-edge-wear.js';
 import { parseGraphicsPreset } from './graphics.js';
 
 export const CITY_TRIPLANAR_LUT_SIZE = 256;
@@ -16,6 +17,8 @@ export const CITY_TRIPLANAR_QUALITY = Object.freeze({
   low: Object.freeze({
     detailStrength: 0,
     normalStrength: 0,
+    contactAoStrength: 0,
+    edgeWearStrength: 0,
     microFadeStart: 12.0,
     microFadeEnd: 48.0,
     macroFadeStart: 60.0,
@@ -25,6 +28,8 @@ export const CITY_TRIPLANAR_QUALITY = Object.freeze({
   medium: Object.freeze({
     detailStrength: 0.8,
     normalStrength: 0.28,
+    contactAoStrength: 0.75,
+    edgeWearStrength: 0.65,
     microFadeStart: 16.0,
     microFadeEnd: 72.0,
     macroFadeStart: 85.0,
@@ -34,6 +39,8 @@ export const CITY_TRIPLANAR_QUALITY = Object.freeze({
   high: Object.freeze({
     detailStrength: 1.0,
     normalStrength: 0.38,
+    contactAoStrength: 1.0,
+    edgeWearStrength: 1.0,
     microFadeStart: 20.0,
     microFadeEnd: 95.0,
     macroFadeStart: 110.0,
@@ -45,6 +52,8 @@ export const CITY_TRIPLANAR_QUALITY = Object.freeze({
 export const SHARED_CITY_TRIPLANAR_UNIFORMS = Object.freeze({
   uTriDetailStrength: { value: CITY_TRIPLANAR_QUALITY.high.detailStrength },
   uTriNormalStrength: { value: CITY_TRIPLANAR_QUALITY.high.normalStrength },
+  uContactAoStrength: { value: CITY_TRIPLANAR_QUALITY.high.contactAoStrength },
+  uEdgeWearStrength: { value: CITY_TRIPLANAR_QUALITY.high.edgeWearStrength },
   uTriMicroFade: {
     value: new THREE.Vector2(
       CITY_TRIPLANAR_QUALITY.high.microFadeStart,
@@ -386,9 +395,13 @@ export function syncCityTriplanarQuality(
   if (softwareRenderer) {
     SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value = 0;
     SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value = 0;
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uContactAoStrength.value = 0;
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uEdgeWearStrength.value = 0;
   } else {
     SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value = tier.detailStrength;
     SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value = tier.normalStrength;
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uContactAoStrength.value = tier.contactAoStrength;
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uEdgeWearStrength.value = tier.edgeWearStrength;
   }
   SHARED_CITY_TRIPLANAR_UNIFORMS.uTriMicroFade.value.set(tier.microFadeStart, tier.microFadeEnd);
   SHARED_CITY_TRIPLANAR_UNIFORMS.uTriMacroFade.value.set(tier.macroFadeStart, tier.macroFadeEnd);
@@ -619,5 +632,10 @@ export function applyCityTriplanarShader(
     ...material.userData,
     cityTriplanarShaderApplied: true,
   };
+  applyContactAoEdgeWearShader(material, {
+    mode: 'world-terrace',
+    noiseLut: resolvedLuts.noiseLut,
+    uniforms,
+  });
   return material;
 }
