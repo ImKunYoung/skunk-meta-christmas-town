@@ -38,6 +38,7 @@ import {
 } from '../src/nameplate.js';
 import { syncRosterRowActionControls } from '../src/visitor-card.js';
 import { createLazyCharacterController } from '../src/world.js';
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 function createFocusTrapHarness(elementIds = ['first', 'middle', 'last']) {
   const listeners = new Map();
@@ -2590,181 +2591,10 @@ test('Settings popover controls route focus to adjacent panel controls, active t
 });
 
 test('District Map preserves focus across detail card action disabling/hiding, visitor disconnect, and sidebar jump disabling', () => {
-  function createMapMockElement(tagName, { id = '', ns = null } = {}) {
-    const attrs = new Map();
-    const listeners = new Map();
-    const classes = new Set();
-    const styles = new Map();
-    const el = {
-      tagName: ns ? tagName : tagName.toUpperCase(),
-      namespaceURI: ns,
-      id,
-      hidden: false,
-      disabled: false,
-      checked: false,
-      value: '',
-      type: '',
-      textContent: '',
-      inert: false,
-      dataset: {},
-      parentElement: null,
-      children: [],
-      get childNodes() {
-        return el.children;
-      },
-      classList: {
-        add(...tokens) {
-          for (const t of tokens) classes.add(t);
-        },
-        remove(...tokens) {
-          for (const t of tokens) classes.delete(t);
-        },
-        toggle(token, force) {
-          const next = force === undefined ? !classes.has(token) : Boolean(force);
-          if (next) classes.add(token);
-          else classes.delete(token);
-          return next;
-        },
-        contains(token) {
-          return classes.has(token);
-        },
-      },
-      style: {
-        width: '',
-        setProperty(name, value) {
-          styles.set(name, String(value));
-        },
-        getPropertyValue(name) {
-          return styles.get(name) ?? '';
-        },
-        removeProperty(name) {
-          styles.delete(name);
-        },
-      },
-      get className() {
-        return Array.from(classes).join(' ');
-      },
-      set className(value) {
-        classes.clear();
-        for (const part of String(value || '')
-          .split(/\s+/)
-          .filter(Boolean)) {
-          classes.add(part);
-        }
-      },
-      setAttribute(name, value) {
-        attrs.set(name, String(value));
-        if (name === 'disabled') el.disabled = true;
-      },
-      getAttribute(name) {
-        return attrs.has(name) ? attrs.get(name) : null;
-      },
-      removeAttribute(name) {
-        attrs.delete(name);
-        if (name === 'disabled') el.disabled = false;
-      },
-      hasAttribute(name) {
-        if (name === 'disabled') return el.disabled || attrs.has('disabled');
-        return attrs.has(name);
-      },
-      append(...nodes) {
-        for (const node of nodes) {
-          if (node.parentElement) node.remove();
-          node.parentElement = el;
-          el.children.push(node);
-        }
-      },
-      insertBefore(node, referenceNode) {
-        if (node.parentElement) node.remove();
-        node.parentElement = el;
-        const idx = referenceNode ? el.children.indexOf(referenceNode) : -1;
-        if (idx === -1) el.children.push(node);
-        else el.children.splice(idx, 0, node);
-        return node;
-      },
-      removeChild(child) {
-        const idx = el.children.indexOf(child);
-        if (idx !== -1) {
-          el.children.splice(idx, 1);
-          child.parentElement = null;
-        }
-        return child;
-      },
-      remove() {
-        el.parentElement?.removeChild(el);
-      },
-      replaceChildren(...nodes) {
-        for (const child of el.children) child.parentElement = null;
-        el.children.length = 0;
-        el.append(...nodes);
-      },
-      contains(target) {
-        if (!target) return false;
-        if (target === el) return true;
-        return el.children.some((child) => child.contains(target));
-      },
-      matches(selector) {
-        if (selector.startsWith('.')) return classes.has(selector.slice(1));
-        if (selector.startsWith('#')) return el.id === selector.slice(1);
-        if (selector === '[hidden]') return el.hidden;
-        if (selector === '[inert]') return el.inert;
-        return el.tagName.toLowerCase() === selector.toLowerCase();
-      },
-      closest(selector) {
-        const parts = selector.split(',').map((s) => s.trim());
-        let cur = el;
-        while (cur) {
-          if (parts.some((p) => cur.matches(p))) return cur;
-          cur = cur.parentElement;
-        }
-        return null;
-      },
-      querySelectorAll(selector) {
-        const out = [];
-        const visit = (node) => {
-          for (const child of node.children) {
-            if (child.matches(selector)) out.push(child);
-            visit(child);
-          }
-        };
-        visit(el);
-        return out;
-      },
-      querySelector(selector) {
-        return el.querySelectorAll(selector)[0] ?? null;
-      },
-      addEventListener(type, fn) {
-        if (!listeners.has(type)) listeners.set(type, []);
-        listeners.get(type).push(fn);
-      },
-      removeEventListener(type, fn) {
-        const list = listeners.get(type);
-        if (!list) return;
-        const idx = list.indexOf(fn);
-        if (idx !== -1) list.splice(idx, 1);
-      },
-      dispatchEvent(event) {
-        for (const fn of listeners.get(event.type) ?? []) fn(event);
-      },
-      focus() {
-        globalThis.document.activeElement = el;
-      },
-      getBoundingClientRect() {
-        return { width: 800, height: 600, left: 0, top: 0, right: 800, bottom: 600 };
-      },
-      setPointerCapture() {},
-      releasePointerCapture() {},
-      hasPointerCapture() {
-        return false;
-      },
-    };
-    return el;
-  }
-
   const byId = new Map();
-  const root = createMapMockElement('div');
+  const root = createSimpleMockElement('div');
   const register = (tag, id, ns = null) => {
-    const el = createMapMockElement(tag, { id, ns });
+    const el = createSimpleMockElement(tag, { id, ns });
     if (id) byId.set(id, el);
     return el;
   };
@@ -2784,7 +2614,7 @@ test('District Map preserves focus across detail card action disabling/hiding, v
     register('g', 'modal-map-waypoint', 'http://www.w3.org/2000/svg'),
   );
   const selfGroup = register('g', 'modal-map-self', 'http://www.w3.org/2000/svg');
-  const selfArrow = createMapMockElement('path', { ns: 'http://www.w3.org/2000/svg' });
+  const selfArrow = createSimpleMockElement('path', { ns: 'http://www.w3.org/2000/svg' });
   selfArrow.className = 'self-arrow';
   selfGroup.append(selfArrow);
   modal.append(
@@ -2818,7 +2648,7 @@ test('District Map preserves focus across detail card action disabling/hiding, v
   );
   modal.append(detailCard);
 
-  const tabBar = createMapMockElement('div');
+  const tabBar = createSimpleMockElement('div');
   const tabJournalBtn = register('button', 'map-tab-journal');
   const tabVisitorsBtn = register('button', 'map-tab-visitors');
   tabBar.append(tabJournalBtn, tabVisitorsBtn);
@@ -2847,14 +2677,14 @@ test('District Map preserves focus across detail card action disabling/hiding, v
   );
 
   const prevDocument = globalThis.document;
-  const body = createMapMockElement('body');
+  const body = createSimpleMockElement('body');
   globalThis.document = {
     body,
     documentElement: root,
     activeElement: body,
     getElementById: (id) => byId.get(id) ?? null,
-    createElement: (tag) => createMapMockElement(tag),
-    createElementNS: (ns, tag) => createMapMockElement(tag, { ns }),
+    createElement: (tag) => createSimpleMockElement(tag),
+    createElementNS: (ns, tag) => createSimpleMockElement(tag, { ns }),
     contains: (target) => root.contains(target),
     addEventListener() {},
     removeEventListener() {},

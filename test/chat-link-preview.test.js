@@ -1249,3 +1249,213 @@ test('createLinkPreviewService handles single-stack ENODATA/ENOTFOUND and reject
   assert.equal(v6Only?.title, 'OK /v6');
   assert.equal(outboundCalls, 2);
 });
+
+test('createLinkPreviewService coalesces concurrent cold-host DNS lookups and pools idle resolvers', async (t) => {
+  const { port } = await startMockMetadataServer(t, (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<html><head><title>Coalesced ${req.url}</title></head><body></body></html>`);
+  });
+
+  let resolversCreated = 0;
+  let resolve4Calls = 0;
+  let resolve6Calls = 0;
+  let releaseBurstDns;
+  const burstDnsGate = new Promise((resolve) => {
+    releaseBurstDns = resolve;
+  });
+
+  const makeNoRecordError = (code) => {
+    const err = new Error(code);
+    err.code = code;
+    return err;
+  };
+
+  const service = createLinkPreviewService({
+    createResolver: () => {
+      resolversCreated += 1;
+      return {
+        async resolve4(host) {
+          resolve4Calls += 1;
+          if (host === 'burst.example.test') {
+            await burstDnsGate;
+          }
+          if (host === 'missing.example.test') {
+            throw makeNoRecordError('ENOTFOUND');
+          }
+          return [{ address: '93.184.216.34', ttl: 60 }];
+        },
+        async resolve6(host) {
+          resolve6Calls += 1;
+          if (host === 'burst.example.test') {
+            await burstDnsGate;
+          }
+          throw makeNoRecordError('ENODATA');
+        },
+        cancel() {},
+      };
+    },
+    httpRequest: createRoutedHttpRequest(port),
+    maxConcurrent: 8,
+  });
+  t.after(() => service.close());
+
+  // 1. Concurrent distinct URLs on one cold host (including trailing-dot/case variants)
+  // share a single DNS lookup and a single Resolver instance.
+  const burstPromises = [
+    service.resolve('http://burst.example.test/one'),
+    service.resolve('http://BURST.example.test/two'),
+    service.resolve('http://burst.example.test./three'),
+    service.resolve('http://burst.example.test/four'),
+  ];
+  await delay(15);
+  assert.equal(resolversCreated, 1);
+  assert.equal(resolve4Calls, 1);
+  assert.equal(resolve6Calls, 1);
+
+  releaseBurstDns();
+  const burstResults = await Promise.all(burstPromises);
+  assert.deepEqual(
+    burstResults.map((r) => r?.title),
+    ['Coalesced /one', 'Coalesced /two', 'Coalesced /three', 'Coalesced /four'],
+  );
+  assert.equal(resolversCreated, 1);
+  assert.equal(resolve4Calls, 1);
+  assert.equal(resolve6Calls, 1);
+
+  // 2. Sequential cold hosts (including ENOTFOUND/ENODATA negative answers) reuse the single pooled resolver.
+  const seqA = await service.resolve('http://cold-a.example.test/a');
+  const seqMissing = await service.resolve('http://missing.example.test/x');
+  const seqB = await service.resolve('http://cold-b.example.test/b');
+  const seqC = await service.resolve('http://cold-c.example.test/c');
+  assert.equal(seqA?.title, 'Coalesced /a');
+  assert.equal(seqMissing, null);
+  assert.equal(seqB?.title, 'Coalesced /b');
+  assert.equal(seqC?.title, 'Coalesced /c');
+  assert.equal(resolversCreated, 1);
+  assert.equal(resolve4Calls, 5);
+  assert.equal(resolve6Calls, 5);
+});
+
+test('createLinkPreviewService isolates waiter aborts on shared host DNS lookups and discards unhealthy resolvers', async (t) => {
+  const { port } = await startMockMetadataServer(t, (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<html><head><title>Waiter ${req.url}</title></head><body></body></html>`);
+  });
+
+  let resolversCreated = 0;
+  let cancelCalls = 0;
+  const resolve4ByHost = new Map();
+  let mode = 'slow-shared';
+
+  const makeDnsError = (code) => {
+    const err = new Error(code);
+    err.code = code;
+    return err;
+  };
+
+  const service = createLinkPreviewService({
+    timeoutMs: 140,
+    createResolver: () => {
+      resolversCreated += 1;
+      let cancelled = false;
+      return {
+        async resolve4(host) {
+          resolve4ByHost.set(host, (resolve4ByHost.get(host) ?? 0) + 1);
+          if (mode === 'slow-shared') {
+            await delay(190);
+            if (cancelled) throw makeDnsError('ECANCELLED');
+            return [{ address: '93.184.216.34', ttl: 60 }];
+          }
+          if (mode === 'all-abort') {
+            await delay(500);
+            if (cancelled) throw makeDnsError('ECANCELLED');
+            return [{ address: '93.184.216.34', ttl: 60 }];
+          }
+          if (mode === 'servfail') {
+            throw makeDnsError('ESERVFAIL');
+          }
+          if (mode === 'blocked') {
+            return [{ address: '127.0.0.1', ttl: 60 }];
+          }
+          return [{ address: '93.184.216.34', ttl: 0 }];
+        },
+        async resolve6() {
+          if (mode === 'slow-shared') {
+            await delay(190);
+          } else if (mode === 'all-abort') {
+            await delay(500);
+          }
+          if (cancelled) throw makeDnsError('ECANCELLED');
+          throw makeDnsError('ENODATA');
+        },
+        cancel() {
+          cancelled = true;
+          cancelCalls += 1;
+        },
+      };
+    },
+    httpRequest: createRoutedHttpRequest(port),
+  });
+  t.after(() => service.close());
+
+  // 1. First waiter times out at ~140ms while second waiter (started at 90ms) stays active until ~230ms.
+  // The shared lookup finishes at ~190ms without cancelling the resolver, so waiter 2 succeeds.
+  const firstWaiter = service.resolve('http://shared-abort.example.test/one');
+  await delay(90);
+  const secondWaiter = service.resolve('http://shared-abort.example.test/two');
+
+  const [firstResult, secondResult] = await Promise.all([firstWaiter, secondWaiter]);
+  assert.equal(firstResult, null);
+  assert.equal(secondResult?.title, 'Waiter /two');
+  assert.equal(cancelCalls, 0);
+  assert.equal(resolversCreated, 1);
+  assert.equal(resolve4ByHost.get('shared-abort.example.test'), 1);
+
+  // 2. When all waiters on a shared lookup time out, the resolver IS cancelled and discarded.
+  mode = 'all-abort';
+  const [abortedA, abortedB] = await Promise.all([
+    service.resolve('http://cancel-all.example.test/a'),
+    service.resolve('http://cancel-all.example.test/b'),
+  ]);
+  assert.equal(abortedA, null);
+  assert.equal(abortedB, null);
+  assert.equal(cancelCalls, 1);
+  assert.equal(resolve4ByHost.get('cancel-all.example.test'), 1);
+
+  // Next lookup must allocate a fresh resolver (previous one was discarded on abort) and retry cleanly.
+  mode = 'zero-ttl';
+  const retried = await service.resolve('http://cancel-all.example.test/c');
+  assert.equal(retried?.title, 'Waiter /c');
+  assert.equal(resolversCreated, 2);
+  assert.equal(resolve4ByHost.get('cancel-all.example.test'), 2);
+
+  // Zero-TTL result was not cached, so another lookup re-resolves using the same healthy pooled resolver.
+  const retriedAgain = await service.resolve('http://cancel-all.example.test/d');
+  assert.equal(retriedAgain?.title, 'Waiter /d');
+  assert.equal(resolversCreated, 2);
+  assert.equal(resolve4ByHost.get('cancel-all.example.test'), 3);
+
+  // 3. Non-ENODATA/ENOTFOUND DNS errors (ESERVFAIL) discard the resolver and do not cache.
+  mode = 'servfail';
+  assert.equal(await service.resolve('http://servfail.example.test/a'), null);
+  mode = 'zero-ttl';
+  const afterServfail = await service.resolve('http://servfail.example.test/b');
+  assert.equal(afterServfail?.title, 'Waiter /b');
+  assert.equal(resolversCreated, 3);
+  assert.equal(resolve4ByHost.get('servfail.example.test'), 2);
+
+  // 4. Blocked-IP shared lookups fail without populating hostCache and allow clean retries.
+  mode = 'blocked';
+  const [blockedA, blockedB] = await Promise.all([
+    service.resolve('http://blocked-shared.example.test/a'),
+    service.resolve('http://blocked-shared.example.test/b'),
+  ]);
+  assert.equal(blockedA, null);
+  assert.equal(blockedB, null);
+  assert.equal(resolve4ByHost.get('blocked-shared.example.test'), 1);
+
+  mode = 'zero-ttl';
+  const unblocked = await service.resolve('http://blocked-shared.example.test/c');
+  assert.equal(unblocked?.title, 'Waiter /c');
+  assert.equal(resolve4ByHost.get('blocked-shared.example.test'), 2);
+});

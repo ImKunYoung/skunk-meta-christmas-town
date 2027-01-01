@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
-import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
+import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
 import { GRAPHICS_PRESETS, scaleParticleCount } from './graphics.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
+import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
 
 export const WIZARDING_MODULE_KINDS = Object.freeze([
   'village-gateway',
@@ -50,18 +50,6 @@ function positiveOr(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-function parseHexColor(value, fallback) {
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 0xffffff) {
-    return Math.trunc(value);
-  }
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    const match = trimmed.match(/^(?:#|0x)([0-9a-f]{6})$/i);
-    if (match) return Number.parseInt(match[1], 16);
-  }
-  return fallback;
-}
-
 function createSeededRandom(seed) {
   let s = seed >>> 0;
   return () => {
@@ -94,35 +82,21 @@ function resolveWizardingLodPreset(graphicsSettings) {
   return GRAPHICS_PRESETS.high;
 }
 
-function createResourcePool(createValue) {
-  const pool = new Map();
-  return {
-    get(key, arg) {
-      let value = pool.get(key);
-      if (!value) {
-        value = createValue(arg, key);
-        pool.set(key, value);
-      }
-      return value;
-    },
-    size() {
-      return pool.size;
-    },
-    dispose() {
-      for (const value of pool.values()) {
-        value.dispose();
-      }
-      pool.clear();
-    },
-  };
-}
-
-function geometryTriangleCount(geometry) {
-  if (!geometry) return 0;
-  const index = geometry.getIndex();
-  if (index) return index.count / 3;
-  const pos = geometry.getAttribute('position');
-  return pos ? pos.count / 3 : 0;
+function resolveWizardingLodDistances(graphicsSettings) {
+  const lodPreset = resolveWizardingLodPreset(graphicsSettings);
+  const nearCullDist = Number.isFinite(lodPreset.overlayCullDistance)
+    ? lodPreset.overlayCullDistance
+    : GRAPHICS_PRESETS.high.overlayCullDistance;
+  const farCullDist = Number.isFinite(lodPreset.drawDistance)
+    ? lodPreset.drawDistance
+    : GRAPHICS_PRESETS.high.drawDistance;
+  const lodDist = Math.min(
+    Number.isFinite(lodPreset.overlayLodDistance)
+      ? lodPreset.overlayLodDistance
+      : GRAPHICS_PRESETS.high.overlayLodDistance,
+    farCullDist,
+  );
+  return { lodDist, nearCullDist, farCullDist };
 }
 
 function getWizardingMaterialPreset(key) {
@@ -184,19 +158,10 @@ function getWizardingMaterialPreset(key) {
 }
 
 const WIZARDING_EMISSIVE_MATERIALS = new Set(['bay-window-glow']);
-
-function applyWizardingBatchedEmissiveShader(material) {
-  if (material.userData?.wizardingBatchedEmissiveApplied) return material;
-  material.customProgramCacheKey = () => 'wizarding-batched-emissive-vcolor';
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n#if defined( USE_BATCHING_COLOR ) || defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR )\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
-    );
-  };
-  material.userData = { ...material.userData, wizardingBatchedEmissiveApplied: true };
-  return material;
-}
+const WIZARDING_EMISSIVE_SHADER = {
+  cacheKey: 'wizarding-batched-emissive-vcolor',
+  userDataFlag: 'wizardingBatchedEmissiveApplied',
+};
 
 const WIZARDING_GEOMETRY_FACTORIES = {
   'unit-box': () => new THREE.BoxGeometry(1, 1, 1),
@@ -213,33 +178,6 @@ function getMaterial(materials, key) {
 
 function getGeometry(geometries, key) {
   return geometries.get(key, WIZARDING_GEOMETRY_FACTORIES[key]);
-}
-
-function createCollector(boxGeo) {
-  const helper = new THREE.Object3D();
-  const instances = [];
-
-  const push = (
-    geometry,
-    material,
-    position,
-    { rotation = [0, 0, 0], scale = [1, 1, 1], color, order = 'YXZ' } = {},
-  ) => {
-    helper.position.set(position[0], position[1], position[2]);
-    helper.rotation.order = order;
-    helper.rotation.set(rotation[0], rotation[1], rotation[2]);
-    helper.scale.set(scale[0], scale[1], scale[2]);
-    helper.updateMatrix();
-    const inst = { geometry, material, matrix: helper.matrix.clone() };
-    if (color !== undefined && color !== null) inst.color = color;
-    instances.push(inst);
-  };
-
-  const pushBox = (position, scale, material, options) => {
-    push(boxGeo, material, position, { ...options, scale });
-  };
-
-  return { instances, push, pushBox };
 }
 
 function createLocalTransform(x, north, yaw) {
@@ -337,8 +275,8 @@ function buildVillageGateway(def, { geometries, materials }) {
   const glowMat = getMaterial(materials, 'bay-window-glow');
 
   const { toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createCollector(boxGeo);
-  const farCollector = createCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo, { defaultOrder: 'YXZ' });
+  const farCollector = createInstanceCollector(boxGeo, { defaultOrder: 'YXZ' });
 
   const pierOffset = openingWidth * 0.5 + pierWidth * 0.5;
   const archSpringY = floor + height - 1.45;
@@ -479,8 +417,8 @@ function buildCobbleStreet(def, { geometries, materials }) {
   const stoneMat = getMaterial(materials, 'cobble-stone');
   const timberMat = getMaterial(materials, 'dark-timber');
 
-  const collector = createCollector(boxGeo);
-  const farCollector = createCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo, { defaultOrder: 'YXZ' });
+  const farCollector = createInstanceCollector(boxGeo, { defaultOrder: 'YXZ' });
 
   let pts = Array.isArray(def.points) && def.points.length >= 2 ? def.points : null;
   if (!pts) {
@@ -640,8 +578,8 @@ function buildCrookedStorefront(def, { geometries, materials }) {
   const glowMat = getMaterial(materials, 'bay-window-glow');
 
   const { toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createCollector(boxGeo);
-  const farCollector = createCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo, { defaultOrder: 'YXZ' });
+  const farCollector = createInstanceCollector(boxGeo, { defaultOrder: 'YXZ' });
 
   const [cx, cz] = toWorldXZ(0, 0);
   const totalWallH = stories * storyHeight;
@@ -887,8 +825,8 @@ function buildVillageSquare(def, { geometries, materials }) {
   const glowMat = getMaterial(materials, 'bay-window-glow');
 
   const { toWorldXZ } = createLocalTransform(x, north, yaw);
-  const collector = createCollector(boxGeo);
-  const farCollector = createCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo, { defaultOrder: 'YXZ' });
+  const farCollector = createInstanceCollector(boxGeo, { defaultOrder: 'YXZ' });
 
   const halfW = width * 0.5;
   const halfD = depth * 0.5;
@@ -1037,7 +975,7 @@ function buildLanternPost(def, { geometries, materials }) {
   const armSign = def.armSide === -1 ? -1 : 1;
 
   const boxGeo = getGeometry(geometries, 'unit-box');
-  const collector = createCollector(boxGeo);
+  const collector = createInstanceCollector(boxGeo, { defaultOrder: 'YXZ' });
   addLanternAssembly(collector, geometries, materials, x, floor, -north, yaw, glowColor, armSign);
   return { instances: collector.instances, farInstances: [] };
 }
@@ -1425,426 +1363,36 @@ export function createWizardingAtmosphere(initialDefs = []) {
 }
 
 export function buildWizardingVillageModules(scene, moduleDefs = [], options = {}) {
-  const cellSize = positiveOr(options.cellSize, WIZARDING_SPATIAL_CELL_SIZE);
-  const halfHysteresis = WIZARDING_LOD_HYSTERESIS * 0.5;
-
-  const group = new THREE.Group();
-  group.name = 'WizardingVillageModules';
-
-  const geometries = createResourcePool((factory) => factory());
-  const materials = createResourcePool((preset, key) => {
-    const mat = new THREE.MeshStandardMaterial({ ...preset, fog: true });
-    if (WIZARDING_EMISSIVE_MATERIALS.has(key)) {
-      applyWizardingBatchedEmissiveShader(mat);
-      mat.userData.altitudeFogEmissive = true;
-    }
-    applyAtmosphericFogShader(mat);
-    return mat;
+  return createSpatialBatchedRuntime({
+    scene,
+    defs: moduleDefs,
+    registry: WIZARDING_BUILDERS,
+    options,
+    defaults: {
+      cellSize: WIZARDING_SPATIAL_CELL_SIZE,
+      maxChunks: WIZARDING_MAX_CHUNKS,
+      minCellInstances: 1,
+      lodHysteresis: WIZARDING_LOD_HYSTERESIS,
+    },
+    groupName: 'WizardingVillageModules',
+    chunkNamePrefix: 'wizarding-chunk:',
+    chunkTierSeparator: ':',
+    defaultIdPrefix: 'wizarding',
+    statsEntryKey: 'modules',
+    emissiveMaterialKeys: WIZARDING_EMISSIVE_MATERIALS,
+    emissiveShader: WIZARDING_EMISSIVE_SHADER,
+    fresnelRimPreset: null,
+    resolveLodDistances: resolveWizardingLodDistances,
+    lodMoveThresholdSq: 0,
+    trackTriangles: true,
+    castShadow: false,
+    receiveShadow: false,
+    onCreateMaterial(material, key) {
+      if (WIZARDING_EMISSIVE_MATERIALS.has(key)) {
+        material.userData.altitudeFogEmissive = true;
+      }
+    },
   });
-
-  const builtIds = new Set();
-  const entries = [];
-  const rawCells = new Map();
-  const builtBuckets = new Map();
-  const spatialCells = [];
-  const tmpPos = new THREE.Vector3();
-  const tmpColor = new THREE.Color();
-
-  let totalInstances = 0;
-  let totalTriangles = 0;
-  let visibleTriangles = 0;
-  let drawCalls = 0;
-  let totalChunks = 0;
-  let nearChunks = 0;
-  let farChunks = 0;
-  let culledChunks = 0;
-
-  function addInstanceToRawCells(inst, tier) {
-    const tris = geometryTriangleCount(inst.geometry);
-    if (tris <= 0) return 0;
-    tmpPos.setFromMatrixPosition(inst.matrix);
-    const cx = Math.floor(tmpPos.x / cellSize);
-    const cz = Math.floor(tmpPos.z / cellSize);
-    const spatialKey = `${cx},${cz}`;
-
-    let cellMap = rawCells.get(spatialKey);
-    if (!cellMap) {
-      cellMap = new Map();
-      rawCells.set(spatialKey, cellMap);
-    }
-
-    const attrSig = geometryAttributeSignature(inst.geometry);
-    const rawKey = `${tier}|${inst.material.uuid}|${attrSig}`;
-    let bucket = cellMap.get(rawKey);
-    if (!bucket) {
-      bucket = {
-        tier,
-        material: inst.material,
-        attrSig,
-        items: [],
-        triangles: 0,
-        minX: Infinity,
-        maxX: -Infinity,
-        minZ: Infinity,
-        maxZ: -Infinity,
-        revision: 0,
-      };
-      cellMap.set(rawKey, bucket);
-    }
-
-    bucket.items.push(inst);
-    bucket.triangles += tris;
-    bucket.minX = Math.min(bucket.minX, tmpPos.x);
-    bucket.maxX = Math.max(bucket.maxX, tmpPos.x);
-    bucket.minZ = Math.min(bucket.minZ, tmpPos.z);
-    bucket.maxZ = Math.max(bucket.maxZ, tmpPos.z);
-    bucket.revision += 1;
-    return tris;
-  }
-
-  function buildChunkMesh(spatialKey, tier, material, rawBuckets) {
-    const allItems = [];
-    for (const rb of rawBuckets) {
-      for (const item of rb.items) {
-        allItems.push(item);
-      }
-    }
-    if (allItems.length === 0) return null;
-
-    let hasColors = false;
-    for (let i = 0; i < allItems.length; i++) {
-      if (allItems[i].color !== undefined && allItems[i].color !== null) {
-        hasColors = true;
-        break;
-      }
-    }
-
-    const mesh = buildStaticBatchedMesh({
-      count: allItems.length,
-      material,
-      getGeometry: (i) => allItems[i].geometry,
-      getMatrix: (i) => allItems[i].matrix,
-      getColor: hasColors
-        ? (i) => {
-            const c = allItems[i].color;
-            return c !== undefined && c !== null ? tmpColor.setHex(c) : tmpColor.setHex(0xffffff);
-          }
-        : null,
-      name: `wizarding-chunk:${spatialKey}:${tier}`,
-    });
-    if (!mesh) return null;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-
-    const triangles = rawBuckets.reduce((sum, rb) => sum + rb.triangles, 0);
-    return { mesh, triangles };
-  }
-
-  function syncSpatialCells() {
-    const cellMap = new Map();
-    for (const built of builtBuckets.values()) {
-      if (!built.mesh) continue;
-      let cell = cellMap.get(built.spatialKey);
-      if (!cell) {
-        const [gx, gz] = built.spatialKey.split(',').map(Number);
-        cell = {
-          spatialKey: built.spatialKey,
-          cx: (gx + 0.5) * cellSize,
-          cz: (gz + 0.5) * cellSize,
-          radiusXZ: cellSize * Math.SQRT1_2,
-          nearMeshes: [],
-          farMeshes: [],
-          nearTriangles: 0,
-          farTriangles: 0,
-          hasNear: false,
-          hasFar: false,
-          lodState: 'near',
-        };
-        cellMap.set(built.spatialKey, cell);
-      }
-      if (built.tier === 'near') {
-        cell.nearMeshes.push(built.mesh);
-        cell.nearTriangles += built.triangles;
-        cell.hasNear = true;
-        built.mesh.visible = true;
-      } else {
-        cell.farMeshes.push(built.mesh);
-        cell.farTriangles += built.triangles;
-        cell.hasFar = true;
-        built.mesh.visible = false;
-      }
-    }
-
-    spatialCells.length = 0;
-    let nextNear = 0;
-    let nextFar = 0;
-    let nextVisibleTris = 0;
-    for (const cell of cellMap.values()) {
-      if (!cell.hasNear && cell.hasFar) {
-        cell.lodState = 'far';
-        for (const m of cell.farMeshes) m.visible = true;
-        nextFar += cell.farMeshes.length;
-        nextVisibleTris += cell.farTriangles;
-      } else {
-        cell.lodState = 'near';
-        nextNear += cell.nearMeshes.length;
-        nextVisibleTris += cell.nearTriangles;
-      }
-      spatialCells.push(cell);
-    }
-
-    totalChunks = builtBuckets.size;
-    nearChunks = nextNear;
-    farChunks = nextFar;
-    culledChunks = 0;
-    visibleTriangles = nextVisibleTris;
-    drawCalls = nextNear + nextFar;
-  }
-
-  function rebuildDirtyChunks() {
-    const desired = new Map();
-    for (const [spatialKey, cellMap] of rawCells) {
-      for (const [rawKey, rawBucket] of cellMap) {
-        const fullKey = `${spatialKey}|${rawKey}`;
-        let target = desired.get(fullKey);
-        if (!target) {
-          target = {
-            spatialKey,
-            tier: rawBucket.tier,
-            material: rawBucket.material,
-            attrSig: rawBucket.attrSig,
-            rawBuckets: [],
-            sigParts: [],
-          };
-          desired.set(fullKey, target);
-        }
-        target.rawBuckets.push(rawBucket);
-        target.sigParts.push(`${rawKey}:${rawBucket.revision}`);
-      }
-    }
-
-    for (const [fullKey, existing] of builtBuckets) {
-      if (!desired.has(fullKey)) {
-        if (existing.mesh) {
-          group.remove(existing.mesh);
-          existing.mesh.dispose();
-        }
-        builtBuckets.delete(fullKey);
-      }
-    }
-
-    for (const [fullKey, target] of desired) {
-      const signature = target.sigParts.join(',');
-      const existing = builtBuckets.get(fullKey);
-      if (existing && existing.signature === signature) continue;
-      if (existing?.mesh) {
-        group.remove(existing.mesh);
-        existing.mesh.dispose();
-      }
-      const builtChunk = buildChunkMesh(
-        target.spatialKey,
-        target.tier,
-        target.material,
-        target.rawBuckets,
-      );
-      if (builtChunk) {
-        group.add(builtChunk.mesh);
-        builtBuckets.set(fullKey, {
-          spatialKey: target.spatialKey,
-          tier: target.tier,
-          material: target.material,
-          attrSig: target.attrSig,
-          mesh: builtChunk.mesh,
-          triangles: builtChunk.triangles,
-          signature,
-        });
-      } else {
-        builtBuckets.delete(fullKey);
-      }
-    }
-
-    syncSpatialCells();
-  }
-
-  function updateLod(cameraPosition, graphicsSettings) {
-    if (!cameraPosition || spatialCells.length === 0) return;
-    const camX = cameraPosition.x;
-    const camZ = cameraPosition.z;
-    if (!Number.isFinite(camX) || !Number.isFinite(camZ)) return;
-
-    const lodPreset = resolveWizardingLodPreset(graphicsSettings);
-    const nearCullDist = Number.isFinite(lodPreset.overlayCullDistance)
-      ? lodPreset.overlayCullDistance
-      : GRAPHICS_PRESETS.high.overlayCullDistance;
-    const farCullDist = Number.isFinite(lodPreset.drawDistance)
-      ? lodPreset.drawDistance
-      : GRAPHICS_PRESETS.high.drawDistance;
-    const lodDist = Math.min(
-      Number.isFinite(lodPreset.overlayLodDistance)
-        ? lodPreset.overlayLodDistance
-        : GRAPHICS_PRESETS.high.overlayLodDistance,
-      farCullDist,
-    );
-
-    let nextNear = 0;
-    let nextFar = 0;
-    let nextCulled = 0;
-    let nextVisibleTris = 0;
-
-    for (let i = 0; i < spatialCells.length; i++) {
-      const cell = spatialCells[i];
-      const dx = cell.cx - camX;
-      const dz = cell.cz - camZ;
-      const distSq = dx * dx + dz * dz;
-      const r = cell.radiusXZ;
-      const cellCullDist = cell.hasFar ? farCullDist : nearCullDist;
-      const toCull = cellCullDist + halfHysteresis + r;
-      const fromCull = cellCullDist - halfHysteresis + r;
-      const toCullSq = toCull > 0 ? toCull * toCull : 0;
-      const fromCullSq = fromCull > 0 ? fromCull * fromCull : 0;
-
-      let nextState = cell.lodState;
-      if (cell.hasNear && cell.hasFar) {
-        const nearToFar = lodDist + halfHysteresis + r;
-        const farToNear = lodDist - halfHysteresis + r;
-        const nearToFarSq = nearToFar > 0 ? nearToFar * nearToFar : 0;
-        const farToNearSq = farToNear > 0 ? farToNear * farToNear : 0;
-
-        if (nextState === 'near') {
-          if (distSq > toCullSq) nextState = 'culled';
-          else if (distSq > nearToFarSq) nextState = 'far';
-        } else if (nextState === 'far') {
-          if (distSq > toCullSq) nextState = 'culled';
-          else if (distSq < farToNearSq) nextState = 'near';
-        } else {
-          if (distSq < farToNearSq) nextState = 'near';
-          else if (distSq < fromCullSq) nextState = 'far';
-        }
-      } else if (cell.hasNear) {
-        if (nextState === 'near') {
-          if (distSq > toCullSq) nextState = 'culled';
-        } else if (distSq < fromCullSq) {
-          nextState = 'near';
-        }
-      }
-
-      if (nextState !== cell.lodState) {
-        cell.lodState = nextState;
-        const showNear = nextState === 'near';
-        const showFar = nextState === 'far';
-        for (const m of cell.nearMeshes) m.visible = showNear;
-        for (const m of cell.farMeshes) m.visible = showFar;
-      }
-
-      if (nextState === 'near') {
-        nextNear += cell.nearMeshes.length;
-        nextVisibleTris += cell.nearTriangles;
-      } else if (nextState === 'far') {
-        nextFar += cell.farMeshes.length;
-        nextVisibleTris += cell.farTriangles;
-      } else {
-        nextCulled += cell.nearMeshes.length + cell.farMeshes.length;
-      }
-    }
-
-    nearChunks = nextNear;
-    farChunks = nextFar;
-    culledChunks = nextCulled;
-    visibleTriangles = nextVisibleTris;
-    drawCalls = nextNear + nextFar;
-  }
-
-  function mount(defs) {
-    if (!Array.isArray(defs) || defs.length === 0) return entries.length;
-    let addedAny = false;
-
-    for (const def of defs) {
-      if (!def || typeof def !== 'object') continue;
-      const id = def.id ?? `${def.kind ?? 'wizarding'}-${entries.length}`;
-      if (builtIds.has(id)) continue;
-      const builder = WIZARDING_BUILDERS.get(def.kind);
-      if (!builder) continue;
-      const built = builder(def, { geometries, materials });
-      if (!built) continue;
-
-      builtIds.add(id);
-      if (Array.isArray(built.instances)) {
-        for (const inst of built.instances) {
-          const tris = addInstanceToRawCells(inst, 'near');
-          if (tris > 0) {
-            totalInstances += 1;
-            totalTriangles += tris;
-            addedAny = true;
-          }
-        }
-      }
-      if (Array.isArray(built.farInstances)) {
-        for (const inst of built.farInstances) {
-          const tris = addInstanceToRawCells(inst, 'far');
-          if (tris > 0) {
-            totalInstances += 1;
-            totalTriangles += tris;
-            addedAny = true;
-          }
-        }
-      }
-      entries.push({ id, kind: def.kind });
-    }
-
-    if (addedAny) {
-      rebuildDirtyChunks();
-    }
-    return entries.length;
-  }
-
-  mount(moduleDefs);
-  scene.add(group);
-
-  return {
-    group,
-    mount,
-    updateLod,
-    getStats() {
-      return {
-        modules: entries.length,
-        drawCalls,
-        totalInstances,
-        triangles: totalTriangles,
-        visibleTriangles,
-        sharedGeometries: geometries.size(),
-        sharedMaterials: materials.size(),
-        chunks: totalChunks,
-        nearChunks,
-        farChunks,
-        culledChunks,
-      };
-    },
-    dispose() {
-      scene.remove(group);
-      for (const built of builtBuckets.values()) {
-        if (built.mesh) {
-          built.mesh.dispose();
-          group.remove(built.mesh);
-          built.mesh = null;
-        }
-      }
-      builtBuckets.clear();
-      rawCells.clear();
-      spatialCells.length = 0;
-      geometries.dispose();
-      materials.dispose();
-      builtIds.clear();
-      entries.length = 0;
-      drawCalls = 0;
-      totalInstances = 0;
-      totalTriangles = 0;
-      visibleTriangles = 0;
-      totalChunks = 0;
-      nearChunks = 0;
-      farChunks = 0;
-      culledChunks = 0;
-    },
-  };
 }
 
 export function buildWizardingVillageRuntime(

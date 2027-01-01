@@ -2,6 +2,7 @@
 // district.overlays and runtime: true benches. Shared by client and server
 // navigation (shared/navigation-core.js) with zero Three.js dependency.
 
+import { AXIS_ALIGN_EPS, pushRotatedBox } from './district-collider-primitives.js';
 import {
   CAFE_TERRACE_SPEC,
   CASA_HEARTH_SPEC,
@@ -15,23 +16,13 @@ import {
   yawAxisXN,
 } from './overlay-specs.js';
 
-export const AXIS_ALIGN_EPS = 1e-4;
+export { AXIS_ALIGN_EPS, pushRotatedBox };
+
 const DEDUPE_POS_EPS = 0.02;
 const DEDUPE_ANG_EPS = 0.01;
 
 const OVERLAY_DISCOVERY_TYPES = new Set(['spot', 'transit', 'structural']);
 const STRUCTURAL_OVERLAY_KINDS = new Set(['station-stair', 'terrace-bridge']);
-
-export function pushRotatedBox(boxes, obbs, cx, cn, halfW, halfD, c, s, bottom, top) {
-  if (!(halfW > 0 && halfD > 0 && top > bottom)) return;
-  if (Math.abs(s) < AXIS_ALIGN_EPS) {
-    boxes.push([cx - halfW, cx + halfW, cn - halfD, cn + halfD, bottom, top]);
-  } else if (Math.abs(c) < AXIS_ALIGN_EPS) {
-    boxes.push([cx - halfD, cx + halfD, cn - halfW, cn + halfW, bottom, top]);
-  } else {
-    obbs.push([cx, cn, halfW, halfD, c, s, bottom, top]);
-  }
-}
 
 function deriveLanternPavilion(def, out) {
   const x = Number.isFinite(def.x) ? def.x : 0;

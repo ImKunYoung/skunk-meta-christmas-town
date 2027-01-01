@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { DRACO_GLTF_CONFIG, DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -652,38 +651,29 @@ export function createLazyCharacterController(scene, names, options = {}) {
   };
 }
 
-export function preloadCity({ renderer = null, basisPath = '/assets/basis/' } = {}) {
+export function preloadCity() {
   const draco = new DRACOLoader()
     .setDecoderPath(DRACO_GLTF_CONFIG)
     .setWorkerLimit(getDracoWorkerLimit())
     .preload();
-  const ktx2 = new KTX2Loader().setTranscoderPath(basisPath).setWorkerLimit(getDracoWorkerLimit());
-  if (renderer) {
-    ktx2.detectSupport(renderer);
-  }
   let progressListener = null;
   let lastProgress = { stage: 'download', loaded: 0, total: GLB_BYTES, ratio: 0 };
   const emit = (update) => {
     lastProgress = update;
     progressListener?.(update);
   };
-  const promise = new GLTFLoader()
-    .setDRACOLoader(draco)
-    .setKTX2Loader(ktx2)
-    .loadAsync(GLB_URL, (event) => {
-      const total = event.lengthComputable && event.total > 0 ? event.total : GLB_BYTES;
-      const loaded = Math.min(total, event.loaded ?? 0);
-      const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
-      emit({ stage: 'download', loaded, total, ratio });
-    });
+  const promise = new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL, (event) => {
+    const total = event.lengthComputable && event.total > 0 ? event.total : GLB_BYTES;
+    const loaded = Math.min(total, event.loaded ?? 0);
+    const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
+    emit({ stage: 'download', loaded, total, ratio });
+  });
   promise.catch(() => {});
   const disposeLoaders = () => {
     draco.dispose();
-    ktx2.dispose();
   };
   return {
     draco,
-    ktx2,
     promise,
     setProgressListener(cb) {
       progressListener = cb;
@@ -2353,8 +2343,7 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.refreshLocale();
     },
     async load(pendingCity = preloadCity({ renderer }), onProgress) {
-      const { draco, ktx2, promise, setProgressListener } = pendingCity;
-      ktx2?.detectSupport?.(renderer);
+      const { draco, promise, setProgressListener } = pendingCity;
       const cityBatchingPromise = import('./city-batching.js');
       const cityPbrPromise = import('./city-pbr.js');
       const report = (update) => onProgress?.(update);
@@ -2405,7 +2394,6 @@ export function createWorld(canvas, names, initialGraphics) {
         cityPbr = createCityPbrManager({
           renderer,
           maxAnisotropy: effectiveAnisotropy,
-          ktx2Loader: ktx2 ?? null,
           softwareRenderer,
         });
         await cityPbr.applyToScene(city);
@@ -2469,7 +2457,6 @@ export function createWorld(canvas, names, initialGraphics) {
       } finally {
         setProgressListener?.(null);
         draco.dispose();
-        ktx2?.dispose?.();
       }
     },
     setMood(mood, options = null) {
