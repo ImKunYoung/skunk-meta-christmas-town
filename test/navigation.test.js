@@ -2302,6 +2302,175 @@ test('multi-surface boundary normal extraction slides smoothly across curved qua
   }
 });
 
+test('rotated OBB boundary sliding guards near-perpendicular projections, diverging curbs, and non-opposing edges without false stalls', () => {
+  const nav = createNavigation(district);
+  const rotatedObbs = (district.obbs ?? []).filter(
+    (o) => Math.abs(o[4]) > 0.05 && Math.abs(o[5]) > 0.05,
+  );
+  const obbFaces = (obb) => {
+    const [cx, cn, hx, hn, c, s, yLow, yHigh] = obb;
+    return {
+      cx,
+      cn,
+      yLow,
+      yHigh,
+      faces: [
+        { nx: -s, nn: c, tx: c, tn: s, half: hn },
+        { nx: s, nn: -c, tx: -c, tn: -s, half: hn },
+        { nx: c, nn: s, tx: -s, tn: c, half: hx },
+        { nx: -c, nn: -s, tx: s, tn: -c, half: hx },
+      ],
+    };
+  };
+  const hasWalkableForwardAngle = (x, north, floor, angle, dist) => {
+    for (let deg = -80; deg <= 80; deg += 5) {
+      const a = angle + (deg * Math.PI) / 180;
+      if (
+        nav.moveFloor(x, north, x + Math.sin(a) * dist, north + Math.cos(a) * dist, floor) !==
+        undefined
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // 1. Targeted rotated OBB regressions: non-opposing boundary edges (47, 204, 206),
+  // diverging curbs (111), and near-perpendicular secondary projections (397, 568, 775)
+  for (const oi of [47, 111, 204, 206, 397, 568, 775]) {
+    const { cx, cn, yLow, yHigh, faces } = obbFaces(rotatedObbs[oi]);
+    let tested = 0;
+    for (let fi = 0; fi < faces.length; fi++) {
+      const { nx, nn, tx, tn, half } = faces[fi];
+      const offset = half + 0.33 + 0.02;
+      const sx = cx + nx * offset;
+      const sn = cn + nn * offset;
+      const startFloor = nav.floorAt(sx, sn, yLow);
+      if (
+        startFloor === undefined ||
+        startFloor + 1.76 <= yLow ||
+        startFloor + 0.18 >= yHigh ||
+        !nav.canStand(sx, sn, startFloor)
+      ) {
+        continue;
+      }
+      for (const dir of [1, -1]) {
+        const dx = (-nx + tx * dir) * Math.SQRT1_2;
+        const dn = (-nn + tn * dir) * Math.SQRT1_2;
+        const angle = Math.atan2(dx, dn);
+        for (const hz of [60, 120]) {
+          const dist = RUN_SPEED / hz;
+          if (nav.moveFloor(sx, sn, sx + dx * dist, sn + dn * dist, startFloor) !== undefined) {
+            continue;
+          }
+          tested += 1;
+          let x = sx;
+          let north = sn;
+          let floor = startFloor;
+          for (let step = 0; step < hz; step++) {
+            const res = nav.resolveSlidingStep(x, north, floor, angle, dist);
+            if (!res || res.moved <= 1e-4) {
+              assert.equal(
+                hasWalkableForwardAngle(x, north, floor, angle, dist),
+                false,
+                `rotatedObbs[${oi}] face ${fi} dir ${dir} false-stalled at ${hz}Hz step ${step} (moved=${res?.moved ?? 'null'})`,
+              );
+              break;
+            }
+            assert.ok(
+              res.moved <= dist + 1e-9,
+              `rotatedObbs[${oi}] step exceeded requested distance: ${res.moved} > ${dist}`,
+            );
+            assert.notEqual(
+              nav.moveFloor(x, north, res.x, res.north, floor),
+              undefined,
+              `rotatedObbs[${oi}] step must pass single-segment moveFloor at ${hz}Hz`,
+            );
+            const qx = quantizeMoveCoord(res.x);
+            const qn = quantizeMoveCoord(res.north);
+            const qFloor = nav.floorAt(qx, qn, res.floor);
+            assert.notEqual(
+              qFloor,
+              undefined,
+              `rotatedObbs[${oi}] quantized endpoint must remain on a valid floor`,
+            );
+            assert.ok(
+              nav.canStand(qx, qn, qFloor),
+              `rotatedObbs[${oi}] quantized endpoint must remain standable`,
+            );
+            x = res.x;
+            north = res.north;
+            floor = res.floor;
+          }
+        }
+      }
+    }
+    assert.ok(tested > 0, `expected at least one oblique slide trial on rotatedObbs[${oi}]`);
+  }
+
+  // 2. 200-trial rotated OBB multi-face continuous 1.0s benchmark achieves 0% false stalls at 60Hz and 120Hz
+  for (const hz of [60, 120]) {
+    const dist = RUN_SPEED / hz;
+    let trials = 0;
+    let falseStalls = 0;
+    for (let oi = 0; oi < rotatedObbs.length && trials < 200; oi++) {
+      const { cx, cn, yLow, yHigh, faces } = obbFaces(rotatedObbs[oi]);
+      for (let fi = 0; fi < faces.length && trials < 200; fi++) {
+        const { nx, nn, tx, tn, half } = faces[fi];
+        const offset = half + 0.33 + 0.02;
+        const sx = cx + nx * offset;
+        const sn = cn + nn * offset;
+        const startFloor = nav.floorAt(sx, sn, yLow);
+        if (
+          startFloor === undefined ||
+          startFloor + 1.76 <= yLow ||
+          startFloor + 0.18 >= yHigh ||
+          !nav.canStand(sx, sn, startFloor)
+        ) {
+          continue;
+        }
+        for (const dir of [1, -1]) {
+          if (trials >= 200) break;
+          const dx = (-nx + tx * dir) * Math.SQRT1_2;
+          const dn = (-nn + tn * dir) * Math.SQRT1_2;
+          if (nav.moveFloor(sx, sn, sx + dx * dist, sn + dn * dist, startFloor) !== undefined) {
+            continue;
+          }
+          trials += 1;
+          const angle = Math.atan2(dx, dn);
+          let x = sx;
+          let north = sn;
+          let floor = startFloor;
+          for (let step = 0; step < hz; step++) {
+            const res = nav.resolveSlidingStep(x, north, floor, angle, dist);
+            if (!res || res.moved <= 1e-4) {
+              if (hasWalkableForwardAngle(x, north, floor, angle, dist)) {
+                falseStalls += 1;
+              }
+              break;
+            }
+            assert.ok(res.moved <= dist + 1e-9);
+            assert.notEqual(
+              nav.moveFloor(x, north, res.x, res.north, floor),
+              undefined,
+              `200-trial rotated OBB slide must pass single-segment moveFloor at ${hz}Hz`,
+            );
+            x = res.x;
+            north = res.north;
+            floor = res.floor;
+          }
+        }
+      }
+    }
+    assert.equal(trials, 200, `expected 200 rotated OBB trials at ${hz}Hz`);
+    assert.equal(
+      falseStalls,
+      0,
+      `${hz}Hz 200-trial rotated OBB false stall count must be 0, got ${falseStalls}`,
+    );
+  }
+});
+
 test('resolveSlidingStep sub-steps large distances, caps sub-step count, clamps contacts via binary search, and stays within server MAX_CREDIT', () => {
   // 1. Sub-step count splits distances > 0.04m and caps pathological inputs at 32 sub-steps
   {
