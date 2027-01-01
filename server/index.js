@@ -7,7 +7,11 @@ import {
   formatContentDispositionAttachment,
   isAllowedChatImageMime,
 } from '../shared/chat-attachments.js';
-import { MEETING_DECK_MAX_SLIDES, MEETING_DECK_MAX_TOTAL_BYTES } from '../shared/meeting.js';
+import {
+  MEETING_DECK_MAX_SLIDES,
+  MEETING_DECK_MAX_TOTAL_BYTES,
+  MEETING_WHITEBOARD_IMAGE_MAX_BYTES,
+} from '../shared/meeting.js';
 import { listenerAuthorities } from './addresses.js';
 import { createMultipartBodyParserMiddleware, isMultipartFormData } from './multipart.js';
 import {
@@ -88,6 +92,10 @@ export function createCityServer(publicOrigin = null, options = {}) {
   let resetMeetingDeck = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckAsset = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckMemoryBytes = () => 0;
+  let authorizeMeetingWhiteboardAssetUpload = () => ({ status: 503, error: 'unavailable' });
+  let uploadMeetingWhiteboardAsset = () => ({ status: 503, error: 'unavailable' });
+  let getMeetingWhiteboardAsset = () => ({ status: 404, error: 'not_found' });
+  let getMeetingWhiteboardAssetMemoryBytes = () => 0;
   let authorizeChatAssetUpload = () => ({ status: 503, error: 'unavailable' });
   let uploadChatAsset = () => ({ status: 503, error: 'unavailable' });
   let getChatAsset = () => ({ status: 404, error: 'not_found' });
@@ -114,6 +122,21 @@ export function createCityServer(publicOrigin = null, options = {}) {
     fileFieldNames: new Set(['slides', 'slide']),
     tooLargeError: 'deck_too_large',
     invalidError: 'deck_invalid',
+  });
+  const whiteboardAssetMaxBytes = Math.max(
+    1,
+    roomOptions.whiteboardImageMaxBytes ?? MEETING_WHITEBOARD_IMAGE_MAX_BYTES,
+  );
+  const whiteboardAssetMultipartParser = createMultipartBodyParserMiddleware({
+    maxFiles: 1,
+    maxFileBytes: whiteboardAssetMaxBytes,
+    maxTotalFileBytes: whiteboardAssetMaxBytes,
+    maxFields: 8,
+    maxFieldBytes: 16 * 1024,
+    maxTotalFieldBytes: 32 * 1024,
+    fileFieldNames: new Set(['file']),
+    tooLargeError: 'image_too_large',
+    invalidError: 'image_invalid',
   });
   const chatAssetMultipartParser = createMultipartBodyParserMiddleware({
     maxFiles: 1,
@@ -312,6 +335,90 @@ export function createCityServer(publicOrigin = null, options = {}) {
     res.send(result.asset.buffer);
   });
 
+  function gateMeetingWhiteboardAssetUpload(req, res, next) {
+    const auth = authorizeMeetingWhiteboardAssetUpload({
+      roomId: req.params.roomId,
+      spotId: req.params.spotId,
+      sessionToken: res.locals.sessionToken,
+    });
+    if (auth.error) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    next();
+  }
+
+  function parseWhiteboardAssetBody(req, res, next) {
+    whiteboardAssetMultipartParser(req, res, () => {
+      const fields = req.multipart?.fields ?? Object.create(null);
+      const files = req.multipart?.files ?? [];
+      req.multipart = null;
+      if (files.length !== 1 || files[0].fieldName !== 'file') {
+        files.length = 0;
+        res.status(400).json({ error: 'image_invalid' });
+        return;
+      }
+      const file = files[0];
+      const mimeType =
+        typeof fields.mimeType === 'string' && fields.mimeType.trim()
+          ? fields.mimeType
+          : file.mimeType && file.mimeType !== 'application/octet-stream'
+            ? file.mimeType
+            : '';
+      req.body = {
+        buffer: file.buffer,
+        mimeType,
+        width: parseOptionalDimension(fields.width),
+        height: parseOptionalDimension(fields.height),
+        alt: typeof fields.alt === 'string' ? fields.alt : '',
+      };
+      next();
+    });
+  }
+
+  app.post(
+    '/api/rooms/:roomId/meeting-spots/:spotId/whiteboard/assets',
+    requireSameOriginDeckOrigin,
+    requireDeckUploadRateLimit,
+    requireDeckSessionToken,
+    gateMeetingWhiteboardAssetUpload,
+    parseWhiteboardAssetBody,
+    (req, res) => {
+      const result = uploadMeetingWhiteboardAsset({
+        roomId: req.params.roomId,
+        spotId: req.params.spotId,
+        sessionToken: res.locals.sessionToken,
+        body: req.body,
+      });
+      res
+        .status(result.status)
+        .json(result.error ? { error: result.error } : { asset: result.asset });
+    },
+  );
+
+  app.get('/api/rooms/:roomId/meeting-spots/:spotId/whiteboard/assets/:assetId', (req, res) => {
+    if (!isSameOriginRequest(req)) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({ error: 'forbidden_origin' });
+      return;
+    }
+    const sessionToken = req.get('x-coco-session-token') ?? '';
+    const result = getMeetingWhiteboardAsset({
+      roomId: req.params.roomId,
+      spotId: req.params.spotId,
+      assetId: req.params.assetId,
+      sessionToken,
+    });
+    if (!result || result.error || !result.asset) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(result?.status ?? 404).json({ error: result?.error ?? 'not_found' });
+      return;
+    }
+    res.setHeader('Content-Type', result.asset.mimeType);
+    res.setHeader('Cache-Control', 'private, max-age=3600, immutable');
+    res.send(result.asset.buffer);
+  });
+
   function parseChatAssetBody(req, res, next) {
     chatAssetMultipartParser(req, res, () => {
       const fields = req.multipart?.fields ?? Object.create(null);
@@ -414,6 +521,10 @@ export function createCityServer(publicOrigin = null, options = {}) {
   resetMeetingDeck = roomManager.resetMeetingDeck;
   getMeetingDeckAsset = roomManager.getMeetingDeckAsset;
   getMeetingDeckMemoryBytes = roomManager.getMeetingDeckMemoryBytes;
+  authorizeMeetingWhiteboardAssetUpload = roomManager.authorizeMeetingWhiteboardAssetUpload;
+  uploadMeetingWhiteboardAsset = roomManager.uploadMeetingWhiteboardAsset;
+  getMeetingWhiteboardAsset = roomManager.getMeetingWhiteboardAsset;
+  getMeetingWhiteboardAssetMemoryBytes = roomManager.getMeetingWhiteboardAssetMemoryBytes;
   authorizeChatAssetUpload = roomManager.authorizeChatAssetUpload;
   uploadChatAsset = roomManager.uploadChatAsset;
   getChatAsset = roomManager.getChatAsset;
@@ -422,6 +533,9 @@ export function createCityServer(publicOrigin = null, options = {}) {
     http,
     getMeetingDeckMemoryBytes() {
       return getMeetingDeckMemoryBytes();
+    },
+    getMeetingWhiteboardAssetMemoryBytes() {
+      return getMeetingWhiteboardAssetMemoryBytes();
     },
     getChatAssetMemoryBytes() {
       return getChatAssetMemoryBytes();

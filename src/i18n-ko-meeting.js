@@ -236,6 +236,19 @@ export const MESSAGES_KO_MEETING = {
   'meeting.boardToolRect': '사각형',
   'meeting.boardToolCircle': '원',
   'meeting.boardToolArrow': '화살표',
+  'meeting.boardToolImage': '이미지',
+  'meeting.boardImageInputAria': '화이트보드 이미지 업로드',
+  'meeting.boardImageAltAria': '이미지 대체 텍스트',
+  'meeting.boardImageAltPlaceholder': '이미지 설명(대체 텍스트)…',
+  'meeting.boardImageDeleteAria': '선택한 이미지 삭제',
+  'meeting.boardImageUploading': '이미지 업로드 중…',
+  'meeting.boardImageUploadFailed': '화이트보드 이미지를 업로드하지 못했습니다.',
+  'meeting.boardImageUnsupportedType': 'PNG, JPEG, WebP 이미지만 지원됩니다.',
+  'meeting.boardImageTooLarge': '이미지가 너무 큽니다(최대 5MB).',
+  'meeting.boardImageStorageFull':
+    '이 방의 화이트보드 이미지 저장 공간이 가득 찼습니다. 사용하지 않는 이미지를 삭제하세요.',
+  'meeting.boardImageLocked': '발표자가 보드를 잠갔습니다.',
+  'meeting.boardImageRateLimited': '업로드가 너무 빠릅니다. 잠시 후 다시 시도하세요.',
   'meeting.boardPagesAria': '화이트보드 페이지',
   'meeting.boardPageActionsAria': '현재 화이트보드 페이지 작업',
   'meeting.boardPageCount': '{count} / {max} 페이지',
@@ -285,7 +298,7 @@ export const MESSAGES_KO_MEETING = {
   'meeting.boardItemDeleteAria': '보드 항목 삭제',
   'meeting.boardItemEditPlaceholder': '메모나 라벨 입력…',
   'meeting.boardKeyboardHint':
-    '방향키로 이동 · Space/Enter로 그리기 · 손 도구 또는 미니맵에서 방향키/Home으로 이동 · 스크롤 또는 Space + 드래그로 이동 · Ctrl/Cmd + 스크롤로 확대/축소',
+    'PNG, JPEG, WebP 붙여넣기(Ctrl+V) 또는 드롭 · 방향키로 이동 · Space/Enter로 그리기 · 손 도구 또는 미니맵에서 방향키/Home으로 이동 · 스크롤 또는 Space + 드래그로 이동 · Ctrl/Cmd + 스크롤로 확대/축소',
   'meeting.boardKeyboardPanAnnounce': '화이트보드 화면을 이동했습니다 ({x}%, {y}%).',
   'meeting.boardKeyboardPanResetAnnounce': '화이트보드 화면을 중앙으로 복귀했습니다.',
   'meeting.boardKeyboardStrokeStartedAnnounce':
