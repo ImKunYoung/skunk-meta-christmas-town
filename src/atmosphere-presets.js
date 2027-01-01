@@ -754,7 +754,7 @@ export function getZoneAtmospherePreset(mood = 'outdoor') {
 }
 
 const GOTHIC_CASTLE_EXTERIOR_RE =
-  /(?:viaducto\s+g[oó]tico|(?:portal|patio)\s+del\s+castillo|almena\s+norte|balc[oó]n\s+(?:oeste|este)|galer[ií]a\s+(?:oeste|este)|escalera\s+(?:oeste|este|de\s+la\s+torre)|torre\s+del\s+reloj\s+y\s+astronom[ií]a)/i;
+  /(?:viaducto\s+g[oó]tico|(?:portal|patio)\s+del\s+castillo|almena\s+norte|balc[oó]n\s+(?:oeste|este)|galer[ií]a\s+(?:oeste|este)|escalera\s+(?:oeste|este|de\s+la\s+torre)|torre\s+del\s+reloj\s+y\s+astronom[ií]a|torre[oó]n\s+(?:suroeste|sureste|noroeste|noreste))/i;
 
 const WIZARDING_VILLAGE_REGION_RE =
   /(?:portal\s+del\s+callej[oó]n\s+m[aá]gico|callej[oó]n\s+del\s+encanto|plaza\s+del\s+caldero\s+estelar|wizarding[\s_-]+village)/i;

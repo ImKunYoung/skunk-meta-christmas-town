@@ -318,8 +318,8 @@ test('expansion overlays and runtime benches pass grounding, collider parity, wi
 test('Gothic castle and Wizarding village modules pass finite vertex, degenerate triangle, positive determinant, and coplanar ratchet audits', () => {
   assert.equal(
     district.gothicModules.length,
-    25,
-    `expected 25 gothicModules in shared/district.json, got ${district.gothicModules.length}`,
+    35,
+    `expected 35 gothicModules in shared/district.json, got ${district.gothicModules.length}`,
   );
   assert.equal(
     district.wizardingModules.length,

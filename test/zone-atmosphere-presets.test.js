@@ -142,7 +142,7 @@ test('ZONE_ATMOSPHERE_PRESETS covers all 10 district audio themes plus cave, tun
   );
 });
 
-test('all 167 walkable regions in shared/district.json (151 base + 13 gothicModules + 3 wizardingModules) resolve to exact expected presets, themes, and enclosure flags', () => {
+test('all 171 walkable regions in shared/district.json (151 base + 17 gothicModules + 3 wizardingModules) resolve to exact expected presets, themes, and enclosure flags', () => {
   const baseRegions = new Map();
   for (const w of district.walks ?? []) {
     if (!baseRegions.has(w[0])) baseRegions.set(w[0], w[5] ?? 0);
@@ -158,7 +158,7 @@ test('all 167 walkable regions in shared/district.json (151 base + 13 gothicModu
       gothicRegions.set(g.region, g);
     }
   }
-  assert.equal(gothicRegions.size, 13, 'expected 13 unique gothicModules walkable regions');
+  assert.equal(gothicRegions.size, 17, 'expected 17 unique gothicModules walkable regions');
 
   const wizardingRegions = new Map();
   for (const w of district.wizardingModules ?? []) {

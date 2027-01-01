@@ -785,23 +785,49 @@ function buildCrenellatedParapet(def, { geometries, materials }) {
   const stoneMat = getGothicMaterial(materials, 'weathered-stone');
   const slateMat = getGothicMaterial(materials, 'dark-slate');
 
-  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const { toWorldXZ } = createLocalTransform(x, north, yaw);
   const collector = createInstanceCollector(boxGeo);
 
   const baseH = height * 0.66;
   const merlonH = height - baseH;
+  const halfL = length * 0.5;
+  const northOpening = Math.max(0, finiteOr(def.northOpening, 0));
+  const northOpeningOffset = finiteOr(def.northOpeningOffset, 0);
+  const northOpenMin =
+    northOpening > 0 ? Math.max(-halfL, northOpeningOffset - northOpening * 0.5) : 0;
+  const northOpenMax =
+    northOpening > 0 ? Math.min(halfL, northOpeningOffset + northOpening * 0.5) : 0;
+  const hasNorthOpening = northOpening > 0 && northOpenMax > northOpenMin;
+  const northSegments = hasNorthOpening
+    ? [
+        [-halfL, northOpenMin],
+        [northOpenMax, halfL],
+      ]
+    : [[-halfL, halfL]];
 
-  // Main breastwork wall.
-  collector.pushBox([x, floor + baseH * 0.5, z], [length, baseH, thickness], stoneMat, {
-    rotation: [0, yaw, 0],
-  });
+  // Main breastwork wall (optionally split around northOpening).
+  for (const [a, b] of northSegments) {
+    const segLen = b - a;
+    if (segLen <= 0.1) continue;
+    const [bx, bz] = toWorldXZ((a + b) * 0.5, 0);
+    collector.pushBox([bx, floor + baseH * 0.5, bz], [segLen, baseH, thickness], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
 
   // Alternating merlons with dark-slate coping stones.
   const merlonCount = Math.max(2, Math.min(14, Math.floor(length / 1.35)));
   const stride = length / merlonCount;
   const merlonW = stride * 0.56;
   for (let i = 0; i < merlonCount; i++) {
-    const lx = -length * 0.5 + (i + 0.5) * stride;
+    const lx = -halfL + (i + 0.5) * stride;
+    if (
+      hasNorthOpening &&
+      lx + merlonW * 0.5 > northOpenMin - 0.04 &&
+      lx - merlonW * 0.5 < northOpenMax + 0.04
+    ) {
+      continue;
+    }
     const [mx, mz] = toWorldXZ(lx, 0);
     collector.pushBox(
       [mx, floor + baseH + merlonH * 0.5, mz],
@@ -835,9 +861,19 @@ function buildCrenellatedParapet(def, { geometries, materials }) {
         rotation: [0, yaw, 0],
       },
     );
+    if (hasNorthOpening) {
+      const [ox, oz] = toWorldXZ((northOpenMin + northOpenMax) * 0.5, 0);
+      collector.pushBox(
+        [ox, floor + deckOffset - walkwayThick * 0.5, oz],
+        [northOpenMax - northOpenMin, walkwayThick, thickness],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    }
 
     if (def.southParapet === true) {
-      const halfL = length * 0.5;
       const southH = positiveOr(def.southParapetHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
       const southT = positiveOr(def.southParapetThickness, GOTHIC_CLEARANCE.PARAPET_THICKNESS);
       const southOpening = Math.max(0, finiteOr(def.southOpening, 0));
@@ -917,9 +953,14 @@ function buildCrenellatedParapet(def, { geometries, materials }) {
   };
   if (def.farLod !== false) {
     const far = createInstanceCollector(boxGeo);
-    far.pushBox([x, floor + height * 0.5, z], [length, height, thickness], stoneMat, {
-      rotation: [0, yaw, 0],
-    });
+    for (const [a, b] of northSegments) {
+      const segLen = b - a;
+      if (segLen <= 0.1) continue;
+      const [bx, bz] = toWorldXZ((a + b) * 0.5, 0);
+      far.pushBox([bx, floor + height * 0.5, bz], [segLen, height, thickness], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
     if (pierBase !== null) {
       const [cx, cz] = toWorldXZ(0, curtainMidLn);
       far.pushBox([cx, pierBase + curtainH * 0.5, cz], [length, curtainH, curtainDepth], stoneMat, {
@@ -1098,6 +1139,9 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
       ? def.foundationBase
       : floor;
   const totalShaftH = deckFloor - foundationBase;
+  const upperDeckHeight = positiveOr(def.upperDeckHeight, 0);
+  const upperDeckFloor = upperDeckHeight > 0 ? deckFloor + upperDeckHeight : deckFloor;
+  const canopyBaseFloor = upperDeckHeight > 0 ? upperDeckFloor : deckFloor;
   const spireHeight = positiveOr(def.spireHeight, 9.5);
 
   // Main square tower shaft (grounded to foundationBase when spanning the abyss) + 4 corner Gothic buttress pilasters.
@@ -1114,12 +1158,13 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
       rotation: [0, yaw, 0],
     });
   }
+  const pilasterH = upperDeckHeight > 0 ? upperDeckFloor - foundationBase + 0.2 : totalShaftH + 0.2;
   for (const sx of [-1, 1]) {
     for (const sn of [-1, 1]) {
       const [bx, bz] = toWorldXZ(sx * halfW, sn * halfW);
       collector.pushBox(
-        [bx, foundationBase + totalShaftH * 0.5, bz],
-        [0.76, totalShaftH + 0.2, 0.76],
+        [bx, foundationBase + pilasterH * 0.5, bz],
+        [0.76, pilasterH, 0.76],
         stoneMat,
         {
           rotation: [0, yaw, 0],
@@ -1162,74 +1207,361 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
     );
   }
 
-  // Perimeter parapet railings around the elevated observatory deck (trimmed at corners).
+  // Perimeter parapet railings around the elevated observatory deck (single-tier) or
+  // full upper belfry shaft, helical staircase, and 45 m upper deck (multi-tier).
   const entrySide = def.entrySide ?? 'south';
   const entryWidth = positiveOr(def.entryWidth, 0);
   const railOffset = halfW - wallT * 0.5;
-  const hasNorthParapet = entrySide !== 'north' || entryWidth > 0;
-  const hasSouthParapet = entrySide !== 'south' || entryWidth > 0;
-  const ewMinN = hasSouthParapet ? -halfW + wallT : -halfW;
-  const ewMaxN = hasNorthParapet ? halfW - wallT : halfW;
-  const ewMidN = (ewMinN + ewMaxN) * 0.5;
-  const ewLen = Math.max(0.1, ewMaxN - ewMinN);
-  const ewCapMinN = hasSouthParapet ? -halfW + wallT + 0.04 : -halfW - 0.04;
-  const ewCapMaxN = hasNorthParapet ? halfW - wallT - 0.04 : halfW + 0.04;
-  const ewCapMidN = (ewCapMinN + ewCapMaxN) * 0.5;
-  const ewCapLen = Math.max(0.1, ewCapMaxN - ewCapMinN);
-  const sides = [
-    ['north', 0, railOffset, width, wallT, 0, railOffset, width + 0.08, wallT + 0.08],
-    ['south', 0, -railOffset, width, wallT, 0, -railOffset, width + 0.08, wallT + 0.08],
-    ['east', railOffset, ewMidN, wallT, ewLen, railOffset, ewCapMidN, wallT + 0.08, ewCapLen],
-    ['west', -railOffset, ewMidN, wallT, ewLen, -railOffset, ewCapMidN, wallT + 0.08, ewCapLen],
-  ];
-  for (const [sideName, lx, ln, sw, sd, capLx, capLn, capSw, capSd] of sides) {
-    if (sideName === entrySide) continue;
-    const [rx, rz] = toWorldXZ(lx, ln);
-    collector.pushBox([rx, deckFloor + parapetH * 0.5, rz], [sw, parapetH, sd], stoneMat, {
-      rotation: [0, yaw, 0],
-    });
-    const [cx, cz] = toWorldXZ(capLx, capLn);
-    collector.pushBox([cx, deckFloor + parapetH + 0.06, cz], [capSw, 0.12, capSd], slateMat, {
-      rotation: [0, yaw, 0],
-    });
-  }
-  if (entryWidth > 0) {
-    if (entrySide === 'north' || entrySide === 'south') {
-      pushVisualSplitParapet(
-        collector,
-        toWorldXZ,
-        yaw,
-        'x',
-        entrySide === 'north' ? railOffset : -railOffset,
-        halfW,
-        entryWidth,
-        wallT,
-        deckFloor,
-        parapetH,
+
+  if (upperDeckHeight <= 0) {
+    const hasNorthParapet = entrySide !== 'north' || entryWidth > 0;
+    const hasSouthParapet = entrySide !== 'south' || entryWidth > 0;
+    const ewMinN = hasSouthParapet ? -halfW + wallT : -halfW;
+    const ewMaxN = hasNorthParapet ? halfW - wallT : halfW;
+    const ewMidN = (ewMinN + ewMaxN) * 0.5;
+    const ewLen = Math.max(0.1, ewMaxN - ewMinN);
+    const ewCapMinN = hasSouthParapet ? -halfW + wallT + 0.04 : -halfW - 0.04;
+    const ewCapMaxN = hasNorthParapet ? halfW - wallT - 0.04 : halfW + 0.04;
+    const ewCapMidN = (ewCapMinN + ewCapMaxN) * 0.5;
+    const ewCapLen = Math.max(0.1, ewCapMaxN - ewCapMinN);
+    const sides = [
+      ['north', 0, railOffset, width, wallT, 0, railOffset, width + 0.08, wallT + 0.08],
+      ['south', 0, -railOffset, width, wallT, 0, -railOffset, width + 0.08, wallT + 0.08],
+      ['east', railOffset, ewMidN, wallT, ewLen, railOffset, ewCapMidN, wallT + 0.08, ewCapLen],
+      ['west', -railOffset, ewMidN, wallT, ewLen, -railOffset, ewCapMidN, wallT + 0.08, ewCapLen],
+    ];
+    for (const [sideName, lx, ln, sw, sd, capLx, capLn, capSw, capSd] of sides) {
+      if (sideName === entrySide) continue;
+      const [rx, rz] = toWorldXZ(lx, ln);
+      collector.pushBox([rx, deckFloor + parapetH * 0.5, rz], [sw, parapetH, sd], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+      const [cx, cz] = toWorldXZ(capLx, capLn);
+      collector.pushBox([cx, deckFloor + parapetH + 0.06, cz], [capSw, 0.12, capSd], slateMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
+    if (entryWidth > 0) {
+      if (entrySide === 'north' || entrySide === 'south') {
+        pushVisualSplitParapet(
+          collector,
+          toWorldXZ,
+          yaw,
+          'x',
+          entrySide === 'north' ? railOffset : -railOffset,
+          halfW,
+          entryWidth,
+          wallT,
+          deckFloor,
+          parapetH,
+          stoneMat,
+          slateMat,
+        );
+      } else if (entrySide === 'east' || entrySide === 'west') {
+        pushVisualSplitParapet(
+          collector,
+          toWorldXZ,
+          yaw,
+          'n',
+          entrySide === 'east' ? railOffset : -railOffset,
+          halfW - wallT,
+          entryWidth,
+          wallT,
+          deckFloor,
+          parapetH,
+          stoneMat,
+          slateMat,
+        );
+      }
+    }
+  } else {
+    // Upper belfry masonry shaft (deckFloor -> upperDeckFloor) with tall Gothic lookout bays.
+    const innerHalf = Math.max(1.4, halfW - wallT);
+    const doorHeadroom = 3.4;
+    const friezeH = Math.min(1.2, upperDeckHeight * 0.18);
+    const ewSpan = Math.max(0.4, width - wallT * 2);
+    const belfryWallDefs = [
+      ['north', 'x', railOffset, width],
+      ['south', 'x', -railOffset, width],
+      ['east', 'n', railOffset, ewSpan],
+      ['west', 'n', -railOffset, ewSpan],
+    ];
+    for (const [sideName, axis, fixedCoord, spanLen] of belfryWallDefs) {
+      const halfSpan = spanLen * 0.5;
+      const isEntry = sideName === entrySide;
+      const pushWallSeg = (segStart, segEnd, yMin, yMax, mat = stoneMat, thick = wallT, color) => {
+        const segLen = segEnd - segStart;
+        const segH = yMax - yMin;
+        if (segLen <= 0.08 || segH <= 0.08) return;
+        const midAlong = (segStart + segEnd) * 0.5;
+        const [wx, wz] =
+          axis === 'x' ? toWorldXZ(midAlong, fixedCoord) : toWorldXZ(fixedCoord, midAlong);
+        const dims = axis === 'x' ? [segLen, segH, thick] : [thick, segH, segLen];
+        collector.pushBox([wx, yMin + segH * 0.5, wz], dims, mat, {
+          rotation: [0, yaw, 0],
+          ...(color !== undefined ? { color } : {}),
+        });
+      };
+
+      const lowerTop = isEntry
+        ? Math.min(upperDeckFloor - friezeH, deckFloor + doorHeadroom)
+        : deckFloor + parapetH;
+      if (isEntry && entryWidth > 0) {
+        const halfOpen = Math.min(halfSpan - 0.3, entryWidth * 0.5);
+        pushWallSeg(-halfSpan, -halfOpen, deckFloor, lowerTop);
+        pushWallSeg(halfOpen, halfSpan, deckFloor, lowerTop);
+      } else if (!isEntry) {
+        pushWallSeg(-halfSpan, halfSpan, deckFloor, lowerTop);
+      }
+
+      // Upper frieze band immediately below upperDeckFloor.
+      const friezeBottom = upperDeckFloor - friezeH;
+      pushWallSeg(-halfSpan, halfSpan, friezeBottom, upperDeckFloor);
+
+      // Doorway lintel on entrySide + twin tall Gothic belfry bays with stained-glass transoms.
+      const bayBottom = isEntry ? Math.min(friezeBottom, lowerTop + 0.8) : lowerTop;
+      if (isEntry && bayBottom > lowerTop) {
+        pushWallSeg(-halfSpan, halfSpan, lowerTop, bayBottom);
+      }
+      const bayH = friezeBottom - bayBottom;
+      if (bayH > 0.6) {
+        const edgePierW = Math.min(1.4, spanLen * 0.16);
+        const centerPierW = Math.min(0.84, spanLen * 0.1);
+        pushWallSeg(-halfSpan, -halfSpan + edgePierW, bayBottom, friezeBottom);
+        pushWallSeg(halfSpan - edgePierW, halfSpan, bayBottom, friezeBottom);
+        pushWallSeg(-centerPierW * 0.5, centerPierW * 0.5, bayBottom, friezeBottom);
+
+        // Glowing stained-glass lancet transoms recessed inside the twin upper bays.
+        const glassH = Math.min(1.8, bayH * 0.35);
+        const glassMinY = friezeBottom - glassH;
+        const leftOpen0 = -halfSpan + edgePierW + 0.06;
+        const leftOpen1 = -centerPierW * 0.5 - 0.06;
+        const rightOpen0 = centerPierW * 0.5 + 0.06;
+        const rightOpen1 = halfSpan - edgePierW - 0.06;
+        pushWallSeg(
+          leftOpen0,
+          leftOpen1,
+          glassMinY,
+          friezeBottom - 0.04,
+          glassMat,
+          0.14,
+          glassColor,
+        );
+        pushWallSeg(
+          rightOpen0,
+          rightOpen1,
+          glassMinY,
+          friezeBottom - 0.04,
+          glassMat,
+          0.14,
+          glassColor,
+        );
+      }
+    }
+
+    // Internal perimeter helical staircase (deckFloor -> upperDeckFloor) matching deriveClockAstronomyTower.
+    const stairW = Math.max(GOTHIC_CLEARANCE.MIN_STAIR_WIDTH, Math.min(2.0, innerHalf * 0.45));
+    const atriumHalf = Math.max(0.5, innerHalf - stairW);
+    const flightRun = atriumHalf * 2;
+    const flightCount = Math.max(4, Math.ceil(upperDeckHeight / (flightRun * 0.65)));
+    const risePerFlight = upperDeckHeight / flightCount;
+    const startWall = entrySide === 'west' ? 2 : 0;
+    const innerRailT = 0.24;
+    const innerRailOffset = atriumHalf - innerRailT * 0.5;
+    const stepsPerFlight = Math.max(6, Math.min(12, Math.round(flightRun / 0.55)));
+    const treadRun = flightRun / stepsPerFlight;
+    const treadThick = Math.max(0.16, risePerFlight / stepsPerFlight + 0.06);
+    const slopeLen = Math.hypot(flightRun, risePerFlight);
+    const pitch = Math.atan2(risePerFlight, flightRun);
+    const cornerBounds = [
+      [-innerHalf, -atriumHalf, atriumHalf, innerHalf],
+      [atriumHalf, innerHalf, atriumHalf, innerHalf],
+      [atriumHalf, innerHalf, -innerHalf, -atriumHalf],
+      [-innerHalf, -atriumHalf, -innerHalf, -atriumHalf],
+    ];
+
+    for (let i = 0; i < flightCount; i++) {
+      const wallIdx = (startWall + i) % 4;
+      const y0 = deckFloor + i * risePerFlight;
+      const y1 = i === flightCount - 1 ? upperDeckFloor : deckFloor + (i + 1) * risePerFlight;
+      const midY = (y0 + y1) * 0.5;
+      const stairYaw = yaw - (wallIdx * Math.PI) / 2;
+
+      for (let s = 0; s < stepsPerFlight; s++) {
+        const t = (s + 0.5) / stepsPerFlight;
+        const along = -atriumHalf + t * flightRun;
+        const sy = y0 + t * risePerFlight - treadThick * 0.5;
+        let lx = 0;
+        let ln = 0;
+        if (wallIdx === 0) {
+          lx = -(atriumHalf + stairW * 0.5);
+          ln = along;
+        } else if (wallIdx === 1) {
+          lx = along;
+          ln = atriumHalf + stairW * 0.5;
+        } else if (wallIdx === 2) {
+          lx = atriumHalf + stairW * 0.5;
+          ln = -along;
+        } else {
+          lx = -along;
+          ln = -(atriumHalf + stairW * 0.5);
+        }
+        const [tx, tz] = toWorldXZ(lx, ln);
+        collector.pushBox([tx, sy, tz], [stairW - 0.04, treadThick, treadRun + 0.04], stoneMat, {
+          rotation: [0, stairYaw, 0],
+        });
+      }
+
+      // Inner sloped stone balustrade and wrought-iron handrail along the central atrium edge.
+      let rxL = 0;
+      let rnL = 0;
+      if (wallIdx === 0) rxL = -innerRailOffset;
+      else if (wallIdx === 1) rnL = innerRailOffset;
+      else if (wallIdx === 2) rxL = innerRailOffset;
+      else rnL = -innerRailOffset;
+      const [rx, rz] = toWorldXZ(rxL, rnL);
+      collector.pushBox(
+        [rx, midY + parapetH * 0.32, rz],
+        [innerRailT, parapetH * 0.64, slopeLen],
         stoneMat,
-        slateMat,
+        {
+          rotation: [pitch, stairYaw, 0],
+          order: 'YXZ',
+        },
       );
-    } else if (entrySide === 'east' || entrySide === 'west') {
-      pushVisualSplitParapet(
-        collector,
-        toWorldXZ,
-        yaw,
-        'n',
-        entrySide === 'east' ? railOffset : -railOffset,
-        halfW - wallT,
-        entryWidth,
-        wallT,
-        deckFloor,
-        parapetH,
+      collector.pushBox([rx, midY + parapetH, rz], [innerRailT * 0.6, 0.1, slopeLen], ironMat, {
+        rotation: [pitch, stairYaw, 0],
+        order: 'YXZ',
+      });
+
+      // Solid stone spandrel wall beneath Flight 0 so the lower deck underside stays sealed.
+      if (i === 0) {
+        const spandrelH = Math.max(0.4, risePerFlight * 0.5);
+        collector.pushBox(
+          [rx, deckFloor + spandrelH * 0.5, rz],
+          [innerRailT - 0.02, spandrelH, flightRun - 0.04],
+          stoneMat,
+          {
+            rotation: [0, stairYaw, 0],
+          },
+        );
+      }
+
+      // Intermediate corner landing slab connecting flight i to flight i + 1.
+      if (i < flightCount - 1) {
+        const [lx0, lx1, ln0, ln1] = cornerBounds[wallIdx];
+        const [cx, cz] = toWorldXZ((lx0 + lx1) * 0.5, (ln0 + ln1) * 0.5);
+        collector.pushBox(
+          [cx, y1 - 0.14, cz],
+          [lx1 - lx0 - 0.04, 0.28, ln1 - ln0 - 0.04],
+          stoneMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
+      }
+    }
+
+    // Upper belfry walkable deck slabs at upperDeckFloor with stairwell opening + inner guardrail.
+    const lastWall = (startWall + flightCount - 1) % 4;
+    const deckThick = 0.32;
+    const pushUpperDeckSlab = (lx0, lx1, ln0, ln1) => {
+      const [dx, dz] = toWorldXZ((lx0 + lx1) * 0.5, (ln0 + ln1) * 0.5);
+      collector.pushBox(
+        [dx, upperDeckFloor - deckThick * 0.5, dz],
+        [lx1 - lx0 - 0.02, deckThick, ln1 - ln0 - 0.02],
         stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    };
+    const pushUpperGuardrail = (lx, ln, w, d) => {
+      const [gx, gz] = toWorldXZ(lx, ln);
+      collector.pushBox(
+        [gx, upperDeckFloor + parapetH * 0.35, gz],
+        [w, parapetH * 0.7, d],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+      collector.pushBox(
+        [gx, upperDeckFloor + parapetH, gz],
+        [w > d ? w : w * 0.65, 0.1, d > w ? d : d * 0.65],
+        ironMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    };
+    if (lastWall === 0) {
+      pushUpperDeckSlab(-atriumHalf, innerHalf, -innerHalf, innerHalf);
+      pushUpperDeckSlab(-innerHalf, -atriumHalf, atriumHalf, innerHalf);
+      pushUpperGuardrail(
+        -innerRailOffset,
+        (-innerHalf + atriumHalf) * 0.5,
+        innerRailT,
+        innerHalf + atriumHalf,
+      );
+    } else if (lastWall === 1) {
+      pushUpperDeckSlab(-innerHalf, innerHalf, -innerHalf, atriumHalf);
+      pushUpperDeckSlab(atriumHalf, innerHalf, atriumHalf, innerHalf);
+      pushUpperGuardrail(
+        (-innerHalf + atriumHalf) * 0.5,
+        innerRailOffset,
+        innerHalf + atriumHalf,
+        innerRailT,
+      );
+    } else if (lastWall === 2) {
+      pushUpperDeckSlab(-innerHalf, atriumHalf, -innerHalf, innerHalf);
+      pushUpperDeckSlab(atriumHalf, innerHalf, -innerHalf, -atriumHalf);
+      pushUpperGuardrail(
+        innerRailOffset,
+        (innerHalf - atriumHalf) * 0.5,
+        innerRailT,
+        innerHalf + atriumHalf,
+      );
+    } else {
+      pushUpperDeckSlab(-innerHalf, innerHalf, -atriumHalf, innerHalf);
+      pushUpperDeckSlab(-innerHalf, -atriumHalf, -innerHalf, -atriumHalf);
+      pushUpperGuardrail(
+        (innerHalf - atriumHalf) * 0.5,
+        -innerRailOffset,
+        innerHalf + atriumHalf,
+        innerRailT,
+      );
+    }
+
+    // Full 4-sided perimeter parapet with dark-slate coping around the 45.00 m upper belfry deck.
+    const upperEwLen = Math.max(0.1, width - wallT * 2);
+    const upperEwCapLen = Math.max(0.1, width - wallT * 2 - 0.08);
+    const upperSides = [
+      [0, railOffset, width, wallT, 0, railOffset, width + 0.08, wallT + 0.08],
+      [0, -railOffset, width, wallT, 0, -railOffset, width + 0.08, wallT + 0.08],
+      [railOffset, 0, wallT, upperEwLen, railOffset, 0, wallT + 0.08, upperEwCapLen],
+      [-railOffset, 0, wallT, upperEwLen, -railOffset, 0, wallT + 0.08, upperEwCapLen],
+    ];
+    for (const [lx, ln, sw, sd, capLx, capLn, capSw, capSd] of upperSides) {
+      const [rx, rz] = toWorldXZ(lx, ln);
+      collector.pushBox([rx, upperDeckFloor + parapetH * 0.5, rz], [sw, parapetH, sd], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+      const [cx, cz] = toWorldXZ(capLx, capLn);
+      collector.pushBox(
+        [cx, upperDeckFloor + parapetH + 0.06, cz],
+        [capSw, 0.12, capSd],
         slateMat,
+        {
+          rotation: [0, yaw, 0],
+        },
       );
     }
   }
 
   // Open astronomy observatory canopy: 4 corner iron columns, ring beam, diagonal truss,
   // axial spindle-mounted armillary rings, and dark-slate spire seated directly on the ring beam.
-  const domeBaseY = deckFloor + 3.4;
+  const domeBaseY = canopyBaseFloor + 3.4;
   const colOffset = halfW - 0.45;
   const beamH = 0.24;
   const beamY = domeBaseY + beamH * 0.5;
@@ -1237,7 +1569,7 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
   for (const sx of [-1, 1]) {
     for (const sn of [-1, 1]) {
       const [px, pz] = toWorldXZ(sx * colOffset, sn * colOffset);
-      collector.pushBox([px, deckFloor + 1.7, pz], [0.24, 3.4, 0.24], ironMat, {
+      collector.pushBox([px, canopyBaseFloor + 1.7, pz], [0.24, 3.4, 0.24], ironMat, {
         rotation: [0, yaw, 0],
       });
     }
@@ -1303,13 +1635,14 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
   };
   if (def.farLod !== false) {
     const far = createInstanceCollector(boxGeo);
-    far.pushBox([x, foundationBase + totalShaftH * 0.5, z], [width, totalShaftH, width], stoneMat, {
+    const farShaftH = canopyBaseFloor - foundationBase;
+    far.pushBox([x, foundationBase + farShaftH * 0.5, z], [width, farShaftH, width], stoneMat, {
       rotation: [0, yaw, 0],
     });
     for (const sx of [-1, 1]) {
       for (const sn of [-1, 1]) {
         const [px, pz] = toWorldXZ(sx * colOffset, sn * colOffset);
-        far.pushBox([px, deckFloor + 1.7, pz], [0.24, 3.4, 0.24], ironMat, {
+        far.pushBox([px, canopyBaseFloor + 1.7, pz], [0.24, 3.4, 0.24], ironMat, {
           rotation: [0, yaw, 0],
         });
       }
@@ -1412,8 +1745,8 @@ function buildGothicStaircase(def, { geometries, materials }) {
       for (const side of [-1, 1]) {
         const [px, pz] = toWorldXZ(side * (halfW + railThickness * 0.5), bottomPierLn);
         collector.pushBox(
-          [px, bottomPierBase + bottomPierH * 0.5, pz],
-          [groundedPierW, bottomPierH, bottomGroundedPierD],
+          [px, bottomPierBase + 0.01 + (bottomPierH - 0.01) * 0.5, pz],
+          [groundedPierW, bottomPierH - 0.01, bottomGroundedPierD],
           stoneMat,
           {
             rotation: [0, yaw, 0],
@@ -1452,9 +1785,16 @@ function buildGothicStaircase(def, { geometries, materials }) {
       const footH = isTopGrounded ? Math.min(1.8, pierH * 0.5) : 0;
       for (const side of [-1, 1]) {
         const [px, pz] = toWorldXZ(side * (halfW + railThickness * 0.5), pierLn);
-        collector.pushBox([px, topPierBase + pierH * 0.5, pz], [pierW, pierH, pierD], stoneMat, {
-          rotation: [0, yaw, 0],
-        });
+        const stonePierMinY = isTopGrounded ? topPierBase + 0.01 : topPierBase;
+        const stonePierH = isTopGrounded ? pierH - 0.01 : pierH;
+        collector.pushBox(
+          [px, stonePierMinY + stonePierH * 0.5, pz],
+          [pierW, stonePierH, pierD],
+          stoneMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
         if (isTopGrounded) {
           collector.pushBox(
             [px, topPierBase + footH * 0.5, pz],

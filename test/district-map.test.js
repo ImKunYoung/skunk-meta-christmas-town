@@ -3433,7 +3433,7 @@ test('District Map elevation switcher highlights active tier paths, filters all 
     const tierPaths = regions.children.filter((c) => c.getAttribute('data-elevation-tier'));
     assert.deepEqual(
       tierPaths.map((p) => p.getAttribute('data-elevation-tier')),
-      ['street', 'mid', 'upper', 'summit'],
+      ['street', 'mid', 'upper', 'summit', 'battlement'],
       'modal map regions must render all occupied elevation tiers in ascending order',
     );
     const elevationBar = byId.get('map-elevation-bar');
@@ -3443,7 +3443,7 @@ test('District Map elevation switcher highlights active tier paths, filters all 
     const spireChip = elevationBar
       .querySelectorAll('[data-elevation-tier]')
       .find((b) => b.dataset.elevationTier === 'spire');
-    assert.equal(battlementChip?.hidden, true, 'empty battlement tier chip must stay hidden');
+    assert.equal(battlementChip?.hidden, false, 'occupied battlement tier chip must be visible');
     assert.equal(spireChip?.hidden, true, 'empty spire tier chip must stay hidden');
 
     const landmarksLayer = byId.get('modal-map-landmarks');
@@ -3569,11 +3569,14 @@ test('District Map elevation switcher highlights active tier paths, filters all 
 
     const alebrijesChip = filterBar.children.find((c) => c.dataset.filter === 'alebrijes');
     filterBar.dispatchEvent({ type: 'click', target: alebrijesChip });
+    const expectedSummitAlebrijes = alebrijes.filter(
+      (al) => classifyElevationTier(al.cy) === 'summit',
+    );
     const summitAlebrijePins = byId.get('modal-map-alebrijes').children;
     assert.equal(
       summitAlebrijePins.length,
-      alebrijes.length,
-      `expected all ${alebrijes.length} sky-tier alebrijes to render on Summit tier`,
+      expectedSummitAlebrijes.length,
+      `expected all ${expectedSummitAlebrijes.length} Summit-tier alebrijes to render on Summit tier`,
     );
     for (const pin of summitAlebrijePins) {
       const al = alebrijes.find((a) => a.id === pin.getAttribute('data-pin-id'));
@@ -3854,9 +3857,10 @@ test('District Map keeps selected off-tier resident and alebrije pins dimmed whi
     assert.equal(selectedPinOnSummit.hasAttribute('aria-hidden'), false);
 
     // Now select a sky-tier alebrije on Summit and switch to Street tier
+    const summitAlebrijes = alebrijes.filter((al) => classifyElevationTier(al.cy) === 'summit');
     filterBar.dispatchEvent({ type: 'click', target: alebrijesChip });
     elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
-    assert.equal(alebrijesLayer.children.length, alebrijes.length);
+    assert.equal(alebrijesLayer.children.length, summitAlebrijes.length);
     const firstAlebrijePin = alebrijesLayer.children[0];
     const selectedAlebrijeId = firstAlebrijePin.getAttribute('data-pin-id');
     firstAlebrijePin.dispatchEvent({ type: 'click', target: firstAlebrijePin });
@@ -3916,23 +3920,35 @@ test('District Map keeps all 12 alebrijes stably on Summit tier across full live
     const summitBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'summit');
     const streetBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'street');
 
+    const summitAlebrijes = alebrijes.filter((al) => classifyElevationTier(al.cy) === 'summit');
     filterBar.dispatchEvent({ type: 'click', target: alebrijesChip });
     elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
-    assert.equal(alebrijesLayer.children.length, alebrijes.length);
+    assert.equal(alebrijesLayer.children.length, summitAlebrijes.length);
 
-    // Advance across full orbit (8 steps around 2*PI) and verify zero flicker or tier drops
+    // Advance across full orbit (8 steps around 2*PI) and verify zero drops across Summit & Battlement tiers
+    const battlementBtn = elevationBar.children.find(
+      (c) => c.dataset.elevationTier === 'battlement',
+    );
     for (let step = 1; step <= 8; step += 1) {
       orbitPhase = (step * Math.PI) / 4;
       map.flushVisitorMoves(step * 1000);
-      assert.equal(
-        alebrijesLayer.children.length,
-        alebrijes.length,
-        `all ${alebrijes.length} alebrijes must stay rendered on Summit tier at orbit step ${step}`,
-      );
+      elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
+      const summitCount = alebrijesLayer.children.length;
       for (const pin of alebrijesLayer.children) {
         assert.equal(pin.classList.contains('is-dimmed'), false);
       }
+      elevationBar.dispatchEvent({ type: 'click', target: battlementBtn });
+      const battlementCount = alebrijesLayer.children.length;
+      for (const pin of alebrijesLayer.children) {
+        assert.equal(pin.classList.contains('is-dimmed'), false);
+      }
+      assert.equal(
+        summitCount + battlementCount,
+        alebrijes.length,
+        `all ${alebrijes.length} alebrijes must stay rendered across Summit+Battlement tiers at orbit step ${step}`,
+      );
     }
+    elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
 
     // Select an alebrije and verify detail card shows sky altitude while waypoint uses ground-projected floor
     const targetPin = alebrijesLayer.children[0];
