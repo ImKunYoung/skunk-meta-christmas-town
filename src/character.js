@@ -126,8 +126,6 @@ export function computeSeatedLegAngles(sitDrop = SIT_BODY_DROP) {
 }
 
 const DEFAULT_SEATED_LEG_ANGLES = computeSeatedLegAngles(SIT_BODY_DROP);
-export const SIT_LEG_PITCH = DEFAULT_SEATED_LEG_ANGLES.legPitch;
-export const SIT_KNEE_PITCH = DEFAULT_SEATED_LEG_ANGLES.kneePitch;
 export const SIT_ARM_PITCH = 0.42;
 
 // Transform slot indices per remote visitor

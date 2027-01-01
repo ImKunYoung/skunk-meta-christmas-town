@@ -5,14 +5,16 @@ import { benches, gothicModules, overlays, wizardingModules } from '../shared/na
 import { boneMat, cheekMat, eyeMat, pantsMat, shoeMat } from '../src/calavera.js';
 import { createCharacter, createCharacterSystem } from '../src/character.js';
 import {
-  acquireCharacterPbrTextures,
+  acquireCharacterPbrLifecycle,
+  getCharacterPbrLifecycleRefCount,
+  releaseCharacterPbrLifecycle,
+} from '../src/character-pbr-lifecycle.js';
+import {
   contactShadowGeo,
   contactShadowMat,
   disposeCharacterPbrTextures,
-  getCharacterPbrTextureRefCount,
   getCharacterPbrTextures,
   getContactShadowResources,
-  releaseCharacterPbrTextures,
 } from '../src/character-pbr-textures.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
 import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
@@ -186,16 +188,18 @@ test('disposeCharacterPbrTextures disposes cached textures idempotently and allo
   assert.equal(contactShadowMat.alphaMap, rebuilt.contactShadow);
 });
 
-test('acquireCharacterPbrTextures and releaseCharacterPbrTextures ref-count concurrent holders and guard against underflow', () => {
+test('acquireCharacterPbrLifecycle and releaseCharacterPbrLifecycle ref-count concurrent holders and guard against underflow', () => {
   disposeCharacterPbrTextures();
-  assert.equal(getCharacterPbrTextureRefCount(), 0);
-  assert.equal(releaseCharacterPbrTextures(), false, 'release at 0 must not underflow');
-  assert.equal(getCharacterPbrTextureRefCount(), 0);
+  assert.equal(getCharacterPbrLifecycleRefCount(), 0);
+  assert.equal(releaseCharacterPbrLifecycle(), false, 'release at 0 must not underflow');
+  assert.equal(getCharacterPbrLifecycleRefCount(), 0);
 
-  const first = acquireCharacterPbrTextures();
-  assert.equal(getCharacterPbrTextureRefCount(), 1);
-  const second = acquireCharacterPbrTextures();
-  assert.equal(getCharacterPbrTextureRefCount(), 2);
+  acquireCharacterPbrLifecycle();
+  const first = getCharacterPbrTextures();
+  assert.equal(getCharacterPbrLifecycleRefCount(), 1);
+  acquireCharacterPbrLifecycle();
+  const second = getCharacterPbrTextures();
+  assert.equal(getCharacterPbrLifecycleRefCount(), 2);
   assert.equal(second, first, 'concurrent acquire must share active texture bundle');
 
   const shadow = getContactShadowResources();
@@ -219,22 +223,22 @@ test('acquireCharacterPbrTextures and releaseCharacterPbrTextures ref-count conc
   };
 
   assert.equal(
-    releaseCharacterPbrTextures(),
+    releaseCharacterPbrLifecycle(),
     false,
     'releasing first of two holders must keep textures alive',
   );
-  assert.equal(getCharacterPbrTextureRefCount(), 1);
+  assert.equal(getCharacterPbrLifecycleRefCount(), 1);
   assert.equal(fabricDisposeCount, 0);
   assert.equal(shadowGeoDisposeCount, 0);
   assert.equal(shadowMatDisposeCount, 0);
   assert.equal(boneMat.map, first.bone.map);
 
   assert.equal(
-    releaseCharacterPbrTextures(),
+    releaseCharacterPbrLifecycle(),
     true,
     'releasing final holder must dispose textures and contact shadow resources',
   );
-  assert.equal(getCharacterPbrTextureRefCount(), 0);
+  assert.equal(getCharacterPbrLifecycleRefCount(), 0);
   assert.equal(fabricDisposeCount, 1);
   assert.equal(shadowGeoDisposeCount, 1);
   assert.equal(shadowMatDisposeCount, 1);
@@ -245,8 +249,8 @@ test('acquireCharacterPbrTextures and releaseCharacterPbrTextures ref-count conc
   assert.equal(shoeMat.roughnessMap, null);
   assert.equal(shadow.mat.alphaMap, null);
 
-  assert.equal(releaseCharacterPbrTextures(), false, 'extra release must be a safe no-op');
-  assert.equal(getCharacterPbrTextureRefCount(), 0);
+  assert.equal(releaseCharacterPbrLifecycle(), false, 'extra release must be a safe no-op');
+  assert.equal(getCharacterPbrLifecycleRefCount(), 0);
   assert.equal(shadowGeoDisposeCount, 1);
   assert.equal(shadowMatDisposeCount, 1);
 });
@@ -254,17 +258,19 @@ test('acquireCharacterPbrTextures and releaseCharacterPbrTextures ref-count conc
 test('all consumer modules rebind to fresh PBR textures and contact shadows after dispose and re-acquire', () => {
   disposeCharacterPbrTextures();
 
-  const bundle1 = acquireCharacterPbrTextures();
+  acquireCharacterPbrLifecycle();
+  const bundle1 = getCharacterPbrTextures();
   const shadow1 = getContactShadowResources();
   assert.equal(boneMat.map, bundle1.bone.map);
   assert.equal(pantsMat.map, bundle1.fabric.map);
   assert.equal(shoeMat.roughnessMap, bundle1.leather.roughnessMap);
 
-  releaseCharacterPbrTextures();
+  releaseCharacterPbrLifecycle();
   assert.equal(boneMat.map, null);
   assert.equal(pantsMat.map, null);
 
-  const bundle2 = acquireCharacterPbrTextures();
+  acquireCharacterPbrLifecycle();
+  const bundle2 = getCharacterPbrTextures();
   const shadow2 = getContactShadowResources();
   try {
     assert.notEqual(bundle2, bundle1);
@@ -420,6 +426,6 @@ test('all consumer modules rebind to fresh PBR textures and contact shadows afte
       npcSys.dispose();
     });
   } finally {
-    releaseCharacterPbrTextures();
+    releaseCharacterPbrLifecycle();
   }
 });
