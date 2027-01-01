@@ -1741,6 +1741,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const accentGoal = new THREE.Vector3();
   const sightingCamDir = new THREE.Vector3();
   let reducedMotionActive = false;
+  let organicFoliageUniforms = null;
 
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.25, graphics.drawDistance);
   const raycaster = new THREE.Raycaster();
@@ -2423,6 +2424,7 @@ export function createWorld(canvas, names, initialGraphics) {
       const { draco, promise, setProgressListener } = pendingCity;
       const cityBatchingPromise = import('./city-batching.js');
       const cityPbrPromise = import('./city-pbr.js');
+      const organicFoliagePromise = import('./organic-foliage-shader.js');
       const report = (update) => onProgress?.(update);
       try {
         setProgressListener?.(report);
@@ -2442,7 +2444,13 @@ export function createWorld(canvas, names, initialGraphics) {
             createMoodAtmosphereController,
           },
           { createCityPbrManager, disposeSharedCityPbrSets },
-        ] = await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
+          { applyOrganicFoliageShaders },
+        ] = await Promise.all([
+          promise,
+          cityBatchingPromise,
+          cityPbrPromise,
+          organicFoliagePromise,
+        ]);
         disposeSharedCityPbr = disposeSharedCityPbrSets;
         cityTriplanarHelpers = {
           applyCityTriplanarShader,
@@ -2511,6 +2519,7 @@ export function createWorld(canvas, names, initialGraphics) {
         }
         freezeStaticMatrices(city);
         applyCityRim(city);
+        organicFoliageUniforms = applyOrganicFoliageShaders(city);
         surfaceTextureTargets.add(city);
         applyObjectTextureFiltering(city, effectiveAnisotropy, effectiveMaxAnisotropy);
         let batches = 0;
@@ -2715,6 +2724,7 @@ export function createWorld(canvas, names, initialGraphics) {
 
       cityPbr?.dispose();
       cityPbr = null;
+      organicFoliageUniforms = null;
       disposeSharedCityPbr?.();
       disposeSharedCityPbr = null;
       surfaceTextureTargets.clear();
@@ -2851,6 +2861,10 @@ export function createWorld(canvas, names, initialGraphics) {
     frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (disposed || contextLost) return;
       reducedMotionActive = voiceRangeState.reducedMotion || ambientDt === 0;
+      if (organicFoliageUniforms) {
+        organicFoliageUniforms.uOrganicTime.value = ambientTime;
+        organicFoliageUniforms.uOrganicSway.value = reducedMotionActive ? 0 : 1;
+      }
       const fov = player ? (photoFov ?? FIRST_PERSON_FOV) : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;
