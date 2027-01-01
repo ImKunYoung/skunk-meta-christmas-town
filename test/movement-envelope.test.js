@@ -15,6 +15,7 @@ import {
   MOVE_ACCEL_RATE,
   MOVE_DECEL_RATE,
   MOVE_REST_SPEED_EPS,
+  MOVE_SHARP_TURN_RATE,
 } from '../src/movement-envelope.js';
 import { createLazyCharacterController } from '../src/world.js';
 
@@ -335,6 +336,9 @@ test('hud-session wires scalar speed envelope into walk, clearInput, sitting, bo
   assert.match(walkMatch[0], /envelope\.distance/);
   assert.doesNotMatch(walkMatch[0], /\bdt \* speed\b/);
   assert.doesNotMatch(walkMatch[0], /\bdt \* envelope\.speed\b/);
+  assert.match(walkMatch[0], /discreteLocalAngle/);
+  assert.match(walkMatch[0], /moveEnvelope\.getHeading\(\)\s*!==\s*null/);
+  assert.match(walkMatch[0], /discreteTurn/);
 });
 
 test('analytic distance integral matches exact coast (0.2510 m) and 0.5s acceleration (2.1860 m) across 30Hz, 60Hz, 120Hz, and 240Hz', () => {
@@ -481,6 +485,185 @@ test('cosine heading projection zeroes speed on 180-degree reversal and 90-degre
   });
   assert.ok(turn30Next.speed > expectedProjected && turn30Next.speed <= RUN_SPEED);
   assert.ok(turn30Next.distance > 0);
+});
+
+test('continuous 180-degree turns preserve full speed and distance across 15Hz to 240Hz and 100ms to 210ms spikes', () => {
+  assert.equal(MOVE_SHARP_TURN_RATE, 20);
+
+  // Fast continuous 180-degree turn over 0.30s (~10.47 rad/s < MOVE_SHARP_TURN_RATE).
+  const turnDuration = 0.3;
+  const exactDistance = RUN_SPEED * turnDuration;
+  const rates = [15, 30, 60, 120, 240];
+
+  for (const hz of rates) {
+    const dt = 1 / hz;
+    const steps = Math.round(turnDuration * hz);
+    const env = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+    env.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+    assert.ok(Math.abs(env.getSpeed() - RUN_SPEED) < 1e-9);
+
+    let totalDistance = 0;
+    for (let i = 1; i <= steps; i++) {
+      const heading = (Math.PI * i) / steps;
+      const res = env.step({ dt, active: true, targetSpeed: RUN_SPEED, heading });
+      totalDistance += res.distance;
+      assert.ok(
+        Math.abs(res.speed - RUN_SPEED) < 1e-9,
+        `Expected full RUN_SPEED at ${hz}Hz step ${i}, got ${res.speed}`,
+      );
+    }
+    const actualDuration = steps * dt;
+    assert.ok(
+      Math.abs(totalDistance - RUN_SPEED * actualDuration) < 1e-9,
+      `Expected zero turning distance loss at ${hz}Hz (${totalDistance} vs ${RUN_SPEED * actualDuration})`,
+    );
+  }
+
+  // Frame spikes of 100ms, 150ms, and 210ms during a continuous 0.30s 180-degree turn do not stall.
+  const angularVelocity = Math.PI / turnDuration;
+  for (const spikeDt of [0.1, 0.15, 0.21]) {
+    const env = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+    env.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+    const preDt = 0.05;
+    const postDt = turnDuration - preDt - spikeDt;
+    const step1 = env.step({
+      dt: preDt,
+      active: true,
+      targetSpeed: RUN_SPEED,
+      heading: angularVelocity * preDt,
+    });
+    const spikeStep = env.step({
+      dt: spikeDt,
+      active: true,
+      targetSpeed: RUN_SPEED,
+      heading: angularVelocity * (preDt + spikeDt),
+    });
+    const step3 = env.step({
+      dt: postDt,
+      active: true,
+      targetSpeed: RUN_SPEED,
+      heading: Math.PI,
+    });
+    assert.ok(
+      Math.abs(spikeStep.speed - RUN_SPEED) < 1e-9,
+      `Expected no speed drop on ${spikeDt * 1000}ms spike, got ${spikeStep.speed}`,
+    );
+    const totalDistance = step1.distance + spikeStep.distance + step3.distance;
+    assert.ok(
+      Math.abs(totalDistance - exactDistance) < 1e-9,
+      `Expected exact distance ${exactDistance} across ${spikeDt * 1000}ms spike, got ${totalDistance}`,
+    );
+  }
+});
+
+test('heading delta wraps across +-Math.PI boundary without false braking while preserving reversals', () => {
+  const dt = 1 / 60;
+
+  // Smooth sweep crossing +PI -> -PI (actual delta = +0.10 rad, rate = 6 rad/s < 20 rad/s).
+  const posToNeg = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  posToNeg.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: Math.PI - 0.05 });
+  const cross1 = posToNeg.step({
+    dt,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: -Math.PI + 0.05,
+  });
+  assert.ok(
+    Math.abs(cross1.speed - RUN_SPEED) < 1e-9,
+    `Expected no false braking across +PI -> -PI, got ${cross1.speed}`,
+  );
+
+  // Smooth sweep crossing -PI -> +PI (actual delta = -0.10 rad, rate = 6 rad/s < 20 rad/s).
+  const negToPos = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  negToPos.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: -Math.PI + 0.05 });
+  const cross2 = negToPos.step({
+    dt,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: Math.PI - 0.05,
+  });
+  assert.ok(
+    Math.abs(cross2.speed - RUN_SPEED) < 1e-9,
+    `Expected no false braking across -PI -> +PI, got ${cross2.speed}`,
+  );
+
+  // Equivalent wrapped angle (+2*PI shift) has zero angular delta even with discreteTurn: true.
+  const wrapSame = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  wrapSame.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0.4 });
+  const sameRes = wrapSame.step({
+    dt,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: 0.4 + Math.PI * 2,
+    discreteTurn: true,
+  });
+  assert.ok(Math.abs(sameRes.speed - RUN_SPEED) < 1e-9);
+
+  // True 180-degree reversal across +-PI still zeroes speed before accelerating.
+  const revWrap = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  revWrap.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: -Math.PI + 0.1 });
+  const revRes = revWrap.step({
+    dt,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: 0.1,
+  });
+  const expectedFromZero = RUN_SPEED * (1 - Math.exp(-MOVE_ACCEL_RATE * dt));
+  assert.ok(Math.abs(revRes.speed - expectedFromZero) < 1e-9);
+});
+
+test('discreteTurn overrides and custom sharpTurnRate control cosine projection explicitly', () => {
+  const dt = 1 / 60;
+
+  // discreteTurn: true forces cosine projection even when angular turn rate is below sharpTurnRate.
+  const forcedEnv = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  forcedEnv.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+  const forcedRes = forcedEnv.step({
+    dt: 0.21,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: Math.PI / 2,
+    discreteTurn: true,
+  });
+  const expectedFromZero210ms = RUN_SPEED * (1 - Math.exp(-MOVE_ACCEL_RATE * 0.21));
+  assert.ok(
+    Math.abs(forcedRes.speed - expectedFromZero210ms) < 1e-9,
+    `Expected discreteTurn:true to zero speed before ramping, got ${forcedRes.speed}`,
+  );
+
+  // discreteTurn: false skips cosine projection even for a single-frame 180-degree camera flick.
+  const skippedEnv = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  skippedEnv.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+  const skippedRes = skippedEnv.step({
+    dt,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: Math.PI,
+    discreteTurn: false,
+  });
+  assert.ok(
+    Math.abs(skippedRes.speed - RUN_SPEED) < 1e-9,
+    `Expected discreteTurn:false to preserve RUN_SPEED, got ${skippedRes.speed}`,
+  );
+  assert.ok(Math.abs(skippedRes.distance - RUN_SPEED * dt) < 1e-9);
+
+  // Custom sharpTurnRate option adjusts the implicit rate threshold when discreteTurn is omitted.
+  const customEnv = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED, sharpTurnRate: 5 });
+  customEnv.step({ dt: 5, active: true, targetSpeed: RUN_SPEED, heading: 0 });
+  // 0.2 rad over 0.02 s = 10 rad/s >= 5 rad/s -> projects by cos(0.2).
+  const customStep = customEnv.step({
+    dt: 0.02,
+    active: true,
+    targetSpeed: RUN_SPEED,
+    heading: 0.2,
+  });
+  const projectedStart = RUN_SPEED * Math.cos(0.2);
+  const alpha = 1 - Math.exp(-MOVE_ACCEL_RATE * 0.02);
+  const expectedCustomSpeed = projectedStart + (RUN_SPEED - projectedStart) * alpha;
+  assert.ok(
+    Math.abs(customStep.speed - expectedCustomSpeed) < 1e-9,
+    `Expected custom sharpTurnRate projection (${expectedCustomSpeed}), got ${customStep.speed}`,
+  );
 });
 
 test('hud-session resets moveEnvelope and snaps local visuals on position and teleport events', () => {
