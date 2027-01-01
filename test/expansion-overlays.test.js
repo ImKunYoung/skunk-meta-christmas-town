@@ -3480,3 +3480,241 @@ test('far-LOD builders emit grounded structural support proxies for plaza-kiosk,
     for (const geo of geoPool.values()) geo.dispose();
   }
 });
+
+test('all 6 trolley-infill-station overlays align stair treads within +/-0.10m, hit far-LOD raycasts, cap tower pillars, and avoid coplanar deck-to-landing curb seams', () => {
+  const registry = createExpansionOverlayRegistry();
+  const stations = overlays.filter((o) => o.kind === 'trolley-infill-station');
+  assert.equal(stations.length, 6, 'expected 6 trolley-infill-station overlays');
+
+  const geoPool = new Map();
+  const geometries = {
+    get(key, factory) {
+      if (!geoPool.has(key)) geoPool.set(key, factory());
+      return geoPool.get(key);
+    },
+  };
+  const matPool = new Map();
+  const materials = {
+    get(key) {
+      if (!matPool.has(key)) matPool.set(key, { key });
+      return matPool.get(key);
+    },
+  };
+
+  const toBox = (inst) => {
+    const posAttr = inst.geometry.attributes.position;
+    const box = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < posAttr.count; i++) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(inst.matrix);
+      box.expandByPoint(v);
+    }
+    return box;
+  };
+
+  try {
+    let totalFlights = 0;
+    let totalFarFlightHits = 0;
+    let totalFarTowerHits = 0;
+    let totalTowerCaps = 0;
+    let totalAbuttingSeams = 0;
+    const raycaster = new THREE.Raycaster();
+    const rayMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+
+    for (const def of stations) {
+      const built = registry.get('trolley-infill-station')(def, { geometries, materials });
+      const barXGeo = geoPool.get('bar-prism-x');
+      const barZGeo = geoPool.get('bar-prism-z');
+      const boxGeo = geoPool.get('unit-box');
+      const pillarGeo = geoPool.get('pillar');
+      assert.equal(
+        pillarGeo.parameters.openEnded,
+        true,
+        'shared pillar cylinder geometry must stay open-ended for roof-embedded columns',
+      );
+
+      // 1. Every flight has rise-derived step count (<= 0.20m riser) and treads within +/-0.10m of walkable ramp
+      const stoneInsts = built.instances.filter((i) => i.material.key === 'stone');
+      for (let fi = 0; fi < (def.flights ?? []).length; fi++) {
+        totalFlights += 1;
+        const [fx0, fx1, fn0, fn1, hStart, hEnd, axisRaw] = def.flights[fi];
+        const axis = axisRaw === 'x' ? 'x' : 'y';
+        const minX = Math.min(fx0, fx1);
+        const maxX = Math.max(fx0, fx1);
+        const minN = Math.min(fn0, fn1);
+        const maxN = Math.max(fn0, fn1);
+        const dh = hEnd - hStart;
+        const treadGeo = axis === 'x' ? barZGeo : barXGeo;
+        const treads = stoneInsts
+          .filter((i) => i.geometry === treadGeo)
+          .map((i) => toBox(i))
+          .filter((b) => {
+            const c = b.getCenter(new THREE.Vector3());
+            return (
+              c.x >= minX - 0.05 &&
+              c.x <= maxX + 0.05 &&
+              -c.z >= minN - 0.05 &&
+              -c.z <= maxN + 0.05 &&
+              c.y >= Math.min(hStart, hEnd) - 0.5 &&
+              c.y <= Math.max(hStart, hEnd) + 0.1
+            );
+          });
+        const minRiseSteps = Math.ceil(Math.abs(dh) / 0.2);
+        assert.ok(
+          treads.length >= minRiseSteps,
+          `${def.id} flight[${fi}]: expected >= ${minRiseSteps} steps for rise=${Math.abs(dh).toFixed(2)}m, got ${treads.length}`,
+        );
+
+        let maxAbsDiff = 0;
+        for (let s = 1; s < 40; s++) {
+          const t = s / 40;
+          const sx = axis === 'x' ? fx0 + t * (fx1 - fx0) : (minX + maxX) * 0.5;
+          const sn = axis === 'y' ? fn0 + t * (fn1 - fn0) : (minN + maxN) * 0.5;
+          const expectedY = hStart + t * dh;
+          const navY = floorAt(sx, sn, expectedY);
+          const refY = Math.abs(navY - expectedY) <= 0.15 ? navY : expectedY;
+          let bestTop = -Infinity;
+          for (const b of treads) {
+            if (
+              sx >= b.min.x - 1e-4 &&
+              sx <= b.max.x + 1e-4 &&
+              -sn >= b.min.z - 1e-4 &&
+              -sn <= b.max.z + 1e-4 &&
+              b.max.y > bestTop
+            ) {
+              bestTop = b.max.y;
+            }
+          }
+          assert.ok(
+            Number.isFinite(bestTop),
+            `${def.id} flight[${fi}]: missing tread coverage at t=${t.toFixed(2)}`,
+          );
+          const absDiff = Math.abs(bestTop - refY);
+          if (absDiff > maxAbsDiff) maxAbsDiff = absDiff;
+        }
+        assert.ok(
+          maxAbsDiff <= 0.1,
+          `${def.id} flight[${fi}]: max tread mismatch ${maxAbsDiff.toFixed(4)}m exceeds 0.10m`,
+        );
+      }
+
+      // 2. Far-LOD meshes hit downward raycasts on every flight and horizontal raycasts on every towerBounds pillar
+      const farMeshes = built.farInstances.map((inst) => {
+        const m = new THREE.Mesh(inst.geometry, rayMat);
+        m.matrixAutoUpdate = false;
+        m.matrix.copy(inst.matrix);
+        m.matrixWorld.copy(inst.matrix);
+        return m;
+      });
+      for (let fi = 0; fi < (def.flights ?? []).length; fi++) {
+        const [fx0, fx1, fn0, fn1, hStart, hEnd] = def.flights[fi];
+        const midX = (fx0 + fx1) * 0.5;
+        const midN = (fn0 + fn1) * 0.5;
+        const midY = (hStart + hEnd) * 0.5;
+        raycaster.set(new THREE.Vector3(midX, midY + 2, -midN), new THREE.Vector3(0, -1, 0));
+        const hits = raycaster.intersectObjects(farMeshes, false);
+        assert.ok(
+          hits.length > 0,
+          `${def.id} flight[${fi}]: expected non-zero far-LOD raycast hits at midpoint`,
+        );
+        totalFarFlightHits += 1;
+      }
+
+      if (Array.isArray(def.towerBounds) && def.towerBounds.length >= 4) {
+        const [tx0, tx1, tn0, tn1] = def.towerBounds;
+        const inset = TROLLEY_INFILL_STATION_SPEC.towerCornerInset;
+        const pillarTopY = def.floor + TROLLEY_INFILL_STATION_SPEC.towerPillarTopOffset;
+        const groundFloor = Number.isFinite(def.groundFloor) ? def.groundFloor : def.floor - 6;
+        const sampleY = (groundFloor + pillarTopY) * 0.5;
+        const stoneCaps = built.instances
+          .filter((i) => i.geometry === boxGeo && i.material.key === 'stone')
+          .map((i) => toBox(i));
+
+        for (const tx of [tx0 + inset, tx1 - inset]) {
+          for (const tn of [tn0 + inset, tn1 - inset]) {
+            raycaster.set(new THREE.Vector3(tx - 1.5, sampleY, -tn), new THREE.Vector3(1, 0, 0));
+            const hits = raycaster.intersectObjects(farMeshes, false);
+            assert.ok(
+              hits.length > 0,
+              `${def.id}: expected far-LOD raycast hit on tower pillar at (${tx.toFixed(2)}, ${tn.toFixed(2)})`,
+            );
+            totalFarTowerHits += 1;
+
+            const cap = stoneCaps.find(
+              (b) =>
+                Math.hypot((b.min.x + b.max.x) * 0.5 - tx, -((b.min.z + b.max.z) * 0.5) - tn) <
+                  0.02 &&
+                b.min.y <= pillarTopY + 1e-4 &&
+                b.max.y >= pillarTopY + 0.04,
+            );
+            assert.ok(
+              cap,
+              `${def.id}: expected closed top stone cap on waist-height tower pillar at (${tx.toFixed(2)}, ${tn.toFixed(2)})`,
+            );
+            totalTowerCaps += 1;
+          }
+        }
+      }
+
+      // 3. Deck gold curb (top <= floor - 0.02m) and abutting same-floor landing cyan curbs never share coplanar horizontal faces
+      const trimBoxes = built.instances
+        .filter((i) => i.material.key === 'trim' && i.geometry === boxGeo)
+        .map((i) => toBox(i))
+        .filter((b) => {
+          const s = b.getSize(new THREE.Vector3());
+          return s.y <= 0.105 && s.x >= 0.5 && s.z >= 0.5;
+        });
+      const deckCurb = trimBoxes[0];
+      assert.ok(deckCurb, `${def.id}: expected deck gold curb`);
+      assert.ok(
+        deckCurb.max.y <= def.floor - 0.02 + 1e-5,
+        `${def.id}: deck curb top (${deckCurb.max.y.toFixed(4)}) must stay <= floor - 0.02`,
+      );
+      for (let i = 1; i < trimBoxes.length; i++) {
+        const landCurb = trimBoxes[i];
+        const ovX =
+          Math.min(deckCurb.max.x, landCurb.max.x) - Math.max(deckCurb.min.x, landCurb.min.x);
+        const ovZ =
+          Math.min(deckCurb.max.z, landCurb.max.z) - Math.max(deckCurb.min.z, landCurb.min.z);
+        if (ovX > 1e-4 && ovZ > 1e-4 && Math.abs(deckCurb.max.y - landCurb.max.y) < 0.5) {
+          totalAbuttingSeams += 1;
+          assert.ok(
+            Math.abs(deckCurb.max.y - landCurb.max.y) >= 0.02 - 1e-5,
+            `${def.id}: deck curb top (${deckCurb.max.y.toFixed(3)}) and landing curb top (${landCurb.max.y.toFixed(3)}) must not be coplanar`,
+          );
+          assert.ok(
+            Math.abs(deckCurb.min.y - landCurb.min.y) >= 0.02 - 1e-5,
+            `${def.id}: deck curb bottom (${deckCurb.min.y.toFixed(3)}) and landing curb bottom (${landCurb.min.y.toFixed(3)}) must not be coplanar`,
+          );
+          assert.ok(
+            landCurb.max.y <= deckCurb.min.y - 0.01,
+            `${def.id}: abutting landing curb top (${landCurb.max.y.toFixed(3)}) must sit cleanly below deck curb bottom (${deckCurb.min.y.toFixed(3)})`,
+          );
+        }
+      }
+    }
+
+    rayMat.dispose();
+    assert.equal(totalFlights, 27, 'expected all 27 infill flights checked');
+    assert.equal(totalFarFlightHits, 27, 'expected far-LOD raycast hits on all 27 flights');
+    assert.equal(totalFarTowerHits, 16, 'expected far-LOD raycast hits on all 16 tower pillars');
+    assert.equal(totalTowerCaps, 16, 'expected closed stone caps on all 16 tower pillars');
+    assert.equal(totalAbuttingSeams, 6, 'expected all 6 deck-to-landing curb seams verified');
+
+    // 4. Full production overlay build stays within chunk and shared material budgets
+    const fullScene = new THREE.Scene();
+    const builtAll = buildExpansionOverlays(fullScene, overlays);
+    const stats = builtAll.getStats();
+    assert.ok(
+      stats.chunks <= OVERLAY_MAX_CHUNKS,
+      `expected chunks <= ${OVERLAY_MAX_CHUNKS}, got ${stats.chunks}`,
+    );
+    assert.ok(
+      stats.sharedMaterials <= 4,
+      `expected shared materials <= 4, got ${stats.sharedMaterials}`,
+    );
+    builtAll.dispose();
+  } finally {
+    for (const geo of geoPool.values()) geo.dispose();
+  }
+});
