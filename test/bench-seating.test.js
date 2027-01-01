@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import { benches, canStand, findStandableOffset, spawns } from '../shared/navigation.js';
 import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
@@ -9,6 +10,7 @@ import {
   BISTRO_SIT_BODY_DROP,
   computeBenchSlotPose,
   getBenchSeatMetadata,
+  normalizeSitDrop,
   STANDARD_BENCH_SEAT_HEIGHT,
   STANDARD_SIT_BODY_DROP,
 } from '../shared/seating.js';
@@ -335,4 +337,305 @@ test('hud-session bench activation sends server seat request and updates minimap
   assert.match(body, /type:\s*'seat',\s*mode:\s*'sit',\s*benchId:\s*act\.bench\.id/);
   assert.match(body, /districtMap\?\.syncSelf\(\{\s*positionChanged:\s*true\s*\}\)/);
   assert.doesNotMatch(body, /districtMap\?\.syncSelf\(\{\s*positionChanged:\s*false\s*\}\)/);
+});
+
+test('flushed approach-sit within 55 ms throttle window succeeds with accurate returnPose and echoes seatSeq', async (t) => {
+  const [spawnX, spawnNorth, spawnFloor = 0] = spawns[0];
+  const benchX = spawnX;
+  const benchNorth = spawnNorth + 3.0;
+  const farBenchX = spawnX + 8.0;
+  const farBenchNorth = spawnNorth + 3.0;
+  const customBenches = [
+    {
+      id: 'approach-bistro',
+      name: 'Approach Bistro',
+      x: benchX,
+      north: benchNorth,
+      floor: spawnFloor,
+      yaw: Math.PI,
+      label: 'Sit & Sip Café de Olla',
+    },
+    {
+      id: 'far-bistro',
+      name: 'Far Bistro',
+      x: farBenchX,
+      north: farBenchNorth,
+      floor: spawnFloor,
+      yaw: 0,
+      label: 'Sit & Sip Café de Olla',
+    },
+  ];
+  const isBlocked = (x, north) =>
+    (Math.abs(x - benchX) <= 0.45 && Math.abs(north - benchNorth) <= 0.45) ||
+    (Math.abs(x - farBenchX) <= 0.45 && Math.abs(north - farBenchNorth) <= 0.45);
+  const customCanStand = (x, north, floor) =>
+    Math.abs(floor - spawnFloor) <= 0.05 && !isBlocked(x, north);
+  const customMoveFloor = (_x0, _n0, x1, n1, f0) =>
+    customCanStand(x1, n1, f0) ? spawnFloor : undefined;
+  const customFindStandable = (x, north, floor) => ({ x, north: north - 1.2, floor });
+
+  const { origin } = await startRoomServer(t, {
+    benches: customBenches,
+    canStand: customCanStand,
+    floorAt: (x, north) => (isBlocked(x, north) ? undefined : spawnFloor),
+    moveFloor: customMoveFloor,
+    findStandableOffset: customFindStandable,
+  });
+
+  const a = await joinRoomClient(t, origin, 'Sofia');
+  const b = await joinRoomClient(t, origin, 'Lucas');
+  await a.nextPacket('join');
+
+  // Walk just outside BENCH_SIT_MAX_HORIZONTAL (2.55 m from bench)
+  await walkNear(a, benchX, benchNorth - 2.55);
+
+  // Sitting before flushing the final approach step is rejected with seatSeq echoed
+  a.send({ type: 'seat', mode: 'sit', benchId: 'approach-bistro', seatSeq: 1 });
+  const rangeReject = await a.nextPacket('seat_rejected');
+  assert.equal(rangeReject.reason, 'out_of_range');
+  assert.equal(rangeReject.benchId, 'approach-bistro');
+  assert.equal(rangeReject.seatSeq, 1);
+
+  // Invalid bench also echoes seatSeq
+  a.send({ type: 'seat', mode: 'sit', benchId: 'missing-bench', seatSeq: 2 });
+  const invalidReject = await a.nextPacket('seat_rejected');
+  assert.equal(invalidReject.reason, 'invalid_bench');
+  assert.equal(invalidReject.seatSeq, 2);
+
+  // Cross inside 2.45 m within 48 ms (< 55 ms throttle) and flush quantized move right before sit
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const preSitX = quantizeMoveCoord(benchX + 0.1234);
+  const preSitNorth = quantizeMoveCoord(benchNorth - 2.2123);
+  const preSitAngle = quantizeMoveCoord(0.4567);
+  a.send({
+    type: 'move',
+    x: preSitX,
+    north: preSitNorth,
+    angle: preSitAngle,
+    sitting: false,
+  });
+  a.send({ type: 'seat', mode: 'sit', benchId: 'approach-bistro', seatSeq: 3 });
+
+  const sat = await a.nextPacket('seat');
+  assert.equal(sat.mode, 'sit');
+  assert.equal(sat.benchId, 'approach-bistro');
+  assert.equal(sat.sitting, true);
+  assert.equal(sat.seatSeq, 3);
+
+  // Occupied rejection echoes seatSeq for second player
+  await walkNear(b, benchX, benchNorth - 2.1);
+  b.send({ type: 'seat', mode: 'sit', benchId: 'approach-bistro', seatSeq: 9 });
+  const occReject = await b.nextPacket('seat_rejected');
+  assert.equal(occReject.reason, 'occupied');
+  assert.equal(occReject.seatSeq, 9);
+
+  // Standing up echoes seatSeq and returns the accurate flushed pre-sit returnPose
+  a.send({ type: 'seat', mode: 'stand', seatSeq: 4 });
+  const stood = await a.nextPacket('seat');
+  assert.equal(stood.mode, 'stand');
+  assert.equal(stood.sitting, false);
+  assert.equal(stood.seatSeq, 4);
+  assert.ok(
+    Math.abs(stood.x - preSitX) < 1e-4 && Math.abs(stood.north - preSitNorth) < 1e-4,
+    `expected returnPose (${stood.x}, ${stood.north}) to match flushed pre-sit (${preSitX}, ${preSitNorth})`,
+  );
+
+  // Legacy client omitting seatSeq or sending non-integer seatSeq gets responses without seatSeq
+  b.send({ type: 'seat', mode: 'sit', benchId: 'approach-bistro' });
+  const legacySit = await b.nextPacket('seat');
+  assert.equal(legacySit.mode, 'sit');
+  assert.equal('seatSeq' in legacySit, false);
+
+  b.send({ type: 'seat', mode: 'stand', seatSeq: 'invalid' });
+  const legacyStand = await b.nextPacket('seat');
+  assert.equal(legacyStand.mode, 'stand');
+  assert.equal('seatSeq' in legacyStand, false);
+});
+
+test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand echo, and resets envelope on server-forced stand', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const restoreMatch = hudSrc.match(
+    /function restoreBenchSeatReturnPose\(\{ notifyServer = true \} = \{\}\) \{[\s\S]*?\n {2}\}/,
+  );
+  const benchMatch = hudSrc.match(
+    /if\s*\(act\.type === 'bench'\)\s*\{([\s\S]*?)\n {6}return;\n {4}\}/,
+  );
+  const seatCasesMatch = hudSrc.match(
+    /case 'seat': \{[\s\S]*?case 'seat_rejected': \{[\s\S]*?\n {8}\}\n {8}case 'position':/,
+  );
+  assert.ok(restoreMatch, 'expected restoreBenchSeatReturnPose in src/hud-session.js');
+  assert.ok(benchMatch, 'expected bench activation handler in src/hud-session.js');
+  assert.ok(seatCasesMatch, 'expected seat and seat_rejected handlers in src/hud-session.js');
+
+  const seatCasesBody = seatCasesMatch[0].replace(/\n {8}case 'position':$/, '');
+  const sent = [];
+  let snapCount = 0;
+  let envelopeResets = 0;
+  const bench = {
+    id: 'sim-bench',
+    name: 'Sim Bench',
+    x: 10,
+    north: 22,
+    floor: 0,
+    yaw: Math.PI,
+    label: 'Sit & Rest',
+  };
+
+  const sandbox = {
+    WebSocket: { OPEN: 1 },
+    performance: { now: () => 1000 },
+    benches: [bench],
+    STANDARD_SIT_BODY_DROP,
+    normalizeSitDrop,
+    quantizeMoveCoord,
+    computeBenchSlotPose,
+    canStand: () => true,
+    findStandableOffset: () => null,
+    resolveLocalBenchReturnPose: (seat) => seat.returnPose,
+    cancelClickToMove: () => {},
+    wayfinding: { stopFollowing: () => {} },
+    moveEnvelope: {
+      reset: () => {
+        envelopeResets += 1;
+      },
+    },
+    world: {
+      setSitting: () => {},
+      snapLocalVisuals: () => {
+        snapCount += 1;
+      },
+      celebrate: () => {},
+    },
+    lookController: { syncAimMarker: () => {} },
+    districtMap: { syncSelf: () => {} },
+    updatePlace: () => {},
+    playNotes: () => {},
+    localizeBench: (b) => b,
+    t: (key) => key,
+    showToast: () => {},
+    checkInteractions: () => {},
+    socket: {
+      readyState: 1,
+      send: (payload) => sent.push(JSON.parse(payload)),
+    },
+    self: { x: 10.1234, north: 19.8765, floor: 0, angle: 0.7891, sitting: false },
+    sitting: false,
+    activeBenchSeat: null,
+    seatSeq: 0,
+    dirty: true,
+    positionDirty: false,
+    lastMove: 960,
+  };
+
+  const harnessSrc = `
+    ${restoreMatch[0]}
+    function activateBench(act) {
+      if (act.type === 'bench') {${benchMatch[1]}
+      return;
+      }
+    }
+    function handlePacket(packet) {
+      switch (packet.type) {
+        ${seatCasesBody}
+      }
+    }
+    ({
+      activateBench,
+      restoreBenchSeatReturnPose,
+      handlePacket,
+      walkOff(nextX, nextNorth, nextAngle) {
+        restoreBenchSeatReturnPose({ notifyServer: true });
+        sitting = false;
+        self.sitting = false;
+        delete self.sitDrop;
+        self.x = nextX;
+        self.north = nextNorth;
+        self.angle = nextAngle;
+      },
+      getState: () => ({ self: { ...self }, sitting, activeBenchSeat, seatSeq, dirty }),
+    })
+  `;
+
+  const api = vm.runInNewContext(harnessSrc, sandbox);
+
+  // 1. Activating a bench while dirty flushes quantized pre-sit move BEFORE seat: sit with seatSeq: 1
+  api.activateBench({ type: 'bench', bench });
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0], {
+    type: 'move',
+    x: quantizeMoveCoord(10.1234),
+    north: quantizeMoveCoord(19.8765),
+    angle: quantizeMoveCoord(0.7891),
+    sitting: false,
+  });
+  assert.deepEqual(sent[1], {
+    type: 'seat',
+    mode: 'sit',
+    benchId: 'sim-bench',
+    seatSeq: 1,
+  });
+  assert.equal(api.getState().seatSeq, 1);
+
+  // 2. Walking off sends seat: stand with seatSeq: 2; late stand echo does NOT snap pose or yaw back
+  api.walkOff(10.55, 19.4, 1.35);
+  assert.deepEqual(sent[2], { type: 'seat', mode: 'stand', seatSeq: 2 });
+  const snapsBeforeEcho = snapCount;
+  api.handlePacket({
+    type: 'seat',
+    mode: 'stand',
+    x: 10.12,
+    north: 19.88,
+    floor: 0,
+    angle: Math.PI,
+    sitting: false,
+    seatSeq: 2,
+  });
+  const afterWalkOff = api.getState();
+  assert.equal(afterWalkOff.self.x, 10.55);
+  assert.equal(afterWalkOff.self.north, 19.4);
+  assert.equal(afterWalkOff.self.angle, 1.35);
+  assert.equal(snapCount, snapsBeforeEcho);
+
+  // 3. Rapid re-sit increments seatSeq to 3; stale stand (seq 2) and stale seat_rejected (seq 1) are ignored
+  api.activateBench({ type: 'bench', bench });
+  assert.equal(api.getState().seatSeq, 3);
+  assert.equal(api.getState().sitting, true);
+
+  api.handlePacket({
+    type: 'seat',
+    mode: 'stand',
+    x: 10.12,
+    north: 19.88,
+    floor: 0,
+    angle: Math.PI,
+    sitting: false,
+    seatSeq: 2,
+  });
+  api.handlePacket({
+    type: 'seat_rejected',
+    reason: 'out_of_range',
+    benchId: 'sim-bench',
+    seatSeq: 1,
+  });
+  assert.equal(api.getState().sitting, true);
+  assert.equal(api.getState().activeBenchSeat?.benchId, 'sim-bench');
+
+  // 4. Server-forced stand while still seated applies server pose and calls moveEnvelope.reset()
+  const resetsBeforeForced = envelopeResets;
+  api.handlePacket({
+    type: 'seat',
+    mode: 'stand',
+    x: 10.2,
+    north: 19.7,
+    floor: 0,
+    angle: 0.5,
+    sitting: false,
+  });
+  const afterForced = api.getState();
+  assert.equal(afterForced.sitting, false);
+  assert.equal(afterForced.activeBenchSeat, null);
+  assert.equal(afterForced.self.x, 10.2);
+  assert.equal(afterForced.self.north, 19.7);
+  assert.equal(afterForced.self.angle, 0.5);
+  assert.equal(envelopeResets, resetsBeforeForced + 1);
 });
