@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
+  MEETING_WHITEBOARD_ASSETS_MAX_PEER_BYTES,
   MEETING_WHITEBOARD_ASSETS_MAX_ROOM_BYTES,
+  MEETING_WHITEBOARD_ASSETS_MAX_SPOT_BYTES,
   MEETING_WHITEBOARD_IMAGE_ALT_MAX_LENGTH,
   MEETING_WHITEBOARD_IMAGE_MAX_BYTES,
   MEETING_WHITEBOARD_ITEM_TYPES,
@@ -53,7 +55,11 @@ async function uploadWhiteboardImageHttp(origin, roomId, spotId, token, filename
 test('shared/meeting.js validates whiteboard image items, safe asset URLs, alt text, and immutable patches', () => {
   assert.ok(MEETING_WHITEBOARD_ITEM_TYPES.includes('image'));
   assert.equal(MEETING_WHITEBOARD_IMAGE_MAX_BYTES, 5 * 1024 * 1024);
+  assert.equal(MEETING_WHITEBOARD_ASSETS_MAX_PEER_BYTES, 6 * 1024 * 1024);
+  assert.equal(MEETING_WHITEBOARD_ASSETS_MAX_SPOT_BYTES, 8 * 1024 * 1024);
   assert.equal(MEETING_WHITEBOARD_ASSETS_MAX_ROOM_BYTES, 20 * 1024 * 1024);
+  assert.ok(MEETING_WHITEBOARD_ASSETS_MAX_PEER_BYTES <= MEETING_WHITEBOARD_ASSETS_MAX_SPOT_BYTES);
+  assert.ok(MEETING_WHITEBOARD_ASSETS_MAX_SPOT_BYTES < MEETING_WHITEBOARD_ASSETS_MAX_ROOM_BYTES);
   assert.equal(MEETING_WHITEBOARD_IMAGE_ALT_MAX_LENGTH, 200);
 
   const safeUrl = '/api/rooms/main/meeting-spots/meeting-consejo/whiteboard/assets/wb-img-12345678';
@@ -733,4 +739,276 @@ test('meeting runtime handles toolbar upload, clipboard paste, and stage drag-an
   });
   await delay(20);
   assert.equal(sentActions.length, 3);
+});
+
+test('per-spot and per-peer quotas isolate meeting spots and prevent cross-spot unattached eviction', async (t) => {
+  const { server, origin } = await startRoomServer(t, {
+    whiteboardImageMaxBytes: 1024,
+    whiteboardAssetsMaxPeerBytes: 600,
+    whiteboardAssetsMaxSpotBytes: 900,
+    whiteboardAssetsMaxRoomBytes: 1800,
+    deckUploadIpRateBurst: 40,
+    teleportIntervalMs: 0,
+  });
+
+  const alice = await joinRoomClient(t, origin, 'Alice', { roomId: 'quota-iso' });
+  const bob = await joinRoomClient(t, origin, 'Bob', { roomId: 'quota-iso' });
+  const carol = await joinRoomClient(t, origin, 'Carol', { roomId: 'quota-iso' });
+  const aliceToken = alice.welcome.resumeToken;
+  const bobToken = bob.welcome.resumeToken;
+  const carolToken = carol.welcome.resumeToken;
+
+  await teleportToSpot(alice, CONSEJO.id);
+  await teleportToSpot(bob, MIRADOR.id);
+  await teleportToSpot(carol, CONSEJO.id);
+
+  // Alice locks meeting-consejo and attaches a 500-byte PNG
+  alice.send({ type: 'meeting_zone_lock', spotId: CONSEJO.id, action: 'lock' });
+  await alice.nextPacket(
+    (m) => m.type === 'meeting_zone_lock' && m.spotId === CONSEJO.id && m.locked === true,
+  );
+
+  const padded500 = Buffer.concat([VALID_PNG_BYTES, Buffer.alloc(500 - VALID_PNG_BYTES.length, 0)]);
+  const aliceUp1 = await uploadWhiteboardImageHttp(
+    origin,
+    'quota-iso',
+    CONSEJO.id,
+    aliceToken,
+    'a1.png',
+    'image/png',
+    padded500,
+  );
+  assert.equal(aliceUp1.status, 201);
+  const { asset: aliceAsset1 } = await aliceUp1.json();
+
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_add',
+    item: {
+      type: 'image',
+      x: 0.2,
+      y: 0.2,
+      w: 0.3,
+      h: 0.25,
+      assetUrl: aliceAsset1.assetUrl,
+      naturalWidth: aliceAsset1.naturalWidth,
+      naturalHeight: aliceAsset1.naturalHeight,
+    },
+  });
+  await alice.nextPacket(
+    (m) =>
+      m.type === 'meeting_whiteboard' &&
+      m.action === 'item_add' &&
+      m.item?.assetUrl === aliceAsset1.assetUrl,
+  );
+
+  // Alice's second 500-byte upload exceeds her 600-byte per-peer cap -> 507
+  const aliceUp2 = await uploadWhiteboardImageHttp(
+    origin,
+    'quota-iso',
+    CONSEJO.id,
+    aliceToken,
+    'a2.png',
+    'image/png',
+    padded500,
+  );
+  assert.equal(aliceUp2.status, 507);
+  assert.equal((await aliceUp2.json()).error, 'whiteboard_storage_full');
+
+  // Bob in meeting-mirador uploads an unattached 500-byte PNG -> 201
+  const bobUnattached = await uploadWhiteboardImageHttp(
+    origin,
+    'quota-iso',
+    MIRADOR.id,
+    bobToken,
+    'b-inflight.png',
+    'image/png',
+    padded500,
+  );
+  assert.equal(bobUnattached.status, 201);
+  const { asset: bobInflightAsset } = await bobUnattached.json();
+
+  // Unlock meeting-consejo so Carol can collaborate there and hit the 900-byte per-spot cap
+  alice.send({ type: 'meeting_zone_lock', spotId: CONSEJO.id, action: 'unlock' });
+  await alice.nextPacket(
+    (m) => m.type === 'meeting_zone_lock' && m.spotId === CONSEJO.id && m.locked === false,
+  );
+
+  const padded350 = Buffer.concat([VALID_PNG_BYTES, Buffer.alloc(350 - VALID_PNG_BYTES.length, 0)]);
+  const carolUp1 = await uploadWhiteboardImageHttp(
+    origin,
+    'quota-iso',
+    CONSEJO.id,
+    carolToken,
+    'c1.png',
+    'image/png',
+    padded350,
+  );
+  assert.equal(carolUp1.status, 201);
+  const { asset: carolAsset1 } = await carolUp1.json();
+  carol.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_add',
+    item: {
+      type: 'image',
+      x: 0.4,
+      y: 0.4,
+      w: 0.3,
+      h: 0.25,
+      assetUrl: carolAsset1.assetUrl,
+      naturalWidth: carolAsset1.naturalWidth,
+      naturalHeight: carolAsset1.naturalHeight,
+    },
+  });
+  await alice.nextPacket(
+    (m) =>
+      m.type === 'meeting_whiteboard' &&
+      m.action === 'item_add' &&
+      m.item?.assetUrl === carolAsset1.assetUrl,
+  );
+
+  // Carol tries a 200-byte upload in meeting-consejo: peer is 350+200<=600, but spot is 850+200>900 -> 507
+  // This must NOT evict Bob's unattached in-flight upload in meeting-mirador!
+  const padded200 = Buffer.concat([VALID_PNG_BYTES, Buffer.alloc(200 - VALID_PNG_BYTES.length, 0)]);
+  const carolOverSpot = await uploadWhiteboardImageHttp(
+    origin,
+    'quota-iso',
+    CONSEJO.id,
+    carolToken,
+    'c2.png',
+    'image/png',
+    padded200,
+  );
+  assert.equal(carolOverSpot.status, 507);
+  assert.equal((await carolOverSpot.json()).error, 'whiteboard_storage_full');
+
+  // Bob's in-flight unattached asset in meeting-mirador is still intact (GET 200 & item_add works)
+  const bobGetRes = await fetch(`${origin}${bobInflightAsset.assetUrl}`, {
+    headers: { origin, 'x-coco-session-token': bobToken },
+  });
+  assert.equal(bobGetRes.status, 200);
+
+  bob.send({
+    type: 'meeting_whiteboard',
+    spotId: MIRADOR.id,
+    action: 'item_add',
+    item: {
+      type: 'image',
+      x: 0.2,
+      y: 0.2,
+      w: 0.3,
+      h: 0.25,
+      assetUrl: bobInflightAsset.assetUrl,
+      naturalWidth: bobInflightAsset.naturalWidth,
+      naturalHeight: bobInflightAsset.naturalHeight,
+    },
+  });
+  await bob.nextPacket(
+    (m) =>
+      m.type === 'meeting_whiteboard' &&
+      m.action === 'item_add' &&
+      m.item?.assetUrl === bobInflightAsset.assetUrl,
+  );
+
+  // Bob can still upload a tiny PNG in meeting-mirador (500 + 67 <= 600 peer, <= 900 spot, <= 1800 room)
+  const bobTiny = await uploadWhiteboardImageHttp(
+    origin,
+    'quota-iso',
+    MIRADOR.id,
+    bobToken,
+    'tiny.png',
+    'image/png',
+    VALID_PNG_BYTES,
+  );
+  assert.equal(bobTiny.status, 201);
+
+  // Alice moving to meeting-mirador still cannot bypass her 600-byte per-peer cap
+  await teleportToSpot(alice, MIRADOR.id);
+  const aliceCrossSpot = await uploadWhiteboardImageHttp(
+    origin,
+    'quota-iso',
+    MIRADOR.id,
+    aliceToken,
+    'a3.png',
+    'image/png',
+    padded200,
+  );
+  assert.equal(aliceCrossSpot.status, 507);
+
+  // Room memory accounting matches exact bytes stored: 500 (Alice) + 350 (Carol) + 500 (Bob) + 67 (Bob)
+  assert.equal(
+    server.getMeetingWhiteboardAssetMemoryBytes(),
+    padded500.length + padded350.length + padded500.length + VALID_PNG_BYTES.length,
+  );
+});
+
+test('deleting an image allows replacement upload when near per-peer quota by pruning deleted image history', async (t) => {
+  const { server, origin } = await startRoomServer(t, {
+    whiteboardImageMaxBytes: 1024,
+    whiteboardAssetsMaxPeerBytes: 600,
+    whiteboardAssetsMaxSpotBytes: 900,
+    whiteboardAssetsMaxRoomBytes: 1800,
+    deckUploadIpRateBurst: 20,
+  });
+
+  const alice = await joinRoomClient(t, origin, 'Alice', { roomId: 'quota-prune' });
+  const aliceToken = alice.welcome.resumeToken;
+  await teleportToSpot(alice, CONSEJO.id);
+
+  const padded500 = Buffer.concat([VALID_PNG_BYTES, Buffer.alloc(500 - VALID_PNG_BYTES.length, 0)]);
+  const up1 = await uploadWhiteboardImageHttp(
+    origin,
+    'quota-prune',
+    CONSEJO.id,
+    aliceToken,
+    'first.png',
+    'image/png',
+    padded500,
+  );
+  assert.equal(up1.status, 201);
+  const { asset: asset1 } = await up1.json();
+
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_add',
+    item: {
+      type: 'image',
+      x: 0.2,
+      y: 0.2,
+      w: 0.3,
+      h: 0.25,
+      assetUrl: asset1.assetUrl,
+      naturalWidth: asset1.naturalWidth,
+      naturalHeight: asset1.naturalHeight,
+    },
+  });
+  const added = await alice.nextPacket(
+    (m) => m.type === 'meeting_whiteboard' && m.action === 'item_add',
+  );
+
+  // Delete image 1 (still referenced in Alice's undo history until quota pressure)
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_delete',
+    itemId: added.item.id,
+  });
+  await alice.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'item_delete');
+  assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), padded500.length);
+
+  // Uploading a replacement 500-byte image prunes the deleted image from undo history and succeeds
+  const up2 = await uploadWhiteboardImageHttp(
+    origin,
+    'quota-prune',
+    CONSEJO.id,
+    aliceToken,
+    'replacement.png',
+    'image/png',
+    padded500,
+  );
+  assert.equal(up2.status, 201);
+  assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), padded500.length);
 });

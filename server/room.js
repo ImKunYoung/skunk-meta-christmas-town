@@ -51,7 +51,9 @@ import {
   MEETING_SCREEN_WS_NON_SIGNAL_MAX_BYTES,
   MEETING_SLIDE_ALT_MAX_LENGTH,
   MEETING_SLIDE_TITLE_MAX_LENGTH,
+  MEETING_WHITEBOARD_ASSETS_MAX_PEER_BYTES,
   MEETING_WHITEBOARD_ASSETS_MAX_ROOM_BYTES,
+  MEETING_WHITEBOARD_ASSETS_MAX_SPOT_BYTES,
   MEETING_WHITEBOARD_IMAGE_MAX_BYTES,
   MEETING_WHITEBOARD_IMAGE_MAX_DIM,
   MEETING_WHITEBOARD_MAX_HISTORY,
@@ -1135,6 +1137,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const whiteboardAssetsMaxRoomBytes = Math.max(
     1,
     options.whiteboardAssetsMaxRoomBytes ?? MEETING_WHITEBOARD_ASSETS_MAX_ROOM_BYTES,
+  );
+  const whiteboardAssetsMaxSpotBytes = Math.min(
+    whiteboardAssetsMaxRoomBytes,
+    Math.max(1, options.whiteboardAssetsMaxSpotBytes ?? MEETING_WHITEBOARD_ASSETS_MAX_SPOT_BYTES),
+  );
+  const whiteboardAssetsMaxPeerBytes = Math.min(
+    whiteboardAssetsMaxRoomBytes,
+    Math.max(1, options.whiteboardAssetsMaxPeerBytes ?? MEETING_WHITEBOARD_ASSETS_MAX_PEER_BYTES),
   );
   const meetingWhiteboardBurst = Math.max(
     1,
@@ -2739,7 +2749,92 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return referenced;
     }
 
-    function reclaimUnreferencedWhiteboardAssets({ reclaimUnattached = false } = {}) {
+    function getWhiteboardAssetBytesBySpot(spotId) {
+      let sum = 0;
+      for (const asset of meetingWhiteboardAssets.values()) {
+        if (asset.spotId === spotId) sum += asset.bytes;
+      }
+      return sum;
+    }
+
+    function getWhiteboardAssetBytesByPeer(uploaderId) {
+      let sum = 0;
+      for (const asset of meetingWhiteboardAssets.values()) {
+        if (asset.uploaderId === uploaderId) sum += asset.bytes;
+      }
+      return sum;
+    }
+
+    function collectActivePageWhiteboardAssetIds(spotId) {
+      const active = new Set();
+      const board = meetingWhiteboards[spotId];
+      if (!board) return active;
+      const pages = Array.isArray(board.pages) ? board.pages : [board];
+      for (const page of pages) {
+        if (!Array.isArray(page?.items)) continue;
+        for (const item of page.items) {
+          if (item?.type !== 'image' || typeof item.assetUrl !== 'string') continue;
+          const parsed = parseMeetingWhiteboardAssetUrl(item.assetUrl);
+          if (parsed?.assetId) active.add(parsed.assetId);
+        }
+      }
+      return active;
+    }
+
+    function entryReferencesInactiveImageAsset(entry, activeAssetIds) {
+      for (const candidate of [entry?.item, entry?.before, entry?.after]) {
+        if (candidate?.type !== 'image' || typeof candidate.assetUrl !== 'string') continue;
+        const parsed = parseMeetingWhiteboardAssetUrl(candidate.assetUrl);
+        if (parsed?.assetId && !activeAssetIds.has(parsed.assetId)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function pruneDeletedImageHistoryForScope({ spotId = null, uploaderId = null } = {}) {
+      const spotIds = spotId ? [spotId] : MEETING_SPOTS.map((spot) => spot.id);
+      let prunedAny = false;
+      for (const sid of spotIds) {
+        const spotHistory = meetingWhiteboardHistory[sid];
+        if (!spotHistory || spotHistory.size === 0) continue;
+        const peerMaps =
+          uploaderId !== null
+            ? spotHistory.has(uploaderId)
+              ? [spotHistory.get(uploaderId)]
+              : []
+            : [...spotHistory.values()];
+        if (peerMaps.length === 0) continue;
+        const activeAssetIds = collectActivePageWhiteboardAssetIds(sid);
+        for (const peerMap of peerMaps) {
+          for (const pageHistory of peerMap.values()) {
+            for (const stack of [pageHistory.undo, pageHistory.redo]) {
+              if (!Array.isArray(stack) || stack.length === 0) continue;
+              let writeIdx = 0;
+              for (let i = 0; i < stack.length; i += 1) {
+                if (entryReferencesInactiveImageAsset(stack[i], activeAssetIds)) {
+                  prunedAny = true;
+                  continue;
+                }
+                stack[writeIdx] = stack[i];
+                writeIdx += 1;
+              }
+              stack.length = writeIdx;
+            }
+          }
+        }
+      }
+      if (prunedAny) {
+        reclaimUnreferencedWhiteboardAssets();
+      }
+      return prunedAny;
+    }
+
+    function reclaimUnreferencedWhiteboardAssets({
+      reclaimUnattached = false,
+      spotId = null,
+      uploaderId = null,
+    } = {}) {
       if (meetingWhiteboardAssets.size === 0) return;
       const referenced = collectReferencedWhiteboardAssetIds();
       const nowMs = Date.now();
@@ -2747,7 +2842,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (referenced.has(assetId)) continue;
         const expiredUnattached =
           !asset.attached && nowMs - asset.createdAt >= WHITEBOARD_UNATTACHED_ASSET_TTL_MS;
-        if (asset.attached || reclaimUnattached || expiredUnattached) {
+        const matchesUnattachedScope =
+          reclaimUnattached &&
+          (spotId === null || asset.spotId === spotId) &&
+          (uploaderId === null || asset.uploaderId === uploaderId);
+        if (asset.attached || expiredUnattached || matchesUnattachedScope) {
           meetingWhiteboardAssets.delete(assetId);
           meetingWhiteboardAssetTotalBytes = Math.max(
             0,
@@ -6679,13 +6778,44 @@ export function attachRoom(http, publicOrigin, options = {}) {
         1;
       const alt = normalizeMeetingWhiteboardImageAlt(body.alt ?? '');
 
-      if (meetingWhiteboardAssetTotalBytes + buffer.length > whiteboardAssetsMaxRoomBytes) {
+      const peerId = peer.player.id;
+      const exceedsPeerQuota = () =>
+        getWhiteboardAssetBytesByPeer(peerId) + buffer.length > whiteboardAssetsMaxPeerBytes;
+      const exceedsSpotQuota = () =>
+        getWhiteboardAssetBytesBySpot(spot.id) + buffer.length > whiteboardAssetsMaxSpotBytes;
+      const exceedsRoomQuota = () =>
+        meetingWhiteboardAssetTotalBytes + buffer.length > whiteboardAssetsMaxRoomBytes;
+      const exceedsAnyQuota = () => exceedsPeerQuota() || exceedsSpotQuota() || exceedsRoomQuota();
+
+      if (exceedsAnyQuota()) {
         reclaimUnreferencedWhiteboardAssets();
       }
-      if (meetingWhiteboardAssetTotalBytes + buffer.length > whiteboardAssetsMaxRoomBytes) {
-        reclaimUnreferencedWhiteboardAssets({ reclaimUnattached: true });
+      if (exceedsAnyQuota()) {
+        reclaimUnreferencedWhiteboardAssets({
+          reclaimUnattached: true,
+          spotId: spot.id,
+          uploaderId: peerId,
+        });
       }
-      if (meetingWhiteboardAssetTotalBytes + buffer.length > whiteboardAssetsMaxRoomBytes) {
+      if (exceedsPeerQuota()) {
+        reclaimUnreferencedWhiteboardAssets({
+          reclaimUnattached: true,
+          uploaderId: peerId,
+        });
+      }
+      if (exceedsSpotQuota() || exceedsRoomQuota()) {
+        reclaimUnreferencedWhiteboardAssets({
+          reclaimUnattached: true,
+          spotId: spot.id,
+        });
+      }
+      if (exceedsPeerQuota()) {
+        pruneDeletedImageHistoryForScope({ uploaderId: peerId });
+      }
+      if (exceedsSpotQuota()) {
+        pruneDeletedImageHistoryForScope({ spotId: spot.id });
+      }
+      if (exceedsAnyQuota()) {
         return { status: 507, error: 'whiteboard_storage_full' };
       }
 
