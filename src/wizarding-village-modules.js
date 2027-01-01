@@ -345,6 +345,12 @@ function buildVillageGateway(def, { geometries, materials }) {
           stoneMat,
           { rotation: [0, yaw, 0], color: 0x585364 },
         );
+        farCollector.pushBox(
+          [px, foundationBase + fH * 0.5, pz],
+          [pierWidth + 0.25, fH, depth + 0.25],
+          stoneMat,
+          { rotation: [0, yaw, 0] },
+        );
       }
     }
   }

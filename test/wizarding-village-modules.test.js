@@ -724,3 +724,111 @@ test('wizarding storefronts clear street curbs and square parapets with open squ
     );
   }
 });
+
+function inspectSingleWizardingModuleBounds(def) {
+  const scene = new THREE.Scene();
+  const built = buildWizardingVillageModules(scene, [def]);
+  const matrix = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+  const nearBoxes = [];
+  const farBoxes = [];
+
+  for (const child of built.group.children) {
+    if (!child.isBatchedMesh) continue;
+    const target = child.name.endsWith(':near')
+      ? nearBoxes
+      : child.name.endsWith(':far')
+        ? farBoxes
+        : null;
+    if (!target) continue;
+
+    const pos = child.geometry.getAttribute('position');
+    const idx = child.geometry.getIndex();
+    for (let instId = 0; instId < child.instanceCount; instId++) {
+      const geoId = child.getGeometryIdAt(instId);
+      const range = child.getGeometryRangeAt(geoId);
+      child.getMatrixAt(instId, matrix);
+      const box = new THREE.Box3();
+      for (let k = range.start; k < range.start + range.count; k++) {
+        const vi = idx ? idx.getX(k) : k;
+        v.fromBufferAttribute(pos, vi).applyMatrix4(matrix);
+        box.expandByPoint(v);
+      }
+      target.push(box);
+    }
+  }
+
+  built.dispose();
+  return { nearBoxes, farBoxes };
+}
+
+test('far-LOD structural Wizarding Village modules ground to foundationBase with zero vertical gap', () => {
+  const STRUCTURAL_KINDS = new Set([
+    'village-gateway',
+    'cobble-street',
+    'crooked-storefront',
+    'village-square',
+  ]);
+  const structuralModules = district.wizardingModules.filter(
+    (m) =>
+      STRUCTURAL_KINDS.has(m.kind) &&
+      typeof m.foundationBase === 'number' &&
+      Number.isFinite(m.foundationBase) &&
+      m.foundationBase < m.floor,
+  );
+  assert.ok(
+    structuralModules.length >= 14,
+    `expected >= 14 grounded structural wizarding modules, got ${structuralModules.length}`,
+  );
+
+  for (const def of structuralModules) {
+    const { nearBoxes, farBoxes } = inspectSingleWizardingModuleBounds(def);
+    assert.ok(
+      farBoxes.length > 0 && farBoxes.length < nearBoxes.length,
+      `${def.id}: far instances (${farBoxes.length}) must be > 0 and < near instances (${nearBoxes.length})`,
+    );
+
+    const farMinY = Math.min(...farBoxes.map((b) => b.min.y));
+    assert.ok(
+      Math.abs(farMinY - def.foundationBase) < 0.02,
+      `${def.id}: far-LOD min Y (${farMinY.toFixed(4)}) must reach foundationBase (${def.foundationBase}) within 0.02 m`,
+    );
+
+    if (def.kind === 'village-gateway') {
+      const farPiers = farBoxes.filter((b) => Math.abs(b.min.y - def.foundationBase) < 0.02);
+      assert.equal(
+        farPiers.length,
+        2,
+        `${def.id}: expected 2 far-LOD foundation piers reaching foundationBase=${def.foundationBase}`,
+      );
+      const thresholdUndersideY = def.floor - 0.36;
+      for (const pier of farPiers) {
+        assert.ok(
+          pier.max.y >= thresholdUndersideY - 0.02,
+          `${def.id}: far-LOD pier top (${pier.max.y.toFixed(4)}) must meet far-LOD threshold underside (${thresholdUndersideY.toFixed(4)})`,
+        );
+      }
+    }
+  }
+
+  // Synthetic village-gateway without foundationBase must emit no far-LOD foundation piers
+  const gatewayDef = district.wizardingModules.find((m) => m.kind === 'village-gateway');
+  assert.ok(gatewayDef, 'expected a village-gateway module in shared/district.json');
+  const { foundationBase: _omitted, ...gatewayWithoutFoundation } = gatewayDef;
+  const withFoundation = inspectSingleWizardingModuleBounds(gatewayDef);
+  const withoutFoundation = inspectSingleWizardingModuleBounds({
+    ...gatewayWithoutFoundation,
+    id: 'test-gateway-no-foundation',
+  });
+  assert.equal(
+    withoutFoundation.farBoxes.length,
+    withFoundation.farBoxes.length - 2,
+    'synthetic village-gateway without foundationBase must emit 2 fewer far-LOD instances (no piers)',
+  );
+  const ungroundedMinY = Math.min(...withoutFoundation.farBoxes.map((b) => b.min.y));
+  const expectedThresholdUnderside = gatewayDef.floor - 0.36;
+  assert.ok(
+    Math.abs(ungroundedMinY - expectedThresholdUnderside) < 0.02,
+    `synthetic village-gateway without foundationBase far min Y (${ungroundedMinY.toFixed(4)}) should stop at threshold underside (${expectedThresholdUnderside.toFixed(4)})`,
+  );
+});
