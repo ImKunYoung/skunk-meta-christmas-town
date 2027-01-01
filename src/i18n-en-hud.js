@@ -422,6 +422,13 @@ export const MESSAGES_EN_HUD = {
   'chat.editExpired': 'That message is no longer available to edit.',
   'chat.editForbidden': 'You can only edit your own messages.',
   'chat.charCount': '{count} / {max}',
+  'chat.composerBudget': '{lines} / {maxLines} lines · {count} / {max}',
+  'chat.tooManyLinesSingle': 'Messages can be up to {max} lines. Remove 1 line to send.',
+  'chat.tooManyLines': 'Messages can be up to {max} lines. Remove {excess} lines to send.',
+  'chat.textTooLongSingle':
+    'Messages can be up to {max} characters (tabs count as 2 spaces). Remove 1 character to send.',
+  'chat.textTooLong':
+    'Messages can be up to {max} characters (tabs count as 2 spaces). Remove {excess} characters to send.',
   'chat.codeCopy': 'Copy',
   'chat.codeCopyAria': 'Copy code block',
   'chat.codeCopied': 'Copied',

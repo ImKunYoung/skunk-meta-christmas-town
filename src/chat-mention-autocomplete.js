@@ -1,6 +1,16 @@
-export const CHAT_MAX_LENGTH = 1000;
-export const CHAT_CHAR_COUNTER_THRESHOLD = 800;
-export const CHAT_MAX_LINES = 12;
+import {
+  CHAT_CHAR_COUNTER_THRESHOLD,
+  CHAT_LINE_COUNTER_THRESHOLD,
+  CHAT_MAX_LENGTH,
+  CHAT_MAX_LINES,
+} from '../shared/chat-validation.js';
+
+export {
+  CHAT_CHAR_COUNTER_THRESHOLD,
+  CHAT_LINE_COUNTER_THRESHOLD,
+  CHAT_MAX_LENGTH,
+  CHAT_MAX_LINES,
+};
 
 export const GROUP_MENTIONS_BY_CHANNEL = Object.freeze({
   room: Object.freeze([

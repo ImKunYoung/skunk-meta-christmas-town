@@ -28,6 +28,7 @@ import {
   isValidChatReactionEmoji,
   truncateChatSnippet,
 } from '../shared/chat-reactions.js';
+import { sanitizeChatText, validateChatText } from '../shared/chat-validation.js';
 import { sanitizeInvitePayload } from '../shared/invite.js';
 import {
   clampMeetingTimerDurationMs,
@@ -629,26 +630,12 @@ export function createIpRateLimiter(intervalMs, burst, maxEntries) {
   return { consume, prune, clear };
 }
 
-const CHAT_MAX_LENGTH = 1000;
-const CHAT_MAX_LINES = 12;
-const CHAT_DISALLOWED_CONTROL_RE = /(?:(?!\n)[\p{Cc}\p{Cf}])+/gu;
-
 function text(value, max) {
   if (typeof value !== 'string' || value.length > max) return '';
   return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
 }
 
-export function sanitizeChatText(value, maxLength = CHAT_MAX_LENGTH, maxLines = CHAT_MAX_LINES) {
-  if (typeof value !== 'string' || value.length > maxLength * 2) return '';
-  const cleaned = value
-    .replace(/\r\n?/g, '\n')
-    .replace(/\t/g, '  ')
-    .replace(CHAT_DISALLOWED_CONTROL_RE, '')
-    .trim();
-  if (!cleaned || cleaned.length > maxLength) return '';
-  if (cleaned.split('\n').length > maxLines) return '';
-  return cleaned;
-}
+export { sanitizeChatText };
 
 function sanitizeVoiceCaptionText(value) {
   if (typeof value !== 'string' || value.length > VOICE_CAPTION_RAW_MAX_LENGTH) return '';
@@ -8850,7 +8837,34 @@ export function attachRoom(http, publicOrigin, options = {}) {
         socket.close(1000, 'Left the district');
       }
       if (message.type === 'chat') {
-        const line = sanitizeChatText(message.text);
+        const validation = validateChatText(message.text);
+        if (validation.code === 'text_too_long') {
+          sendChatError(
+            socket,
+            'text_too_long',
+            `Message exceeds the ${validation.maxLength}-character limit.`,
+            {
+              maxLength: validation.maxLength,
+              charCount: validation.charCount,
+              excessChars: validation.excessChars,
+            },
+          );
+          return;
+        }
+        if (validation.code === 'too_many_lines') {
+          sendChatError(
+            socket,
+            'too_many_lines',
+            `Message exceeds the ${validation.maxLines}-line limit.`,
+            {
+              maxLines: validation.maxLines,
+              lineCount: validation.lineCount,
+              excessLines: validation.excessLines,
+            },
+          );
+          return;
+        }
+        const line = validation.ok ? validation.text : '';
         const rawAttachment =
           message.attachment && typeof message.attachment === 'object' ? message.attachment : null;
         let pendingAsset = null;
@@ -9377,8 +9391,37 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
-        const line = sanitizeChatText(message.text);
-        if (!line) return;
+        const validation = validateChatText(message.text);
+        if (validation.code === 'text_too_long') {
+          sendChatError(
+            socket,
+            'text_too_long',
+            `Message exceeds the ${validation.maxLength}-character limit.`,
+            {
+              messageId,
+              maxLength: validation.maxLength,
+              charCount: validation.charCount,
+              excessChars: validation.excessChars,
+            },
+          );
+          return;
+        }
+        if (validation.code === 'too_many_lines') {
+          sendChatError(
+            socket,
+            'too_many_lines',
+            `Message exceeds the ${validation.maxLines}-line limit.`,
+            {
+              messageId,
+              maxLines: validation.maxLines,
+              lineCount: validation.lineCount,
+              excessLines: validation.excessLines,
+            },
+          );
+          return;
+        }
+        if (!validation.ok) return;
+        const line = validation.text;
 
         const record = getChatRecordById(messageId);
         if (!record || record.deleted) {

@@ -87,11 +87,16 @@ import {
 import {
   buildMentionNames,
   CHAT_CHAR_COUNTER_THRESHOLD,
+  CHAT_LINE_COUNTER_THRESHOLD,
   CHAT_MAX_LENGTH,
+  CHAT_MAX_LINES,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
   findAdjacentChatLineControl,
   findFocusableChatLineControl,
+  formatChatValidationError,
   formatTypingIndicator,
+  getChatValidationErrorKey,
+  getChatValidationErrorParams,
   isChatNearBottom,
   populateChatLine,
   refreshChatLogLocale,
@@ -102,6 +107,7 @@ import {
   syncAutoGrowTextarea,
   syncChatLineReactions,
   tokenizeChatText,
+  validateChatText,
 } from './chat-format.js';
 import {
   countVoiceRangePeers,
@@ -7963,17 +7969,41 @@ export function createHudSession(bridge) {
 
   function syncChatComposerUi() {
     syncAutoGrowTextarea(chatInput);
+    const maxLength = Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
+    const validation = validateChatText(chatInput.value, {
+      maxLength,
+      maxLines: CHAT_MAX_LINES,
+    });
+    const isOverChars = validation.charCount > validation.maxLength;
+    const isOverLines = validation.lineCount > validation.maxLines;
+    const isOverLimit = isOverChars || isOverLines;
+    chatInput.classList.toggle('is-over-limit', isOverLimit);
+    if (isOverLimit) {
+      chatInput.setAttribute('aria-invalid', 'true');
+    } else if (chatInput.getAttribute('aria-invalid') === 'true') {
+      chatInput.removeAttribute('aria-invalid');
+    }
     if (!chatCharCount) return;
-    const len = chatInput.value.length;
-    const max = Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
-    if (len > CHAT_CHAR_COUNTER_THRESHOLD) {
+    const showLines = validation.lineCount >= CHAT_LINE_COUNTER_THRESHOLD || isOverLines;
+    const showChars = validation.charCount > CHAT_CHAR_COUNTER_THRESHOLD || isOverChars;
+    if (showLines || showChars) {
+      const isNearChars = validation.charCount >= validation.maxLength - 50;
+      const isNearLines = validation.lineCount >= validation.maxLines - 1;
       chatCharCount.hidden = false;
-      chatCharCount.textContent = t('chat.charCount', { count: len, max });
-      chatCharCount.classList.toggle('is-near-limit', len >= max - 50);
+      chatCharCount.textContent = showLines
+        ? t('chat.composerBudget', {
+            lines: validation.lineCount,
+            maxLines: validation.maxLines,
+            count: validation.charCount,
+            max: validation.maxLength,
+          })
+        : t('chat.charCount', { count: validation.charCount, max: validation.maxLength });
+      chatCharCount.classList.toggle('is-near-limit', !isOverLimit && (isNearChars || isNearLines));
+      chatCharCount.classList.toggle('is-over-limit', isOverLimit);
     } else {
       chatCharCount.hidden = true;
       chatCharCount.textContent = '';
-      chatCharCount.classList.remove('is-near-limit');
+      chatCharCount.classList.remove('is-near-limit', 'is-over-limit');
     }
   }
 
@@ -11633,6 +11663,44 @@ export function createHudSession(bridge) {
             if (line) {
               populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
             }
+          } else if (packet.code === 'text_too_long' || packet.code === 'too_many_lines') {
+            const errorValidation = {
+              ok: false,
+              code: packet.code,
+              maxLength: packet.maxLength ?? CHAT_MAX_LENGTH,
+              maxLines: packet.maxLines ?? CHAT_MAX_LINES,
+              charCount: packet.charCount ?? 0,
+              lineCount: packet.lineCount ?? 0,
+              excessChars: packet.excessChars ?? 0,
+              excessLines: packet.excessLines ?? 0,
+            };
+            const errorKey = getChatValidationErrorKey(errorValidation);
+            const errorParams = getChatValidationErrorParams(errorValidation);
+            const errorMsg = formatChatValidationError(errorValidation, t);
+            const line = packet.messageId && findRenderedChatLineById(packet.messageId);
+            const editInput = line?.querySelector?.('.chat-edit-input');
+            const editError = line?.querySelector?.('.chat-edit-error');
+            if (editInput && editError) {
+              line.dataset.editing = 'true';
+              setChatEditError(editInput, editError, errorMsg, errorKey, announcer, errorParams);
+              editInput.focus?.();
+            } else {
+              if (
+                !packet.messageId &&
+                typeof offlineChatOutbox !== 'undefined' &&
+                offlineChatOutbox
+              ) {
+                offlineChatOutbox.handleServerChatError({
+                  type: 'chat_error',
+                  code: packet.code,
+                });
+              }
+              showChatStatus(errorMsg, { persist: true });
+              announcer.announcePolite(errorMsg, {
+                dedupeKey: `chat-validation-${packet.code}`,
+                forceRepeat: true,
+              });
+            }
           } else if (packet.code === 'edit_rate_limited') {
             const k = 'chat.editRateLimited';
             const line = packet.messageId && findRenderedChatLineById(packet.messageId);
@@ -11959,9 +12027,25 @@ export function createHudSession(bridge) {
   chatForm.addEventListener('submit', (event) => {
     event.preventDefault();
     if (chatInputComposing || chatImageController?.isUploading()) return;
-    const text = chatInput.value.trim();
+    const maxLength = Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
+    const validation = validateChatText(chatInput.value, {
+      maxLength,
+      maxLines: CHAT_MAX_LINES,
+    });
     const hasPendingImage = Boolean(chatImageController?.hasStaged());
-    if (!text && !hasPendingImage) return;
+    if (validation.code === 'empty' && !hasPendingImage) return;
+    if (!validation.ok && validation.code !== 'empty') {
+      const errorMsg = formatChatValidationError(validation, t);
+      showChatStatus(errorMsg, { persist: true });
+      announcer.announcePolite(errorMsg, {
+        dedupeKey: `chat-validation-${validation.code}`,
+        forceRepeat: true,
+      });
+      syncChatComposerUi();
+      chatInput.focus?.();
+      return;
+    }
+    const text = validation.ok ? validation.text : '';
     if (isChatComposerBlocked()) {
       stopLocalTyping({ send: true });
       announceChatStatus(t('chat.dmPrompt'), 'chat-dm-prompt');

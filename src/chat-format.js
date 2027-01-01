@@ -5,6 +5,7 @@ import {
   QUICK_REACTION_EMOJIS,
   summarizeVisibleReactions,
 } from '../shared/chat-reactions.js';
+import { CHAT_MAX_LINES, validateChatText } from '../shared/chat-validation.js';
 import { parseInviteSearch } from '../shared/invite.js';
 import { parseRoomSearch } from '../shared/rooms.js';
 import { syncToggleButton } from './audio-check-ui.js';
@@ -1150,10 +1151,72 @@ function makeChatEditErrorId(messageId) {
   return `chat-edit-error-${safe || 'msg'}`;
 }
 
-export function setChatEditError(input, errorEl, message, errorKey = null, announcer = null) {
+export function getChatValidationErrorKey(validation) {
+  if (!validation || validation.ok) return null;
+  if (validation.code === 'too_many_lines') {
+    const excess = Math.max(
+      1,
+      Number(validation.excessLines) ||
+        (Number(validation.lineCount) || 0) - (Number(validation.maxLines) || CHAT_MAX_LINES),
+    );
+    return excess === 1 ? 'chat.tooManyLinesSingle' : 'chat.tooManyLines';
+  }
+  if (validation.code === 'text_too_long') {
+    const excess = Math.max(
+      1,
+      Number(validation.excessChars) ||
+        (Number(validation.charCount) || 0) - (Number(validation.maxLength) || CHAT_MAX_LENGTH),
+    );
+    return excess === 1 ? 'chat.textTooLongSingle' : 'chat.textTooLong';
+  }
+  return null;
+}
+
+export function getChatValidationErrorParams(validation) {
+  if (!validation || validation.ok) return null;
+  if (validation.code === 'too_many_lines') {
+    const max = Number(validation.maxLines) || CHAT_MAX_LINES;
+    const excess = Math.max(
+      1,
+      Number(validation.excessLines) || (Number(validation.lineCount) || 0) - max,
+    );
+    return { max, excess };
+  }
+  if (validation.code === 'text_too_long') {
+    const max = Number(validation.maxLength) || CHAT_MAX_LENGTH;
+    const excess = Math.max(
+      1,
+      Number(validation.excessChars) || (Number(validation.charCount) || 0) - max,
+    );
+    return { max, excess };
+  }
+  return null;
+}
+
+export function formatChatValidationError(validation, t) {
+  const key = getChatValidationErrorKey(validation);
+  if (!key || typeof t !== 'function') return '';
+  const params = getChatValidationErrorParams(validation);
+  return t(key, params ?? undefined);
+}
+
+export function setChatEditError(
+  input,
+  errorEl,
+  message,
+  errorKey = null,
+  announcer = null,
+  errorParams = null,
+) {
   if (errorEl) {
-    if (message && errorKey) errorEl.dataset.errorKey = errorKey;
-    else delete errorEl.dataset.errorKey;
+    if (message && errorKey) {
+      errorEl.dataset.errorKey = errorKey;
+      if (errorParams) errorEl.dataset.errorParams = JSON.stringify(errorParams);
+      else delete errorEl.dataset.errorParams;
+    } else {
+      delete errorEl.dataset.errorKey;
+      delete errorEl.dataset.errorParams;
+    }
   }
   setFieldErrorState({ input, errorEl, message: message || null, announcer });
 }
@@ -1536,8 +1599,8 @@ export function populateChatLine(line, payload, ctx) {
         editError.id = makeChatEditErrorId(messageId);
         editError.hidden = true;
 
-        const setErr = (msg, key = null) =>
-          setChatEditError(editInput, editError, msg, key, announcer);
+        const setErr = (msg, key = null, params = null) =>
+          setChatEditError(editInput, editError, msg, key, announcer, params);
 
         const restoreLine = ({ focusEdit = false } = {}) => {
           setErr(null);
@@ -1555,12 +1618,22 @@ export function populateChatLine(line, payload, ctx) {
         };
 
         const submitEdit = () => {
-          const nextText = typeof editInput.value === 'string' ? editInput.value.trim() : '';
-          if (!nextText) {
+          const validation = validateChatText(editInput.value);
+          if (validation.code === 'empty') {
             setErr(t('chat.editEmpty'), 'chat.editEmpty');
             editInput.focus?.();
             return;
           }
+          if (!validation.ok) {
+            line.dataset.editing = 'true';
+            const errorKey = getChatValidationErrorKey(validation);
+            const errorParams = getChatValidationErrorParams(validation);
+            const errorMsg = formatChatValidationError(validation, t);
+            setErr(errorMsg, errorKey, errorParams);
+            editInput.focus?.();
+            return;
+          }
+          const nextText = validation.text;
           if (nextText === input.trim()) {
             restoreLine({ focusEdit: true });
             return;
@@ -1576,7 +1649,7 @@ export function populateChatLine(line, payload, ctx) {
             return;
           }
           setErr(null);
-          delete line.dataset.editing;
+          line.dataset.editing = 'true';
         };
 
         editForm.addEventListener('submit', (submitEvent) => {
@@ -1921,7 +1994,15 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   for (const editError of chatLog.querySelectorAll('.chat-edit-error')) {
     const errorKey = editError.dataset?.errorKey;
     if (!editError.hidden && errorKey) {
-      editError.textContent = t(errorKey);
+      let params;
+      if (editError.dataset?.errorParams) {
+        try {
+          params = JSON.parse(editError.dataset.errorParams);
+        } catch {
+          params = undefined;
+        }
+      }
+      editError.textContent = t(errorKey, params);
     }
   }
   for (const confirmBtn of chatLog.querySelectorAll('.chat-delete-confirm-btn')) {
@@ -1944,9 +2025,11 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
 }
 
 export const CHAT_SCROLL_BOTTOM_THRESHOLD = 24;
+export { validateChatText } from '../shared/chat-validation.js';
 export {
   applyMentionSelection,
   CHAT_CHAR_COUNTER_THRESHOLD,
+  CHAT_LINE_COUNTER_THRESHOLD,
   CHAT_MAX_LENGTH,
   CHAT_MAX_LINES,
   filterMentionCandidates,

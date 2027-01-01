@@ -1055,10 +1055,25 @@ test('populateChatLine submitEdit keeps form open and focused when onEdit return
     assert.equal(line.querySelectorAll('.chat-edit-input')[0].value, 'Draft while offline');
     assert.equal(editInput.focused, true);
 
-    // Retry once back online -> clears dataset.editing
+    // Retry once back online -> keeps dataset.editing active until server confirms via populateChatLine
     shouldSucceed = true;
     editInput.listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
     assert.equal(attempts.length, 2);
+    assert.equal(line.dataset.editing, 'true');
+    populateChatLine(
+      line,
+      {
+        messageId: 'msg-offline-1',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'Draft while offline',
+        timestamp: 5_000,
+        editedAt: 6_000,
+        scope: 'room',
+      },
+      ctx,
+    );
     assert.equal(line.dataset.editing, undefined);
   } finally {
     setLocale(prevLocale);
@@ -1263,14 +1278,29 @@ test('populateChatLine inline edit renders offline/object/string errors, re-tran
     assert.equal(editError.textContent, 'Custom edit error');
     assert.equal(editError.dataset.errorKey, undefined);
 
-    // Successful retry clears inline error and editing flag
+    // Successful retry clears inline error and keeps editing flag active until server confirmation
     mode = 'ok';
     editInput.listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
-    assert.equal(line.dataset.editing, undefined);
+    assert.equal(line.dataset.editing, 'true');
     assert.equal(editError.hidden, true);
     assert.equal(editError.textContent, '');
     assert.equal(editInput.getAttribute('aria-invalid'), null);
     assert.equal(editInput.getAttribute('aria-describedby'), null);
+    populateChatLine(
+      line,
+      {
+        messageId: 'msg-offline-err',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'Edited offline',
+        timestamp: 5_000,
+        editedAt: 6_000,
+        scope: 'room',
+      },
+      ctx,
+    );
+    assert.equal(line.dataset.editing, undefined);
   } finally {
     setLocale(prevLocale);
   }
