@@ -27,6 +27,7 @@ import {
   TROLLEY_DECK_OFFSET_Y,
   TROLLEY_SPECS,
 } from '../shared/transit.js';
+import { getCableBoardingPlatformSpecs } from '../shared/transit-platform-specs.js';
 import '../src/i18n.js';
 import { nearestTransitPlatform } from '../src/journal.js';
 import { createLocalPathfinder } from '../src/pathfinding.js';
@@ -3053,17 +3054,15 @@ test('all four cable car terminals keep ramp start corners and stringers inside 
           );
         }
 
-        // Crown Hub East specific checks: centered ramp, preserved north boarding nosing, SE gantry leg clearance
+        // Crown Hub East specific checks: centered ramp, solid Crown Overlook deck (zero canyon overhang), SE gantry leg clearance
         if (id === 'teleferico-este:start') {
           assert.ok(
             Math.abs(rn0 - layout.landingNorth) < 1e-6,
             `Crown Hub East rampStart North (${rn0}) must be centered on east landing edge (${layout.landingNorth})`,
           );
           assert.ok(
-            Math.abs(layout.landingX - -20.5) < 1e-6 &&
-              Math.abs(layout.landingW - 2.6) < 1e-6 &&
-              Math.abs(nMax - 155.85) < 1e-6,
-            'Crown Hub East boarding-edge nosing position must remain unchanged',
+            xMin >= -19.0 && nMin >= 151.0 && nMax <= 155.05,
+            `Crown Hub East landing [${xMin.toFixed(2)}, ${xMax.toFixed(2)}] x [${nMin.toFixed(2)}, ${nMax.toFixed(2)}] must sit on solid Crown Overlook deck clear of canyon overhang and SE gantry leg`,
           );
           // SE gantry leg plinth spans north [155.053, 155.845], shaft [155.110, 155.789] at x in [-18.845, -18.053]
           const finialHalfSpan = layout.rampWidth * 0.5 + 0.02 + 0.0425;
@@ -3236,5 +3235,184 @@ test('all four cable car terminals keep ramp start corners and stringers inside 
     slabMat.dispose();
   } finally {
     sys.dispose();
+  }
+});
+
+test('all four cable boarding platforms support ramp climb, dockedFloorY standing, and block piers and ramp undersides at deck level', () => {
+  const specs = getCableBoardingPlatformSpecs(transit.cablecars);
+  assert.equal(specs.length, 4, 'expected 4 cable boarding platform specs');
+
+  for (const spec of specs) {
+    const { id, layout, dockedFloorY, platformY, pierBoxes } = spec;
+
+    // 1. Landing top is walkable at dockedFloorY (10.43 m or 20.93 m)
+    const landingFloor = floorAt(layout.landingX, layout.landingNorth, dockedFloorY);
+    assert.ok(
+      landingFloor !== undefined && Math.abs(landingFloor - dockedFloorY) < 1e-4,
+      `${id} floorAt(landing) expected ${dockedFloorY}, got ${landingFloor}`,
+    );
+    assert.equal(
+      canStand(layout.landingX, layout.landingNorth, dockedFloorY),
+      true,
+      `${id} must be standable on landing top at ${dockedFloorY} m`,
+    );
+
+    // 2. Ramp midpoint is standable on top and blocked at deck level underneath
+    const [rx0, rn0, ry0] = layout.rampStart;
+    const [rx1, rn1, ry1] = layout.rampEnd;
+    const midX = (rx0 + rx1) * 0.5;
+    const midN = (rn0 + rn1) * 0.5;
+    const midY = (ry0 + ry1) * 0.5;
+    const rampMidFloor = floorAt(midX, midN, midY);
+    assert.ok(
+      rampMidFloor !== undefined && Math.abs(rampMidFloor - midY) < 1e-3,
+      `${id} floorAt(ramp midpoint) expected ${midY.toFixed(3)}, got ${rampMidFloor}`,
+    );
+    assert.equal(
+      canStand(midX, midN, midY),
+      true,
+      `${id} must be standable on sloped ramp midpoint at ${midY.toFixed(3)} m`,
+    );
+    assert.equal(
+      canStand(midX, midN, platformY),
+      false,
+      `${id} solid ramp underside must block deck-level standing at (${midX.toFixed(2)}, ${midN.toFixed(2)}, ${platformY})`,
+    );
+
+    // 3. Continuous moveFloor climb from rampEnd up to landing top and back down to deck
+    const climbedToTop = moveFloor(rx1, rn1, rx0, rn0, platformY);
+    assert.ok(
+      climbedToTop !== undefined && Math.abs(climbedToTop - dockedFloorY) < 0.05,
+      `${id} moveFloor climb to rampStart expected ${dockedFloorY}, got ${climbedToTop}`,
+    );
+    const climbedToLanding = moveFloor(
+      rx0,
+      rn0,
+      layout.landingX,
+      layout.landingNorth,
+      climbedToTop,
+    );
+    assert.ok(
+      climbedToLanding !== undefined && Math.abs(climbedToLanding - dockedFloorY) < 1e-4,
+      `${id} moveFloor onto landing center expected ${dockedFloorY}, got ${climbedToLanding}`,
+    );
+    const descendedToRamp = moveFloor(
+      layout.landingX,
+      layout.landingNorth,
+      rx0,
+      rn0,
+      climbedToLanding,
+    );
+    const descendedToDeck =
+      descendedToRamp !== undefined ? moveFloor(rx0, rn0, rx1, rn1, descendedToRamp) : undefined;
+    assert.ok(
+      descendedToDeck !== undefined && Math.abs(descendedToDeck - platformY) < 0.05,
+      `${id} moveFloor descent to deck expected ${platformY}, got ${descendedToDeck}`,
+    );
+
+    // 4. Both support piers block movement at deck elevation
+    assert.equal(pierBoxes.length, 2, `${id} expected 2 support piers`);
+    for (let pi = 0; pi < pierBoxes.length; pi++) {
+      const pier = pierBoxes[pi];
+      assert.equal(
+        canStand(pier.x, pier.north, platformY),
+        false,
+        `${id} pier ${pi} at (${pier.x.toFixed(2)}, ${pier.north.toFixed(2)}) must block deck-level standing`,
+      );
+    }
+  }
+});
+
+test('all four cable boarding platforms clear every static district.json box and ground cleanly on solid deck in ciudad.glb', async () => {
+  const district = JSON.parse(
+    fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const specs = getCableBoardingPlatformSpecs(district.transit.cablecars);
+  assert.equal(specs.length, 4, 'expected 4 cable boarding platform specs');
+
+  const aabbHitsDistrictBox = (a, b) =>
+    a.xMin < b[1] &&
+    a.xMax > b[0] &&
+    a.nMin < b[3] &&
+    a.nMax > b[2] &&
+    a.yMin < b[5] &&
+    a.yMax > b[4];
+
+  const hasStaticDeckAt = (x, north, deckY) =>
+    district.walks.some(
+      (w) =>
+        !w[7] &&
+        x >= w[1] - 1e-6 &&
+        x <= w[2] + 1e-6 &&
+        north >= w[3] - 1e-6 &&
+        north <= w[4] + 1e-6 &&
+        Math.abs(w[5] - deckY) < 0.05,
+    );
+
+  // 1. Zero 3D AABB intersections with every entry in district.boxes (including 674, 1531, 1765, 1768, 1769, 1774, 1775)
+  for (const spec of specs) {
+    const parts = [
+      { label: 'landing', box: spec.landingBounds },
+      { label: 'ramp', box: spec.rampBounds },
+      ...spec.pierBoxes.map((pier, idx) => ({ label: `pier-${idx}`, box: pier })),
+    ];
+    for (const part of parts) {
+      for (let i = 0; i < district.boxes.length; i++) {
+        assert.equal(
+          aabbHitsDistrictBox(part.box, district.boxes[i]),
+          false,
+          `${spec.id} ${part.label} intersects district.boxes[${i}] (${JSON.stringify(district.boxes[i])})`,
+        );
+      }
+    }
+
+    // 2. Every landing corner and pier base sits above solid walkable deck in district.json
+    const checkPoints = [
+      ['landing-SW', spec.landingBounds.xMin, spec.landingBounds.nMin],
+      ['landing-NW', spec.landingBounds.xMin, spec.landingBounds.nMax],
+      ['landing-SE', spec.landingBounds.xMax, spec.landingBounds.nMin],
+      ['landing-NE', spec.landingBounds.xMax, spec.landingBounds.nMax],
+      ...spec.pierBoxes.map((p, idx) => [`pier-${idx}`, p.x, p.north]),
+    ];
+    for (const [label, x, north] of checkPoints) {
+      assert.equal(
+        hasStaticDeckAt(x, north, spec.platformY),
+        true,
+        `${spec.id} ${label} (${x.toFixed(2)}, ${north.toFixed(2)}) must sit above solid deck y=${spec.platformY}`,
+      );
+    }
+  }
+
+  // 3. Verify every landing corner and pier base sits above solid deck within elevation tolerance in ciudad.glb
+  const glbBuf = fs.readFileSync(new URL('../public/assets/ciudad.glb', import.meta.url));
+  const { root, dispose } = await decodeCiudadGlb(glbBuf);
+  try {
+    const raycaster = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    for (const spec of specs) {
+      const checkPoints = [
+        ['landing-SW', spec.landingBounds.xMin, spec.landingBounds.nMin],
+        ['landing-NW', spec.landingBounds.xMin, spec.landingBounds.nMax],
+        ['landing-SE', spec.landingBounds.xMax, spec.landingBounds.nMin],
+        ['landing-NE', spec.landingBounds.xMax, spec.landingBounds.nMax],
+        ...spec.pierBoxes.map((p, idx) => [`pier-${idx}`, p.x, p.north]),
+      ];
+      for (const [label, x, north] of checkPoints) {
+        raycaster.set(new THREE.Vector3(x, spec.platformY + 1.5, -north), down);
+        const hits = raycaster.intersectObject(root, true);
+        assert.ok(
+          hits.length > 0,
+          `${spec.id} ${label} (${x.toFixed(2)}, ${north.toFixed(2)}) has no ciudad.glb deck underneath`,
+        );
+        const glbY = hits[0].point.y;
+        const delta = Math.abs(glbY - spec.platformY);
+        assert.ok(
+          delta <= 0.25,
+          `${spec.id} ${label} (${x.toFixed(2)}, ${north.toFixed(2)}) ciudad.glb deck y=${glbY.toFixed(3)} deviates by ${delta.toFixed(3)} m from deck y=${spec.platformY}`,
+        );
+      }
+    }
+  } finally {
+    dispose();
   }
 });

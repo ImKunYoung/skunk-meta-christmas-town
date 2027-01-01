@@ -12,6 +12,7 @@ import {
 } from './movement-constants.js';
 import { collectTransitPlatforms, quantizeMoveCoord } from './navigation-shared.js';
 import { deriveRuntimeColliders } from './overlay-colliders.js';
+import { deriveCablePlatformColliders } from './transit-platform-specs.js';
 import { deriveWizardingColliders } from './wizarding-colliders.js';
 
 export { RUN_SPEED, WALK_SPEED };
@@ -628,21 +629,22 @@ export function createNavigation(initialDistrict = null, options = null) {
     const derived = deriveRuntimeColliders(district);
     const gothic = deriveGothicColliders(district.gothicModules);
     const wizarding = deriveWizardingColliders(district.wizardingModules);
+    const cablePlatforms = deriveCablePlatformColliders(district.transit?.cablecars);
     const walks =
-      gothic.walks.length || wizarding.walks.length
-        ? [...staticWalks, ...gothic.walks, ...wizarding.walks]
+      gothic.walks.length || wizarding.walks.length || cablePlatforms.walks.length
+        ? [...staticWalks, ...gothic.walks, ...wizarding.walks, ...cablePlatforms.walks]
         : staticWalks;
     const quads =
-      gothic.quads.length || wizarding.quads.length
-        ? [...staticQuads, ...gothic.quads, ...wizarding.quads]
+      gothic.quads.length || wizarding.quads.length || cablePlatforms.quads.length
+        ? [...staticQuads, ...gothic.quads, ...wizarding.quads, ...cablePlatforms.quads]
         : staticQuads;
     boxes =
-      gothic.boxes.length || wizarding.boxes.length
-        ? [...derived.boxes, ...gothic.boxes, ...wizarding.boxes]
+      gothic.boxes.length || wizarding.boxes.length || cablePlatforms.boxes.length
+        ? [...derived.boxes, ...gothic.boxes, ...wizarding.boxes, ...cablePlatforms.boxes]
         : derived.boxes;
     obbs =
-      gothic.obbs.length || wizarding.obbs.length
-        ? [...derived.obbs, ...gothic.obbs, ...wizarding.obbs]
+      gothic.obbs.length || wizarding.obbs.length || cablePlatforms.obbs.length
+        ? [...derived.obbs, ...gothic.obbs, ...wizarding.obbs, ...cablePlatforms.obbs]
         : derived.obbs;
     circles =
       gothic.circles.length || wizarding.circles.length
@@ -900,6 +902,37 @@ export function createNavigation(initialDistrict = null, options = null) {
     return hasFooting(x, north, floor, surfaceDescs[id], foundActiveCell);
   }
 
+  function findRisingRampSurface(x, north, nearFloor, maxRise, activeCell) {
+    const low = Math.max(minH, levelAt(nearFloor));
+    const high = Math.min(maxH, levelAt(nearFloor + maxRise));
+    const levelBase = activeCell * levelCount;
+    let bestId = -1;
+    let bestHeight = Infinity;
+    for (let h = low; h <= high; h++) {
+      const bucket = levelToBucket[levelBase + h - minH];
+      if (bucket < 0) continue;
+      const start = levelSurfaceOffsets[bucket];
+      const end = levelSurfaceOffsets[bucket + 1];
+      if (end - start <= 1) continue;
+      for (let i = end - 1; i >= start; i--) {
+        const id = levelSurfaceItems[i];
+        const desc = surfaceDescs[id];
+        if (!(desc.isQuad ? desc.hasSlope : desc.slopeAxis !== 0)) continue;
+        if (!containsPoint(desc, x, north)) continue;
+        const sh = heightAt(desc, x, north);
+        if (sh > nearFloor + FLOOR_EPSILON && sh <= nearFloor + maxRise && sh < bestHeight) {
+          bestId = id;
+          bestHeight = sh;
+        }
+      }
+    }
+    if (bestId >= 0) {
+      foundId = bestId;
+      foundHeight = bestHeight;
+    }
+    return bestId;
+  }
+
   function moveFloor(x0, n0, x1, n1, floor) {
     if (floor === undefined) return;
     if (x0 === x1 && n0 === n1) return canStand(x0, n0, floor) ? floor : undefined;
@@ -912,8 +945,20 @@ export function createNavigation(initialDistrict = null, options = null) {
       const north = i === steps ? n1 : n0 + dn * t;
       const id = findNearestSurface(x, north, floor, SWEEP_RISE);
       if (id < 0) return;
-      floor = foundHeight;
-      if (!hasFooting(x, north, floor, surfaceDescs[id], foundActiveCell)) return;
+      const flatHeight = foundHeight;
+      const desc = surfaceDescs[id];
+      if (!desc.isQuad && desc.slopeAxis === 0 && foundActiveCell >= 0) {
+        const rampId = findRisingRampSurface(x, north, floor, SWEEP_RISE, foundActiveCell);
+        if (
+          rampId >= 0 &&
+          hasFooting(x, north, foundHeight, surfaceDescs[rampId], foundActiveCell)
+        ) {
+          floor = foundHeight;
+          continue;
+        }
+      }
+      floor = flatHeight;
+      if (!hasFooting(x, north, floor, desc, foundActiveCell)) return;
     }
     return floor;
   }

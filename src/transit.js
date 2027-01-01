@@ -11,6 +11,11 @@ import {
   TROLLEY_DECK_OFFSET_Y,
   TROLLEY_SPEED,
 } from '../shared/transit.js';
+import {
+  buildCablePlatformSpec,
+  CABLE_PLATFORM_SLAB_THICKNESS,
+  getTerminalRampLayout,
+} from '../shared/transit-platform-specs.js';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
@@ -724,82 +729,7 @@ export function buildSlopedRampBox(x0, north0, y0, x1, north1, y1, width, thickn
   return geom;
 }
 
-export function getTerminalRampLayout(lineId, endKey, px, pNorth, deckY, dockedFloorY) {
-  if (lineId === 'teleferico-este' && endKey === 'start') {
-    // Crown Hub East-line boarding landing south of (-20.5, 157.5) docked cabin, ramp centered on east edge running orthogonally east onto Crown Overlook clear of SE gantry leg
-    return {
-      landingX: px + 3.5,
-      landingNorth: pNorth - 3.8,
-      landingW: 2.6,
-      landingD: 3.3,
-      rampStart: [px + 4.8, pNorth - 3.8, dockedFloorY],
-      rampEnd: [px + 10.6, pNorth - 3.8, deckY],
-      rampWidth: 1.4,
-      baseY: deckY,
-      boardingSide: 'north',
-      rampSide: 'east',
-      pierOffsets: [
-        [-0.9, 0.85],
-        [0.9, 0.85],
-      ],
-    };
-  }
-  if (lineId === 'teleferico-norte' && endKey === 'start') {
-    // Crown Hub North-line boarding landing west of (-20.5, 157.5) docked cabin, clear of Hillside Stair and East landing, ramp descending west onto Teleferico Corona
-    return {
-      landingX: px + 0.5,
-      landingNorth: pNorth - 1.6,
-      landingW: 1.8,
-      landingD: 2.0,
-      rampStart: [px - 0.4, pNorth - 1.6, dockedFloorY],
-      rampEnd: [px - 5.2, pNorth - 1.6, deckY],
-      rampWidth: 1.5,
-      baseY: deckY,
-      boardingSide: 'east',
-      rampSide: 'west',
-      pierOffsets: [
-        [-0.58, 0],
-        [0.58, 0],
-      ],
-    };
-  }
-  if (lineId === 'teleferico-norte' && endKey === 'end') {
-    // Mirador de las Estrellas boarding landing north of cabin, ramp descending north onto summit plaza
-    return {
-      landingX: px,
-      landingNorth: pNorth + 2.35,
-      landingW: 3.6,
-      landingD: 1.8,
-      rampStart: [px, pNorth + 3.25, dockedFloorY],
-      rampEnd: [px, pNorth + 8.0, deckY],
-      rampWidth: 2.0,
-      baseY: deckY,
-      boardingSide: 'south',
-      rampSide: 'north',
-      pierOffsets: [
-        [-1.32, 0],
-        [1.32, 0],
-      ],
-    };
-  }
-  // Sala Mirador (and fallback for any future terminal): landing south of cabin, ramp descending south
-  return {
-    landingX: px,
-    landingNorth: pNorth - 2.35,
-    landingW: 3.6,
-    landingD: 1.8,
-    rampStart: [px, pNorth - 3.25, dockedFloorY],
-    rampEnd: [px, pNorth - 8.2, deckY],
-    rampWidth: 2.0,
-    baseY: deckY,
-    boardingSide: 'north',
-    rampSide: 'south',
-    pierOffsets: [
-      [-1.32, 0],
-      [1.32, 0],
-    ],
-  };
-}
+export { getTerminalRampLayout };
 
 function pushTranslatedBox(bucket, w, h, d, x, y, north) {
   const geo = new THREE.BoxGeometry(w, h, d);
@@ -1153,7 +1083,7 @@ function buildCableBoardingPlatformsGeometry(lineEntries) {
   const brassGeos = [];
   const terminals = [];
   const pt = [0, 0, 0];
-  const slabThickness = 0.24;
+  const slabThickness = CABLE_PLATFORM_SLAB_THICKNESS;
 
   for (const { line, cars } of lineEntries) {
     const sampleCar = cars[0];
@@ -1165,7 +1095,11 @@ function buildCableBoardingPlatformsGeometry(lineEntries) {
       const u = endKey === 'start' ? 0 : 1;
       sampleCar.meta.sampler.getPointAtInto(u, pt);
       const dockedFloorY = pt[2] + CABLE_CABIN_OFFSET_Y;
-      const layout = getTerminalRampLayout(line.id, endKey, px, pNorth, deckY, dockedFloorY);
+      const spec = buildCablePlatformSpec(line.id, endKey, px, pNorth, deckY, dockedFloorY, {
+        slabThickness,
+        region: term.name,
+      });
+      const { layout } = spec;
 
       // 1. Boarding landing slab flush with docked cabin-floor height
       pushTranslatedBox(
@@ -1201,10 +1135,9 @@ function buildCableBoardingPlatformsGeometry(lineEntries) {
       const pierCenterY = layout.baseY + pierHeight * 0.5;
       const plinthH = Math.min(0.28, pierHeight * 0.35);
       const capH = Math.min(0.22, pierHeight * 0.3);
-      const pierBoxes = [];
-      for (const [dxOff, dnOff] of layout.pierOffsets) {
-        const pierX = layout.landingX + dxOff;
-        const pierN = layout.landingNorth + dnOff;
+      for (const pier of spec.pierBoxes) {
+        const pierX = pier.x;
+        const pierN = pier.north;
         pushTranslatedBox(deckGeos, 0.28, pierHeight, 0.28, pierX, pierCenterY, pierN);
         pushTranslatedBox(
           deckGeos,
@@ -1233,43 +1166,22 @@ function buildCableBoardingPlatformsGeometry(lineEntries) {
           dockedFloorY - slabThickness - capH - 0.03,
           pierN,
         );
-        pierBoxes.push({
-          xMin: pierX - 0.24,
-          xMax: pierX + 0.24,
-          nMin: pierN - 0.24,
-          nMax: pierN + 0.24,
-          yMin: layout.baseY,
-          yMax: dockedFloorY - slabThickness,
-        });
       }
 
-      const rampHoriz = Math.hypot(
-        layout.rampEnd[0] - layout.rampStart[0],
-        layout.rampEnd[1] - layout.rampStart[1],
-      );
-      const rampDrop = Math.abs(layout.rampStart[2] - layout.rampEnd[2]);
-      const rampPitchDeg = (Math.atan2(rampDrop, rampHoriz || 1) * 180) / Math.PI;
-
       terminals.push({
-        id: `${line.id}:${endKey}`,
-        lineId: line.id,
-        endKey,
-        platformY: deckY,
-        topY: dockedFloorY,
-        dockedFloorY,
-        stepGap: 0,
-        x: layout.landingX,
-        north: layout.landingNorth,
-        landingBounds: {
-          xMin: layout.landingX - layout.landingW * 0.5,
-          xMax: layout.landingX + layout.landingW * 0.5,
-          nMin: layout.landingNorth - layout.landingD * 0.5,
-          nMax: layout.landingNorth + layout.landingD * 0.5,
-          yMin: dockedFloorY - slabThickness,
-          yMax: dockedFloorY,
-        },
-        rampPitchDeg,
-        pierBoxes,
+        id: spec.id,
+        lineId: spec.lineId,
+        endKey: spec.endKey,
+        platformY: spec.platformY,
+        topY: spec.topY,
+        dockedFloorY: spec.dockedFloorY,
+        stepGap: spec.stepGap,
+        x: spec.x,
+        north: spec.north,
+        landingBounds: spec.landingBounds,
+        rampBounds: spec.rampBounds,
+        rampPitchDeg: spec.rampPitchDeg,
+        pierBoxes: spec.pierBoxes,
       });
     }
   }

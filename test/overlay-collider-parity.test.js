@@ -15,7 +15,12 @@ import {
   RUNTIME_BENCH_BOUNDS,
   RUNTIME_BENCH_PARTS,
 } from '../shared/overlay-specs.js';
+import {
+  deriveCablePlatformColliders,
+  getCableBoardingPlatformSpecs,
+} from '../shared/transit-platform-specs.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
+import { createTransitSystem } from '../src/transit.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
 function obbCorners2D(cx, cn, hw, hd, c, s) {
@@ -111,8 +116,12 @@ test('pushRotatedBox ignores non-positive dimensions and emits axis-aligned boxe
   assert.deepEqual(obbs, [[10, 20, 2, 3, diag, diag, 1, 4]]);
 });
 
-test('shared/overlay-specs.js and shared/overlay-colliders.js have zero Three.js dependency', () => {
-  for (const rel of ['../shared/overlay-specs.js', '../shared/overlay-colliders.js']) {
+test('shared/overlay-specs.js, shared/overlay-colliders.js, and shared/transit-platform-specs.js have zero Three.js dependency', () => {
+  for (const rel of [
+    '../shared/overlay-specs.js',
+    '../shared/overlay-colliders.js',
+    '../shared/transit-platform-specs.js',
+  ]) {
     const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
     assert.doesNotMatch(
       src,
@@ -120,6 +129,15 @@ test('shared/overlay-specs.js and shared/overlay-colliders.js have zero Three.js
       `${rel} must remain pure JavaScript with zero Three.js imports`,
     );
   }
+  const transitSpecSrc = readFileSync(
+    new URL('../shared/transit-platform-specs.js', import.meta.url),
+    'utf8',
+  );
+  assert.doesNotMatch(
+    transitSpecSrc,
+    /from\s+['"]\.\/(transit|navigation|navigation-core)\.js['"]/,
+    'shared/transit-platform-specs.js must remain a leaf module with no circular transit/navigation imports',
+  );
 });
 
 test('all 13 casa-hearth overlays align jamb colliders within 0.01m and emit elliptical-footprint rotated plinth colliders', () => {
@@ -365,4 +383,63 @@ test('meeting-mirador presentation screen is centered at x=184 across district.j
     /'spotId':\s*'meeting-mirador',\s*'x':\s*184,/,
     'MEETING_SCREENS in art/coco_world.py must center meeting-mirador at x: 184',
   );
+});
+
+test('cable boarding platform colliders match rendered src/transit.js terminal specs across all four terminals', () => {
+  const specs = getCableBoardingPlatformSpecs(district.transit.cablecars);
+  const derived = deriveCablePlatformColliders(district.transit.cablecars);
+  assert.equal(specs.length, 4, 'expected 4 cable boarding platform specs');
+  assert.equal(derived.walks.length, 4, 'expected 4 walkable landing surfaces');
+  assert.equal(derived.quads.length, 4, 'expected 4 sloped ramp quads');
+  assert.ok(
+    derived.boxes.length >= 12,
+    `expected 8 pier boxes plus under-ramp obstacle boxes, got ${derived.boxes.length}`,
+  );
+  assert.equal(
+    derived.obbs.length,
+    0,
+    'orthogonal boarding platforms should emit axis-aligned boxes',
+  );
+
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  try {
+    const boardingMesh = scene.children.find((obj) => obj.name === 'cable-boarding-platforms');
+    const terminals = boardingMesh?.userData?.terminals ?? [];
+    assert.equal(terminals.length, 4, 'expected 4 rendered cable boarding platform terminals');
+
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i];
+      const rendered = terminals.find((t) => t.id === spec.id);
+      assert.ok(rendered, `expected rendered terminal metadata for ${spec.id}`);
+
+      // Walkable landing bounds match rendered landing slab exactly
+      const walk = derived.walks[i];
+      assert.ok(Math.abs(walk[1] - rendered.landingBounds.xMin) < 1e-4);
+      assert.ok(Math.abs(walk[2] - rendered.landingBounds.xMax) < 1e-4);
+      assert.ok(Math.abs(walk[3] - rendered.landingBounds.nMin) < 1e-4);
+      assert.ok(Math.abs(walk[4] - rendered.landingBounds.nMax) < 1e-4);
+      assert.ok(Math.abs(walk[5] - rendered.dockedFloorY) < 1e-4);
+
+      // Every rendered pier box has an exact matching obstacle collider box
+      for (const pier of rendered.pierBoxes) {
+        const matched = derived.boxes.some(
+          (b) =>
+            Math.abs(b[0] - pier.xMin) < 1e-4 &&
+            Math.abs(b[1] - pier.xMax) < 1e-4 &&
+            Math.abs(b[2] - pier.nMin) < 1e-4 &&
+            Math.abs(b[3] - pier.nMax) < 1e-4 &&
+            Math.abs(b[4] - pier.yMin) < 1e-4 &&
+            Math.abs(b[5] - pier.yMax) < 1e-4,
+        );
+        assert.equal(
+          matched,
+          true,
+          `${spec.id}: rendered pier ${JSON.stringify(pier)} missing exact collider box`,
+        );
+      }
+    }
+  } finally {
+    sys.dispose();
+  }
 });
