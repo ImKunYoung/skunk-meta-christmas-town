@@ -3,11 +3,9 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { loadDistrict } from '../shared/navigation.js';
 import '../src/i18n.js';
-import { createDistrictMap } from '../src/district-map.js';
 import { createHudOverlayManager } from '../src/hud-controls.js';
-import { buildMapGeometry } from '../src/map-geometry.js';
 import { createMotionController, executeTickStep } from '../src/motion.js';
-import { createDistrictMapMockDom } from './helpers/district-map-dom.js';
+import { runDistrictMapVisitorFlushScenario } from './helpers/district-map-dom.js';
 
 const districtData = JSON.parse(
   fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
@@ -432,102 +430,21 @@ test('District Map modal visitor pin hot path avoids redundant districtOf/locali
     'pinCoalescer.onFlushPlayer must call districtOf at most once per moving visitor',
   );
 
-  // Build a lightweight mock DOM to count exact DOM and SVG attribute writes for 23 moving peers
-  const { doc, counters } = createDistrictMapMockDom();
+  // Count exact DOM and SVG attribute writes for 23 moving peers via the shared scenario
+  const { counters, frames, visitorCount } = runDistrictMapVisitorFlushScenario();
 
-  const prevDoc = globalThis.document;
-  globalThis.document = doc;
-  try {
-    const self = {
-      id: 'self',
-      name: 'Self',
-      color: '#ffcb47',
-      x: 0,
-      north: 74,
-      floor: 0.9,
-      angle: 0,
-    };
-    const others = new Map();
-    for (let i = 1; i <= 23; i += 1) {
-      others.set(`v${i}`, {
-        id: `v${i}`,
-        name: `Visitor ${i}`,
-        color: '#aabbcc',
-        x: -10 + (i % 5) * 2,
-        north: 70 + Math.floor(i / 5) * 2,
-        floor: 0.9,
-        angle: 0,
-      });
-    }
-    const map = createDistrictMap({
-      geometry: buildMapGeometry(),
-      getSelf: () => self,
-      getOthers: () => others,
-      discoveredSpots: new Set(),
-      triggeredEvents: new Set(),
-    });
-    map.syncVisitors();
-    map.open({ tab: 'visitors' });
-
-    const ids = Array.from(others.keys());
-    // Warmup
-    for (let f = 0; f < 20; f += 1) {
-      const delta = f % 2 === 0 ? 0.05 : -0.05;
-      for (const id of ids) {
-        const p = others.get(id);
-        p.x += delta;
-        p.north += delta;
-        map.markVisitorDirty(id);
-      }
-      map.flushVisitorMoves();
-    }
-
-    counters.createElementNS = 0;
-    counters.setAttribute = 0;
-    counters.modalAriaWrites = 0;
-    counters.modalTransformWrites = 0;
-    counters.classListToggle = 0;
-    counters.replaceChildren = 0;
-
-    const frames = 200;
-    for (let f = 0; f < frames; f += 1) {
-      const delta = f % 2 === 0 ? 0.05 : -0.05;
-      for (const id of ids) {
-        const p = others.get(id);
-        p.x += delta;
-        p.north += delta;
-        map.markVisitorDirty(id);
-      }
-      map.flushVisitorMoves();
-    }
-
-    assert.equal(counters.createElementNS, 0, 'steady-state flush must create 0 SVG elements');
-    assert.equal(
-      counters.replaceChildren,
-      0,
-      'same-district moves must trigger 0 sidebar rebuilds',
-    );
-    assert.equal(
-      counters.classListToggle,
-      0,
-      'unchanged pin states must trigger 0 classList.toggle',
-    );
-    assert.equal(
-      counters.modalAriaWrites,
-      0,
-      'same-district moves must trigger 0 aria-label writes',
-    );
-    assert.equal(
-      counters.modalTransformWrites,
-      frames * ids.length,
-      'each moving visitor modal pin must receive exactly 1 transform write per frame',
-    );
-    assert.equal(
-      counters.setAttribute,
-      frames * ids.length * 3,
-      'each moving visitor must trigger exactly 3 setAttribute writes per frame (cx, cy, transform)',
-    );
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  assert.equal(counters.createElementNS, 0, 'steady-state flush must create 0 SVG elements');
+  assert.equal(counters.replaceChildren, 0, 'same-district moves must trigger 0 sidebar rebuilds');
+  assert.equal(counters.classListToggle, 0, 'unchanged pin states must trigger 0 classList.toggle');
+  assert.equal(counters.modalAriaWrites, 0, 'same-district moves must trigger 0 aria-label writes');
+  assert.equal(
+    counters.modalTransformWrites,
+    frames * visitorCount,
+    'each moving visitor modal pin must receive exactly 1 transform write per frame',
+  );
+  assert.equal(
+    counters.setAttribute,
+    frames * visitorCount * 3,
+    'each moving visitor must trigger exactly 3 setAttribute writes per frame (cx, cy, transform)',
+  );
 });
