@@ -1,12 +1,15 @@
 import {
   alebrijes,
   allTransitPlatforms,
+  canStand,
   events,
   findStandableOffset,
   floorAt,
   npcs,
+  regionAt,
   spots,
 } from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/presence.js';
 
 export { mountDistrictMapModal } from './district-map-modal.js';
@@ -52,6 +55,7 @@ import {
   districtOf,
   groupByDistrict,
   nearestTransitPlatform,
+  resolveResidentParentDistrict,
   spotCategory,
 } from './journal.js';
 import { getTransitLabelLayout } from './map-geometry.js';
@@ -254,22 +258,74 @@ function isAerialTarget(target) {
   return Boolean(target && (target.kind === 'alebrije' || Number.isFinite(target.orbitFloor)));
 }
 
-export function projectAlebrijeGroundPoint(rawX, rawNorth, orbitFloor = 0, fallback = null) {
-  const groundFloor = floorAt(rawX, rawNorth, 0);
-  const standable = findStandableOffset(rawX, rawNorth, groundFloor ?? 0);
-  if (standable) {
-    return {
-      x: standable.x,
-      north: standable.north,
-      floor: standable.floor,
-      orbitFloor,
-    };
+const ALEBRIJE_LOCAL_RADII = [0, 1.0, 1.5, 2.2, 3.0];
+const ALEBRIJE_EXPAND_RADII = [4.5, 6.5, 9.0, 12.0, 16.0, 20.0, 24.0, 28.0, 32.0];
+
+function isOutdoorGroundPoint(point) {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.north)) return false;
+  const floor = Number.isFinite(point.floor) ? point.floor : 0;
+  const region = regionAt(point.x, point.north, floor);
+  const regionName = region?.[0] ?? '';
+  return !isEnclosedLocation({ regionName });
+}
+
+function collectAlebrijeProbeFloors(rawX, rawNorth, orbitFloor) {
+  const probeY = Number.isFinite(orbitFloor) ? orbitFloor : 0;
+  const upperFloor = floorAt(rawX, rawNorth, probeY);
+  const zeroFloor = floorAt(rawX, rawNorth, 0);
+  const probeFloors = [];
+  if (Number.isFinite(upperFloor)) probeFloors.push(upperFloor);
+  if (Number.isFinite(zeroFloor) && !probeFloors.some((f) => Math.abs(f - zeroFloor) < 0.5)) {
+    probeFloors.push(zeroFloor);
   }
+  if (probeFloors.length === 0) probeFloors.push(0);
+  return probeFloors;
+}
+
+export function projectAlebrijeGroundPoint(rawX, rawNorth, orbitFloor = 0, fallback = null) {
+  const probeFloors = collectAlebrijeProbeFloors(rawX, rawNorth, orbitFloor);
+
+  for (const refFloor of probeFloors) {
+    const candidate = findStandableOffset(rawX, rawNorth, refFloor, {
+      radii: ALEBRIJE_LOCAL_RADII,
+      angles: 16,
+      maxFloorDelta: 1.5,
+      prefer: isOutdoorGroundPoint,
+    });
+    if (isOutdoorGroundPoint(candidate)) {
+      return {
+        x: candidate.x,
+        north: candidate.north,
+        floor: candidate.floor,
+        orbitFloor,
+      };
+    }
+  }
+
+  for (const refFloor of probeFloors) {
+    const candidate = findStandableOffset(rawX, rawNorth, refFloor, {
+      radii: ALEBRIJE_EXPAND_RADII,
+      angles: 16,
+      maxFloorDelta: 24,
+      prefer: isOutdoorGroundPoint,
+    });
+    if (isOutdoorGroundPoint(candidate)) {
+      return {
+        x: candidate.x,
+        north: candidate.north,
+        floor: candidate.floor,
+        orbitFloor,
+      };
+    }
+  }
+
   if (
     fallback &&
     Number.isFinite(fallback.x) &&
     Number.isFinite(fallback.north) &&
-    Number.isFinite(fallback.floor)
+    Number.isFinite(fallback.floor) &&
+    canStand(fallback.x, fallback.north, fallback.floor) &&
+    isOutdoorGroundPoint(fallback)
   ) {
     return {
       x: fallback.x,
@@ -281,7 +337,7 @@ export function projectAlebrijeGroundPoint(rawX, rawNorth, orbitFloor = 0, fallb
   return {
     x: rawX,
     north: rawNorth,
-    floor: groundFloor ?? 0,
+    floor: probeFloors[0],
     orbitFloor,
   };
 }
@@ -875,6 +931,27 @@ export function createDistrictMap({
       journalDistrictSelect.value = selectedDistrictFilter;
       return;
     }
+    if (journalView === 'alebrijes') {
+      residentDistrictMatcher = null;
+      const districts = Array.from(
+        new Set(items.map((i) => resolveResidentParentDistrict(i.district))),
+      ).sort((a, b) =>
+        localizedResidentNeighborhood(a).localeCompare(localizedResidentNeighborhood(b)),
+      );
+      const allOpt = document.createElement('option');
+      allOpt.value = 'all';
+      allOpt.textContent = t('map.allDistricts', { count: districts.length });
+      journalDistrictSelect.append(allOpt);
+      for (const d of districts) {
+        const opt = document.createElement('option');
+        opt.value = d;
+        opt.textContent = localizedResidentNeighborhood(d);
+        journalDistrictSelect.append(opt);
+      }
+      selectedDistrictFilter = districts.includes(prev) ? prev : 'all';
+      journalDistrictSelect.value = selectedDistrictFilter;
+      return;
+    }
     residentDistrictMatcher = null;
     const districts = Array.from(new Set(items.map((i) => i.district))).sort((a, b) =>
       localizedDistrict(a).localeCompare(localizedDistrict(b)),
@@ -897,6 +974,9 @@ export function createDistrictMap({
     if (selectedDistrictFilter === 'all') return true;
     if (view === 'npcs' && typeof residentDistrictMatcher === 'function') {
       return residentDistrictMatcher(item.district, selectedDistrictFilter);
+    }
+    if (view === 'alebrijes') {
+      return resolveResidentParentDistrict(item.district) === selectedDistrictFilter;
     }
     return item.district === selectedDistrictFilter;
   }

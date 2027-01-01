@@ -11,10 +11,12 @@ import {
   gothicModules,
   npcs,
   quads,
+  regionAt,
   spots,
   transit,
   walks,
 } from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import {
   createDistrictMap,
   formatAlebrijeColor,
@@ -28,7 +30,7 @@ import {
   matchesElevationTier,
   renderElevationMapPaths,
 } from '../src/district-map-elevation.js';
-import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
+import { buildDistrictMapModalHtml, DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
 import {
   localizeAlebrije,
   localizeEvent,
@@ -43,7 +45,11 @@ import {
   setLocale,
   t,
 } from '../src/i18n.js';
-import { districtOf, RESIDENT_OTHER_DISTRICT_KEY } from '../src/journal.js';
+import {
+  districtOf,
+  RESIDENT_OTHER_DISTRICT_KEY,
+  resolveResidentParentDistrict,
+} from '../src/journal.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
 import { isMusicalPerformer, resolveNpcSoundCategory } from '../src/npc-performers.js';
 import { matchesAlebrijeSearch, matchesNpcSearch } from '../src/search.js';
@@ -1507,7 +1513,7 @@ test('all alebrije waypoints resolve to standable ground with orbitFloor preserv
     setLocale('en');
     map.open();
 
-    // Verify helper resolves every alebrije to standable ground within 2m of orbit center
+    // Verify helper resolves every alebrije to standable outdoor ground within overhead sighting range
     // while keeping orbit altitude in orbitFloor.
     for (const al of alebrijes) {
       const resolved = resolveAlebrijeGroundPoint(al);
@@ -1521,31 +1527,46 @@ test('all alebrije waypoints resolve to standable ground with orbitFloor preserv
         true,
         `${al.id} must resolve to standable ground`,
       );
+      const regionName = regionAt(resolved.x, resolved.north, resolved.floor)?.[0] ?? '';
+      assert.equal(
+        isEnclosedLocation({ regionName }),
+        false,
+        `${al.id} must resolve to an outdoor surface (got enclosed region "${regionName}")`,
+      );
       const ground = floorAt(resolved.x, resolved.north, resolved.floor);
       assert.ok(
         Math.abs(resolved.floor - ground) <= 3.2,
         `${al.id} floor ${resolved.floor} must stay within 3.2m of floorAt (${ground})`,
       );
+      const maxOverheadRange = Math.max(36, Math.max(al.rx || 0, al.rz || 0) + 2);
       const offsetDist = Math.hypot(resolved.x - (al.cx ?? 0), resolved.north - -(al.cz ?? 0));
       assert.ok(
-        offsetDist <= 2.0,
-        `${al.id} standable offset ${offsetDist.toFixed(2)}m must stay within 2m of orbit center`,
+        offsetDist <= maxOverheadRange,
+        `${al.id} standable outdoor offset ${offsetDist.toFixed(2)}m must stay within ${maxOverheadRange}m overhead sighting range`,
       );
     }
 
-    // Specifically verify the 3 unwalkable orbit centers snap cleanly onto standable terrain
+    // Specifically verify the 3 unwalkable/enclosed orbit centers snap cleanly onto standable outdoor terrain
     for (const unwalkableId of [
       'alebrije-plaza-jaguar',
       'alebrije-station-owl',
       'alebrije-terrace-hummingbird',
+      'alebrije-west-hills-moth',
     ]) {
       const al = alebrijes.find((entry) => entry.id === unwalkableId);
       assert.ok(al, `expected ${unwalkableId} in district alebrijes`);
       const resolved = resolveAlebrijeGroundPoint(al);
       assert.equal(canStand(resolved.x, resolved.north, resolved.floor), true);
+      const regionName = regionAt(resolved.x, resolved.north, resolved.floor)?.[0] ?? '';
+      assert.equal(
+        isEnclosedLocation({ regionName }),
+        false,
+        `${unwalkableId} must resolve outside enclosed regions (got "${regionName}")`,
+      );
+      const maxOverheadRange = Math.max(36, Math.max(al.rx || 0, al.rz || 0) + 2);
       assert.ok(
-        Math.hypot(resolved.x - al.cx, resolved.north - -al.cz) <= 2.0,
-        `expected ${unwalkableId} to snap within 2m of orbit center`,
+        Math.hypot(resolved.x - al.cx, resolved.north - -al.cz) <= maxOverheadRange,
+        `expected ${unwalkableId} to snap within ${maxOverheadRange}m overhead sighting range`,
       );
     }
 
@@ -1609,6 +1630,96 @@ test('all alebrije waypoints resolve to standable ground with orbitFloor preserv
     setLocale('en');
     harness.cleanup();
   }
+});
+
+test('alebrije live orbit projection yields zero enclosed waypoints across 72 angles, hills metadata is clean, and modal count is dynamic', () => {
+  // 1. Hills alebrije district metadata assigns West Hills / East Hills cleanly
+  const expectedHillsDistricts = new Map([
+    ['alebrije-terrace-hummingbird', 'West Hills'],
+    ['alebrije-west-hills-moth', 'West Hills'],
+    ['alebrije-east-hills-quetzal', 'East Hills'],
+  ]);
+  for (const [id, expectedDistrict] of expectedHillsDistricts) {
+    const al = alebrijes.find((entry) => entry.id === id);
+    assert.ok(al, `expected ${id} in district alebrijes`);
+    assert.equal(al.district, expectedDistrict, `${id} must be assigned to ${expectedDistrict}`);
+  }
+
+  // 2. Sampling 72 orbit angles per alebrije with static fallback yields 0 enclosed and 0 unstandable waypoints
+  for (const al of alebrijes) {
+    const staticFallback = resolveAlebrijeGroundPoint(al);
+    const maxOverheadRange = Math.max(36, Math.max(al.rx || 0, al.rz || 0) + 2);
+    for (let i = 0; i < 72; i += 1) {
+      const theta = (i * Math.PI * 2) / 72;
+      const rawX = al.cx + Math.cos(theta) * al.rx;
+      const rawNorth = -(al.cz + Math.sin(theta) * al.rz);
+      const projected = projectAlebrijeGroundPoint(rawX, rawNorth, al.cy, staticFallback);
+      assert.equal(
+        canStand(projected.x, projected.north, projected.floor),
+        true,
+        `${al.id} angle ${i} must project to standable ground`,
+      );
+      const regionName = regionAt(projected.x, projected.north, projected.floor)?.[0] ?? '';
+      assert.equal(
+        isEnclosedLocation({ regionName }),
+        false,
+        `${al.id} angle ${i} must not project into enclosed region "${regionName}"`,
+      );
+      const distToCreature = Math.hypot(projected.x - rawX, projected.north - rawNorth);
+      assert.ok(
+        distToCreature <= maxOverheadRange,
+        `${al.id} angle ${i} projected offset ${distToCreature.toFixed(2)}m exceeds overhead sighting range ${maxOverheadRange}m`,
+      );
+    }
+  }
+
+  // 3. Alebrijes journal dropdown normalizes districts and omits enclosed casa names
+  const harness = setupDistrictMapHarness();
+  try {
+    setLocale('en');
+    harness.map.open();
+    harness.byId.get('journal-view-alebrijes').dispatchEvent({ type: 'click' });
+    const select = harness.byId.get('journal-district-filter');
+    const optionValues = select.children.map((opt) => opt.value);
+    const optionLabels = select.children.map((opt) => opt.textContent);
+    for (const label of optionLabels) {
+      assert.equal(
+        /\bcasa\b/i.test(label),
+        false,
+        `Alebrijes district dropdown must not contain enclosed casa label "${label}"`,
+      );
+    }
+    assert.ok(optionValues.includes('West Hills'), 'expected West Hills in Alebrijes dropdown');
+    assert.ok(optionValues.includes('East Hills'), 'expected East Hills in Alebrijes dropdown');
+
+    select.value = 'West Hills';
+    select.dispatchEvent({ type: 'change' });
+    const westHillsItems = harness.byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    assert.equal(westHillsItems.length, 2, 'West Hills filter must list both West Hills alebrijes');
+
+    select.value = 'East Hills';
+    select.dispatchEvent({ type: 'change' });
+    const eastHillsItems = harness.byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    assert.equal(eastHillsItems.length, 1, 'East Hills filter must list the East Hills alebrije');
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+
+  // 4. Modal markup uses dynamic alebrijes.length instead of stale hardcoded 10
+  assert.ok(
+    DISTRICT_MAP_MODAL_HTML.includes(`0 / ${alebrijes.length}`),
+    `expected DISTRICT_MAP_MODAL_HTML to include "0 / ${alebrijes.length}"`,
+  );
+  assert.ok(
+    DISTRICT_MAP_MODAL_HTML.includes(`Alebrijes (${alebrijes.length})`),
+    `expected DISTRICT_MAP_MODAL_HTML to include "Alebrijes (${alebrijes.length})"`,
+  );
+  assert.equal(DISTRICT_MAP_MODAL_HTML.includes('0 / 10'), false);
+  assert.equal(DISTRICT_MAP_MODAL_HTML.includes('Alebrijes (10)'), false);
+  const dynamicHtml = buildDistrictMapModalHtml(alebrijes.length + 3);
+  assert.ok(dynamicHtml.includes(`0 / ${alebrijes.length + 3}`));
+  assert.ok(dynamicHtml.includes(`Alebrijes (${alebrijes.length + 3})`));
 });
 
 test('unified transit hub pins show discovery status, station type, Warp, Waypoint, Copy link, and route Exploration Journal station clicks', () => {
@@ -3049,8 +3160,10 @@ test('live Alebrije orbit drift moves pins and waypoints while preserving static
     byId.get('journal-view-alebrijes').dispatchEvent({ type: 'click' });
 
     const districtSelect = byId.get('journal-district-filter');
-    const expectedDistrictOptions = Array.from(new Set(alebrijes.map((a) => a.district))).sort(
-      (a, b) => localizeRegion(a, 'en').location.localeCompare(localizeRegion(b, 'en').location),
+    const expectedDistrictOptions = Array.from(
+      new Set(alebrijes.map((a) => resolveResidentParentDistrict(a.district))),
+    ).sort((a, b) =>
+      localizeRegion(a, 'en').location.localeCompare(localizeRegion(b, 'en').location),
     );
     districtSelect.value = homeDistrict;
     districtSelect.dispatchEvent({ type: 'change' });
