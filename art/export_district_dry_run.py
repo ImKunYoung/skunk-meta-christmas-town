@@ -56,40 +56,6 @@ class _World:
         self.node_tree = _NodeTree()
 
 
-class _Image:
-    def __init__(self, name, width=4, height=4):
-        self.name = name
-        self.width = width
-        self.height = height
-        self.filepath = ''
-        self.colorspace_settings = types.SimpleNamespace(name='sRGB')
-
-
-class _ImageStore:
-    def __init__(self):
-        self._items = {}
-
-    def get(self, name):
-        return self._items.get(name)
-
-    def new(self, name, width=4, height=4):
-        img = _Image(name, width=width, height=height)
-        self._items[name] = img
-        return img
-
-    def load(self, filepath, check_existing=False):
-        name = Path(filepath).name
-        if check_existing and name in self._items:
-            return self._items[name]
-        img = _Image(name)
-        img.filepath = filepath
-        self._items[name] = img
-        return img
-
-    def __iter__(self):
-        return iter(self._items.values())
-
-
 class _Material:
     def __init__(self, name):
         self.name = name
@@ -273,7 +239,6 @@ def install_bpy_stub():
     bpy.data = types.SimpleNamespace(
         worlds=_Store(_World),
         materials=_Store(_Material),
-        images=_ImageStore(),
         meshes=_Store(_MeshData),
         curves=_Store(_CurveData),
         lights=_Store(_LightData),
