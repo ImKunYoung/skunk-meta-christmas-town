@@ -236,6 +236,7 @@ export function createChatRecipientPickerController({
   }
 
   return {
+    getElement: () => popover,
     isOpen,
     open,
     close,

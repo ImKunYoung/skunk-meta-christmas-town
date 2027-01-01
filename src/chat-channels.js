@@ -20,7 +20,7 @@ const VALID_TABS = new Set(CHAT_CHANNEL_TABS);
 const VALID_MUTE_CHANNELS = new Set(CHAT_MUTE_CHANNELS);
 
 export function parseSavedChatChannelMutes(raw) {
-  const base = { room: false, nearby: false, dm: false, dmPartners: [] };
+  const base = { room: false, nearby: false, dm: false };
   if (!raw) return base;
   let parsed = raw;
   if (typeof raw === 'string') {
@@ -31,21 +31,10 @@ export function parseSavedChatChannelMutes(raw) {
     }
   }
   if (!parsed || typeof parsed !== 'object') return base;
-  const partners = [];
-  if (Array.isArray(parsed.dmPartners)) {
-    const seen = new Set();
-    for (const id of parsed.dmPartners) {
-      if (typeof id === 'string' && id && !seen.has(id)) {
-        seen.add(id);
-        partners.push(id);
-      }
-    }
-  }
   return {
     room: Boolean(parsed.room),
     nearby: Boolean(parsed.nearby),
     dm: Boolean(parsed.dm),
-    dmPartners: partners,
   };
 }
 
@@ -234,7 +223,7 @@ export function createChatChannelStore({
     nearby: initialMuteState.nearby,
     dm: initialMuteState.dm,
   };
-  const mutedDmPartners = new Set(initialMuteState.dmPartners);
+  const mutedDmPartners = new Set();
   const dmUnreadByPartner = new Map();
   let dmUnreadFallback = 0;
   const entriesById = new Map();
@@ -382,6 +371,15 @@ export function createChatChannelStore({
 
   function isDmPartnerMuted(partnerId) {
     return typeof partnerId === 'string' && partnerId.length > 0 && mutedDmPartners.has(partnerId);
+  }
+
+  function clearMutedDmPartners() {
+    const clearedCount = mutedDmPartners.size;
+    if (clearedCount === 0) {
+      return { changed: false, clearedCount: 0, state: getMuteState() };
+    }
+    mutedDmPartners.clear();
+    return { changed: true, clearedCount, state: getMuteState() };
   }
 
   function hasAnyMuted() {
@@ -953,6 +951,7 @@ export function createChatChannelStore({
     unread.dm = 0;
     dmUnreadByPartner.clear();
     dmUnreadFallback = 0;
+    mutedDmPartners.clear();
     entriesById.clear();
     draftsByKey.clear();
     pinnedMessages = [];
@@ -994,6 +993,7 @@ export function createChatChannelStore({
     isChannelMuted,
     setDmPartnerMuted,
     isDmPartnerMuted,
+    clearMutedDmPartners,
     getMuteState,
     hasAnyMuted,
     isMessageMuted,

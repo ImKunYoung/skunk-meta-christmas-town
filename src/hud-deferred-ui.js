@@ -505,8 +505,15 @@ export function createChatMuteUiController({
                 setChatAlertsEnabled(next, { persist: true, announce: true }),
               onToggleChannel: (ch, next) =>
                 setChannelMuted(ch, next, { persist: true, announce: true }),
+              onClearMutedDms: () => clearMutedDmPartners({ announce: true }),
             });
-            overlay?.setElement?.(root);
+            if (overlay) {
+              if (typeof overlay.setElement === 'function') {
+                overlay.setElement(root);
+              } else {
+                overlay.element = root;
+              }
+            }
             if (root?.id) chatAlertToggle?.setAttribute('aria-controls', root.id);
           }
           return popoverCtrl;
@@ -556,7 +563,7 @@ export function createChatMuteUiController({
   function setDmPartnerMuted(
     partnerId,
     muted,
-    { name = '', persist = true, announce = true } = {},
+    { name = '', persist = false, announce = true } = {},
   ) {
     const res = chatChannels.setDmPartnerMuted(partnerId, muted);
     if (persist) persistMutes(chatChannels.getMuteState());
@@ -569,6 +576,16 @@ export function createChatMuteUiController({
         }),
       );
     }
+  }
+
+  function clearMutedDmPartners({ announce = true } = {}) {
+    const res = chatChannels.clearMutedDmPartners();
+    syncAlertButton();
+    onSyncUi?.();
+    if (announce && res.changed) {
+      announcer?.announcePolite?.(t('chat.alertUnmuteAllDmsAnnounce'));
+    }
+    return res;
   }
 
   function syncAlertButton() {
@@ -623,6 +640,7 @@ export function createChatMuteUiController({
     syncTargetMuteButton,
     setChannelMuted,
     setDmPartnerMuted,
+    clearMutedDmPartners,
     createMutedChipIcon: () => createMutedBellSvg(doc, { className: 'chat-dm-chip-muted-icon' }),
   };
 }

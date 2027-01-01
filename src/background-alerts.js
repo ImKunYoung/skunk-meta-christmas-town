@@ -112,7 +112,7 @@ export function createBackgroundAlertController({
   } = {}) {
     if (!doc?.hidden || isBlocked) return false;
     const doNotDisturb = Boolean(quietMode) || status === 'busy';
-    if (isMuted && (!hasSelfMention || !chatAlertsEnabled || doNotDisturb)) return false;
+    if (isMuted && (dm || !hasSelfMention || !chatAlertsEnabled || doNotDisturb)) return false;
     backgroundChatCount += 1;
     syncDocumentTitle();
 
