@@ -13,6 +13,7 @@ import { BLOOM_CONFIG } from '../src/world.js';
 import {
   LIGHTING_VIEWS,
   parseCliArgs,
+  shouldFailLightingCapture,
   UI_OVERLAY_ROI,
   UI_OVERLAY_WAYPOINT_QUERY,
   VIEWPORT,
@@ -351,6 +352,55 @@ test('parseCliArgs parses --out, --baseline, and --no-assert flags', () => {
 
   assert.throws(() => parseCliArgs(['--out']), /Missing directory argument/);
   assert.throws(() => parseCliArgs(['--unknown']), /Unknown CLI argument/);
+});
+
+test('shouldFailLightingCapture gates exit status on runtime errors and photometric budgets unless --no-assert is set', () => {
+  const passingEval = { passed: true, violations: [] };
+  const failingEval = {
+    passed: false,
+    violations: [{ view: 'landmark-plaza-bloom-on', metric: 'crushedBlackRate' }],
+  };
+  const runtimeErrors = [
+    '[landmark-plaza-bloom-on] pageerror: ReferenceError: boom is not defined',
+  ];
+
+  // Clean run passes
+  assert.equal(
+    shouldFailLightingCapture({ assertBudgets: true, evaluation: passingEval, errors: [] }),
+    false,
+  );
+
+  // Runtime errors fail when assertions are enabled, even if photometric budgets pass
+  assert.equal(
+    shouldFailLightingCapture({
+      assertBudgets: true,
+      evaluation: passingEval,
+      errors: runtimeErrors,
+    }),
+    true,
+  );
+
+  // --no-assert bypasses failure for runtime errors
+  assert.equal(
+    shouldFailLightingCapture({
+      assertBudgets: false,
+      evaluation: passingEval,
+      errors: runtimeErrors,
+    }),
+    false,
+  );
+
+  // Photometric budget failure with zero browser errors fails when assertions are enabled
+  assert.equal(
+    shouldFailLightingCapture({ assertBudgets: true, evaluation: failingEval, errors: [] }),
+    true,
+  );
+
+  // --no-assert bypasses failure for photometric budgets as well
+  assert.equal(
+    shouldFailLightingCapture({ assertBudgets: false, evaluation: failingEval, errors: [] }),
+    false,
+  );
 });
 
 test('computeRoiColorDrift and computePngRoiColorDrift isolate ROI changes and validate bounds', () => {
