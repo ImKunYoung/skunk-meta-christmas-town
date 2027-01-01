@@ -6,9 +6,10 @@ import { createAnnouncer, formatToastAnnouncement } from '../src/announcer.js';
 import { restoreFocusBeforeHide } from '../src/focus.js';
 import { createHudOverlayManager, isEditableTarget } from '../src/hud-controls.js';
 import { createHudToastController, MAX_INTERACTIVE_TOAST_QUEUE } from '../src/hud-toasts.js';
-import { setLocale, t } from '../src/i18n.js';
-import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
-import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
+import { MESSAGES, setLocale, t } from '../src/i18n.js';
+
+const MESSAGES_EN_HUD = MESSAGES.en;
+const MESSAGES_KO_HUD = MESSAGES.ko;
 
 const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 const toastSrc = readFileSync(new URL('../src/hud-toasts.js', import.meta.url), 'utf8');

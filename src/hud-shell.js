@@ -121,36 +121,6 @@ export const HUD_SVG_SYMBOLS_HTML = `<symbol id="icon-chat" viewBox="0 0 24 24">
 <symbol id="icon-megaphone" viewBox="0 0 24 24">
 <path d="M4 10.5v3a1.5 1.5 0 0 0 1.5 1.5H7l2.2 4.5a1 1 0 0 0 1.8-.8L9.6 15H11l8 3.5v-13L11 9H5.5A1.5 1.5 0 0 0 4 10.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M21 9.5a3.5 3.5 0 0 1 0 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-</symbol>
-<defs>
-<pattern id="map-skyway-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-<rect width="6" height="6" fill="#45e3ce" fill-opacity="0.22"/>
-<path d="M0 0 L0 6" fill="none" stroke="#45e3ce" stroke-opacity="0.72" stroke-width="1.4"/>
-</pattern>
-</defs>
-<symbol id="map-pin-trolley" viewBox="-10 -10 20 20">
-<polygon points="0,-6.5 6.5,0 0,6.5 -6.5,0"/>
-</symbol>
-<symbol id="map-pin-cable" viewBox="-10 -10 20 20">
-<rect x="-5.5" y="-5.5" width="11" height="11" rx="1.2"/>
-</symbol>
-<symbol id="map-pin-landmark-undiscovered" viewBox="-10 -10 20 20">
-<circle cx="0" cy="0" r="5"/>
-</symbol>
-<symbol id="map-pin-landmark-discovered" viewBox="-10 -10 20 20">
-<circle cx="0" cy="0" r="6"/>
-<path d="M-2.6 0.2 L-0.7 2.2 L2.9 -2.1" fill="none" stroke="#120b1a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="map-pin-visitor" viewBox="-10 -10 20 20">
-<circle cx="0" cy="0" r="6.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.9"/>
-<circle cx="0" cy="0" r="3.6" fill="currentColor"/>
-</symbol>
-<symbol id="map-pin-npc" viewBox="-10 -10 20 20">
-<circle cx="0" cy="-3.2" r="2.6"/>
-<path d="M-5.2 6.2 C-5.2 2.4 -2.8 0.8 0 0.8 C2.8 0.8 5.2 2.4 5.2 6.2 Z"/>
-</symbol>
-<symbol id="map-pin-alebrije" viewBox="-10 -10 20 20">
-<path d="M0 -7.2 L2.2 -2.2 L7.6 -3.4 L3.4 0.8 L5.6 6.4 L0 3.2 L-5.6 6.4 L-3.4 0.8 L-7.6 -3.4 L-2.2 -2.2 Z"/>
 </symbol>`;
 
 export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hidden>
@@ -238,24 +208,6 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 <span class="ghost-mode-dot" aria-hidden="true"></span>
 <span id="ghost-mode-label" class="ghost-mode-label" data-i18n="hud.ghostPill">Ghost pass-through · Release G</span>
 </div>
-<div id="webcam-blur-gate" class="webcam-blur-gate plaque" role="region" aria-label="Background blur privacy check" data-i18n-aria-label="webcam.blurGateRegionAria" data-mode="preparing" hidden>
-<div class="webcam-blur-gate-head">
-<p id="webcam-blur-gate-title" class="webcam-blur-gate-title" data-i18n="webcam.blurGatePreparingTitle">Preparing background blur</p>
-<button id="webcam-blur-gate-close" type="button" class="button-quiet webcam-blur-gate-close target-min" aria-label="Close preview and keep camera off" data-i18n-aria-label="webcam.blurGateCloseAria"><span aria-hidden="true">&times;</span></button>
-</div>
-<div class="webcam-blur-gate-preview">
-<video id="webcam-blur-gate-video" class="webcam-blur-gate-video is-mirrored" autoplay muted playsinline aria-label="Your webcam preview" data-i18n-aria-label="webcam.selfPreviewAria"></video>
-<span id="webcam-blur-gate-badge" class="webcam-blur-gate-badge" data-i18n="webcam.blurGateNotShared">Not shared yet</span>
-</div>
-<div id="webcam-blur-gate-progress" class="webcam-blur-gate-progress" role="progressbar" aria-labelledby="webcam-blur-gate-title" aria-valuemin="0" aria-valuemax="100" hidden>
-<span class="webcam-blur-gate-progress-bar"></span>
-</div>
-<p id="webcam-blur-gate-body" class="webcam-blur-gate-body" data-i18n="webcam.blurGatePreparingBody">Preparing background blur… Your camera stays private until blur is ready.</p>
-<div id="webcam-blur-gate-actions" class="webcam-blur-gate-actions">
-<button id="webcam-blur-gate-keep-off" type="button" class="webcam-blur-gate-primary" data-i18n="webcam.blurGateKeepOff">Keep camera off</button>
-<button id="webcam-blur-gate-stream-raw" type="button" class="button-quiet webcam-blur-gate-secondary" data-i18n="webcam.blurGateStreamWithoutBlur" hidden>Stream without blur</button>
-</div>
-</div>
 <div id="private-zone-badge" class="private-zone-badge plaque" hidden>
 <span class="private-zone-dot" aria-hidden="true"></span>
 <span id="private-zone-label" class="private-zone-label"></span>
@@ -265,23 +217,8 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 <span id="spotlight-zone-label" class="spotlight-zone-label"></span>
 <button id="spotlight-leave-btn" type="button" class="spotlight-leave-btn" data-i18n="voice.leaveSpotlight" hidden>Leave spotlight</button>
 </div>
-<div id="active-speaker-pill" class="active-speaker-pill plaque reflow-row" role="region" aria-label="Active speakers" data-i18n-aria-label="activeSpeakers.regionAria" hidden></div>
 <p id="mic-status" class="plaque"></p>
-<div id="camera-recovery" class="mic-recovery plaque" role="region" aria-label="Camera recovery" data-i18n-aria-label="webcam.recoveryRegionAria" hidden>
-<div class="mic-recovery-copy">
-<p id="camera-recovery-title" class="mic-recovery-title"></p>
-<p id="camera-recovery-steps" class="mic-recovery-steps"></p>
 </div>
-<div class="mic-recovery-actions">
-<button id="camera-dismiss" type="button" class="button-quiet mic-dismiss" data-i18n="voice.dismiss">Dismiss</button>
-<button id="camera-retry" type="button" class="mic-retry" data-i18n="webcam.retry">Retry camera</button>
-</div>
-</div>
-</div>
-</div>
-<div id="hud-toast-slot" class="hud-toast-slot">
-<div id="interactive-toast" class="event-toast event-toast-interactive plaque" hidden></div>
-<div id="event-toast" class="event-toast plaque" hidden></div>
 </div>
 <div class="hud-bottom-center">
 <div id="emote-self-badge" class="emote-self-badge plaque" hidden></div>

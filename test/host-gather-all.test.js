@@ -4,9 +4,11 @@ import { test } from 'node:test';
 import { spots } from '../shared/navigation.js';
 import { createBackgroundAlertController } from '../src/background-alerts.js';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
-import { setLocale, t } from '../src/i18n.js';
-import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
-import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
+import { MESSAGES, setLocale, t } from '../src/i18n.js';
+
+const MESSAGES_EN_HUD = MESSAGES.en;
+const MESSAGES_KO_HUD = MESSAGES.ko;
+
 import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const HANGUL = /[가-힣]/;

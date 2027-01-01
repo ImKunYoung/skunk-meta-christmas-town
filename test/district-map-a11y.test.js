@@ -1682,7 +1682,11 @@ test('index.html defines shared SVG symbol and pattern primitives for the Distri
     /<svg\b[^>]*class="icon-library"[^>]*>([\s\S]*?)<\/svg>/,
   );
   assert.ok(iconLibraryMatch, 'expected .icon-library SVG container in index.html');
-  const libraryBody = `${iconLibraryMatch[1]}\n${HUD_SVG_SYMBOLS_HTML}`;
+  const mapModalSrc = fs.readFileSync(
+    new URL('../src/district-map-modal.js', import.meta.url),
+    'utf8',
+  );
+  const libraryBody = `${iconLibraryMatch[1]}\n${HUD_SVG_SYMBOLS_HTML}\n${mapModalSrc}`;
 
   const patternMatch = libraryBody.match(
     /<pattern\b[^>]*id="map-skyway-hatch"[^>]*>([\s\S]*?)<\/pattern>/,

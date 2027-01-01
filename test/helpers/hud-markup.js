@@ -19,6 +19,9 @@ export const HUD_MARKUP_FILES = [
   'src/hud-connection-banner.js',
   'src/chat-mention-popover.js',
   'src/wayfinding.js',
+  'src/webcam-runtime.js',
+  'src/hud-toasts.js',
+  'src/active-speaker-hud.js',
 ];
 
 export const HUD_STYLE_FILES = readdirSync(srcDir)

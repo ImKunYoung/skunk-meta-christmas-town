@@ -182,7 +182,8 @@ test('index.html mounts persistent sr-only live regions and removes live-region 
   const html =
     readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
     readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
-    readFileSync(new URL('../src/hud-connection-banner.js', import.meta.url), 'utf8');
+    readFileSync(new URL('../src/hud-connection-banner.js', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-toasts.js', import.meta.url), 'utf8');
 
   const politeMatch = html.match(/<div\b[^>]*id="hud-live-polite"[^>]*>/);
   assert.ok(politeMatch, 'Expected persistent #hud-live-polite live region in index.html');

@@ -484,6 +484,10 @@ export const FEATURE_LOCALE_SCOPES = [
   'captions',
   'webcam',
   'wayfinding',
+  'moderation',
+  'toast',
+  'room',
+  'roster',
 ];
 const FEATURE_LOCALE_SCOPE_SET = new Set(FEATURE_LOCALE_SCOPES);
 
@@ -500,6 +504,10 @@ const DEFAULT_LOCALE_MESSAGE_LOADERS = {
     captions: () => import('./i18n-en-captions.js'),
     webcam: () => import('./i18n-en-webcam.js'),
     wayfinding: () => import('./i18n-en-wayfinding.js'),
+    moderation: () => import('./i18n-en-moderation.js'),
+    toast: () => import('./i18n-en-toast.js'),
+    room: () => import('./i18n-en-room.js'),
+    roster: () => import('./i18n-en-roster.js'),
   },
   ko: {
     startup: () => import('./i18n-ko-startup.js'),
@@ -514,6 +522,10 @@ const DEFAULT_LOCALE_MESSAGE_LOADERS = {
     captions: () => import('./i18n-ko-captions.js'),
     webcam: () => import('./i18n-ko-webcam.js'),
     wayfinding: () => import('./i18n-ko-wayfinding.js'),
+    moderation: () => import('./i18n-ko-moderation.js'),
+    toast: () => import('./i18n-ko-toast.js'),
+    room: () => import('./i18n-ko-room.js'),
+    roster: () => import('./i18n-ko-roster.js'),
   },
 };
 

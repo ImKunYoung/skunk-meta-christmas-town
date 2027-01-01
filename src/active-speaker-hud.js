@@ -1,5 +1,6 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
 import { findAdjacentEntry, restoreFocusBeforeHide } from './focus.js';
+import { mountTemplateRoot } from './hud-template-mount.js';
 import {
   computePeerVoiceRange,
   DEFAULT_PRIVATE_VOICE_ZONES,
@@ -9,6 +10,25 @@ import {
 export const SPEAKER_HOLD_MS = 600;
 export const DESKTOP_MAX_SPEAKER_CHIPS = 2;
 export const NARROW_MAX_SPEAKER_CHIPS = 1;
+
+export const ACTIVE_SPEAKER_PILL_HTML = `<div id="active-speaker-pill" class="active-speaker-pill plaque reflow-row" role="region" aria-label="Active speakers" data-i18n-aria-label="activeSpeakers.regionAria" hidden></div>`;
+
+export function mountActiveSpeakerPill(hudStack = null, doc = document) {
+  return mountTemplateRoot({
+    container: hudStack,
+    containerId: 'hud-stack',
+    existingId: 'active-speaker-pill',
+    html: ACTIVE_SPEAKER_PILL_HTML,
+    anchorId: 'meeting-slide-reader',
+    fallbackAnchorIds: [
+      'wayfinding-pill',
+      'solo-welcome-banner',
+      'onboarding-checklist',
+      'mic-status',
+    ],
+    doc,
+  });
+}
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const OVERFLOW_BUTTON_KEY = '__overflow__';

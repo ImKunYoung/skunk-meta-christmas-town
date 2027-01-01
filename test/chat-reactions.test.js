@@ -1047,23 +1047,24 @@ test('applyChatReactionPacket scrolls #chat-log to bottom when near bottom and p
 });
 
 test('hud-shell.css renders .chat-react-bar in normal flow without top: -14px clipping and exposes .chat-react-trigger', () => {
+  const chatRichCss = readFileSync(new URL('../src/chat-rich-ui.css', import.meta.url), 'utf8');
   assert.doesNotMatch(
     hudShellCss,
     /#chat-log li:first-child\s*\{[^}]*margin-top:\s*14px/,
     'first-child margin-top workaround should be removed',
   );
-  const reactBarRule = hudShellCss.match(/(?:^|\n)\.chat-react-bar\s*\{([^}]+)\}/);
-  assert.ok(reactBarRule, 'expected .chat-react-bar rule in src/hud-shell.css');
+  const reactBarRule = chatRichCss.match(/(?:^|\n)\.chat-react-bar\s*\{([^}]+)\}/);
+  assert.ok(reactBarRule, 'expected .chat-react-bar rule in src/chat-rich-ui.css');
   assert.doesNotMatch(reactBarRule[1], /position:\s*absolute/);
   assert.doesNotMatch(reactBarRule[1], /top:\s*-14px/);
   assert.match(reactBarRule[1], /grid-column:\s*1 \/ -1/);
   assert.match(reactBarRule[1], /display:\s*none/);
   assert.match(
-    hudShellCss,
+    chatRichCss,
     /#chat-log li\.is-react-open \.chat-react-bar\s*\{[^}]*display:\s*inline-flex/,
   );
   assert.match(
-    hudShellCss,
+    chatRichCss,
     /#chat-log li:hover \.chat-react-trigger,\s*#chat-log li:focus-within \.chat-react-trigger,\s*#chat-log li\.is-react-open \.chat-react-trigger/,
   );
 });
@@ -1550,7 +1551,8 @@ test('closeOpenChatReactBars restores focus before hiding and preserves unrelate
 });
 
 test('hud-shell.css keeps .chat-react-trigger visible and focusable on coarse pointers without hiding it', () => {
-  const coarseBlockMatch = hudShellCss.match(
+  const chatRichCss = readFileSync(new URL('../src/chat-rich-ui.css', import.meta.url), 'utf8');
+  const coarseBlockMatch = chatRichCss.match(
     /@media \(pointer: coarse\)\s*\{[\s\S]*?\.chat-react-trigger\s*\{([^}]+)\}/,
   );
   assert.ok(coarseBlockMatch, 'expected .chat-react-trigger rule inside @media (pointer: coarse)');

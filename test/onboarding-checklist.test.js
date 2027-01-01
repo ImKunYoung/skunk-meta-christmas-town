@@ -590,21 +590,26 @@ test('compact and touch viewports default to collapsed onboarding pill, toggle a
 
 test('hoists #event-toast into dedicated non-clipping #hud-toast-slot outside #hud-stack', () => {
   const hudStackSection = hudShellJs.match(
-    /<div id="hud-stack"[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*\n\s*<div id="hud-toast-slot"/,
+    /<div id="hud-stack"[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*\n\s*<div class="hud-bottom-center"/,
   );
-  assert.ok(hudStackSection, 'expected #hud-toast-slot immediately after .hud-top in hud-shell.js');
+  assert.ok(
+    hudStackSection,
+    'expected #hud-stack inside .hud-top before .hud-bottom-center in hud-shell.js',
+  );
   assert.doesNotMatch(
     hudStackSection[1],
     /id="(event|interactive)-toast"/,
     '#event-toast and #interactive-toast must not remain inside scrollable #hud-stack',
   );
+  const hudToastsJs = fs.readFileSync(new URL('../src/hud-toasts.js', import.meta.url), 'utf8');
+  const hudToastsCss = fs.readFileSync(new URL('../src/hud-toasts.css', import.meta.url), 'utf8');
   assert.match(
-    hudShellJs,
+    hudToastsJs,
     /<div id="hud-toast-slot" class="hud-toast-slot">\s*<div id="interactive-toast" class="event-toast event-toast-interactive plaque" hidden><\/div>\s*<div id="event-toast" class="event-toast plaque" hidden><\/div>\s*<\/div>/,
     'expected #interactive-toast and #event-toast inside #hud-toast-slot',
   );
   assert.match(
-    hudShellCss,
+    hudToastsCss,
     /\.hud-toast-slot\s*\{[\s\S]*?flex-shrink:\s*0;[\s\S]*?pointer-events:\s*none;/,
     'expected .hud-toast-slot to set flex-shrink: 0 and pointer-events: none',
   );

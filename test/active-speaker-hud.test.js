@@ -496,23 +496,27 @@ test('localizes active-speaker strings in EN and KO and places #active-speaker-p
     setLocale('en');
   }
 
-  // Verify HUD_SHELL_HTML places #active-speaker-pill inside .hud-stack, hidden by default, with role="region".
+  // Verify active-speaker-hud.js defines #active-speaker-pill hidden by default with role="region" and mounts it inside .hud-stack.
   const hudStackMatch = HUD_SHELL_HTML.match(
-    /<div\b[^>]*class="hud-stack"[^>]*>([\s\S]*?)<\/div>\s*<div/,
+    /<div\b[^>]*class="hud-stack"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/,
   );
   assert.ok(hudStackMatch, 'Expected .hud-stack container in HUD_SHELL_HTML');
-  const pillTagMatch = HUD_SHELL_HTML.match(/<div id="active-speaker-pill"[^>]*>/);
-  assert.ok(pillTagMatch, 'Expected #active-speaker-pill in HUD_SHELL_HTML');
+  const activeSpeakerSrc = readFileSync(
+    new URL('../src/active-speaker-hud.js', import.meta.url),
+    'utf8',
+  );
+  const pillTagMatch = activeSpeakerSrc.match(/<div id="active-speaker-pill"[^>]*>/);
+  assert.ok(pillTagMatch, 'Expected #active-speaker-pill in src/active-speaker-hud.js');
   const pillTag = pillTagMatch[0];
   assert.match(pillTag, /\bclass="[^"]*\bplaque\b[^"]*\breflow-row\b[^"]*"/);
   assert.match(pillTag, /\brole="region"/);
   assert.match(pillTag, /\bdata-i18n-aria-label="activeSpeakers\.regionAria"/);
   assert.match(pillTag, /\bhidden\b/);
   assert.doesNotMatch(pillTag, /\baria-live=/);
-  assert.ok(
-    HUD_SHELL_HTML.indexOf('id="private-zone-badge"') <
-      HUD_SHELL_HTML.indexOf('id="active-speaker-pill"'),
-    'Expected #active-speaker-pill below #private-zone-badge',
+  assert.match(
+    activeSpeakerSrc,
+    /mountTemplateRoot\([\s\S]*containerId:\s*'hud-stack'[\s\S]*existingId:\s*'active-speaker-pill'/,
+    'Expected lazy #active-speaker-pill to mount inside #hud-stack',
   );
   const meetingReaderSrc = readFileSync(
     new URL('../src/hud-meeting-reader.js', import.meta.url),

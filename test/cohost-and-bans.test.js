@@ -7,9 +7,11 @@ import {
   mountRoomSwitcherPopover,
 } from '../src/hud-room-switcher.js';
 import { createHudRosterUiController } from '../src/hud-roster-ui.js';
-import { setLocale, t } from '../src/i18n.js';
-import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
-import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
+import { MESSAGES, setLocale, t } from '../src/i18n.js';
+
+const MESSAGES_EN_HUD = MESSAGES.en;
+const MESSAGES_KO_HUD = MESSAGES.ko;
+
 import {
   bindVisitorControlHandlers,
   createVisitorCardElement,
