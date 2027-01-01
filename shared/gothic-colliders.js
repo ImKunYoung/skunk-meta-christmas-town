@@ -402,7 +402,9 @@ function deriveStainedGlassWindow(def, out) {
   const cosY = Math.cos(yaw);
   const sinY = Math.sin(yaw);
 
-  // Solid stone window surround/sill wall blocking pass-through.
+  // Solid stone window surround/sill wall and flanking masonry piers blocking pass-through.
+  const surroundHalfW = width * 0.5 + 0.38;
+  const surroundHalfT = (thickness + 0.14) * 0.5;
   pushLocalBox(
     out.boxes,
     out.obbs,
@@ -412,8 +414,8 @@ function deriveStainedGlassWindow(def, out) {
     sinY,
     0,
     0,
-    width * 0.5,
-    thickness * 0.5,
+    surroundHalfW,
+    surroundHalfT,
     floor,
     floor + height,
   );

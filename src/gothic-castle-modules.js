@@ -591,16 +591,17 @@ function buildRibbedCorridor(def, { geometries, materials }) {
     }
   }
 
+  const colInset = Math.min(0.25, length * 0.1);
   for (let i = 0; i <= bayCount; i++) {
-    const ln = -halfL + (i / bayCount) * length;
+    const colLn = -halfL + colInset + (i / bayCount) * (length - colInset * 2);
     for (const side of [-1, 1]) {
-      const [px, pz] = toWorldXZ(side * (halfW + wallThickness * 0.25), ln);
+      const [px, pz] = toWorldXZ(side * (halfW + wallThickness * 0.25), colLn);
       collector.push(pillarGeo, stoneMat, [px, floor + (springY - floor) * 0.5, pz], {
         rotation: [0, yaw, 0],
         scale: [1.1, springY - floor, 1.1],
       });
 
-      const [rx, rz] = toWorldXZ(side * (halfW * 0.5), ln);
+      const [rx, rz] = toWorldXZ(side * (halfW * 0.5), colLn);
       collector.pushBox([rx, springY + ribRise * 0.5, rz], [ribLen, 0.24, 0.28], stoneMat, {
         rotation: [0, yaw, -side * ribAngle],
         order: 'YXZ',
@@ -608,7 +609,7 @@ function buildRibbedCorridor(def, { geometries, materials }) {
     }
 
     if (i < bayCount && !def.openArcade) {
-      const midLn = ln + bayLen * 0.5;
+      const midLn = -halfL + (i + 0.5) * bayLen;
       for (const side of [-1, 1]) {
         const [gx, gz] = toWorldXZ(side * wallOffset, midLn);
         collector.pushBox([gx, glassBottomY + glassH * 0.5, gz], [0.14, glassH, glassW], glassMat, {
@@ -663,9 +664,9 @@ function buildRibbedCorridor(def, { geometries, materials }) {
       const colH = springY - floor;
       const colW = 0.44;
       for (let i = 0; i <= bayCount; i++) {
-        const ln = -halfL + (i / bayCount) * length;
+        const colLn = -halfL + colInset + (i / bayCount) * (length - colInset * 2);
         for (const side of [-1, 1]) {
-          const [px, pz] = toWorldXZ(side * (halfW + wallThickness * 0.25), ln);
+          const [px, pz] = toWorldXZ(side * (halfW + wallThickness * 0.25), colLn);
           far.pushBox([px, floor + colH * 0.5, pz], [colW, colH, colW], stoneMat, {
             rotation: [0, yaw, 0],
           });
@@ -862,6 +863,7 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
   const discGeo = getGothicGeometry(geometries, 'clock-disc');
 
   const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
   const ironMat = getGothicMaterial(materials, 'wrought-iron');
   const glassMat = getGothicMaterial(materials, 'stained-glass');
 
@@ -871,6 +873,9 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
   const sillH = 0.42;
   const lintelH = 0.28;
   const jambW = 0.28;
+  const pierW = 0.42;
+  const pierDepth = thickness + 0.14;
+  const pierCapH = 0.14;
   const innerW = Math.max(0.8, width - jambW * 2);
   const clearH = Math.max(1.0, height - sillH - lintelH);
   const roseDiameter = Math.min(innerW * 0.92, clearH * 0.38);
@@ -879,7 +884,7 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
   const roseScale = roseOuterR / (0.555 * 1.85);
   const roseY = floor + sillH + lancetH + roseOuterR;
 
-  // Stone sill & flanking jambs.
+  // Stone sill, flanking jambs, and enclosing masonry surround piers with dark-slate caps.
   collector.pushBox(
     [x, floor + sillH * 0.5, z],
     [width + 0.18, sillH, thickness + 0.12],
@@ -894,6 +899,18 @@ function buildStainedGlassWindow(def, { geometries, materials }) {
       [jx, floor + sillH + clearH * 0.5, jz],
       [jambW, clearH, thickness],
       stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+    const [spx, spz] = toWorldXZ(side * (width * 0.5 + pierW * 0.5 - 0.04), 0);
+    collector.pushBox([spx, floor + height * 0.5, spz], [pierW, height, pierDepth], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    collector.pushBox(
+      [spx, floor + height + pierCapH * 0.5, spz],
+      [pierW + 0.08, pierCapH, pierDepth + 0.08],
+      slateMat,
       {
         rotation: [0, yaw, 0],
       },
@@ -1419,11 +1436,14 @@ function buildGothicStaircase(def, { geometries, materials }) {
 
     // Extended side railings along the elevated top landing depth.
     if (landingDepth > 0) {
-      const landingMidLn = halfRun + landingDepth * 0.5;
+      const endPostH = railHeight + 0.1;
+      const endPostSize = railThickness + 0.06;
+      const landingRailLen = Math.max(0.05, landingDepth - endPostSize * 0.5);
+      const landingMidLn = halfRun + landingRailLen * 0.5;
       const [lx, lz] = toWorldXZ(side * railOffset, landingMidLn);
       collector.pushBox(
         [lx, topFloor + railHeight * 0.35, lz],
-        [railThickness, railHeight * 0.7, landingDepth],
+        [railThickness, railHeight * 0.7, landingRailLen],
         stoneMat,
         {
           rotation: [0, yaw, 0],
@@ -1431,7 +1451,7 @@ function buildGothicStaircase(def, { geometries, materials }) {
       );
       collector.pushBox(
         [lx, topFloor + railHeight, lz],
-        [railThickness * 0.65, 0.1, landingDepth],
+        [railThickness * 0.65, 0.1, landingRailLen],
         ironMat,
         {
           rotation: [0, yaw, 0],
@@ -1439,7 +1459,7 @@ function buildGothicStaircase(def, { geometries, materials }) {
       );
       for (let i = 0; i < landingStanchions; i++) {
         const t = (i + 0.5) / landingStanchions;
-        const ln = halfRun + t * landingDepth;
+        const ln = halfRun + t * landingRailLen;
         const [stx, stz] = toWorldXZ(side * railOffset, ln);
         collector.pushBox(
           [stx, topFloor + railHeight * 0.75, stz],
@@ -1450,11 +1470,10 @@ function buildGothicStaircase(def, { geometries, materials }) {
           },
         );
       }
-      const endPostH = railHeight + 0.1;
-      const [ex, ez] = toWorldXZ(side * railOffset, halfRun + landingDepth - railThickness * 0.5);
+      const [ex, ez] = toWorldXZ(side * railOffset, halfRun + landingDepth - endPostSize * 0.5);
       collector.pushBox(
         [ex, topFloor + endPostH * 0.5, ez],
-        [railThickness + 0.06, endPostH, railThickness + 0.06],
+        [endPostSize, endPostH, endPostSize],
         slateMat,
         {
           rotation: [0, yaw, 0],

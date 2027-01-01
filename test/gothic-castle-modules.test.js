@@ -2934,3 +2934,214 @@ test('buildGothicCastleRuntime with explicit cellSize: 48 converges within GOTHI
     runtime.dispose();
   }
 });
+
+test('live shared/district.json eliminates cross-module overlaps across courtyard windows, wing stairs, upper galleries, balconies, and north ramparts', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const byId = new Map(district.gothicModules.map((m) => [m.id, m]));
+  const clientNav = createNavigation(district);
+
+  // 1. Courtyard stained-glass windows sit on the 1.35 m parapet (floor=20.25, |x|=18.28),
+  // expose 100% of lancet glass above courtyard parapets/coping, and include enclosing masonry surround piers.
+  const courtyardDef = byId.get('gothic-grand-courtyard');
+  assert.ok(courtyardDef, 'expected gothic-grand-courtyard in shared/district.json');
+  const courtyardParts = buildSingleModuleParts(courtyardDef);
+  const courtyardParapets = courtyardParts.filter(
+    (p) =>
+      p.geoKey === 'unit-box' &&
+      (p.matKey === 'weathered-stone' || p.matKey === 'dark-slate') &&
+      p.box.min.y >= courtyardDef.floor - 0.01 &&
+      p.box.max.y <= courtyardDef.floor + 1.5 &&
+      Math.abs(p.center.x) >= 17.5,
+  );
+  assert.ok(courtyardParapets.length >= 4, 'expected east/west courtyard parapet walls and coping');
+  const parapetMaxY = Math.max(...courtyardParapets.map((p) => p.box.max.y));
+
+  for (const winId of [
+    'gothic-window-w1',
+    'gothic-window-w2',
+    'gothic-window-e1',
+    'gothic-window-e2',
+  ]) {
+    const winDef = byId.get(winId);
+    assert.ok(winDef, `expected ${winId} in shared/district.json`);
+    assert.equal(winDef.floor, 20.25, `${winId} must sit at floor=20.25 on top of parapet`);
+    assert.equal(
+      Math.abs(winDef.x),
+      18.28,
+      `${winId} must center on the 0.56 m courtyard parapet (|x|=18.28)`,
+    );
+
+    const winParts = buildSingleModuleParts(winDef);
+    const masonryParts = winParts.filter(
+      (p) => p.matKey === 'weathered-stone' || p.matKey === 'dark-slate',
+    );
+    assert.equal(
+      countConnectedComponents(masonryParts),
+      1,
+      `${winId}: sill, jambs, lintel, surround piers, and caps must form 1 connected masonry frame`,
+    );
+
+    const lancets = winParts.filter((p) => p.geoKey === 'unit-box' && p.matKey === 'stained-glass');
+    assert.equal(lancets.length, 2, `${winId}: expected 2 stained-glass lancet panes`);
+    for (const lancet of lancets) {
+      assert.ok(
+        lancet.box.min.y > parapetMaxY + 0.05,
+        `${winId}: lancet bottom (${lancet.box.min.y.toFixed(3)}) must clear parapet/coping top (${parapetMaxY.toFixed(3)})`,
+      );
+      for (const parapet of courtyardParapets) {
+        assert.equal(
+          lancet.box.intersectsBox(parapet.box),
+          false,
+          `${winId}: stained-glass lancet must not intersect courtyard parapet`,
+        );
+      }
+    }
+
+    const surroundPiers = winParts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'weathered-stone' &&
+        Math.abs(p.box.min.y - winDef.floor) < 1e-3 &&
+        Math.abs(p.box.max.y - (winDef.floor + winDef.height)) < 1e-3,
+    );
+    assert.equal(
+      surroundPiers.length,
+      2,
+      `${winId}: expected 2 full-height enclosing masonry surround piers`,
+    );
+    const pierCaps = winParts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'dark-slate' &&
+        Math.abs(p.box.min.y - (winDef.floor + winDef.height)) < 1e-3,
+    );
+    assert.equal(pierCaps.length, 2, `${winId}: expected 2 dark-slate caps on surround piers`);
+  }
+
+  // 2. Wing staircases terminate top landings, end posts, and colliders at north <= 591.00.
+  for (const [stairId, galleryId, sideX] of [
+    ['gothic-stair-west', 'gothic-gallery-west', -13.5],
+    ['gothic-stair-east', 'gothic-gallery-east', 13.5],
+  ]) {
+    const stairDef = byId.get(stairId);
+    const galleryDef = byId.get(galleryId);
+    assert.ok(stairDef && galleryDef, `expected ${stairId} and ${galleryId}`);
+    const galleryMinNorth = galleryDef.north - galleryDef.length * 0.5;
+    assert.ok(
+      Math.abs(galleryMinNorth - 591.0) < 1e-3,
+      `${galleryId}: expected south start at north=591.00, got ${galleryMinNorth}`,
+    );
+
+    const stairParts = buildSingleModuleParts(stairDef);
+    const stairWalkwayParts = stairParts.filter((p) => p.box.max.y >= galleryDef.floor - 0.5);
+    const stairMaxNorth = Math.max(...stairWalkwayParts.map((p) => -p.box.min.z));
+    assert.ok(
+      stairMaxNorth <= galleryMinNorth + 1e-3,
+      `${stairId}: landing and end-post max north (${stairMaxNorth.toFixed(4)}) must terminate <= ${galleryMinNorth.toFixed(2)}`,
+    );
+
+    const stairColliders = deriveGothicColliders([stairDef]);
+    for (const b of stairColliders.boxes) {
+      assert.ok(
+        b[3] <= galleryMinNorth + 1e-3,
+        `${stairId}: collider box max north (${b[3].toFixed(4)}) must terminate <= ${galleryMinNorth.toFixed(2)}`,
+      );
+    }
+    const topLandingWalk = stairColliders.walks.find((w) => Math.abs(w[5] - 23.7) < 1e-3);
+    assert.ok(topLandingWalk, `${stairId}: expected top landing walk surface at floor=23.7`);
+    assert.ok(
+      Math.abs(topLandingWalk[4] - galleryMinNorth) < 1e-3,
+      `${stairId}: top landing north edge (${topLandingWalk[4]}) must meet ${galleryId} flush at ${galleryMinNorth}`,
+    );
+
+    // Continuous stair-to-gallery transition across north=591.00 with client/server parity.
+    assert.equal(clientNav.moveFloor(sideX, 590.2, sideX, 591.8, 23.7), 23.7);
+    assert.equal(serverNav.moveFloor(sideX, 590.2, sideX, 591.8, 23.7), 23.7);
+  }
+
+  // 3. Upper galleries stay clear of the 3.2 m balcony entrances (north=606.50..609.70)
+  // while connecting continuously to north ramparts at north=606.32.
+  for (const [galleryId, balconyId, rampartId, sideSign] of [
+    ['gothic-gallery-west', 'gothic-balcony-west', 'gothic-rampart-north-west', -1],
+    ['gothic-gallery-east', 'gothic-balcony-east', 'gothic-rampart-north-east', 1],
+  ]) {
+    const galleryDef = byId.get(galleryId);
+    const balconyDef = byId.get(balconyId);
+    const rampartDef = byId.get(rampartId);
+    assert.ok(galleryDef && balconyDef && rampartDef);
+
+    const entranceMinNorth = balconyDef.north - balconyDef.width * 0.5;
+    const entranceMaxNorth = balconyDef.north + balconyDef.width * 0.5;
+    assert.ok(
+      Math.abs(entranceMinNorth - 606.5) < 1e-3 && Math.abs(entranceMaxNorth - 609.7) < 1e-3,
+      `${balconyId}: expected 3.2 m entrance at north=606.50..609.70`,
+    );
+
+    const { parts: galleryParts, farParts: galleryFarParts } = buildSingleModuleWithFar(galleryDef);
+    const galleryDeckParts = [...galleryParts, ...galleryFarParts].filter(
+      (p) => p.box.max.y >= galleryDef.floor - 0.5,
+    );
+    const galleryVisualMaxNorth = Math.max(...galleryDeckParts.map((p) => -p.box.min.z));
+    assert.ok(
+      galleryVisualMaxNorth < entranceMinNorth - 1e-3,
+      `${galleryId}: near/far visual max north (${galleryVisualMaxNorth.toFixed(4)}) must stay south of ${balconyId} entrance (${entranceMinNorth.toFixed(2)})`,
+    );
+
+    const galleryColliders = deriveGothicColliders([galleryDef]);
+    for (const b of galleryColliders.boxes) {
+      assert.ok(
+        b[3] < entranceMinNorth - 1e-3,
+        `${galleryId}: parapet collider max north (${b[3].toFixed(4)}) must stay south of ${balconyId} entrance (${entranceMinNorth.toFixed(2)})`,
+      );
+    }
+
+    // Gallery walkable deck connects flush to north rampart walkable deck with zero gap.
+    const rampartColliders = deriveGothicColliders([rampartDef]);
+    const galleryWalk = galleryColliders.walks[0];
+    const rampartWalk = rampartColliders.walks[0];
+    assert.ok(galleryWalk && rampartWalk);
+    assert.ok(
+      Math.abs(galleryWalk[4] - rampartWalk[3]) < 1e-3,
+      `${galleryId} north walk edge (${galleryWalk[4]}) must meet ${rampartId} south walk edge (${rampartWalk[3]}) with zero gap`,
+    );
+    assert.equal(clientNav.moveFloor(sideSign * 13.5, 605.8, sideSign * 13.5, 607.0, 23.7), 23.7);
+    assert.equal(serverNav.moveFloor(sideSign * 13.5, 605.8, sideSign * 13.5, 607.0, 23.7), 23.7);
+
+    // Full 3.2 m balcony entrance (accounting for 0.35 m player radius) is unobstructed in client & server nav.
+    for (const probeN of [606.9, 607.5, 608.1, 608.7, 609.3]) {
+      assert.equal(
+        clientNav.moveFloor(sideSign * 14.5, probeN, sideSign * 16.5, probeN, 23.7),
+        23.7,
+        `${balconyId}: client balcony entry must be unobstructed at north=${probeN}`,
+      );
+      assert.equal(
+        serverNav.moveFloor(sideSign * 14.5, probeN, sideSign * 16.5, probeN, 23.7),
+        23.7,
+        `${balconyId}: server balcony entry must be unobstructed at north=${probeN}`,
+      );
+    }
+  }
+
+  // 4. Total Gothic Castle stays within triangle, draw-call, and material ceilings.
+  const scene = new THREE.Scene();
+  const built = buildGothicCastleModules(scene, district.gothicModules);
+  try {
+    const stats = built.getStats();
+    assert.ok(
+      stats.triangles <= GOTHIC_TRIANGLE_CEILING,
+      `triangles (${stats.triangles}) must stay <= ${GOTHIC_TRIANGLE_CEILING}`,
+    );
+    assert.ok(
+      stats.drawCalls <= GOTHIC_DRAW_CALL_CEILING,
+      `drawCalls (${stats.drawCalls}) must stay <= ${GOTHIC_DRAW_CALL_CEILING}`,
+    );
+    assert.ok(
+      stats.sharedMaterials <= GOTHIC_MATERIAL_CEILING,
+      `sharedMaterials (${stats.sharedMaterials}) must stay <= ${GOTHIC_MATERIAL_CEILING}`,
+    );
+  } finally {
+    built.dispose();
+  }
+});
