@@ -108,6 +108,7 @@ export function createChatPinnedBarController(bridge) {
     chatPinnedList = document.createElement('ol');
     chatPinnedList.id = 'chat-pinned-list';
     chatPinnedList.className = 'chat-pinned-list';
+    chatPinnedList.setAttribute('data-world-wheel-ignore', 'true');
     chatPinnedList.hidden = true;
 
     chatPinnedBar.append(headerEl, chatPinnedList);

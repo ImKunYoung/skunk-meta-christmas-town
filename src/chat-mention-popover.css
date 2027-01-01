@@ -6,6 +6,7 @@
   z-index: 21;
   max-height: 158px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   padding: 4px;
   border-radius: 9px;

@@ -109,7 +109,7 @@ export const MEETING_SCREEN_BODY_INNER_HTML = `    <div class="meeting-screen-me
       </div>
     </div>`;
 
-export const MEETING_SCREEN_BODY_HTML = `  <div id="meeting-screen-body" class="meeting-screen-body" role="tabpanel" aria-labelledby="meeting-screen-toggle" hidden>
+export const MEETING_SCREEN_BODY_HTML = `  <div id="meeting-screen-body" class="meeting-screen-body" role="tabpanel" aria-labelledby="meeting-screen-toggle" data-world-wheel-ignore="true" hidden>
     <div class="meeting-screen-meta-row reflow-row">
       <span id="meeting-screen-live-pill" class="meeting-screen-live-pill" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
         <span class="meeting-screen-live-dot" aria-hidden="true"></span>

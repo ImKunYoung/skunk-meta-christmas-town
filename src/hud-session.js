@@ -414,6 +414,19 @@ export function shouldIgnoreWorldWheelTarget(
   if (!target || (typeof Node !== 'undefined' && !(target instanceof Node))) {
     return false;
   }
+  const wheelIgnoreHost =
+    typeof target.closest === 'function'
+      ? target.closest('[data-world-wheel-ignore]')
+      : typeof target.parentElement?.closest === 'function'
+        ? target.parentElement.closest('[data-world-wheel-ignore]')
+        : null;
+  if (
+    wheelIgnoreHost &&
+    !wheelIgnoreHost.hidden &&
+    wheelIgnoreHost.getAttribute?.('data-world-wheel-ignore') !== 'false'
+  ) {
+    return true;
+  }
   if (chatLog?.contains?.(target) || chatMentionPopover?.contains?.(target)) {
     return true;
   }

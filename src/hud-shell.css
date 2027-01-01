@@ -1443,6 +1443,7 @@
   border-radius: 5px;
   resize: none;
   overflow-y: hidden;
+  overscroll-behavior: contain;
   box-sizing: border-box;
 }
 #chat-input:disabled {

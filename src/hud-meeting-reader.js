@@ -185,8 +185,8 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </div>
     </div>
   </div>
-  <div id="meeting-screen-body" class="meeting-screen-body" role="tabpanel" aria-labelledby="meeting-screen-toggle" hidden></div>
-  <div id="meeting-watch-body" class="meeting-watch-body" role="tabpanel" aria-labelledby="meeting-watch-toggle" hidden>
+  <div id="meeting-screen-body" class="meeting-screen-body" role="tabpanel" aria-labelledby="meeting-screen-toggle" data-world-wheel-ignore="true" hidden></div>
+  <div id="meeting-watch-body" class="meeting-watch-body" role="tabpanel" aria-labelledby="meeting-watch-toggle" data-world-wheel-ignore="true" hidden>
     <form id="meeting-watch-form" class="meeting-watch-bar reflow-row" novalidate>
       <input id="meeting-watch-url-input" class="meeting-watch-url-input" type="url" autocomplete="off" spellcheck="false" aria-label="YouTube video URL or ID" data-i18n-aria-label="meeting.watchUrlLabel" placeholder="Paste a YouTube link or video ID" data-i18n-placeholder="meeting.watchUrlPlaceholder" />
       <button id="meeting-watch-load-btn" type="submit" class="meeting-tool-btn meeting-tool-btn-primary meeting-watch-load-btn target-min reflow-btn" data-i18n="meeting.watchLoadBtn">Load video</button>
@@ -318,7 +318,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </div>
     </form>
   </div>
-  <div id="meeting-notes-body" class="meeting-notes-body" role="tabpanel" aria-labelledby="meeting-notes-toggle" hidden>
+  <div id="meeting-notes-body" class="meeting-notes-body" role="tabpanel" aria-labelledby="meeting-notes-toggle" data-world-wheel-ignore="true" hidden>
     <div class="meeting-notes-header reflow-row">
       <p id="meeting-notes-meta" class="meeting-notes-meta"></p>
       <span id="meeting-notes-save-state" class="meeting-notes-save-state" role="status" aria-live="polite" aria-atomic="true"></span>

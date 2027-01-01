@@ -1582,6 +1582,7 @@ export function populateChatLine(line, payload, ctx) {
         editInput.className = 'chat-edit-input';
         editInput.maxLength = CHAT_MAX_LENGTH;
         editInput.value = input;
+        editInput.setAttribute('data-world-wheel-ignore', 'true');
         editInput.setAttribute('aria-label', t('chat.editInputAria'));
 
         const saveBtn = doc.createElement('button');
