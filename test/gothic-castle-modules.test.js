@@ -1237,33 +1237,166 @@ test('live Gothic castle chunks switch to far LOD silhouettes from southern plaz
   }
 });
 
-test('clearGothicCastleCorridor trims central Mirador north rails and removes blocking northern CocoSpires', () => {
-  const city = new THREE.Group();
-  const westRail = new THREE.Group();
-  westRail.position.set(-16.7813, 18.9, -489.96);
-  westRail.scale.set(1.3319, 1, 1);
-  const eastRail = new THREE.Group();
-  eastRail.position.set(2.3973, 18.9, -489.96);
-  eastRail.scale.set(1.3319, 1, 1);
+test('clearGothicCastleCorridor trims overlapping Mirador rails to +-3.88, preserves outer split nodes, closes flanking gaps, and removes blocking northern CocoSpires', () => {
+  const makeRailNode = (tx, sx, localMinX, localMaxX) => {
+    const group = new THREE.Group();
+    group.position.set(tx, 18.899, -489.96);
+    group.scale.set(sx, 1, 1);
+    const geo = new THREE.BoxGeometry(localMaxX - localMinX, 0.96, 0.27);
+    geo.translate((localMinX + localMaxX) * 0.5, 0.48, 0);
+    group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial()));
+    return group;
+  };
+
+  // 1. Overlapping rail runs are trimmed to [-3.88, +3.88] with outer edges anchored, and central north spires are removed.
+  const overlapCity = new THREE.Group();
+  const westOverlap = makeRailNode(-16.7813, 1.3319, 0, 14.4); // worldX [-16.7813, +2.398]
+  const eastOverlap = makeRailNode(2.3973, 1.3319, 0, 14.4); // worldX [+2.3973, +21.577]
   const blockingSpire = new THREE.Group();
   blockingSpire.position.set(26.3, -20, -542);
   const flankingSpire = new THREE.Group();
   flankingSpire.position.set(150, -20, -542);
-  city.add(westRail, eastRail, blockingSpire, flankingSpire);
+  overlapCity.add(westOverlap, eastOverlap, blockingSpire, flankingSpire);
 
-  const res = clearGothicCastleCorridor(city);
-  assert.equal(res.trimmedRails, 2);
-  assert.equal(res.clearedSpires, 1);
-  assert.ok(westRail.scale.x < 1.0, 'west center rail must be trimmed to stop at x=-4.8');
-  assert.equal(eastRail.position.x, 4.8, 'east center rail must shift to start at x=+4.8');
+  const overlapRes = clearGothicCastleCorridor(overlapCity);
+  assert.equal(overlapRes.trimmedRails, 2);
+  assert.equal(overlapRes.clearedSpires, 1);
+  const westOverlapBox = new THREE.Box3().setFromObject(westOverlap);
+  const eastOverlapBox = new THREE.Box3().setFromObject(eastOverlap);
+  assert.ok(
+    Math.abs(westOverlapBox.max.x - -3.88) < 1e-3,
+    `west overlapping rail must stop at x=-3.88, got ${westOverlapBox.max.x}`,
+  );
+  assert.ok(
+    Math.abs(eastOverlapBox.min.x - 3.88) < 1e-3,
+    `east overlapping rail must start at x=+3.88, got ${eastOverlapBox.min.x}`,
+  );
   assert.equal(blockingSpire.parent, null, 'central north spire must be removed from the city');
   assert.equal(
-    city.children.includes(blockingSpire),
+    overlapCity.children.includes(blockingSpire),
     false,
     'central north spire must leave the scene graph',
   );
-  assert.equal(flankingSpire.parent, city, 'outer flanking spire must remain attached');
+  assert.equal(flankingSpire.parent, overlapCity, 'outer flanking spire must remain attached');
   assert.equal(flankingSpire.visible, true, 'outer flanking spire must remain visible');
+
+  // 2. Real ciudad.glb Mirador north railing layout (pre-split around +-4.62) plus continuous horizontal bar:
+  //    outer split node (node 3280 / 3583) stays untouched, flanking 0.74 m gaps close to +-3.88,
+  //    and horizontal rail bars split at |x| = 3.88.
+  const glbCity = new THREE.Group();
+  const nodeWestOuter = makeRailNode(-35.96, 1.332, -0.136, 12.735);
+  const nodeWestSplit = makeRailNode(-16.785, 1.332, -0.136, 5.535); // former node 3280 / 3583
+  const nodeWestFlank = makeRailNode(-7.197, 1.332, -0.136, 1.935); // former node 3281 / 3584
+  const nodeEastFlank = makeRailNode(4.8, 1.332, -0.136, 12.735); // former node 3282 / 3585
+  const nodeEastSplit = makeRailNode(23.975, 1.332, -0.136, 5.535);
+  const nodeEastOuter = makeRailNode(33.563, 1.332, -0.136, 1.935);
+  const railBarGeo = new THREE.BufferGeometry();
+  railBarGeo.setAttribute(
+    'position',
+    new THREE.BufferAttribute(
+      new Float32Array([
+        -35.9, 19.8, -489.96, 35.9, 19.8, -489.96, 35.9, 19.9, -489.96, -35.9, 19.8, -489.96, 35.9,
+        19.9, -489.96, -35.9, 19.9, -489.96,
+      ]),
+      3,
+    ),
+  );
+  const consolidatedBars = new THREE.Mesh(railBarGeo, new THREE.MeshBasicMaterial());
+  glbCity.add(
+    nodeWestOuter,
+    nodeWestSplit,
+    nodeWestFlank,
+    nodeEastFlank,
+    nodeEastSplit,
+    nodeEastOuter,
+    consolidatedBars,
+  );
+
+  const westSplitScaleBefore = nodeWestSplit.scale.x;
+  const westSplitPosBefore = nodeWestSplit.position.x;
+  const westFlankMinBefore = new THREE.Box3().setFromObject(nodeWestFlank).min.x;
+  const eastFlankMaxBefore = new THREE.Box3().setFromObject(nodeEastFlank).max.x;
+
+  const glbRes = clearGothicCastleCorridor(glbCity);
+  assert.equal(glbRes.trimmedRails, 2, 'only the two flanking rail runs should be adjusted');
+  assert.equal(glbRes.splitRailTris, 2, 'continuous horizontal rail bar triangles must split');
+  assert.equal(
+    nodeWestSplit.scale.x,
+    westSplitScaleBefore,
+    'already-split node 3280/3583 must remain unscaled',
+  );
+  assert.equal(
+    nodeWestSplit.position.x,
+    westSplitPosBefore,
+    'already-split node 3280/3583 must remain unshifted',
+  );
+
+  const westFlankBox = new THREE.Box3().setFromObject(nodeWestFlank);
+  const eastFlankBox = new THREE.Box3().setFromObject(nodeEastFlank);
+  assert.ok(
+    Math.abs(westFlankBox.min.x - westFlankMinBefore) < 1e-3,
+    'west flanking rail outer edge must stay anchored',
+  );
+  assert.ok(
+    Math.abs(westFlankBox.max.x - -3.88) <= 0.05,
+    `west flanking rail must meet viaduct parapet at x=-3.88, got ${westFlankBox.max.x}`,
+  );
+  assert.ok(
+    Math.abs(eastFlankBox.max.x - eastFlankMaxBefore) < 1e-3,
+    'east flanking rail outer edge must stay anchored',
+  );
+  assert.ok(
+    Math.abs(eastFlankBox.min.x - 3.88) <= 0.05,
+    `east flanking rail must meet viaduct parapet at x=+3.88, got ${eastFlankBox.min.x}`,
+  );
+
+  // Verify split horizontal rail bar vertices stop at +-3.88 with zero vertices inside (-3.88, +3.88).
+  const splitPos = consolidatedBars.geometry.getAttribute('position');
+  const xs = [];
+  for (let i = 0; i < splitPos.count; i++) xs.push(splitPos.getX(i));
+  assert.ok(
+    xs.every((vx) => Math.abs(vx) >= 3.88 - 1e-4),
+    'split horizontal rail bars must stay clear of (-3.88, +3.88)',
+  );
+  assert.ok(
+    xs.some((vx) => Math.abs(vx - -3.88) < 1e-4) && xs.some((vx) => Math.abs(vx - 3.88) < 1e-4),
+    'split horizontal rail bars must terminate at x = +-3.88',
+  );
+
+  // Second invocation is an idempotent no-op.
+  const secondRes = clearGothicCastleCorridor(glbCity);
+  assert.equal(secondRes.trimmedRails, 0);
+  assert.equal(secondRes.splitRailTris, 0);
+
+  // 3. Pre-split horizontal rail bars ending at +-4.78 (as in current ciudad.glb) extend flush to +-3.88.
+  const preSplitCity = new THREE.Group();
+  const preSplitGeo = new THREE.BufferGeometry();
+  preSplitGeo.setAttribute(
+    'position',
+    new THREE.BufferAttribute(
+      new Float32Array([
+        -35.9, 19.8, -489.96, -4.78, 19.8, -489.96, -4.78, 19.9, -489.96, 4.78, 19.8, -489.96, 35.9,
+        19.8, -489.96, 35.9, 19.9, -489.96,
+      ]),
+      3,
+    ),
+  );
+  const preSplitBars = new THREE.Mesh(preSplitGeo, new THREE.MeshBasicMaterial());
+  preSplitCity.add(preSplitBars);
+  const preSplitRes = clearGothicCastleCorridor(preSplitCity);
+  assert.equal(preSplitRes.splitRailTris, 3, 'all 3 inner pre-split rail bar vertices must extend');
+  const prePos = preSplitBars.geometry.getAttribute('position');
+  const preXs = Array.from({ length: prePos.count }, (_, i) => prePos.getX(i));
+  assert.ok(
+    preXs.some((vx) => Math.abs(vx - -3.88) < 1e-4) &&
+      preXs.some((vx) => Math.abs(vx - 3.88) < 1e-4),
+    'pre-split horizontal rail bars must extend flush to x = +-3.88',
+  );
+  assert.equal(
+    clearGothicCastleCorridor(preSplitCity).splitRailTris,
+    0,
+    'pre-split rail bar extension must be idempotent',
+  );
 });
 
 function buildSingleModuleParts(def) {
@@ -3336,4 +3469,130 @@ test('deriveCandlelitHall emits overhead roof collider that clips upward roof an
     rotCeilingClip < 1,
     `expected rotated hall upward ceiling camera ray to clip (< 1), got ${rotCeilingClip}`,
   );
+});
+
+test('deriveGothicStaircase and buildGothicStaircase support independent topLandingDepth and bottomLandingDepth with fallback to landingDepth', () => {
+  const stairDef = {
+    id: 'stair-asymmetric',
+    kind: 'gothic-staircase',
+    x: 0,
+    north: 100,
+    floor: 10,
+    width: 3.8,
+    run: 9.0,
+    rise: 6.0,
+    landingDepth: 2.8,
+    topLandingDepth: 1.8,
+    bottomLandingDepth: 2.4,
+    pierBase: -5,
+    groundBottomLanding: true,
+  };
+  const derived = deriveGothicColliders([stairDef]);
+  const bottomWalk = derived.walks.find((w) => Math.abs(w[5] - 10) < 1e-3);
+  const topWalk = derived.walks.find((w) => Math.abs(w[5] - 16) < 1e-3);
+  assert.ok(bottomWalk && topWalk, 'expected both bottom and top landing walk surfaces');
+  assert.ok(
+    Math.abs(bottomWalk[3] - (100 - 4.5 - 2.4)) < 1e-3 &&
+      Math.abs(bottomWalk[4] - (100 - 4.5)) < 1e-3,
+    `bottom landing walk N bounds must respect bottomLandingDepth=2.4, got [${bottomWalk[3]}, ${bottomWalk[4]}]`,
+  );
+  assert.ok(
+    Math.abs(bottomWalk[1] - -2.18) < 1e-3 && Math.abs(bottomWalk[2] - 2.18) < 1e-3,
+    `bottom landing walk X bounds must match full slab width +-2.18, got [${bottomWalk[1]}, ${bottomWalk[2]}]`,
+  );
+  assert.ok(
+    Math.abs(topWalk[3] - (100 + 4.5)) < 1e-3 && Math.abs(topWalk[4] - (100 + 4.5 + 1.8)) < 1e-3,
+    `top landing walk N bounds must respect topLandingDepth=1.8, got [${topWalk[3]}, ${topWalk[4]}]`,
+  );
+
+  const parts = buildSingleModuleParts(stairDef);
+  const deckParts = parts.filter((p) => p.box.max.y >= stairDef.floor - 0.5);
+  const maxNorth = Math.max(...deckParts.map((p) => -p.box.min.z));
+  const minNorth = Math.min(...deckParts.map((p) => -p.box.max.z));
+  assert.ok(
+    Math.abs(maxNorth - (100 + 4.5 + 1.8)) < 1e-3,
+    `visual top landing must end at north=106.30, got ${maxNorth.toFixed(3)}`,
+  );
+  assert.ok(
+    Math.abs(minNorth - (100 - 4.5 - 2.4)) < 1e-3,
+    `visual bottom landing must reach north=93.10, got ${minNorth.toFixed(3)}`,
+  );
+});
+
+test('live shared/district.json aligns Almena Norte ramparts, stair tower landings, and north corner turrets with zero clips or air gaps', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const byId = new Map(district.gothicModules.map((m) => [m.id, m]));
+  const clientNav = createNavigation(district);
+
+  // 1. Ramparts stop flush at |x| = 2.18 (outer face of gothic-stair-tower balustrades),
+  //    unblocking full 3.80 m stair width at x = +-1.5 and continuous Almena Norte walking.
+  const rw = byId.get('gothic-rampart-north-west');
+  const re = byId.get('gothic-rampart-north-east');
+  assert.ok(rw && re);
+  assert.ok(Math.abs(rw.x + rw.length * 0.5 - -2.18) < 1e-3, 'west rampart must stop at x=-2.18');
+  assert.ok(Math.abs(re.x - re.length * 0.5 - 2.18) < 1e-3, 'east rampart must stop at x=+2.18');
+
+  for (const sx of [-1.5, 1.5]) {
+    const cf = clientNav.moveFloor(sx, 608.0, sx, 611.0, 23.7);
+    const sf = serverNav.moveFloor(sx, 608.0, sx, 611.0, 23.7);
+    assert.ok(cf !== undefined && sf !== undefined, `stair entry at x=${sx} must be unobstructed`);
+    assert.equal(cf, sf, `client/server stair moveFloor parity at x=${sx}`);
+  }
+
+  // Continuous walking along Almena Norte from x = -17.0 to x = +17.0 at north = 608.1.
+  let cx = -17.0;
+  for (let step = 1; step <= 120; step++) {
+    const nx = -17.0 + (34.0 * step) / 120;
+    const cf = clientNav.moveFloor(cx, 608.1, nx, 608.1, 23.7);
+    const sf = serverNav.moveFloor(cx, 608.1, nx, 608.1, 23.7);
+    assert.equal(cf, 23.7, `client Almena Norte walk blocked at x=${nx.toFixed(2)}`);
+    assert.equal(sf, 23.7, `server Almena Norte walk blocked at x=${nx.toFixed(2)}`);
+    cx = nx;
+  }
+
+  // 2. gothic-stair-tower top landing terminates flush at gothic-clock-tower south edge (north = 619.80).
+  const stairTower = byId.get('gothic-stair-tower');
+  const clockTower = byId.get('gothic-clock-tower');
+  assert.ok(stairTower && clockTower);
+  const clockSouthEdge = clockTower.north - clockTower.width * 0.5;
+  assert.ok(Math.abs(clockSouthEdge - 619.8) < 1e-3);
+
+  const towerStairColliders = deriveGothicColliders([stairTower]);
+  const towerTopWalk = towerStairColliders.walks.find((w) => Math.abs(w[5] - 29.7) < 1e-3);
+  assert.ok(towerTopWalk, 'expected gothic-stair-tower top landing walk at floor=29.7');
+  assert.ok(
+    Math.abs(towerTopWalk[4] - clockSouthEdge) < 1e-3,
+    `gothic-stair-tower top landing (${towerTopWalk[4]}) must meet clock tower flush at ${clockSouthEdge}`,
+  );
+  for (const box of towerStairColliders.boxes) {
+    assert.ok(
+      box[3] <= clockSouthEdge + 1e-3,
+      `gothic-stair-tower collider max north (${box[3]}) must not protrude past ${clockSouthEdge}`,
+    );
+  }
+  const towerStairParts = buildSingleModuleParts(stairTower);
+  const towerStairDeckParts = towerStairParts.filter((p) => p.box.max.y >= 29.0);
+  const towerStairMaxN = Math.max(...towerStairDeckParts.map((p) => -p.box.min.z));
+  assert.ok(
+    towerStairMaxN <= clockSouthEdge + 1e-3,
+    `gothic-stair-tower visual top landing max north (${towerStairMaxN.toFixed(4)}) must terminate <= ${clockSouthEdge}`,
+  );
+
+  // 3. gothic-turret-nw and gothic-turret-ne dock flush against balcony outer north parapets (north = 609.98).
+  for (const [turretId, balconyId] of [
+    ['gothic-turret-nw', 'gothic-balcony-west'],
+    ['gothic-turret-ne', 'gothic-balcony-east'],
+  ]) {
+    const turret = byId.get(turretId);
+    const balcony = byId.get(balconyId);
+    assert.ok(turret && balcony);
+    const balconyOuterNorth = balcony.north + balcony.width * 0.5 + (balcony.railThickness ?? 0.28);
+    const turretSouthPerimeter = turret.north - turret.radius;
+    assert.ok(
+      Math.abs(turretSouthPerimeter - balconyOuterNorth) < 1e-3,
+      `${turretId} south perimeter (${turretSouthPerimeter.toFixed(3)}) must contact ${balconyId} outer north parapet (${balconyOuterNorth.toFixed(3)}) with 0.00 m gap`,
+    );
+  }
 });

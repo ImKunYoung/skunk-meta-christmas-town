@@ -1352,6 +1352,8 @@ function buildGothicStaircase(def, { geometries, materials }) {
   const rise = finiteOr(def.rise, 3.6);
   const topFloor = floor + rise;
   const landingDepth = Math.max(0, finiteOr(def.landingDepth, 1.6));
+  const bottomLandingDepth = Math.max(0, finiteOr(def.bottomLandingDepth, landingDepth));
+  const topLandingDepth = Math.max(0, finiteOr(def.topLandingDepth, landingDepth));
   const railThickness = positiveOr(def.railThickness, 0.28);
   const railHeight = positiveOr(def.railHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
   const lanternColor = parseHexColor(def.glassColor, DEFAULT_CLOCK_GLOW);
@@ -1385,37 +1387,72 @@ function buildGothicStaircase(def, { geometries, materials }) {
 
   // Optional bottom and top landing slabs + vertical support piers under the elevated top landing.
   const deckOffset = GOTHIC_DECK_OFFSET_Y['gothic-staircase'];
-  if (landingDepth > 0) {
-    const [bx, bz] = toWorldXZ(0, -halfRun - landingDepth * 0.5);
+  const hasPierBase = typeof def.pierBase === 'number' && Number.isFinite(def.pierBase);
+  const basePierW = Math.min(0.44, railThickness + 0.16);
+  const groundedPierW = Math.max(basePierW, 0.68);
+  if (bottomLandingDepth > 0) {
+    const [bx, bz] = toWorldXZ(0, -halfRun - bottomLandingDepth * 0.5);
     collector.pushBox(
       [bx, floor + deckOffset - 0.16, bz],
-      [width + railThickness * 2, 0.32, landingDepth],
+      [width + railThickness * 2, 0.32, bottomLandingDepth],
       stoneMat,
       {
         rotation: [0, yaw, 0],
       },
     );
-    const [tx, tz] = toWorldXZ(0, halfRun + landingDepth * 0.5);
+    const hasBottomPierBase =
+      typeof def.bottomPierBase === 'number' && Number.isFinite(def.bottomPierBase);
+    const bottomPierBase = hasBottomPierBase
+      ? def.bottomPierBase
+      : def.groundBottomLanding === true && hasPierBase
+        ? def.pierBase
+        : null;
+    if (bottomPierBase !== null && bottomPierBase < floor + deckOffset - 0.32) {
+      const bottomBasePierD = Math.min(0.44, Math.max(0.24, bottomLandingDepth * 0.45));
+      const bottomGroundedPierD = Math.min(bottomLandingDepth, Math.max(bottomBasePierD, 0.68));
+      const bottomPierH = floor + deckOffset - 0.32 - bottomPierBase;
+      const bottomFootH = Math.min(1.8, bottomPierH * 0.5);
+      const bottomPierLn = -halfRun - bottomLandingDepth + bottomGroundedPierD * 0.5;
+      for (const side of [-1, 1]) {
+        const [px, pz] = toWorldXZ(side * (halfW + railThickness * 0.5), bottomPierLn);
+        collector.pushBox(
+          [px, bottomPierBase + bottomPierH * 0.5, pz],
+          [groundedPierW, bottomPierH, bottomGroundedPierD],
+          stoneMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
+        collector.pushBox(
+          [px, bottomPierBase + bottomFootH * 0.5, pz],
+          [groundedPierW + 0.36, bottomFootH, bottomGroundedPierD + 0.36],
+          slateMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
+      }
+    }
+  }
+  if (topLandingDepth > 0) {
+    const [tx, tz] = toWorldXZ(0, halfRun + topLandingDepth * 0.5);
     collector.pushBox(
       [tx, topFloor + deckOffset - 0.16, tz],
-      [width + railThickness * 2, 0.32, landingDepth],
+      [width + railThickness * 2, 0.32, topLandingDepth],
       stoneMat,
       {
         rotation: [0, yaw, 0],
       },
     );
-    const hasPierBase = typeof def.pierBase === 'number' && Number.isFinite(def.pierBase);
     const topPierBase = hasPierBase && def.pierBase < floor ? def.pierBase : floor;
     const isTopGrounded = topPierBase < floor;
     const pierH = topFloor + deckOffset - 0.32 - topPierBase;
-    const basePierW = Math.min(0.44, railThickness + 0.16);
-    const basePierD = Math.min(0.44, Math.max(0.24, landingDepth * 0.45));
-    const groundedPierW = Math.max(basePierW, 0.68);
-    const groundedPierD = Math.min(landingDepth, Math.max(basePierD, 0.68));
+    const topBasePierD = Math.min(0.44, Math.max(0.24, topLandingDepth * 0.45));
+    const topGroundedPierD = Math.min(topLandingDepth, Math.max(topBasePierD, 0.68));
     if (pierH > 0.05) {
       const pierW = isTopGrounded ? groundedPierW : basePierW;
-      const pierD = isTopGrounded ? groundedPierD : basePierD;
-      const pierLn = halfRun + landingDepth - pierD * 0.5;
+      const pierD = isTopGrounded ? topGroundedPierD : topBasePierD;
+      const pierLn = halfRun + topLandingDepth - pierD * 0.5;
       const footH = isTopGrounded ? Math.min(1.8, pierH * 0.5) : 0;
       for (const side of [-1, 1]) {
         const [px, pz] = toWorldXZ(side * (halfW + railThickness * 0.5), pierLn);
@@ -1434,38 +1471,6 @@ function buildGothicStaircase(def, { geometries, materials }) {
         }
       }
     }
-
-    const hasBottomPierBase =
-      typeof def.bottomPierBase === 'number' && Number.isFinite(def.bottomPierBase);
-    const bottomPierBase = hasBottomPierBase
-      ? def.bottomPierBase
-      : def.groundBottomLanding === true && hasPierBase
-        ? def.pierBase
-        : null;
-    if (bottomPierBase !== null && bottomPierBase < floor + deckOffset - 0.32) {
-      const bottomPierH = floor + deckOffset - 0.32 - bottomPierBase;
-      const bottomFootH = Math.min(1.8, bottomPierH * 0.5);
-      const bottomPierLn = -halfRun - landingDepth + groundedPierD * 0.5;
-      for (const side of [-1, 1]) {
-        const [px, pz] = toWorldXZ(side * (halfW + railThickness * 0.5), bottomPierLn);
-        collector.pushBox(
-          [px, bottomPierBase + bottomPierH * 0.5, pz],
-          [groundedPierW, bottomPierH, groundedPierD],
-          stoneMat,
-          {
-            rotation: [0, yaw, 0],
-          },
-        );
-        collector.pushBox(
-          [px, bottomPierBase + bottomFootH * 0.5, pz],
-          [groundedPierW + 0.36, bottomFootH, groundedPierD + 0.36],
-          slateMat,
-          {
-            rotation: [0, yaw, 0],
-          },
-        );
-      }
-    }
   }
 
   // Twin sloped stone stringer beams under treads, balustrades, wrought-iron stanchions, handrails,
@@ -1476,7 +1481,7 @@ function buildGothicStaircase(def, { geometries, materials }) {
   const railOffset = halfW + railThickness * 0.5;
   const stanchionCount = Math.max(3, Math.min(10, Math.round(run / 1.1)));
   const landingStanchions =
-    landingDepth > 0 ? Math.max(1, Math.min(4, Math.round(landingDepth / 0.8))) : 0;
+    topLandingDepth > 0 ? Math.max(1, Math.min(4, Math.round(topLandingDepth / 0.8))) : 0;
 
   for (const side of [-1, 1]) {
     // Sloped stone stringer beam inset 0.02 m inward from tread ends along each outer edge.
@@ -1523,10 +1528,10 @@ function buildGothicStaircase(def, { geometries, materials }) {
     }
 
     // Extended side railings along the elevated top landing depth.
-    if (landingDepth > 0) {
+    if (topLandingDepth > 0) {
       const endPostH = railHeight + 0.1;
       const endPostSize = railThickness + 0.06;
-      const landingRailLen = Math.max(0.05, landingDepth - endPostSize * 0.5);
+      const landingRailLen = Math.max(0.05, topLandingDepth - endPostSize * 0.5);
       const landingMidLn = halfRun + landingRailLen * 0.5;
       const [lx, lz] = toWorldXZ(side * railOffset, landingMidLn);
       collector.pushBox(
@@ -1558,7 +1563,7 @@ function buildGothicStaircase(def, { geometries, materials }) {
           },
         );
       }
-      const [ex, ez] = toWorldXZ(side * railOffset, halfRun + landingDepth - endPostSize * 0.5);
+      const [ex, ez] = toWorldXZ(side * railOffset, halfRun + topLandingDepth - endPostSize * 0.5);
       collector.pushBox(
         [ex, topFloor + endPostH * 0.5, ez],
         [endPostSize, endPostH, endPostSize],

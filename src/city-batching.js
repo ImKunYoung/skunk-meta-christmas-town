@@ -1174,8 +1174,9 @@ export function createCityFarLodController(
 
 const MIRADOR_NORTH_Z = -489.96;
 const MIRADOR_DECK_Y = 18.9;
-const MIRADOR_PORTAL_HALF_W = 4.8;
-const MIRADOR_RAIL_RUN_SPAN = 19.1786;
+const MIRADOR_PORTAL_HALF_W = 3.88;
+const MIRADOR_FLANK_GAP_MAX = 1.5;
+const MIRADOR_FLANK_GAP_EPS = 0.02;
 const CASTLE_CORRIDOR_HALF_X = 95;
 const CASTLE_CORRIDOR_NORTH_Z = -505;
 
@@ -1209,7 +1210,32 @@ function splitMiradorNorthRailBarGeometry(geometry, portalHalfW) {
       spanningTris.push([t, i0, i1, i2]);
     }
   }
-  if (spanningTris.length === 0) return 0;
+  if (spanningTris.length === 0) {
+    // Also close any flanking gap on already-split Mirador north horizontal rail bars
+    // whose inner ends sit in (portalHalfW, portalHalfW + MIRADOR_FLANK_GAP_MAX].
+    let extendedVerts = 0;
+    const maxFlankX = portalHalfW + MIRADOR_FLANK_GAP_MAX;
+    for (let i = 0; i < pos.count; i++) {
+      const vy = pos.getY(i);
+      if (vy < 19.2 || vy > 20.1) continue;
+      const vz = pos.getZ(i);
+      if (vz < -490.2 || vz > -489.7) continue;
+      const vx = pos.getX(i);
+      if (vx >= -maxFlankX && vx < -portalHalfW - MIRADOR_FLANK_GAP_EPS) {
+        pos.setX(i, -portalHalfW);
+        extendedVerts += 1;
+      } else if (vx > portalHalfW + MIRADOR_FLANK_GAP_EPS && vx <= maxFlankX) {
+        pos.setX(i, portalHalfW);
+        extendedVerts += 1;
+      }
+    }
+    if (extendedVerts > 0) {
+      pos.needsUpdate = true;
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+    }
+    return extendedVerts;
+  }
 
   // Clone vertices that need clamped X copies (-portalHalfW for left run, +portalHalfW for right run).
   const oldCount = pos.count;
@@ -1274,9 +1300,11 @@ function splitMiradorNorthRailBarGeometry(geometry, portalHalfW) {
 }
 
 /**
- * Opens the centered north portal (x in [-4.8, +4.8]) in the Mirador de las
- * Estrellas railing and removes outer northern CocoSpire instances inside the
- * Gothic castle corridor before static batching, without modifying ciudad.glb.
+ * Opens the centered north portal (x in [-3.88, +3.88]) in the Mirador de las
+ * Estrellas railing to match gothic-viaduct-north outer parapets, closes any
+ * flanking baluster gap at the viaduct abutments, and removes outer northern
+ * CocoSpire instances inside the Gothic castle corridor before static batching,
+ * without modifying ciudad.glb.
  */
 export function clearGothicCastleCorridor(city) {
   let trimmedRails = 0;
@@ -1284,25 +1312,29 @@ export function clearGothicCastleCorridor(city) {
   let splitRailTris = 0;
   if (!city) return { trimmedRails, clearedSpires, splitRailTris };
 
+  city.updateMatrixWorld(true);
   const blockingSpires = [];
+  const railNodes = [];
+  const bounds = new THREE.Box3();
+
   city.traverse((node) => {
     if (node === city || !node.visible) return;
     const { x, y, z } = node.position;
 
-    // 1. Trim the two central Mirador de las Estrellas north railing runs to open [-4.8, +4.8].
-    if (Math.abs(y - MIRADOR_DECK_Y) < 0.25 && Math.abs(z - MIRADOR_NORTH_Z) < 0.5) {
-      if (x > -18.0 && x < -15.0 && node.scale.x > 1.0) {
-        const targetSpan = Math.max(0.5, -MIRADOR_PORTAL_HALF_W - x);
-        node.scale.x *= targetSpan / MIRADOR_RAIL_RUN_SPAN;
-        node.updateMatrix();
-        trimmedRails += 1;
-      } else if (x > 1.0 && x < 4.0 && node.scale.x > 1.0) {
-        const rightEnd = x + MIRADOR_RAIL_RUN_SPAN;
-        const targetSpan = Math.max(0.5, rightEnd - MIRADOR_PORTAL_HALF_W);
-        node.position.x = MIRADOR_PORTAL_HALF_W;
-        node.scale.x *= targetSpan / MIRADOR_RAIL_RUN_SPAN;
-        node.updateMatrix();
-        trimmedRails += 1;
+    // 1. Collect Mirador de las Estrellas north railing run nodes for bounds-aware trimming.
+    if (
+      Math.abs(y - MIRADOR_DECK_Y) < 0.25 &&
+      Math.abs(z - MIRADOR_NORTH_Z) < 0.5 &&
+      (node.isGroup || node.isMesh)
+    ) {
+      bounds.setFromObject(node);
+      if (!bounds.isEmpty()) {
+        const minX = bounds.min.x;
+        const maxX = bounds.max.x;
+        const span = maxX - minX;
+        if (span > 0.05) {
+          railNodes.push({ node, minX, maxX, span });
+        }
       }
       return;
     }
@@ -1318,11 +1350,84 @@ export function clearGothicCastleCorridor(city) {
       return;
     }
 
-    // 3. Split the continuous horizontal Mirador north rail bars inside City_Static_Consolidated across [-4.8, +4.8].
+    // 3. Split the continuous horizontal Mirador north rail bars inside City_Static_Consolidated across [-3.88, +3.88].
     if (node.isMesh && node.geometry && x === 0 && y === 0 && z === 0) {
       splitRailTris += splitMiradorNorthRailBarGeometry(node.geometry, MIRADOR_PORTAL_HALF_W);
     }
   });
+
+  // Trim any railing run whose world-X bounds overlap (-MIRADOR_PORTAL_HALF_W, +MIRADOR_PORTAL_HALF_W),
+  // and track the closest west/east flanking runs to close any abutment gap cleanly.
+  let trimmedWest = false;
+  let trimmedEast = false;
+  let closestWest = null;
+  let closestEast = null;
+  for (const entry of railNodes) {
+    const { node, minX, maxX, span } = entry;
+    const overlapsPortal =
+      maxX > -MIRADOR_PORTAL_HALF_W + 1e-4 && minX < MIRADOR_PORTAL_HALF_W - 1e-4;
+    if (overlapsPortal) {
+      if ((minX + maxX) * 0.5 < 0) {
+        const targetSpan = Math.max(0.5, -MIRADOR_PORTAL_HALF_W - minX);
+        const ratio = targetSpan / span;
+        node.position.x = minX + (node.position.x - minX) * ratio;
+        node.scale.x *= ratio;
+        node.updateMatrix();
+        trimmedRails += 1;
+        trimmedWest = true;
+      } else {
+        const targetSpan = Math.max(0.5, maxX - MIRADOR_PORTAL_HALF_W);
+        const ratio = targetSpan / span;
+        node.position.x = maxX - (maxX - node.position.x) * ratio;
+        node.scale.x *= ratio;
+        node.updateMatrix();
+        trimmedRails += 1;
+        trimmedEast = true;
+      }
+      continue;
+    }
+
+    if (maxX <= -MIRADOR_PORTAL_HALF_W + 1e-4) {
+      const gap = -MIRADOR_PORTAL_HALF_W - maxX;
+      if (!closestWest || gap < closestWest.gap) {
+        closestWest = { ...entry, gap };
+      }
+    } else if (minX >= MIRADOR_PORTAL_HALF_W - 1e-4) {
+      const gap = minX - MIRADOR_PORTAL_HALF_W;
+      if (!closestEast || gap < closestEast.gap) {
+        closestEast = { ...entry, gap };
+      }
+    }
+  }
+
+  if (
+    !trimmedWest &&
+    closestWest &&
+    closestWest.gap > MIRADOR_FLANK_GAP_EPS &&
+    closestWest.gap <= MIRADOR_FLANK_GAP_MAX
+  ) {
+    const { node, minX, span } = closestWest;
+    const targetSpan = -MIRADOR_PORTAL_HALF_W - minX;
+    const ratio = targetSpan / span;
+    node.position.x = minX + (node.position.x - minX) * ratio;
+    node.scale.x *= ratio;
+    node.updateMatrix();
+    trimmedRails += 1;
+  }
+  if (
+    !trimmedEast &&
+    closestEast &&
+    closestEast.gap > MIRADOR_FLANK_GAP_EPS &&
+    closestEast.gap <= MIRADOR_FLANK_GAP_MAX
+  ) {
+    const { node, maxX, span } = closestEast;
+    const targetSpan = maxX - MIRADOR_PORTAL_HALF_W;
+    const ratio = targetSpan / span;
+    node.position.x = maxX - (maxX - node.position.x) * ratio;
+    node.scale.x *= ratio;
+    node.updateMatrix();
+    trimmedRails += 1;
+  }
 
   for (const node of blockingSpires) {
     const parent = node.parent;

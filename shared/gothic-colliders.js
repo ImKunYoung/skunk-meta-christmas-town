@@ -511,6 +511,8 @@ function deriveGothicStaircase(def, out) {
   const rise = finiteOr(def.rise, 3.6);
   const topFloor = floor + rise;
   const landingDepth = Math.max(0, finiteOr(def.landingDepth, 1.6));
+  const bottomLandingDepth = Math.max(0, finiteOr(def.bottomLandingDepth, landingDepth));
+  const topLandingDepth = Math.max(0, finiteOr(def.topLandingDepth, landingDepth));
   const railThickness = positiveOr(def.railThickness, 0.28);
   const railHeight = positiveOr(def.railHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
   const region = regionNameFor(def, 'gothic-staircase');
@@ -528,7 +530,10 @@ function deriveGothicStaircase(def, out) {
   out.quads.push([region, ax, ay, bx, by, qcx, qcy, dx, dy, floor, topFloor]);
 
   // Optional bottom and top flat landings aligned to the staircase ends.
-  if (landingDepth > 0) {
+  // The bottom landing has no side balustrades and spans the full slab width
+  // (halfW + railThickness) so adjacent rampart walkways meet it without a seam.
+  if (bottomLandingDepth > 0) {
+    const bottomHalfW = halfW + railThickness;
     pushLocalWalkSurface(
       out.walks,
       out.quads,
@@ -537,12 +542,14 @@ function deriveGothicStaircase(def, out) {
       north,
       cosY,
       sinY,
-      -halfW,
-      halfW,
-      -halfRun - landingDepth,
+      -bottomHalfW,
+      bottomHalfW,
+      -halfRun - bottomLandingDepth,
       -halfRun,
       floor,
     );
+  }
+  if (topLandingDepth > 0) {
     pushLocalWalkSurface(
       out.walks,
       out.quads,
@@ -554,7 +561,7 @@ function deriveGothicStaircase(def, out) {
       -halfW,
       halfW,
       halfRun,
-      halfRun + landingDepth,
+      halfRun + topLandingDepth,
       topFloor,
     );
   }
@@ -578,7 +585,7 @@ function deriveGothicStaircase(def, out) {
       minH,
       maxH,
     );
-    if (landingDepth > 0) {
+    if (topLandingDepth > 0) {
       pushLocalBox(
         out.boxes,
         out.obbs,
@@ -587,9 +594,9 @@ function deriveGothicStaircase(def, out) {
         cosY,
         sinY,
         side * railOffset,
-        halfRun + landingDepth * 0.5,
+        halfRun + topLandingDepth * 0.5,
         railThickness * 0.5,
-        landingDepth * 0.5,
+        topLandingDepth * 0.5,
         topFloor,
         topFloor + railHeight,
       );
