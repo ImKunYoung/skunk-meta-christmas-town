@@ -475,3 +475,252 @@ test('buildWizardingVillageModules produces zero coplanar near-LOD triangle pair
     `expected zero coplanar near-LOD triangle pairs (area >= ${MIN_OVERLAP_AREA} m², Δd <= ${MAX_PLANE_DELTA} m), found ${coplanarPairs.length}: ${JSON.stringify(coplanarPairs.slice(0, 5))}`,
   );
 });
+
+function obbCorners2D(cx, cn, yaw, halfX, halfN) {
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  return [
+    [-halfX, -halfN],
+    [halfX, -halfN],
+    [halfX, halfN],
+    [-halfX, halfN],
+  ].map(([lx, ln]) => [cx + lx * cosY - ln * sinY, cn + lx * sinY + ln * cosY]);
+}
+
+function satSeparation2D(polyA, polyB) {
+  let maxSep = -Infinity;
+  for (const poly of [polyA, polyB]) {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const ex = b[0] - a[0];
+      const en = b[1] - a[1];
+      const len = Math.hypot(ex, en);
+      if (len < 1e-9) continue;
+      const nx = -en / len;
+      const nn = ex / len;
+      let minA = Infinity;
+      let maxA = -Infinity;
+      for (const p of polyA) {
+        const d = p[0] * nx + p[1] * nn;
+        if (d < minA) minA = d;
+        if (d > maxA) maxA = d;
+      }
+      let minB = Infinity;
+      let maxB = -Infinity;
+      for (const p of polyB) {
+        const d = p[0] * nx + p[1] * nn;
+        if (d < minB) minB = d;
+        if (d > maxB) maxB = d;
+      }
+      const sep = Math.max(minA - maxB, minB - maxA);
+      if (sep > maxSep) maxSep = sep;
+    }
+  }
+  return maxSep;
+}
+
+function pointToSegmentDist2D(px, pn, ax, an, bx, bn) {
+  const dx = bx - ax;
+  const dn = bn - an;
+  const len2 = dx * dx + dn * dn;
+  const t = len2 > 1e-9 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pn - an) * dn) / len2)) : 0;
+  return Math.hypot(px - (ax + t * dx), pn - (an + t * dn));
+}
+
+test('wizarding storefronts clear street curbs and square parapets with open square facades and cliff safety', () => {
+  const streetDef = district.wizardingModules.find((m) => m.id === 'wizarding-high-street');
+  const squareDef = district.wizardingModules.find((m) => m.id === 'wizarding-village-square');
+  const storefronts = district.wizardingModules.filter((m) => m.kind === 'crooked-storefront');
+  assert.ok(streetDef && squareDef, 'expected wizarding-high-street and wizarding-village-square');
+  assert.equal(storefronts.length, 11, 'expected 11 crooked-storefront modules');
+
+  // Collect all street curb stone & timber coping OBBs matching buildCobbleStreet
+  const masonryObstacles = [];
+  const halfStreetW = streetDef.width * 0.5;
+  const curbT = streetDef.curbThickness ?? WIZARDING_CLEARANCE.CURB_THICKNESS;
+  const curbOuterDist = halfStreetW + curbT;
+  const pts = streetDef.points;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const dx = p1[0] - p0[0];
+    const dn = p1[1] - p0[1];
+    const segLen = Math.hypot(dx, dn);
+    const segYaw = Math.atan2(-dx / segLen, dn / segLen);
+    const midX = (p0[0] + p1[0]) * 0.5;
+    const midN = (p0[1] + p1[1]) * 0.5;
+    const cosY = Math.cos(segYaw);
+    const sinY = Math.sin(segYaw);
+    const curbOffset = halfStreetW + curbT * 0.5;
+    for (const side of [-1, 1]) {
+      const bx = midX + side * curbOffset * cosY;
+      const bn = midN + side * curbOffset * sinY;
+      masonryObstacles.push({
+        label: `curb-${i}-${side}`,
+        stone: obbCorners2D(bx, bn, segYaw, curbT * 0.5, (segLen + 0.28) * 0.5),
+        coping: obbCorners2D(bx, bn, segYaw, (curbT + 0.1) * 0.5, (segLen + 0.3) * 0.5),
+      });
+    }
+  }
+
+  // Collect all village-square split parapet stone & coping OBBs matching buildVillageSquare
+  const sqHalfW = squareDef.width * 0.5;
+  const sqHalfD = squareDef.depth * 0.5;
+  const wallT = squareDef.parapetThickness ?? WIZARDING_CLEARANCE.PARAPET_THICKNESS;
+  const parapetSpecs = [
+    ['north', 'x', sqHalfD + wallT * 0.5, sqHalfW + wallT, squareDef.northOpening ?? 0],
+    ['south', 'x', -(sqHalfD + wallT * 0.5), sqHalfW + wallT, squareDef.southOpening ?? 0],
+    ['east', 'n', sqHalfW + wallT * 0.5, sqHalfD, squareDef.eastOpening ?? 0],
+    ['west', 'n', -(sqHalfW + wallT * 0.5), sqHalfD, squareDef.westOpening ?? 0],
+  ];
+  const squareParapets = [];
+  for (const [sideName, axis, fixedCoord, spanHalf, opening] of parapetSpecs) {
+    const halfOpen = opening > 0 ? Math.min(spanHalf - 0.5, opening * 0.5) : 0;
+    const segments =
+      halfOpen > 0
+        ? [
+            [-spanHalf, -halfOpen],
+            [halfOpen, spanHalf],
+          ]
+        : [[-spanHalf, spanHalf]];
+    for (const [a, b] of segments) {
+      const segLen = b - a;
+      if (segLen <= 0.1) continue;
+      const mid = (a + b) * 0.5;
+      const wx = squareDef.x + (axis === 'x' ? mid : fixedCoord);
+      const wn = squareDef.north + (axis === 'x' ? fixedCoord : mid);
+      const sx = axis === 'x' ? segLen : wallT;
+      const sn = axis === 'x' ? wallT : segLen;
+      const entry = {
+        label: `parapet-${sideName}[${a.toFixed(1)},${b.toFixed(1)}]`,
+        stone: obbCorners2D(wx, wn, 0, sx * 0.5, sn * 0.5),
+        coping: obbCorners2D(wx, wn, 0, (sx + 0.08) * 0.5, (sn + 0.08) * 0.5),
+      };
+      masonryObstacles.push(entry);
+      squareParapets.push(entry);
+    }
+  }
+
+  // 1. Every storefront bay window and timber sill must clear all curbs and parapets
+  for (const shop of storefronts) {
+    const cosY = Math.cos(shop.yaw);
+    const sinY = Math.sin(shop.yaw);
+    const frontLn = shop.depth * 0.5;
+    const bayW = Math.min(shop.width * 0.48, 2.8);
+    const bayD = 0.6;
+    const bayLx = -shop.width * 0.16;
+    const bayLn = frontLn + bayD * 0.45;
+    const bwx = shop.x + bayLx * cosY - bayLn * sinY;
+    const bwn = shop.north + bayLx * sinY + bayLn * cosY;
+    const sillPoly = obbCorners2D(bwx, bwn, shop.yaw, (bayW + 0.18) * 0.5, (bayD + 0.14) * 0.5);
+
+    for (const obs of masonryObstacles) {
+      const stoneSep = satSeparation2D(sillPoly, obs.stone);
+      const copingSep = satSeparation2D(sillPoly, obs.coping);
+      assert.ok(
+        stoneSep > 0,
+        `expected ${shop.id} timber sill to clear ${obs.label} stone (sep=${stoneSep.toFixed(4)}m)`,
+      );
+      assert.ok(
+        copingSep > 0,
+        `expected ${shop.id} timber sill to clear ${obs.label} coping (sep=${copingSep.toFixed(4)}m)`,
+      );
+    }
+
+    // High-street front brick faces must sit >= 0.70 m behind the outer curb face
+    if (!shop.id.includes('square')) {
+      let minBrickDist = Infinity;
+      for (const lx of [-shop.width * 0.5, 0, shop.width * 0.5]) {
+        const fx = shop.x + lx * cosY - frontLn * sinY;
+        const fn = shop.north + lx * sinY + frontLn * cosY;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const d = pointToSegmentDist2D(
+            fx,
+            fn,
+            pts[i][0],
+            pts[i][1],
+            pts[i + 1][0],
+            pts[i + 1][1],
+          );
+          if (d < minBrickDist) minBrickDist = d;
+        }
+      }
+      assert.ok(
+        minBrickDist - curbOuterDist >= 0.7,
+        `expected ${shop.id} front brick face >= 0.70m behind outer curb (${(minBrickDist - curbOuterDist).toFixed(4)}m)`,
+      );
+    }
+  }
+
+  // 2. Square parapet openings match the 3 square shop widths and leave clear sightlines to doors
+  const squareShops = [
+    {
+      id: 'wizarding-square-shop-west',
+      openingKey: 'westOpening',
+      insidePos: [squareDef.x - sqHalfW + 0.6, squareDef.north],
+      outsidePos: [squareDef.x - sqHalfW - 0.3, squareDef.north],
+    },
+    {
+      id: 'wizarding-square-shop-north',
+      openingKey: 'northOpening',
+      insidePos: [squareDef.x, squareDef.north + sqHalfD - 0.6],
+      outsidePos: [squareDef.x, squareDef.north + sqHalfD + 0.3],
+    },
+    {
+      id: 'wizarding-square-shop-south',
+      openingKey: 'southOpening',
+      insidePos: [squareDef.x, squareDef.north - sqHalfD + 0.6],
+      outsidePos: [squareDef.x, squareDef.north - sqHalfD - 0.3],
+    },
+  ];
+
+  for (const spec of squareShops) {
+    const shop = storefronts.find((m) => m.id === spec.id);
+    assert.ok(shop, `expected ${spec.id} in district.wizardingModules`);
+    assert.equal(
+      squareDef[spec.openingKey],
+      shop.width,
+      `expected wizarding-village-square.${spec.openingKey} (${squareDef[spec.openingKey]}) to match ${shop.id} width (${shop.width})`,
+    );
+
+    // Door sightline corridor from inside the plaza edge to the shop door must not hit any parapet
+    const cosY = Math.cos(shop.yaw);
+    const sinY = Math.sin(shop.yaw);
+    const doorLx = shop.width * 0.28;
+    const doorLn = shop.depth * 0.5 + 0.05;
+    const doorX = shop.x + doorLx * cosY - doorLn * sinY;
+    const doorN = shop.north + doorLx * sinY + doorLn * cosY;
+    const plazaX = shop.x + doorLx * cosY - (shop.depth * 0.5 + 2.0) * sinY;
+    const plazaN = shop.north + doorLx * sinY + (shop.depth * 0.5 + 2.0) * cosY;
+    const midX = (doorX + plazaX) * 0.5;
+    const midN = (doorN + plazaN) * 0.5;
+    const sightLen = Math.hypot(plazaX - doorX, plazaN - doorN);
+    const doorCorridor = obbCorners2D(midX, midN, shop.yaw, 0.59, sightLen * 0.5);
+    for (const p of squareParapets) {
+      assert.ok(
+        satSeparation2D(doorCorridor, p.coping) > 0,
+        `expected unobstructed sightline to ${shop.id} door past ${p.label}`,
+      );
+    }
+
+    // 3. Cliff-edge safety: standable inside the square opening, blocked stepping past the edge
+    const [ix, inorth] = spec.insidePos;
+    const [ox, onorth] = spec.outsidePos;
+    assert.equal(
+      canStand(ix, inorth, 8.1),
+      true,
+      `expected standable plaza edge in front of ${shop.id} at (${ix}, ${inorth})`,
+    );
+    assert.equal(
+      canStand(ox, onorth, 8.1),
+      false,
+      `expected cliff-edge outside ${shop.id} opening to be non-standable at (${ox}, ${onorth})`,
+    );
+    assert.equal(
+      moveFloor(ix, inorth, ox, onorth, 8.1),
+      undefined,
+      `expected moveFloor to prevent walking off cliff edge at ${shop.id} opening`,
+    );
+  }
+});
