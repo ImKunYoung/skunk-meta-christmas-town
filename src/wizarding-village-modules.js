@@ -1626,7 +1626,6 @@ export function buildWizardingVillageModules(scene, moduleDefs = [], options = {
     statsEntryKey: 'modules',
     emissiveMaterialKeys: WIZARDING_EMISSIVE_MATERIALS,
     emissiveShader: WIZARDING_EMISSIVE_SHADER,
-    fresnelRimPreset: null,
     resolveLodDistances: resolveWizardingLodDistances,
     lodMoveThresholdSq: 0,
     trackTriangles: true,

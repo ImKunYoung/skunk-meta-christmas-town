@@ -13,6 +13,7 @@ import {
   WIZARDING_MODULE_KINDS,
 } from '../shared/wizarding-colliders.js';
 import { buildElevationMapGeometry, classifyElevationTier } from '../src/district-map-elevation.js';
+import { buildFresnelRimCacheKey, FRESNEL_RIM_PRESETS } from '../src/fresnel-rim.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
 import {
@@ -241,7 +242,9 @@ test('src/wizarding-village-modules.js stays within isolated render budgets, sup
     `wizarding sharedMaterials (${stats.sharedMaterials}) must stay <= ${WIZARDING_MATERIAL_CEILING}`,
   );
 
-  // Verify shared spatial runtime preserves chunk naming, shadow flags, emissive fog tag, and no Fresnel rim
+  // Verify shared spatial runtime preserves chunk naming, shadow flags, emissive fog tag, and architectural Fresnel rim
+  const archRimKey = buildFresnelRimCacheKey(FRESNEL_RIM_PRESETS.architecture);
+  const uniqueMaterials = new Set();
   let emissiveMatFound = false;
   for (const child of runtime.group.children) {
     assert.ok(child.isBatchedMesh, 'expected BatchedMesh children in WizardingVillageModules');
@@ -254,10 +257,15 @@ test('src/wizarding-village-modules.js stays within isolated render budgets, sup
     assert.equal(child.receiveShadow, false, 'wizarding chunk must have receiveShadow === false');
     const cacheKey = child.material.customProgramCacheKey?.() ?? '';
     assert.equal(
-      cacheKey.includes('coco-fresnel-rim'),
-      false,
-      'wizarding village must keep fresnelRimPreset: null',
+      child.material.userData?.fresnelRimApplied,
+      true,
+      'wizarding village material must apply architectural Fresnel rim',
     );
+    assert.ok(
+      cacheKey.includes(archRimKey),
+      `wizarding village material cache key "${cacheKey}" must include "${archRimKey}"`,
+    );
+    uniqueMaterials.add(child.material);
     if (child.material.userData?.wizardingBatchedEmissiveApplied) {
       emissiveMatFound = true;
       assert.equal(
@@ -272,6 +280,31 @@ test('src/wizarding-village-modules.js stays within isolated render budgets, sup
     }
   }
   assert.equal(emissiveMatFound, true, 'expected bay-window-glow emissive material in chunks');
+  for (const mat of uniqueMaterials) {
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    mat.onBeforeCompile(shader, null);
+    const rimMatches = shader.fragmentShader.match(/outgoingLight \+= cocoRimRadiance;/g) ?? [];
+    assert.equal(
+      rimMatches.length,
+      1,
+      'each wizarding village material must inject Fresnel rim exactly once',
+    );
+    const rimIdx = shader.fragmentShader.indexOf('outgoingLight += cocoRimRadiance;');
+    const opaqueIdx = shader.fragmentShader.indexOf('#include <opaque_fragment>');
+    const fogIdx = shader.fragmentShader.indexOf('atmosFogColor');
+    assert.ok(
+      rimIdx !== -1 && opaqueIdx !== -1 && rimIdx < opaqueIdx,
+      'Fresnel rim must be injected before #include <opaque_fragment>',
+    );
+    assert.ok(
+      fogIdx !== -1 && rimIdx < fogIdx,
+      'Fresnel rim must be injected before atmospheric fog attenuation',
+    );
+  }
 
   // Atmosphere zones (floating candles + ambient sparkle particles)
   const zones = deriveWizardingAtmosphereZones(district.wizardingModules);
