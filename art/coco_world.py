@@ -1510,24 +1510,24 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         {
             'id': 'gothic-stair-west', 'kind': 'gothic-staircase',
             'x': -13.5, 'north': 584.8, 'floor': 18.9, 'width': 3.0, 'run': 9.6,
-            'rise': 4.8, 'landingDepth': 2.0, 'pierBase': -20.25,
+            'rise': 4.8, 'landingDepth': 1.4, 'pierBase': -20.25,
             'glassColor': '#ffd27d', 'region': 'Escalera Oeste',
         },
         {
             'id': 'gothic-stair-east', 'kind': 'gothic-staircase',
             'x': 13.5, 'north': 584.8, 'floor': 18.9, 'width': 3.0, 'run': 9.6,
-            'rise': 4.8, 'landingDepth': 2.0, 'pierBase': -20.25,
+            'rise': 4.8, 'landingDepth': 1.4, 'pierBase': -20.25,
             'glassColor': '#ffd27d', 'region': 'Escalera Este',
         },
         {
             'id': 'gothic-gallery-west', 'kind': 'ribbed-corridor',
-            'x': -13.5, 'north': 599.2, 'floor': 23.7, 'width': 3.6, 'length': 16.4,
+            'x': -13.5, 'north': 598.66, 'floor': 23.7, 'width': 3.6, 'length': 15.32,
             'height': 4.8, 'openArcade': True, 'pierBase': -20.25,
             'glassColor': '#d9487b', 'region': 'Galería Oeste',
         },
         {
             'id': 'gothic-gallery-east', 'kind': 'ribbed-corridor',
-            'x': 13.5, 'north': 599.2, 'floor': 23.7, 'width': 3.6, 'length': 16.4,
+            'x': 13.5, 'north': 598.66, 'floor': 23.7, 'width': 3.6, 'length': 15.32,
             'height': 4.8, 'openArcade': True, 'pierBase': -20.25,
             'glassColor': '#5c8cff', 'region': 'Galería Este',
         },
@@ -1595,22 +1595,22 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
         {
             'id': 'gothic-window-w1', 'kind': 'stained-glass-window',
-            'x': -18.4, 'north': 558, 'floor': 18.9, 'yaw': 1.5708,
+            'x': -18.28, 'north': 558, 'floor': 20.25, 'yaw': 1.5708,
             'width': 3.0, 'height': 5.2, 'glassColor': '#d9487b', 'secondaryColor': '#5c8cff',
         },
         {
             'id': 'gothic-window-w2', 'kind': 'stained-glass-window',
-            'x': -18.4, 'north': 570, 'floor': 18.9, 'yaw': 1.5708,
+            'x': -18.28, 'north': 570, 'floor': 20.25, 'yaw': 1.5708,
             'width': 3.0, 'height': 5.2, 'glassColor': '#5c8cff', 'secondaryColor': '#ffd27d',
         },
         {
             'id': 'gothic-window-e1', 'kind': 'stained-glass-window',
-            'x': 18.4, 'north': 558, 'floor': 18.9, 'yaw': -1.5708,
+            'x': 18.28, 'north': 558, 'floor': 20.25, 'yaw': -1.5708,
             'width': 3.0, 'height': 5.2, 'glassColor': '#5c8cff', 'secondaryColor': '#d9487b',
         },
         {
             'id': 'gothic-window-e2', 'kind': 'stained-glass-window',
-            'x': 18.4, 'north': 570, 'floor': 18.9, 'yaw': -1.5708,
+            'x': 18.28, 'north': 570, 'floor': 20.25, 'yaw': -1.5708,
             'width': 3.0, 'height': 5.2, 'glassColor': '#d9487b', 'secondaryColor': '#ffd27d',
         },
     ])
