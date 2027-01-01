@@ -2754,6 +2754,11 @@ html[lang="ko"] .route-waypoint {
     min-height: var(--touch-min);
     justify-content: center;
   }
+  .spotlight-leave-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 6px 12px;
+  }
   .hud-room-switcher summary {
     padding: 0 8px;
     gap: 5px;

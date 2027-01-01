@@ -4,6 +4,7 @@ import {
   resolveSpotlightVoiceZone,
   SILENT_METRES,
 } from '../shared/voice.js';
+import { setElementHidden } from './focus.js';
 import { localizeSpot, t } from './i18n-core.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
 
@@ -13,6 +14,8 @@ export function createVoiceZoneShellController({
   spotlightBadgeEl = null,
   spotlightLabelEl = null,
   spotlightLeaveButtonEl = null,
+  spotlightLeaveFocusCandidates = [],
+  spotlightLeaveFocusFallback = null,
   voiceRangeHintEl = null,
   announcer = null,
   t: translate = t,
@@ -60,8 +63,22 @@ export function createVoiceZoneShellController({
     if (labelEl) {
       labelEl.textContent = zone ? translate('voice.privateZoneBadge', { name: zoneName }) : '';
     }
+    const showLeaveSpotlight = !zone && broadcastMode === 'spotlight';
+    if (spotlightLeaveButtonEl) {
+      setElementHidden(spotlightLeaveButtonEl, !showLeaveSpotlight, {
+        doc: spotlightLeaveButtonEl.ownerDocument ?? null,
+        candidates: spotlightLeaveFocusCandidates,
+        fallback: spotlightLeaveFocusFallback,
+      });
+      spotlightLeaveButtonEl.textContent = translate('voice.leaveSpotlight');
+      spotlightLeaveButtonEl.setAttribute('aria-label', translate('voice.leaveSpotlightAria'));
+    }
     if (spotlightBadgeEl) {
-      spotlightBadgeEl.hidden = !showSpotlightBadge;
+      setElementHidden(spotlightBadgeEl, !showSpotlightBadge, {
+        doc: spotlightBadgeEl.ownerDocument ?? null,
+        candidates: spotlightLeaveFocusCandidates,
+        fallback: spotlightLeaveFocusFallback,
+      });
       if (hasBroadcast) {
         spotlightBadgeEl.dataset.mode = broadcastMode;
         delete spotlightBadgeEl.dataset.zoneId;
@@ -83,18 +100,6 @@ export function createVoiceZoneShellController({
         : !zone && spotlightZone
           ? translate('voice.spotlightZoneBadge', { name: spotlightName })
           : '';
-    }
-    if (spotlightLeaveButtonEl) {
-      const showLeaveSpotlight = !zone && broadcastMode === 'spotlight';
-      if (
-        !showLeaveSpotlight &&
-        spotlightLeaveButtonEl.ownerDocument?.activeElement === spotlightLeaveButtonEl
-      ) {
-        spotlightLeaveButtonEl.blur?.();
-      }
-      spotlightLeaveButtonEl.hidden = !showLeaveSpotlight;
-      spotlightLeaveButtonEl.textContent = translate('voice.leaveSpotlight');
-      spotlightLeaveButtonEl.setAttribute('aria-label', translate('voice.leaveSpotlightAria'));
     }
     if (currentVoiceRangeHintEl) {
       currentVoiceRangeHintEl.textContent = zone
