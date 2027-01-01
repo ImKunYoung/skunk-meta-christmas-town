@@ -646,7 +646,7 @@ function snapAvatarMotion(state) {
   state.stride = 0;
 }
 
-function stepAvatarMotion(
+export function stepAvatarMotion(
   state,
   dt,
   now,
@@ -674,7 +674,7 @@ function stepAvatarMotion(
   if (Math.abs(state.targetY - state.y) < POS_EPSILON) state.y = state.targetY;
   if (Math.abs(state.targetZ - state.z) < POS_EPSILON) state.z = state.targetZ;
   const speed = dt ? (Math.hypot(dx, dz) * follow) / dt : 0;
-  const moving = Math.min(1, speed / 2.8);
+  const moving = state.riding ? 0 : Math.min(1, speed / 2.8);
   state.pace += (moving - state.pace) * paceFollow;
   if (Math.abs(moving - state.pace) < PACE_EPSILON) {
     state.pace = moving < PACE_EPSILON ? 0 : moving;
@@ -850,6 +850,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       targetZ: -player.north,
       targetAngle: player.angle,
       sitting: isSitting,
+      riding: Boolean(player.riding),
       sitBlend: isSitting ? 1 : 0,
       sitDrop: normalizeSitDrop(player.sitDrop, SIT_BODY_DROP),
       stride: 0,
@@ -950,22 +951,24 @@ export function createCharacterSystem(scene, names, options = {}) {
     ensureBatchCapacity();
 
     return {
-      update({ x, north, floor, angle: heading, sitting, sitDrop }) {
+      update({ x, north, floor, angle: heading, sitting, sitDrop, riding }) {
         actor.targetX = x;
         actor.targetY = floor;
         actor.targetZ = -north;
         actor.targetAngle = heading;
         actor.sitting = Boolean(sitting);
+        actor.riding = Boolean(riding);
         if (actor.sitting) {
           actor.sitDrop = normalizeSitDrop(sitDrop, SIT_BODY_DROP);
         }
       },
-      snap({ x, north, floor, angle: heading, sitting, sitDrop }) {
+      snap({ x, north, floor, angle: heading, sitting, sitDrop, riding }) {
         if (Number.isFinite(x)) actor.targetX = x;
         if (Number.isFinite(floor)) actor.targetY = floor;
         if (Number.isFinite(north)) actor.targetZ = -north;
         if (Number.isFinite(heading)) actor.targetAngle = heading;
         if (sitting !== undefined) actor.sitting = Boolean(sitting);
+        if (riding !== undefined) actor.riding = Boolean(riding);
         if (actor.sitting) {
           actor.sitDrop = normalizeSitDrop(sitDrop, SIT_BODY_DROP);
         }
@@ -1225,8 +1228,8 @@ export function createCharacterSystem(scene, names, options = {}) {
           actor,
           dt,
           now,
-          follow,
-          turnFollow,
+          isLocal ? 1 : follow,
+          isLocal ? 1 : turnFollow,
           paceFollow,
           sitFollow,
           reducedMotion,
@@ -1458,7 +1461,8 @@ export function createCharacterSystem(scene, names, options = {}) {
   };
 }
 
-export function createCharacter(scene, names, player) {
+export function createCharacter(scene, names, player, options = {}) {
+  const isLocal = Boolean(options?.isLocal);
   const { fabric: fabricPbr } = getCharacterPbrTextures();
   const coat = applyFresnelRimShader(
     applyAtmosphericFogShader(
@@ -1570,6 +1574,7 @@ export function createCharacter(scene, names, player) {
     targetZ: -player.north,
     targetAngle: player.angle,
     sitting: initialSitting,
+    riding: Boolean(player.riding),
     sitBlend: initialSitting ? 1 : 0,
     sitDrop: normalizeSitDrop(player.sitDrop, SIT_BODY_DROP),
     stride: 0,
@@ -1621,22 +1626,24 @@ export function createCharacter(scene, names, player) {
   }
 
   return {
-    update({ x, north, floor, angle: heading, sitting, sitDrop }) {
+    update({ x, north, floor, angle: heading, sitting, sitDrop, riding }) {
       motion.targetX = x;
       motion.targetY = floor;
       motion.targetZ = -north;
       motion.targetAngle = heading;
       motion.sitting = Boolean(sitting);
+      motion.riding = Boolean(riding);
       if (motion.sitting) {
         motion.sitDrop = normalizeSitDrop(sitDrop, SIT_BODY_DROP);
       }
     },
-    snap({ x, north, floor, angle: heading, sitting, sitDrop }) {
+    snap({ x, north, floor, angle: heading, sitting, sitDrop, riding }) {
       if (Number.isFinite(x)) motion.targetX = x;
       if (Number.isFinite(floor)) motion.targetY = floor;
       if (Number.isFinite(north)) motion.targetZ = -north;
       if (Number.isFinite(heading)) motion.targetAngle = heading;
       if (sitting !== undefined) motion.sitting = Boolean(sitting);
+      if (riding !== undefined) motion.riding = Boolean(riding);
       if (motion.sitting) {
         motion.sitDrop = normalizeSitDrop(sitDrop, SIT_BODY_DROP);
       }
@@ -1677,8 +1684,8 @@ export function createCharacter(scene, names, player) {
       }
 
       const now = performance.now();
-      const follow = 1 - Math.exp(-dt * 17);
-      const turnFollow = 1 - Math.exp(-dt * 16);
+      const follow = isLocal ? 1 : 1 - Math.exp(-dt * 17);
+      const turnFollow = isLocal ? 1 : 1 - Math.exp(-dt * 16);
       const paceFollow = 1 - Math.exp(-dt * 13);
       const sitFollow = 1 - Math.exp(-dt * 10);
       stepAvatarMotion(

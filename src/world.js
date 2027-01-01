@@ -238,7 +238,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
     localAvatar?.dispose();
     localAvatar = actors?.createLocalAvatar
       ? actors.createLocalAvatar(player)
-      : characterModule.createCharacter(scene, names, player);
+      : characterModule.createCharacter(scene, names, player, { isLocal: true });
   }
 
   function syncLocalVisible(visible, opts = LOCAL_VISIBILITY_OPTIONS) {
@@ -246,13 +246,16 @@ export function createLazyCharacterController(scene, names, options = {}) {
     localAvatar.setVisible(lastLocalVisible, opts);
   }
 
-  function updateLocalPendingPosition(player, sitting) {
+  function updateLocalPendingPosition(player, sitting, riding) {
     if (!pendingLocal || !player) return;
     pendingLocal.player.x = player.x;
     pendingLocal.player.north = player.north;
     pendingLocal.player.floor = player.floor;
     pendingLocal.player.angle = player.angle;
     pendingLocal.player.sitting = Boolean(sitting);
+    if (riding !== undefined) {
+      pendingLocal.player.riding = Boolean(riding);
+    }
     if (Number.isFinite(player.sitDrop)) {
       pendingLocal.player.sitDrop = player.sitDrop;
     } else {
@@ -610,10 +613,11 @@ export function createLazyCharacterController(scene, names, options = {}) {
       player,
       showLocal,
       localUpdate,
+      visualFloor = player?.floor,
     ) {
       if (!localAvatar) {
         if (player) {
-          updateLocalPendingPosition(player, localUpdate.sitting);
+          updateLocalPendingPosition(player, localUpdate.sitting, localUpdate.riding);
         }
         return;
       }
@@ -624,7 +628,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
       }
       localUpdate.x = player.x;
       localUpdate.north = player.north;
-      localUpdate.floor = player.floor;
+      localUpdate.floor = Number.isFinite(visualFloor) ? visualFloor : player.floor;
       localUpdate.angle = player.angle;
       localAvatar.update(localUpdate);
       if (lastLocalVisible !== true) syncLocalVisible(true);
@@ -1723,6 +1727,7 @@ export function createWorld(canvas, names, initialGraphics) {
     angle: 0,
     sitting: false,
     sitDrop: null,
+    riding: false,
   };
   let cameraMode = 'first-person';
   let selfieOrbit = false;
@@ -2854,13 +2859,14 @@ export function createWorld(canvas, names, initialGraphics) {
       alebrijes?.update(ambientTime, dt);
 
       let showLocal = false;
+      let visualFloor = Number.NaN;
       if (player) {
         screens.setViewer(player);
         const { x, north, floor } = player;
         displayFloor = stepDisplayFloor(displayFloor, floor, dt, {
           reducedMotion: reducedMotionActive,
         });
-        const visualFloor = Number.isFinite(displayFloor) ? displayFloor : floor;
+        visualFloor = Number.isFinite(displayFloor) ? displayFloor : floor;
         const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
         eyeHeight += (goalEye - eyeHeight) * expSmoothingFactor(dt, 7);
         const eye = visualFloor + eyeHeight;
@@ -3026,6 +3032,7 @@ export function createWorld(canvas, names, initialGraphics) {
         const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
         localAvatarUpdate.sitting = sitting;
         localAvatarUpdate.sitDrop = sitting ? (sittingDrop ?? player?.sitDrop ?? null) : null;
+        localAvatarUpdate.riding = riding;
         characters.animateLocal(
           camera,
           width,
@@ -3035,6 +3042,7 @@ export function createWorld(canvas, names, initialGraphics) {
           player,
           showLocal,
           localAvatarUpdate,
+          visualFloor,
         );
         const haloVisible = shouldShowVoiceRangeHalo({
           micState: voiceRangeState.micState,
