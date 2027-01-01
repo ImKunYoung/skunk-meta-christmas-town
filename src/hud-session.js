@@ -3351,6 +3351,7 @@ export function createHudSession(bridge) {
             },
             announcePresenceStatus,
             announceProfileSaved,
+            announcer,
             getSelf: () => self,
             getQuietMode: () => quietMode,
             getStatusDuration: () => selectedStatusDuration,

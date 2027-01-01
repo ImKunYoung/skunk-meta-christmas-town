@@ -15,7 +15,7 @@ import {
 } from '../shared/profile.js';
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
 import { formatCooldownClock } from './cooldown-clock.js';
-import { setFieldErrorState } from './field-error.js';
+import { setFieldErrorState, syncAriaDescribedByToken } from './field-error.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
 import { createSettingsTabsController } from './hud-controls.js';
 import { createHudRosterUiController } from './hud-roster-ui.js';
@@ -3108,6 +3108,7 @@ export function createHudRoomPopoverController(bridge) {
     clearProfileSaveState = null,
     announcePresenceStatus,
     announceProfileSaved = null,
+    announcer: bridgeAnnouncer = null,
     getSelf,
     getQuietMode,
     getStatusDuration = () => 'none',
@@ -3115,6 +3116,7 @@ export function createHudRoomPopoverController(bridge) {
     rosterBridge,
     switcherBridge,
   } = bridge;
+  const announcer = bridgeAnnouncer ?? switcherBridge?.announcer ?? rosterBridge?.announcer ?? null;
 
   const popoverEl = mountRoomSwitcherPopover(hudRoomSwitcher);
   if (popoverEl && getLocale() !== 'en') {
@@ -3234,6 +3236,17 @@ export function createHudRoomPopoverController(bridge) {
     setStatusDuration(statusAutoClear.value || 'none');
     const nextStatusExpiresAt = computeStatusExpiresAt(getStatusDuration());
     sendPresenceStatus(self.status, false, { statusExpiresAt: nextStatusExpiresAt });
+    const nextHint = statusExpiryHint?.hidden
+      ? ''
+      : String(statusExpiryHint?.textContent ?? '').trim();
+    if (nextHint) {
+      announcer?.announcePolite?.(nextHint, {
+        dedupeKey: 'status-auto-clear',
+        forceRepeat: true,
+      });
+    } else {
+      announcer?.resetKey?.('status-auto-clear');
+    }
   });
   function resolveStatusExpiresAtForEdit(
     self,
@@ -3615,6 +3628,7 @@ export function createHudRoomPopoverController(bridge) {
       if (statusExpiryHint.textContent !== nextHint) {
         statusExpiryHint.textContent = nextHint;
       }
+      syncAriaDescribedByToken(statusAutoClear, 'status-expiry-hint', Boolean(nextHint));
     }
   }
 
