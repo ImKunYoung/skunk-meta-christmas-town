@@ -1,3 +1,4 @@
+import { spots } from '../shared/navigation.js';
 import {
   isStatusExpired,
   normalizeCustomStatusEmoji,
@@ -36,9 +37,14 @@ export const SESSION_PREFERENCE_STORAGE_KEYS = {
   profileBio: 'coco.profileBio',
   profileLinks: 'coco.profileLinks',
   touchMode: 'coco.touchMode',
+  homeSpotId: 'coco.homeSpotId',
   recentRooms: SAVED_ROOM_STORAGE_KEYS.recentRooms,
   favoriteRooms: SAVED_ROOM_STORAGE_KEYS.favoriteRooms,
 };
+
+const VALID_HOME_SPOT_IDS = new Set(
+  spots.map((spot) => spot?.id).filter((id) => typeof id === 'string' && id.length > 0),
+);
 
 export const DEFAULT_QUIET_MODE = false;
 export const DEFAULT_PRESENCE_STATUS = 'active';
@@ -49,6 +55,7 @@ export const DEFAULT_PROFILE_ROLE = '';
 export const DEFAULT_PROFILE_BIO = '';
 export const DEFAULT_PROFILE_LINKS = Object.freeze([]);
 export const DEFAULT_TOUCH_MODE = 'joystick';
+export const DEFAULT_HOME_SPOT_ID = null;
 
 export function parseSavedQuietMode(raw) {
   return raw === 'true' || raw === true;
@@ -107,6 +114,13 @@ export function parseSavedTouchMode(raw) {
   return raw === 'pad' ? 'pad' : DEFAULT_TOUCH_MODE;
 }
 
+export function parseSavedHomeSpotId(raw) {
+  if (typeof raw !== 'string') return DEFAULT_HOME_SPOT_ID;
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_HOME_SPOT_ID;
+  return VALID_HOME_SPOT_IDS.has(trimmed) ? trimmed : DEFAULT_HOME_SPOT_ID;
+}
+
 function defaultSessionPreferences() {
   return {
     quietMode: DEFAULT_QUIET_MODE,
@@ -118,6 +132,7 @@ function defaultSessionPreferences() {
     profileBio: DEFAULT_PROFILE_BIO,
     profileLinks: [],
     touchMode: DEFAULT_TOUCH_MODE,
+    homeSpotId: DEFAULT_HOME_SPOT_ID,
   };
 }
 
@@ -131,6 +146,7 @@ export function loadSessionPreferences(storage, { now = Date.now() } = {}) {
   let rawProfileBio = null;
   let rawProfileLinks = null;
   let rawTouchMode = null;
+  let rawHomeSpotId = null;
   try {
     rawQuietMode = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.quietMode) ?? null;
     rawStatus = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.status) ?? null;
@@ -142,12 +158,14 @@ export function loadSessionPreferences(storage, { now = Date.now() } = {}) {
     rawProfileBio = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.profileBio) ?? null;
     rawProfileLinks = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.profileLinks) ?? null;
     rawTouchMode = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.touchMode) ?? null;
+    rawHomeSpotId = storage?.getItem?.(SESSION_PREFERENCE_STORAGE_KEYS.homeSpotId) ?? null;
   } catch {
     return defaultSessionPreferences();
   }
   const profileRole = parseSavedProfileRole(rawProfileRole);
   const profileBio = parseSavedProfileBio(rawProfileBio);
   const profileLinks = parseSavedProfileLinks(rawProfileLinks);
+  const homeSpotId = parseSavedHomeSpotId(rawHomeSpotId);
   const parsedExpiry = parseRawStatusExpiresAt(rawStatusExpiresAt);
   const expired = parsedExpiry !== null && isStatusExpired(parsedExpiry, { now });
   if (expired) {
@@ -161,6 +179,7 @@ export function loadSessionPreferences(storage, { now = Date.now() } = {}) {
       profileBio,
       profileLinks,
       touchMode: parseSavedTouchMode(rawTouchMode),
+      homeSpotId,
     };
   }
   const status = parseSavedPresenceStatus(rawStatus);
@@ -182,6 +201,7 @@ export function loadSessionPreferences(storage, { now = Date.now() } = {}) {
     profileBio,
     profileLinks,
     touchMode: parseSavedTouchMode(rawTouchMode),
+    homeSpotId,
   };
 }
 
@@ -197,6 +217,7 @@ export function saveSessionPreferences(
     profileBio,
     profileLinks,
     touchMode,
+    homeSpotId,
   } = {},
   { now = Date.now() } = {},
 ) {
@@ -251,6 +272,18 @@ export function saveSessionPreferences(
     }
     if (touchMode !== undefined) {
       storage?.setItem?.(SESSION_PREFERENCE_STORAGE_KEYS.touchMode, parseSavedTouchMode(touchMode));
+    }
+    if (homeSpotId !== undefined) {
+      const normalized = parseSavedHomeSpotId(homeSpotId);
+      if (normalized === null) {
+        if (typeof storage?.removeItem === 'function') {
+          storage.removeItem(SESSION_PREFERENCE_STORAGE_KEYS.homeSpotId);
+        } else {
+          storage?.setItem?.(SESSION_PREFERENCE_STORAGE_KEYS.homeSpotId, '');
+        }
+      } else {
+        storage?.setItem?.(SESSION_PREFERENCE_STORAGE_KEYS.homeSpotId, normalized);
+      }
     }
   } catch {
     // Ignore unavailable or quota-limited storage.

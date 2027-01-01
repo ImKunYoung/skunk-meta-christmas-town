@@ -73,6 +73,24 @@ function createTextNodeEl(doc, tag, className, text) {
   return el;
 }
 
+function createHomeIconEl(doc) {
+  const wrap = doc.createElement('span');
+  wrap.className = 'quick-jump-home-icon';
+  wrap.setAttribute?.('aria-hidden', 'true');
+  const createSvg = (tag) =>
+    typeof doc.createElementNS === 'function'
+      ? doc.createElementNS('http://www.w3.org/2000/svg', tag)
+      : doc.createElement(tag);
+  const svg = createSvg('svg');
+  svg.setAttribute?.('viewBox', '0 0 24 24');
+  svg.setAttribute?.('aria-hidden', 'true');
+  const use = createSvg('use');
+  use.setAttribute?.('href', '#icon-home');
+  svg.append?.(use);
+  wrap.append?.(svg);
+  return wrap;
+}
+
 export function createQuickJumpModal({
   container,
   doc = document,
@@ -83,6 +101,7 @@ export function createQuickJumpModal({
   getVisitors = () => [],
   getSavedRooms = () => [],
   getRooms = () => [],
+  getHomeSpotId = () => null,
   isPeerBlocked = () => false,
   isOnline = () => true,
   isQuietMode = () => false,
@@ -92,6 +111,7 @@ export function createQuickJumpModal({
   loadAllLocaleData = defaultLoadAllLocaleData,
   onWarpSpot = null,
   onSetSpotWaypoint = null,
+  onSetHomeSpot = null,
   onWarpVisitor = null,
   onToggleFollowVisitor = null,
   onSelectRoom = null,
@@ -200,6 +220,73 @@ export function createQuickJumpModal({
     const quiet = Boolean(isQuietMode?.());
     const sections = [];
 
+    const candidateSpots = getSpots?.();
+    const rawSpots = Array.isArray(candidateSpots) ? candidateSpots : [];
+    const rawHomeSpotId = typeof getHomeSpotId === 'function' ? getHomeSpotId() : null;
+    const homeSpot =
+      typeof rawHomeSpotId === 'string' && rawHomeSpotId
+        ? (rawSpots.find((spot) => spot?.id === rawHomeSpotId) ?? null)
+        : null;
+
+    if (homeSpot && matchesSpotSearch(homeSpot, query)) {
+      const homeTitle = resolveSpotTitle(homeSpot);
+      const warpDisabled = !online;
+      sections.push({
+        id: 'home-landmark',
+        label: t('quickJump.sectionHomeLandmark'),
+        items: [
+          {
+            key: `home-spot:${homeSpot.id}`,
+            kind: 'home-landmark',
+            icon: 'home',
+            title: homeTitle,
+            subtitle: t('quickJump.homeSpawnHint'),
+            badges: [],
+            primaryLabel: t('quickJump.actionGoHome'),
+            primaryVariant: 'accent',
+            primaryDisabled: warpDisabled,
+            primaryDisabledTitle: warpDisabled ? t('quickJump.offlineUnavailable') : '',
+            onPrimary: () => {
+              if (warpDisabled) return;
+              onWarpSpot?.(homeSpot, { title: homeTitle });
+            },
+            secondary: onSetHomeSpot
+              ? {
+                  label: t('quickJump.actionClearHome'),
+                  ariaLabel: t('quickJump.clearHomeAria', { name: homeTitle }),
+                  variant: 'quiet',
+                  actionKind: 'clear-home',
+                  active: false,
+                  disabled: false,
+                  title: '',
+                  onClick: () => {
+                    onSetHomeSpot(null);
+                    render({ preserveActiveKey: false, restoreFocus: true });
+                  },
+                }
+              : null,
+            secondaryActions: onSetHomeSpot
+              ? [
+                  {
+                    label: t('quickJump.actionClearHome'),
+                    ariaLabel: t('quickJump.clearHomeAria', { name: homeTitle }),
+                    variant: 'quiet',
+                    actionKind: 'clear-home',
+                    active: false,
+                    disabled: false,
+                    title: '',
+                    onClick: () => {
+                      onSetHomeSpot(null);
+                      render({ preserveActiveKey: false, restoreFocus: true });
+                    },
+                  },
+                ]
+              : [],
+          },
+        ],
+      });
+    }
+
     const rawSavedRooms = Array.isArray(getSavedRooms?.()) ? getSavedRooms() : [];
     const savedRoomIds = new Set();
     for (const room of rawSavedRooms) {
@@ -220,20 +307,49 @@ export function createQuickJumpModal({
       });
     }
 
-    const candidateSpots = getSpots?.();
-    const rawSpots = Array.isArray(candidateSpots) ? candidateSpots : [];
     const spotItems = rawSpots
       .filter((spot) => spot && matchesSpotSearch(spot, query))
       .map((spot) => {
         const title = resolveSpotTitle(spot);
         const districtLabel = resolveDistrictLabel(spot.district);
         const warpDisabled = !online;
+        const isHome = Boolean(homeSpot && spot.id === homeSpot.id);
+        const badges = isHome ? [{ text: t('quickJump.homeBadge'), muted: false }] : [];
+        const secondaryActions = [];
+        if (onSetSpotWaypoint) {
+          secondaryActions.push({
+            label: t('quickJump.actionWaypoint'),
+            ariaLabel: t('quickJump.waypointAria', { name: title }),
+            variant: 'secondary',
+            active: false,
+            disabled: false,
+            title: '',
+            onClick: () => {
+              onSetSpotWaypoint(spot, { title });
+            },
+          });
+        }
+        if (onSetHomeSpot && !isHome) {
+          secondaryActions.push({
+            label: t('quickJump.actionSetHome'),
+            ariaLabel: t('quickJump.setHomeAria', { name: title }),
+            variant: 'quiet',
+            actionKind: 'set-home',
+            active: false,
+            disabled: false,
+            title: '',
+            onClick: () => {
+              onSetHomeSpot(spot.id, { title });
+              render({ preserveActiveKey: true });
+            },
+          });
+        }
         return {
           key: `spot:${spot.id}`,
           kind: 'spot',
           title,
           subtitle: districtLabel,
-          badges: [],
+          badges,
           primaryLabel: t('quickJump.actionWarp'),
           primaryDisabled: warpDisabled,
           primaryDisabledTitle: warpDisabled ? t('quickJump.offlineUnavailable') : '',
@@ -241,18 +357,8 @@ export function createQuickJumpModal({
             if (warpDisabled) return;
             onWarpSpot?.(spot, { title });
           },
-          secondary: onSetSpotWaypoint
-            ? {
-                label: t('quickJump.actionWaypoint'),
-                ariaLabel: t('quickJump.waypointAria', { name: title }),
-                active: false,
-                disabled: false,
-                title: '',
-                onClick: () => {
-                  onSetSpotWaypoint(spot, { title });
-                },
-              }
-            : null,
+          secondary: secondaryActions[0] ?? null,
+          secondaryActions,
         };
       });
     if (spotItems.length > 0) {
@@ -373,8 +479,9 @@ export function createQuickJumpModal({
     const activeEl = doc?.activeElement ?? null;
     if (!activeEl) return null;
     for (const entry of rowEntries) {
-      if (entry.primaryBtn === activeEl) return 'primary';
-      if (entry.secondaryBtn === activeEl) return 'secondary';
+      if (entry.primaryBtn === activeEl) return { kind: 'primary' };
+      const actionIndex = entry.actionButtons.indexOf(activeEl);
+      if (actionIndex >= 0) return { kind: 'action', index: actionIndex };
     }
     return null;
   }
@@ -393,11 +500,8 @@ export function createQuickJumpModal({
           active && !entry.primaryBtn.disabled ? '0' : '-1',
         );
       }
-      if (entry?.secondaryBtn) {
-        entry.secondaryBtn.setAttribute?.(
-          'tabindex',
-          active && !entry.secondaryBtn.disabled ? '0' : '-1',
-        );
+      for (const actionBtn of entry?.actionButtons ?? []) {
+        actionBtn.setAttribute?.('tabindex', active && !actionBtn.disabled ? '0' : '-1');
       }
     }
     if (searchInput) {
@@ -413,17 +517,23 @@ export function createQuickJumpModal({
     }
     if (focusedSlot) {
       const activeEntry = activeIndex >= 0 ? rowEntries[activeIndex] : null;
+      const actionBtns = activeEntry?.actionButtons ?? [];
       const candidates =
-        focusedSlot === 'secondary'
-          ? [activeEntry?.secondaryBtn, activeEntry?.primaryBtn, searchInput]
-          : [activeEntry?.primaryBtn, activeEntry?.secondaryBtn, searchInput];
+        focusedSlot.kind === 'action'
+          ? [
+              actionBtns[focusedSlot.index],
+              actionBtns[actionBtns.length - 1],
+              activeEntry?.primaryBtn,
+              searchInput,
+            ]
+          : [activeEntry?.primaryBtn, ...actionBtns, searchInput];
       for (const candidate of candidates) {
         if (focusElement(candidate, { doc })) break;
       }
     }
   }
 
-  function render({ preserveActiveKey = false } = {}) {
+  function render({ preserveActiveKey = false, restoreFocus = false } = {}) {
     const previousKey =
       preserveActiveKey && activeIndex >= 0 && items[activeIndex] ? items[activeIndex].key : null;
     const sections = buildSections();
@@ -481,9 +591,16 @@ export function createQuickJumpModal({
         flatIndex += 1;
         items.push(item);
 
+        const actions = Array.isArray(item.secondaryActions)
+          ? item.secondaryActions
+          : item.secondary
+            ? [item.secondary]
+            : [];
+        const hasSecondary = actions.length > 0;
+
         const rowEl = doc.createElement('div');
         rowEl.id = `quick-jump-opt-${index}`;
-        rowEl.className = item.secondary ? 'quick-jump-row has-secondary' : 'quick-jump-row';
+        rowEl.className = hasSecondary ? 'quick-jump-row has-secondary' : 'quick-jump-row';
         rowEl.setAttribute?.('role', 'row');
         rowEl.setAttribute?.('aria-selected', 'false');
         rowEl.dataset.quickJumpKey = item.key;
@@ -492,7 +609,7 @@ export function createQuickJumpModal({
         const primaryCell = doc.createElement('div');
         primaryCell.className = 'quick-jump-cell quick-jump-cell-primary quick-jump-item-body';
         primaryCell.setAttribute?.('role', 'gridcell');
-        if (!item.secondary) {
+        if (!hasSecondary) {
           primaryCell.setAttribute?.('aria-colspan', '2');
         }
 
@@ -531,9 +648,22 @@ export function createQuickJumpModal({
         if (item.primaryDisabledTitle) {
           primaryBtn.title = item.primaryDisabledTitle;
         }
+        const primaryLead =
+          item.icon === 'home'
+            ? (() => {
+                const leadEl = doc.createElement('span');
+                leadEl.className = 'quick-jump-item-lead';
+                leadEl.append(createHomeIconEl(doc), textCol);
+                return leadEl;
+              })()
+            : textCol;
+        const primaryHintClass =
+          item.primaryVariant === 'accent'
+            ? 'quick-jump-primary-hint quick-jump-primary-hint-accent'
+            : 'quick-jump-primary-hint';
         primaryBtn.append(
-          textCol,
-          createTextNodeEl(doc, 'span', 'quick-jump-primary-hint', item.primaryLabel),
+          primaryLead,
+          createTextNodeEl(doc, 'span', primaryHintClass, item.primaryLabel),
         );
         if (item.primaryDisabled && item.primaryDisabledTitle) {
           primaryBtn.append(
@@ -560,47 +690,52 @@ export function createQuickJumpModal({
         primaryCell.append(primaryBtn);
         rowEl.append(primaryCell);
 
-        let secBtn = null;
-        if (item.secondary) {
+        const actionButtons = [];
+        if (hasSecondary) {
           const secondaryCell = doc.createElement('div');
           secondaryCell.className =
             'quick-jump-cell quick-jump-cell-secondary quick-jump-row-actions';
           secondaryCell.setAttribute?.('role', 'gridcell');
 
-          secBtn = createTextNodeEl(
-            doc,
-            'button',
-            item.secondary.active
-              ? 'quick-jump-secondary-btn is-active'
-              : 'quick-jump-secondary-btn',
-            item.secondary.label,
-          );
-          secBtn.type = 'button';
-          secBtn.disabled = Boolean(item.secondary.disabled);
-          secBtn.setAttribute?.('tabindex', '-1');
-          secBtn.dataset.quickJumpSecondary = '1';
-          if (item.secondary.ariaLabel) {
-            secBtn.setAttribute?.('aria-label', item.secondary.ariaLabel);
-          }
-          if (item.secondary.title) {
-            secBtn.title = item.secondary.title;
-          }
-          secBtn.addEventListener?.('focus', () => {
-            if (activeIndex !== index) {
+          for (const action of actions) {
+            const btnClass =
+              action.variant === 'quiet'
+                ? 'quick-jump-quiet-btn'
+                : action.active
+                  ? 'quick-jump-secondary-btn is-active'
+                  : 'quick-jump-secondary-btn';
+            const actionBtn = createTextNodeEl(doc, 'button', btnClass, action.label);
+            actionBtn.type = 'button';
+            actionBtn.disabled = Boolean(action.disabled);
+            actionBtn.setAttribute?.('tabindex', '-1');
+            actionBtn.dataset.quickJumpSecondary = '1';
+            if (action.actionKind) {
+              actionBtn.dataset.quickJumpAction = action.actionKind;
+            }
+            if (action.ariaLabel) {
+              actionBtn.setAttribute?.('aria-label', action.ariaLabel);
+            }
+            if (action.title) {
+              actionBtn.title = action.title;
+            }
+            actionBtn.addEventListener?.('focus', () => {
+              if (activeIndex !== index) {
+                activeIndex = index;
+                syncActiveSelection();
+              }
+            });
+            actionBtn.addEventListener?.('click', (event) => {
+              event?.stopPropagation?.();
               activeIndex = index;
               syncActiveSelection();
-            }
-          });
-          secBtn.addEventListener?.('click', (event) => {
-            event?.stopPropagation?.();
-            activeIndex = index;
-            syncActiveSelection();
-            if (!item.secondary.disabled) {
-              item.secondary.onClick?.();
-            }
-          });
+              if (!action.disabled) {
+                action.onClick?.();
+              }
+            });
+            actionButtons.push(actionBtn);
+            secondaryCell.append(actionBtn);
+          }
 
-          secondaryCell.append(secBtn);
           rowEl.append(secondaryCell);
         }
 
@@ -620,7 +755,12 @@ export function createQuickJumpModal({
         });
 
         rowElements.push(rowEl);
-        rowEntries.push({ row: rowEl, primaryBtn, secondaryBtn: secBtn });
+        rowEntries.push({
+          row: rowEl,
+          primaryBtn,
+          secondaryBtn: actionButtons[0] ?? null,
+          actionButtons,
+        });
         groupEl.append(rowEl);
       }
 
@@ -634,6 +774,17 @@ export function createQuickJumpModal({
       activeIndex = items.length > 0 ? 0 : -1;
     }
     syncActiveSelection();
+    if (restoreFocus) {
+      const activeEntry = activeIndex >= 0 ? rowEntries[activeIndex] : null;
+      const candidates = [
+        activeEntry?.primaryBtn,
+        ...(activeEntry?.actionButtons ?? []),
+        searchInput,
+      ];
+      for (const candidate of candidates) {
+        if (focusElement(candidate, { doc })) break;
+      }
+    }
     return items;
   }
 
@@ -801,6 +952,8 @@ export function createHudQuickJumpModal({
   getSavedRooms = null,
   getLocalOccupancy = null,
   getRoomSettings = null,
+  getHomeSpotId = () => null,
+  onSetHomeSpot = null,
   formatRoomName,
   districtOf,
   projectVisitorAvailability,
@@ -886,6 +1039,7 @@ export function createHudQuickJumpModal({
         isCurrent: room.id === activeRoomId,
       }));
     },
+    getHomeSpotId,
     isPeerBlocked: (id) => Boolean(blockedPeers?.has?.(id)),
     isOnline,
     isQuietMode,
@@ -896,6 +1050,7 @@ export function createHudQuickJumpModal({
       closeQuickJump();
       requestTeleport({ targetType: 'spot', spotId: spot.id });
     },
+    onSetHomeSpot,
     onSetSpotWaypoint: (spot, { title } = {}) => {
       if (!spot?.id) return;
       closeQuickJump();

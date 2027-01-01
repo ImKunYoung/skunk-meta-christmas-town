@@ -1561,11 +1561,23 @@ get('join-form').addEventListener('submit', async (event) => {
   );
   hudPrewarmer.onSubmit();
   let earlyJoin = null;
+  let savedHomeSpotId = null;
+  if (!pendingInvite) {
+    try {
+      const rawHomeSpotId = window.localStorage?.getItem('coco.homeSpotId')?.trim() ?? '';
+      if (rawHomeSpotId && spots.some((spot) => spot?.id === rawHomeSpotId)) {
+        savedHomeSpotId = rawHomeSpotId;
+      }
+    } catch {
+      savedHomeSpotId = null;
+    }
+  }
   try {
     earlyJoin = startEarlyRoomJoin({
       roomId: activeRoomId,
       name,
       invite: pendingInvite,
+      homeSpotId: savedHomeSpotId,
       passcode,
       admissionToken,
     });

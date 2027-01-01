@@ -1425,6 +1425,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return pickSpawnPose(existingPlayers);
   }
 
+  function resolveHomeSpotPose(homeSpotId, existing) {
+    if (typeof homeSpotId !== 'string' || !homeSpotId) return null;
+    const spot = SPOTS_BY_ID.get(homeSpotId);
+    if (!spot) return null;
+    return findClearStandablePose(spot.x, spot.north, spot.floor, existing, 0, {
+      faceTarget: false,
+      allowCenter: true,
+    });
+  }
+
   function pickVisitorColor(existing) {
     return (
       COLORS.find((value) => existing.every((p) => p.color !== value)) ??
@@ -4903,7 +4913,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
       scheduleIdleReclaim();
     }
 
-    function join(socket, name, ip, resumeToken, invite = null, rawProfile = null) {
+    function join(
+      socket,
+      name,
+      ip,
+      resumeToken,
+      invite = null,
+      rawProfile = null,
+      homeSpotId = null,
+    ) {
       cancelIdleReclaim();
       emptyOrder = null;
       const existingPeers = [...players.values()];
@@ -4963,7 +4981,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       } else {
         pose = invite
           ? resolveInvitePose(invite, existingPeers, existing)
-          : pickSpawnPose(existing);
+          : (resolveHomeSpotPose(homeSpotId, existing) ?? pickSpawnPose(existing));
         playerId = randomUUID();
         color = pickVisitorColor(existing);
       }
@@ -11122,6 +11140,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const topic = text(message.topic, ROOM_TOPIC_MAX_LENGTH);
           const invite = sanitizeInvitePayload(message.invite);
           const profile = normalizeVisitorProfile(message.profile);
+          const homeSpotId =
+            typeof message.homeSpotId === 'string' && message.homeSpotId.trim()
+              ? message.homeSpotId.trim()
+              : null;
           joinInFlight = true;
           void (async () => {
             try {
@@ -11173,7 +11195,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
                 );
                 return;
               }
-              targetRoom.join(socket, name, ip, token, invite, profile);
+              targetRoom.join(socket, name, ip, token, invite, profile, homeSpotId);
             } catch {
               if (!closed && !released && socket.readyState === WebSocket.OPEN) {
                 rejectJoin(socket, 1011, 'server_error', 'Unable to join right now.');

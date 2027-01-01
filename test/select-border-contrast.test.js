@@ -312,16 +312,18 @@ test('all 14 audited components and audio action buttons reference semantic bord
 
 test('all select elements in index.html are covered by --input-border CSS rules', () => {
   const selectTags = [...indexHtml.matchAll(/<select\b([^>]*)>/g)];
-  assert.equal(selectTags.length, 14, 'expected all fourteen <select> elements in index.html');
+  assert.equal(selectTags.length, 15, 'expected all fifteen <select> elements in index.html');
 
   const customStatusEmojiRule = styleCss.match(/\.custom-status-emoji\s*\{([^}]+)\}/);
   assert.ok(customStatusEmojiRule, 'expected .custom-status-emoji CSS rule in src/hud-shell.css');
   assert.match(customStatusEmojiRule[1], /border:\s*1px solid var\(--input-border\)/);
 
-  const settingsCaptionLangRule = styleCss.match(/#settings-caption-language\s*\{([^}]+)\}/);
+  const settingsCaptionLangRule = styleCss.match(
+    /#settings-home-landmark,\s*#settings-caption-language\s*\{([^}]+)\}/,
+  );
   assert.ok(
     settingsCaptionLangRule,
-    'expected #settings-caption-language CSS rule in src/hud-settings-popover.css',
+    'expected #settings-home-landmark, #settings-caption-language CSS rule in src/hud-settings-popover.css',
   );
   assert.match(settingsCaptionLangRule[1], /border:\s*1px solid var\(--input-border\)/);
 
@@ -350,6 +352,7 @@ test('all select elements in index.html are covered by --input-border CSS rules'
     'arrival-speaker-device',
     'arrival-camera-device',
     'custom-status-emoji',
+    'settings-home-landmark',
     'settings-caption-language',
     'voice-transcript-language',
     'status-auto-clear',

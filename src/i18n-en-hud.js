@@ -39,6 +39,13 @@ export const MESSAGES_EN_HUD = {
     'Busy pauses incoming rings, DMs, teleports, and alerts. Voice controls stay active.',
   'presence.busyUnavailableTitle': 'Unavailable while Busy',
   'hud.navPad': 'Nav pad',
+  'hud.homeLandmark': 'Home landmark',
+  'hud.homeLandmarkDefault': 'Marigold Bridge (default)',
+  'hud.goHome': 'Go Home',
+  'hud.goHomeTitle': 'Warp to your saved home landmark',
+  'hud.homeLandmarkSetAnnounced': 'Home landmark set to {name}.',
+  'hud.homeLandmarkClearedAnnounced':
+    'Home landmark cleared. Fresh joins will spawn at Marigold Bridge.',
   'hud.respawn': 'Respawn',
   'hud.respawnTitle': 'Return to the arrival bridge if stuck or lost',
   'hud.controlsHelp': 'Controls & help',
