@@ -6,211 +6,15 @@ import { projectVisitorAvailability } from '../shared/presence.js';
 import { createDistrictMap } from '../src/district-map.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
-
-function createMockElement(tagName, { id = '', ns = null } = {}) {
-  const attrs = new Map();
-  const listeners = new Map();
-  const classes = new Set();
-  const styles = new Map();
-
-  function syncClassAttr() {
-    if (classes.size === 0) attrs.delete('class');
-    else attrs.set('class', Array.from(classes).join(' '));
-  }
-
-  const el = {
-    tagName: ns ? tagName : tagName.toUpperCase(),
-    namespaceURI: ns,
-    id,
-    hidden: false,
-    disabled: false,
-    checked: false,
-    value: '',
-    type: '',
-    textContent: '',
-    inert: false,
-    dataset: {},
-    parentElement: null,
-    children: [],
-    get childNodes() {
-      return el.children;
-    },
-    classList: {
-      add(...tokens) {
-        for (const token of tokens) {
-          for (const part of String(token).split(/\s+/).filter(Boolean)) classes.add(part);
-        }
-        syncClassAttr();
-      },
-      remove(...tokens) {
-        for (const token of tokens) classes.delete(token);
-        syncClassAttr();
-      },
-      toggle(token, force) {
-        const shouldAdd = force === undefined ? !classes.has(token) : Boolean(force);
-        if (shouldAdd) classes.add(token);
-        else classes.delete(token);
-        syncClassAttr();
-        return shouldAdd;
-      },
-      contains(token) {
-        return classes.has(token);
-      },
-    },
-    style: {
-      width: '',
-      setProperty(name, value) {
-        styles.set(name, String(value));
-      },
-      getPropertyValue(name) {
-        return styles.get(name) ?? '';
-      },
-      removeProperty(name) {
-        styles.delete(name);
-      },
-    },
-    get className() {
-      return Array.from(classes).join(' ');
-    },
-    set className(value) {
-      classes.clear();
-      for (const part of String(value || '')
-        .split(/\s+/)
-        .filter(Boolean)) {
-        classes.add(part);
-      }
-      syncClassAttr();
-    },
-    setAttribute(name, value) {
-      const str = String(value);
-      attrs.set(name, str);
-      if (name === 'class') {
-        classes.clear();
-        for (const part of str.split(/\s+/).filter(Boolean)) classes.add(part);
-      } else if (name.startsWith('data-')) {
-        const key = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
-        el.dataset[key] = str;
-      } else if (name === 'disabled') {
-        el.disabled = true;
-      }
-    },
-    getAttribute(name) {
-      return attrs.has(name) ? attrs.get(name) : null;
-    },
-    removeAttribute(name) {
-      attrs.delete(name);
-      if (name === 'class') classes.clear();
-      else if (name === 'disabled') el.disabled = false;
-    },
-    hasAttribute(name) {
-      if (name === 'disabled') return el.disabled || attrs.has('disabled');
-      return attrs.has(name);
-    },
-    append(...nodes) {
-      for (const node of nodes) {
-        if (node.parentElement) node.remove();
-        node.parentElement = el;
-        el.children.push(node);
-      }
-    },
-    insertBefore(node, referenceNode) {
-      if (node.parentElement) node.remove();
-      node.parentElement = el;
-      const idx = referenceNode ? el.children.indexOf(referenceNode) : -1;
-      if (idx === -1) el.children.push(node);
-      else el.children.splice(idx, 0, node);
-      return node;
-    },
-    removeChild(child) {
-      const idx = el.children.indexOf(child);
-      if (idx !== -1) {
-        el.children.splice(idx, 1);
-        child.parentElement = null;
-      }
-      return child;
-    },
-    remove() {
-      el.parentElement?.removeChild(el);
-    },
-    replaceChildren(...nodes) {
-      for (const child of el.children) child.parentElement = null;
-      el.children.length = 0;
-      el.append(...nodes);
-    },
-    contains(target) {
-      if (!target) return false;
-      if (target === el) return true;
-      return el.children.some((child) => child.contains(target));
-    },
-    matches(selector) {
-      if (selector.startsWith('.')) return classes.has(selector.slice(1));
-      if (selector.startsWith('#')) return el.id === selector.slice(1);
-      if (selector === '[hidden]') return el.hidden;
-      if (selector === '[inert]') return el.inert;
-      return el.tagName.toLowerCase() === selector.toLowerCase();
-    },
-    closest(selector) {
-      const parts = selector.split(',').map((s) => s.trim());
-      let cur = el;
-      while (cur) {
-        if (parts.some((p) => cur.matches(p))) return cur;
-        cur = cur.parentElement;
-      }
-      return null;
-    },
-    querySelectorAll(selector) {
-      const out = [];
-      const visit = (node) => {
-        for (const child of node.children) {
-          if (child.matches(selector)) out.push(child);
-          visit(child);
-        }
-      };
-      visit(el);
-      return out;
-    },
-    querySelector(selector) {
-      return el.querySelectorAll(selector)[0] ?? null;
-    },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    removeEventListener(type, fn) {
-      const list = listeners.get(type);
-      if (!list) return;
-      const idx = list.indexOf(fn);
-      if (idx !== -1) list.splice(idx, 1);
-    },
-    dispatchEvent(event) {
-      const list = listeners.get(event.type) ?? [];
-      for (const fn of list) fn(event);
-    },
-    click() {
-      el.dispatchEvent({ type: 'click', target: el, detail: 1, preventDefault() {} });
-    },
-    focus() {
-      globalThis.document.activeElement = el;
-    },
-    getBoundingClientRect() {
-      return { width: 800, height: 600, left: 0, top: 0, right: 800, bottom: 600 };
-    },
-    setPointerCapture() {},
-    releasePointerCapture() {},
-    hasPointerCapture() {
-      return false;
-    },
-  };
-  return el;
-}
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 function createMapHarness({ self, others, blockedPeers = new Set(), onTeleport = () => {} }) {
   const byId = new Map();
-  const root = createMockElement('div');
+  const root = createSimpleMockElement('div');
   const docListeners = new Map();
 
   const register = (tag, id, ns = null) => {
-    const el = createMockElement(tag, { id, ns });
+    const el = createSimpleMockElement(tag, { id, ns });
     if (id) byId.set(id, el);
     return el;
   };
@@ -228,7 +32,7 @@ function createMapHarness({ self, others, blockedPeers = new Set(), onTeleport =
   modal.append(register('g', 'modal-map-visitors', 'http://www.w3.org/2000/svg'));
   modal.append(register('g', 'modal-map-waypoint', 'http://www.w3.org/2000/svg'));
   const selfGroup = register('g', 'modal-map-self', 'http://www.w3.org/2000/svg');
-  const selfArrow = createMockElement('path', { ns: 'http://www.w3.org/2000/svg' });
+  const selfArrow = createSimpleMockElement('path', { ns: 'http://www.w3.org/2000/svg' });
   selfArrow.className = 'self-arrow';
   selfGroup.append(selfArrow);
   modal.append(selfGroup);
@@ -254,7 +58,7 @@ function createMapHarness({ self, others, blockedPeers = new Set(), onTeleport =
   );
   modal.append(detailCard);
 
-  const tabBar = createMockElement('div');
+  const tabBar = createSimpleMockElement('div');
   const tabJournal = register('button', 'map-tab-journal');
   const tabVisitors = register('button', 'map-tab-visitors');
   tabBar.append(tabJournal, tabVisitors);
@@ -280,12 +84,12 @@ function createMapHarness({ self, others, blockedPeers = new Set(), onTeleport =
 
   const prevDocument = globalThis.document;
   globalThis.document = {
-    body: createMockElement('body'),
+    body: createSimpleMockElement('body'),
     documentElement: root,
     activeElement: null,
     getElementById: (id) => byId.get(id) ?? null,
-    createElement: (tag) => createMockElement(tag),
-    createElementNS: (ns, tag) => createMockElement(tag, { ns }),
+    createElement: (tag) => createSimpleMockElement(tag),
+    createElementNS: (ns, tag) => createSimpleMockElement(tag, { ns }),
     contains: (target) => root.contains(target),
     addEventListener(type, fn) {
       if (!docListeners.has(type)) docListeners.set(type, []);
