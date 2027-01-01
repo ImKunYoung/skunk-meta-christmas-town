@@ -14,9 +14,8 @@ import {
 import { withMockDom } from './helpers/mock-dom.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
-const { createNpcSystem, ENSEMBLE_BEAT_INTERVAL_SEC, ENSEMBLE_TEMPO } = await import(
-  '../src/npcs.js'
-);
+const { createNpcSystem, ENSEMBLE_BEAT_INTERVAL_SEC, ENSEMBLE_TEMPO, EVENT_REACTION_BADGES } =
+  await import('../src/npcs.js');
 const { NPC_ENSEMBLE_BEAT_INTERVAL_SEC } = await import('../src/audio.js');
 const { localizeNpc } = await import('../src/i18n.js');
 const { createLocalPathfinder } = await import('../src/pathfinding.js');
@@ -6634,6 +6633,228 @@ test('all 95 prop-carrying and accordion NPCs route waves to empty left arm, hol
       assert.ok(
         Math.abs(playProp.scale.x - expectedScaleX) < 1e-3,
         `accordionist ${npc.id} must restore bellows oscillation when talkTimer === 0, got ${playProp.scale.x} vs ${expectedScaleX}`,
+      );
+    }
+
+    sys.dispose();
+  });
+});
+
+test('EVENT_REACTION_BADGES is frozen and reactToCelebration / reactToTransitArrival set non-empty badges on all reacting NPCs including instrument-holding musicians', () => {
+  assert.ok(Object.isFrozen(EVENT_REACTION_BADGES), 'EVENT_REACTION_BADGES must be frozen');
+
+  const expectedKinds = [
+    'firework_festive',
+    'firework_warm',
+    'lanterns',
+    'shrine_lanterns',
+    'alebrije_swoop',
+    'concert_finale',
+    'guitar_serenade',
+    'station_bell',
+    'crystal_shimmer',
+    'tunnel_glow',
+    'petal_whirl',
+    'confetti_swirl',
+    'supermarket_chime',
+    'meeting_slide',
+    'trolley',
+    'cablecar',
+  ];
+  for (const kind of expectedKinds) {
+    assert.ok(
+      typeof EVENT_REACTION_BADGES[kind] === 'string' && EVENT_REACTION_BADGES[kind].length > 0,
+      `expected non-empty badge for ${kind}`,
+    );
+  }
+  for (const ev of district.events) {
+    assert.ok(
+      Object.hasOwn(EVENT_REACTION_BADGES, ev.effect),
+      `missing EVENT_REACTION_BADGES entry for district event effect ${ev.effect}`,
+    );
+  }
+
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = sys.getAgents();
+    const musicians = agents.filter((a) => a.hasInstrument);
+    assert.equal(musicians.length, 34, 'expected 34 instrument-holding musicians');
+
+    const musician = musicians[0];
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(musician.x, musician.floor + 1.6, -musician.north + 5);
+    camera.lookAt(musician.x, musician.floor + 1.2, -musician.north);
+    camera.updateMatrixWorld();
+
+    // Celebration sets badge without overwriting getLastEmoteReaction
+    const count = sys.reactToCelebration(
+      'concert_finale',
+      musician.x + 2,
+      musician.north + 2,
+      musician.floor,
+    );
+    assert.ok(count >= 1, 'expected musician to react to concert_finale');
+    assert.equal(musician.reactionBadge, EVENT_REACTION_BADGES.concert_finale);
+    assert.ok(musician.reactionBadgeTimer > 0, 'expected positive reactionBadgeTimer');
+    assert.equal(
+      sys.getLastEmoteReaction(),
+      null,
+      'reactToCelebration must not overwrite getLastEmoteReaction',
+    );
+
+    // Reduced Motion (dt === 0) renders static badge without float offset
+    sys.update(0.1, 0, camera, 1440, 900);
+    assert.ok(musician.reactionEl, 'expected pooled reactionEl to mount');
+    assert.equal(musician.reactionEl.textContent, EVENT_REACTION_BADGES.concert_finale);
+    assert.equal(musician.reactionEl.hidden, false);
+
+    // Transit arrival sets badge on instrument-holding musician as well
+    musician.reactCooldown = 0;
+    musician.reactionBadge = '';
+    musician.reactionBadgeTimer = 0;
+    const transitCount = sys.reactToTransitArrival(
+      'cablecar',
+      musician.x + 2,
+      musician.north + 2,
+      musician.floor,
+    );
+    assert.ok(transitCount >= 1, 'expected musician to react to cablecar arrival');
+    assert.equal(musician.reactionBadge, EVENT_REACTION_BADGES.cablecar);
+    assert.ok(musician.reactionBadgeTimer > 0, 'expected positive transit reactionBadgeTimer');
+
+    sys.dispose();
+  });
+});
+
+test('aerial and transit vertical tolerances reach adjacent balconies and terraces while keeping local bursts and emotes at 1.8m', () => {
+  const probeNpc = cloneNpcWithPath('npc-cafe-marigold-gtr', [[0, 0, 5.0]]);
+  withSyntheticNpcs([probeNpc], () => {
+    withMockDom(({ namesContainer }) => {
+      const scene = new THREE.Scene();
+      const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+      const agent = sys.getAgents()[0];
+      const resetAgent = () => {
+        agent.reactCooldown = 0;
+        agent.reactTimer = 0;
+        agent.reactionBadge = '';
+        agent.reactionBadgeTimer = 0;
+      };
+
+      // Emotes stay at 1.8m
+      assert.equal(sys.reactToEmote('wave', 2, 0, 5.0 + 3.0), 0);
+      resetAgent();
+      assert.equal(sys.reactToEmote('wave', 2, 0, 5.0 + 1.5), 1);
+
+      // Local ground bursts stay at 1.8m
+      for (const localKind of [
+        'crystal_shimmer',
+        'tunnel_glow',
+        'petal_whirl',
+        'confetti_swirl',
+        'supermarket_chime',
+        'meeting_slide',
+      ]) {
+        resetAgent();
+        assert.equal(
+          sys.reactToCelebration(localKind, 2, 0, 5.0 + 3.0),
+          0,
+          `${localKind} must reject NPC 3.0m away vertically`,
+        );
+        resetAgent();
+        assert.equal(
+          sys.reactToCelebration(localKind, 2, 0, 5.0 + 1.5),
+          1,
+          `${localKind} must accept NPC 1.5m away vertically`,
+        );
+      }
+
+      // Aerial sky and bell events use 15m vertical tolerance
+      for (const aerialKind of [
+        'firework_festive',
+        'firework_warm',
+        'lanterns',
+        'shrine_lanterns',
+        'alebrije_swoop',
+        'concert_finale',
+        'station_bell',
+        'guitar_serenade',
+      ]) {
+        resetAgent();
+        assert.equal(
+          sys.reactToCelebration(aerialKind, 2, 0, 5.0 + 14.0),
+          1,
+          `${aerialKind} must reach NPC 14.0m away vertically`,
+        );
+        assert.equal(agent.reactionBadge, EVENT_REACTION_BADGES[aerialKind]);
+        resetAgent();
+        assert.equal(
+          sys.reactToCelebration(aerialKind, 2, 0, 5.0 + 16.0),
+          0,
+          `${aerialKind} must reject NPC 16.0m away vertically`,
+        );
+      }
+
+      // Transit arrivals use 10m vertical tolerance
+      for (const transitKind of ['trolley', 'cablecar']) {
+        resetAgent();
+        assert.equal(
+          sys.reactToTransitArrival(transitKind, 2, 0, 5.0 + 9.0),
+          1,
+          `${transitKind} must reach NPC 9.0m away vertically`,
+        );
+        assert.equal(agent.reactionBadge, EVENT_REACTION_BADGES[transitKind]);
+        resetAgent();
+        assert.equal(
+          sys.reactToTransitArrival(transitKind, 2, 0, 5.0 + 11.0),
+          0,
+          `${transitKind} must reject NPC 11.0m away vertically`,
+        );
+      }
+
+      sys.dispose();
+    });
+  });
+
+  // Spatial audit: all 6 adjacent balcony and terrace events reach at least one reacting NPC across patrol waypoints
+  const balconyEventIds = [
+    'evt-lower-cross-north',
+    'evt-hillside-climb',
+    'evt-hillside-high',
+    'evt-hill-east-step-t2',
+    'evt-station-balcony-w-t2',
+    'evt-station-balcony-e-t3',
+  ];
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = sys.getAgents();
+
+    for (const id of balconyEventIds) {
+      const ev = district.events.find((e) => e.id === id);
+      assert.ok(ev, `expected event ${id} in shared/district.json`);
+      let maxReacted = 0;
+      const maxWaypoints = Math.max(...agents.map((a) => a.def.path?.length || 1));
+      for (let wp = 0; wp < maxWaypoints; wp++) {
+        for (const a of agents) {
+          const pts = a.def.path;
+          const pt = pts && pts.length > 0 ? pts[wp % pts.length] : [a.x, a.north, a.floor];
+          a.x = pt[0];
+          a.north = pt[1];
+          a.floor = pt[2];
+          a.reactCooldown = 0;
+          a.reactTimer = 0;
+          a.talkTimer = 0;
+          a.reactionBadge = '';
+          a.reactionBadgeTimer = 0;
+        }
+        const reacted = sys.reactToCelebration(ev.effect, ev.x, ev.north, ev.floor);
+        if (reacted > maxReacted) maxReacted = reacted;
+        if (maxReacted > 0) break;
+      }
+      assert.ok(
+        maxReacted >= 1,
+        `expected adjacent balcony/terrace event ${id} (${ev.effect}) to reach >= 1 reacting NPC`,
       );
     }
 

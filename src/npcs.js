@@ -268,6 +268,26 @@ const EMOTE_REACT_DIST_SQ = 10 * 10;
 const CELEBRATION_REACT_DIST_SQ = 18 * 18;
 const TRANSIT_REACT_DIST_SQ = 20 * 20;
 const REACT_FLOOR_TOL = 1.8;
+const AERIAL_REACT_FLOOR_TOL = 15;
+const TRANSIT_REACT_FLOOR_TOL = 10;
+export const EVENT_REACTION_BADGES = Object.freeze({
+  firework_festive: '🎆',
+  firework_warm: '🎇',
+  lanterns: '🏮',
+  shrine_lanterns: '🏮',
+  alebrije_swoop: '🦋',
+  concert_finale: '🎵',
+  guitar_serenade: '🎸',
+  station_bell: '🔔',
+  crystal_shimmer: '✨',
+  tunnel_glow: '✨',
+  petal_whirl: '🌼',
+  confetti_swirl: '🎉',
+  supermarket_chime: '🔔',
+  meeting_slide: '👏',
+  trolley: '🚋',
+  cablecar: '🚡',
+});
 const REACT_COOLDOWN_PAD = 0.8;
 const REACTION_FLOAT_PX = 18;
 const REACTION_FADE_DURATION = 0.45;
@@ -1901,6 +1921,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     pitchBonus = 0,
     badge = '',
     emoteKey = null,
+    floorTol = REACT_FLOOR_TOL,
   ) {
     if (!Number.isFinite(x + north + floor)) {
       if (emoteKey !== null) lastEmoteReaction = null;
@@ -1912,7 +1933,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (a.talkTimer > 0 || a.reactCooldown > 0) continue;
-      if (abs(floor - a.floor) > REACT_FLOOR_TOL) continue;
+      if (abs(floor - a.floor) > floorTol) continue;
       const dx = x - a.x;
       const dn = north - a.north;
       const dSq = dx * dx + dn * dn;
@@ -2022,6 +2043,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     const wave = isLocalBurst ? 1.6 : 2.0;
     const pulse = isLocalBurst ? 0.75 : 0.9;
     const pitch = isLocalBurst ? 0.28 : 0.42;
+    const floorTol = isLocalBurst ? REACT_FLOOR_TOL : AERIAL_REACT_FLOOR_TOL;
+    const badge =
+      typeof kind === 'string' && Object.hasOwn(EVENT_REACTION_BADGES, kind)
+        ? EVENT_REACTION_BADGES[kind]
+        : '✨';
     return applySocialReaction(
       x,
       north,
@@ -2032,6 +2058,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       pulse,
       pulse,
       pitch,
+      0,
+      badge,
+      null,
+      floorTol,
     );
   }
 
@@ -2040,6 +2070,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     const wave = 2.0;
     const pulse = 0.65;
     const pitch = vehicleKind === 'cablecar' ? 0.16 : 0.06;
+    const badge =
+      typeof vehicleKind === 'string' && Object.hasOwn(EVENT_REACTION_BADGES, vehicleKind)
+        ? EVENT_REACTION_BADGES[vehicleKind]
+        : '👋';
     return applySocialReaction(
       x,
       north,
@@ -2050,6 +2084,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       pulse,
       pulse * 0.8,
       pitch,
+      0,
+      badge,
+      null,
+      TRANSIT_REACT_FLOOR_TOL,
     );
   }
 

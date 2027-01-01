@@ -3487,3 +3487,126 @@ test('world.js triggerLocalEmote and triggerEmote still return npcReaction indoo
   ].filter((idx) => idx >= 0).length;
   assert.equal(activeSwoops, 0, 'indoor world emotes must claim 0 alebrije swoop slots');
 });
+
+test('reactToWorldEvent enforces enclosure, per-source cooldown, slot bounds, stardust fallback, and Reduced Motion', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  alebrijes.update(1.0);
+  const uniforms = alebrijes.stardust.points.material.uniforms;
+  const stardustPos = alebrijes.stardust.points.geometry.attributes.position;
+  const countActiveSlots = () =>
+    [
+      uniforms.uSwoop0Meta.value.x,
+      uniforms.uSwoop1Meta.value.x,
+      uniforms.uSwoop2Meta.value.x,
+      uniforms.uSwoop3Meta.value.x,
+    ].filter((idx) => idx >= 0).length;
+
+  // Unsupported kind or non-finite coords return null
+  assert.equal(alebrijes.reactToWorldEvent('crystal_shimmer', 0, 78, 0.9), null);
+  assert.equal(alebrijes.reactToWorldEvent('concert_finale', Number.NaN, 78, 0.9), null);
+
+  // Enclosed position returns null
+  assert.equal(
+    alebrijes.reactToWorldEvent('concert_finale', 0, 78, 0.9, { enclosed: true }),
+    null,
+    'enclosed world event must be ignored',
+  );
+  assert.equal(countActiveSlots(), 0);
+
+  // Reduced Motion emits stardust without occupying any swoop slots
+  const versionBeforeRm = stardustPos.version;
+  const rmRes = alebrijes.reactToWorldEvent('concert_finale', 0, 78, 0.9, {
+    reducedMotion: true,
+    sourceId: 'rm-concert',
+  });
+  assert.equal(rmRes?.type, 'stardust');
+  assert.ok(rmRes.count >= 1 && rmRes.count <= 2);
+  assert.equal(countActiveSlots(), 0, 'Reduced Motion must not occupy swoop slots');
+  assert.ok(stardustPos.version > versionBeforeRm, 'Reduced Motion must emit stardust burst');
+
+  // Per-source cooldown blocks immediate repeat from same sourceId
+  assert.equal(
+    alebrijes.reactToWorldEvent('concert_finale', 0, 78, 0.9, {
+      reducedMotion: true,
+      sourceId: 'rm-concert',
+    }),
+    null,
+    'per-source cooldown must block immediate repeat',
+  );
+
+  // concert_finale claims up to 2 swoop slots
+  const finaleRes = alebrijes.reactToWorldEvent('concert_finale', 0, 78, 0.9, {
+    sourceId: 'evt-finale',
+  });
+  assert.equal(finaleRes?.type, 'swoop');
+  assert.equal(finaleRes.count, 2, 'concert_finale should claim 2 swoop slots when free');
+  assert.equal(countActiveSlots(), 2);
+
+  // Secondary sky event claims at most 1 swoop slot
+  const fwRes = alebrijes.reactToWorldEvent('firework_festive', 0, 120, 2.7, {
+    sourceId: 'evt-fw',
+  });
+  assert.equal(fwRes?.type, 'swoop');
+  assert.equal(fwRes.count, 1, 'firework_festive must claim at most 1 swoop slot');
+  assert.equal(countActiveSlots(), 3);
+
+  // Outdoor transit arrival claims at most 1 swoop slot (reaching MAX_SWOOP_SLOTS = 4)
+  const transitRes = alebrijes.reactToWorldEvent('trolley', 114.5, 122, 2.7, {
+    sourceId: 'trolley:estacion-central',
+  });
+  assert.equal(transitRes?.type, 'swoop');
+  assert.equal(transitRes.count, 1, 'trolley arrival must claim at most 1 swoop slot');
+  assert.equal(countActiveSlots(), 4);
+
+  // With all 4 slots busy, shrine_lanterns falls back to stardust without evicting active swoops
+  const slotSnapshot = [
+    uniforms.uSwoop0Meta.value.x,
+    uniforms.uSwoop1Meta.value.x,
+    uniforms.uSwoop2Meta.value.x,
+    uniforms.uSwoop3Meta.value.x,
+  ];
+  const versionBeforeBusy = stardustPos.version;
+  const busyRes = alebrijes.reactToWorldEvent('shrine_lanterns', 0, 315, 0, {
+    sourceId: 'evt-shrine-busy',
+  });
+  assert.equal(busyRes?.type, 'stardust', 'busy slots must fall back to stardust burst');
+  assert.ok(stardustPos.version > versionBeforeBusy, 'stardust fallback must emit particles');
+  assert.deepEqual(
+    [
+      uniforms.uSwoop0Meta.value.x,
+      uniforms.uSwoop1Meta.value.x,
+      uniforms.uSwoop2Meta.value.x,
+      uniforms.uSwoop3Meta.value.x,
+    ],
+    slotSnapshot,
+    'stardust fallback must never evict active swoop slots',
+  );
+
+  // Advancing reactionClock past cooldown (8s) allows the same sourceId again
+  alebrijes.update(10.0, 9.0);
+  const retryRes = alebrijes.reactToWorldEvent('concert_finale', 0, 78, 0.9, {
+    reducedMotion: true,
+    sourceId: 'rm-concert',
+  });
+  assert.equal(retryRes?.type, 'stardust', 'sourceId must unlock after cooldown expires');
+});
+
+test('src/world.js wires major sky celebrations and transit arrivals to alebrijes.reactToWorldEvent', () => {
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  assert.match(
+    worldSrc,
+    /alebrijes\?\.reactToWorldEvent\?\.\(\s*'trolley',\s*platform\[0\],\s*platform\[1\],\s*platform\[2\]/,
+    'handleStationChime must forward trolley arrivals to alebrijes?.reactToWorldEvent',
+  );
+  assert.match(
+    worldSrc,
+    /alebrijes\?\.reactToWorldEvent\?\.\(\s*'cablecar',\s*platform\[0\],\s*platform\[1\],\s*platform\[2\]/,
+    'handleCableCarArrival must forward cablecar arrivals to alebrijes?.reactToWorldEvent',
+  );
+  assert.match(
+    worldSrc,
+    /alebrijes\?\.reactToWorldEvent\?\.\(kind,\s*x,\s*north,\s*floor,/,
+    'world.celebrate must forward major sky events to alebrijes?.reactToWorldEvent',
+  );
+});
