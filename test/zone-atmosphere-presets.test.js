@@ -35,7 +35,13 @@ const district = JSON.parse(
   readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
 );
 
-test('ZONE_ATMOSPHERE_PRESETS covers all 9 district audio themes plus cave, tunnel, and gothic_hall', () => {
+test('ZONE_ATMOSPHERE_PRESETS covers all 10 district audio themes plus cave, tunnel, and gothic_hall', () => {
+  assert.ok(THEME_KEYS.includes('wizarding_village'), 'THEME_KEYS must include wizarding_village');
+  assert.ok(
+    ZONE_ATMOSPHERE_PRESET_KEYS.includes('wizarding_village'),
+    'ZONE_ATMOSPHERE_PRESET_KEYS must include wizarding_village',
+  );
+  assert.equal(ZONE_ATMOSPHERE_PRESETS.wizarding_village.enclosed, false);
   for (const theme of THEME_KEYS) {
     assert.ok(
       isZoneAtmospherePreset(theme),
@@ -136,7 +142,7 @@ test('ZONE_ATMOSPHERE_PRESETS covers all 9 district audio themes plus cave, tunn
   );
 });
 
-test('all 164 walkable regions in shared/district.json (151 base + 13 gothicModules) and wizardingModules resolve to valid presets, and Salón de las Velas resolves to gothic_hall', () => {
+test('all 167 walkable regions in shared/district.json (151 base + 13 gothicModules + 3 wizardingModules) resolve to exact expected presets, themes, and enclosure flags', () => {
   const baseRegions = new Map();
   for (const w of district.walks ?? []) {
     if (!baseRegions.has(w[0])) baseRegions.set(w[0], w[5] ?? 0);
@@ -154,6 +160,14 @@ test('all 164 walkable regions in shared/district.json (151 base + 13 gothicModu
   }
   assert.equal(gothicRegions.size, 13, 'expected 13 unique gothicModules walkable regions');
 
+  const wizardingRegions = new Map();
+  for (const w of district.wizardingModules ?? []) {
+    if (w.region && !wizardingRegions.has(w.region)) {
+      wizardingRegions.set(w.region, w);
+    }
+  }
+  assert.equal(wizardingRegions.size, 3, 'expected 3 unique wizardingModules walkable regions');
+
   const resolvedCounts = new Map();
   for (const [name, floor] of baseRegions) {
     const preset = resolveZoneAtmospherePreset({ regionName: name, floor });
@@ -165,32 +179,83 @@ test('all 164 walkable regions in shared/district.json (151 base + 13 gothicModu
   }
 
   for (const [name, mod] of gothicRegions) {
+    const floor = mod.floor ?? 0;
     const preset = resolveZoneAtmospherePreset({
       regionName: name,
       regionMeta: mod,
-      floor: mod.floor ?? 0,
+      floor,
     });
     assert.ok(
       isZoneAtmospherePreset(preset),
       `gothic region "${name}" resolved to invalid preset "${preset}"`,
     );
     resolvedCounts.set(preset, (resolvedCounts.get(preset) ?? 0) + 1);
-  }
 
-  for (const w of district.wizardingModules ?? []) {
-    if (!w.region) continue;
-    const preset = resolveZoneAtmospherePreset({
-      regionName: w.region,
-      regionMeta: w,
-      floor: w.floor ?? 0,
-    });
-    assert.ok(
-      isZoneAtmospherePreset(preset),
-      `wizarding region "${w.region}" resolved to invalid preset "${preset}"`,
+    const isHall = name === 'Salón de las Velas';
+    assert.equal(
+      preset,
+      isHall ? 'gothic_hall' : 'gothic_cathedral',
+      `gothic region "${name}" must resolve to ${isHall ? 'gothic_hall' : 'gothic_cathedral'}`,
+    );
+    assert.equal(
+      resolveZoneAtmospherePreset({ regionName: name, floor }),
+      isHall ? 'gothic_hall' : 'gothic_cathedral',
+      `gothic region "${name}" without regionMeta must resolve to ${isHall ? 'gothic_hall' : 'gothic_cathedral'}`,
+    );
+    assert.equal(
+      isGothicHallRegion(name),
+      isHall,
+      `isGothicHallRegion("${name}") must be ${isHall}`,
+    );
+    assert.equal(
+      isEnclosedLocation({ regionName: name }),
+      isHall,
+      `isEnclosedLocation("${name}") must be ${isHall}`,
+    );
+    assert.equal(
+      resolveDistrictAmbientTheme(name, floor),
+      'gothic_cathedral',
+      `resolveDistrictAmbientTheme("${name}", ${floor}) must be gothic_cathedral`,
     );
   }
 
-  // Every single one of the 12 presets is reachable across the city
+  for (const [name, mod] of wizardingRegions) {
+    const floor = mod.floor ?? 0;
+    const preset = resolveZoneAtmospherePreset({
+      regionName: name,
+      regionMeta: mod,
+      floor,
+    });
+    assert.ok(
+      isZoneAtmospherePreset(preset),
+      `wizarding region "${name}" resolved to invalid preset "${preset}"`,
+    );
+    resolvedCounts.set(preset, (resolvedCounts.get(preset) ?? 0) + 1);
+
+    assert.equal(
+      preset,
+      'wizarding_village',
+      `wizarding region "${name}" must resolve to wizarding_village`,
+    );
+    assert.equal(
+      resolveZoneAtmospherePreset({ regionName: name, floor }),
+      'wizarding_village',
+      `wizarding region "${name}" without regionMeta must resolve to wizarding_village`,
+    );
+    assert.equal(isGothicHallRegion(name), false, `isGothicHallRegion("${name}") must be false`);
+    assert.equal(
+      isEnclosedLocation({ regionName: name }),
+      false,
+      `isEnclosedLocation("${name}") must be false`,
+    );
+    assert.equal(
+      resolveDistrictAmbientTheme(name, floor),
+      'wizarding_village',
+      `resolveDistrictAmbientTheme("${name}", ${floor}) must be wizarding_village`,
+    );
+  }
+
+  // Every single one of the 13 presets is reachable across the city
   for (const key of ZONE_ATMOSPHERE_PRESET_KEYS) {
     assert.ok(
       (resolvedCounts.get(key) ?? 0) > 0,

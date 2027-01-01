@@ -318,7 +318,10 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
   assert.equal(isGothicHallRegion('Gothic Great Hall'), true);
   assert.equal(isGothicHallRegion('Cathedral Nave'), true);
   assert.equal(isGothicHallRegion('Salón Gótico del Castillo'), true);
+  assert.equal(isGothicHallRegion('Salón de las Velas'), true);
   assert.equal(isGothicHallRegion('gothic-corridor'), true);
+  assert.equal(isGothicHallRegion('Portal del Castillo'), false);
+  assert.equal(isGothicHallRegion('Patio del Castillo'), false);
   assert.equal(isGothicHallRegion('Plaza of Memories'), false);
   assert.equal(isGothicHallRegion('Cenote Crystal Cave'), false);
 
@@ -328,6 +331,9 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
 
   assert.equal(isEnclosedLocation({ mood: 'gothic_hall' }), true);
   assert.equal(isEnclosedLocation({ regionName: 'Gothic Great Hall' }), true);
+  assert.equal(isEnclosedLocation({ regionName: 'Salón de las Velas' }), true);
+  assert.equal(isEnclosedLocation({ regionName: 'Portal del Castillo' }), false);
+  assert.equal(isEnclosedLocation({ regionName: 'Patio del Castillo' }), false);
   assert.equal(isEnclosedLocation({ spotKind: 'gothic_hall' }), true);
 
   // Confirm src/hud-session.js maps Gothic hall regions & kinds to gothic_hall
@@ -582,13 +588,20 @@ test('Gothic organ & choral theme maps castle halls without panteon_serenade fal
     THEME_KEYS.includes('gothic_cathedral'),
     'THEMES must include gothic_cathedral organ/choir theme',
   );
+  assert.ok(
+    THEME_KEYS.includes('wizarding_village'),
+    'THEMES must include wizarding_village enchanted waltz theme',
+  );
 
-  // High-elevation Gothic castle halls must resolve to gothic_cathedral, never panteon_serenade
+  // High-elevation Gothic castle halls and open-air courtyards must resolve to gothic_cathedral, never panteon_serenade
   for (const region of [
     'Gothic Great Hall',
     'Castle Hall',
     'Cathedral Nave',
     'Gran Salón Gótico',
+    'Salón de las Velas',
+    'Portal del Castillo',
+    'Patio del Castillo',
     'gothic-corridor',
     'gothic-clock-tower',
   ]) {
@@ -596,6 +609,19 @@ test('Gothic organ & choral theme maps castle halls without panteon_serenade fal
       resolveDistrictAmbientTheme(region, 24),
       'gothic_cathedral',
       `expected "${region}" at elevation 24m to resolve to gothic_cathedral`,
+    );
+  }
+
+  // West Wizarding Village regions resolve to wizarding_village instead of sky_carousel or plaza_fiesta
+  for (const region of [
+    'Portal del Callejón Mágico',
+    'Callejón del Encanto',
+    'Plaza del Caldero Estelar',
+  ]) {
+    assert.equal(
+      resolveDistrictAmbientTheme(region, 8.1),
+      'wizarding_village',
+      `expected "${region}" at elevation 8.1m to resolve to wizarding_village`,
     );
   }
 
@@ -764,6 +790,17 @@ test('createCocoAudio creates secondary cathedral ConvolverNode bus and crossfad
 
     // Outdoor update keeps cathedral mix at 0 and does not spin up the cathedral convolver
     audio.update(0.1, { x: 0, north: 50, floor: 0, yaw: 0 }, []);
+    assert.equal(convolvers.length, 1);
+    assert.equal(audio.cathedralReverbMix, 0);
+
+    // Open-air castle courtyards select gothic_cathedral theme without enabling indoor cathedral reverb
+    now += 0.1;
+    audio.update(
+      0.1,
+      { x: 800, north: 780, floor: 18.9, yaw: 0, regionName: 'Patio del Castillo' },
+      [],
+    );
+    assert.equal(audio.activeTheme, 'gothic_cathedral');
     assert.equal(convolvers.length, 1);
     assert.equal(audio.cathedralReverbMix, 0);
 
