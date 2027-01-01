@@ -1720,6 +1720,7 @@ export function createHudSession(bridge) {
   let sitting = false;
   let activeBenchSeat = null; // { bench, benchId, slotIndex, sitDrop, returnPose: { x, north, floor } }
   const moveEnvelope = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
+  let lastDiscreteLocalAngle = null;
   let photoMode = false;
   let photoZoomFov = PHOTO_FOV_DEFAULT;
   let photoStyleLoaded = false;
@@ -12963,9 +12964,19 @@ export function createHudSession(bridge) {
       }
       const usingStick = stick?.speed > 0;
       const running = keys.has('ShiftLeft') || keys.has('ShiftRight') || navInput.padRun;
-      const inputAngle = hasManualMove
-        ? world.yaw + (usingStick ? stick.angle : Math.atan2(right, forward))
-        : world.yaw + Math.atan2(navInput.pendingWalk.right, navInput.pendingWalk.forward);
+      const discreteLocalAngle = usingStick
+        ? null
+        : hasManualMove
+          ? Math.atan2(right, forward)
+          : Math.atan2(navInput.pendingWalk.right, navInput.pendingWalk.forward);
+      const inputAngle = world.yaw + (usingStick ? stick.angle : discreteLocalAngle);
+      const hadEnvelopeHeading = moveEnvelope.getHeading() !== null;
+      const discreteTurn = usingStick
+        ? undefined
+        : hadEnvelopeHeading &&
+          lastDiscreteLocalAngle !== null &&
+          discreteLocalAngle !== lastDiscreteLocalAngle;
+      lastDiscreteLocalAngle = discreteLocalAngle;
       const targetSpeed = hasManualMove
         ? usingStick
           ? stick.speed
@@ -12981,6 +12992,7 @@ export function createHudSession(bridge) {
         targetSpeed,
         heading: inputAngle,
         reducedMotion: motion.paused,
+        ...(usingStick ? {} : { discreteTurn }),
       });
       const speed = envelope.speed;
       const angle = envelope.angle ?? inputAngle;

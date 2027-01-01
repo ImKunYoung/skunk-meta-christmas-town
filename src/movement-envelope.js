@@ -1,6 +1,7 @@
 export const MOVE_ACCEL_RATE = 14;
 export const MOVE_DECEL_RATE = 20;
 export const MOVE_REST_SPEED_EPS = 0.08;
+export const MOVE_SHARP_TURN_RATE = 20;
 
 /**
  * Tracks a single scalar horizontal speed and instantaneous heading angle.
@@ -12,6 +13,7 @@ export function createScalarSpeedEnvelope({
   accelRate = MOVE_ACCEL_RATE,
   decelRate = MOVE_DECEL_RATE,
   restSpeedEps = MOVE_REST_SPEED_EPS,
+  sharpTurnRate = MOVE_SHARP_TURN_RATE,
 } = {}) {
   const safeMaxSpeed = Number.isFinite(maxSpeed) && maxSpeed > 0 ? maxSpeed : Infinity;
   let moveSpeed = 0;
@@ -22,16 +24,30 @@ export function createScalarSpeedEnvelope({
     lastHeading = null;
   }
 
-  function step({ dt, active = false, targetSpeed = 0, heading = null, reducedMotion = false }) {
+  function step({
+    dt,
+    active = false,
+    targetSpeed = 0,
+    heading = null,
+    reducedMotion = false,
+    discreteTurn,
+  }) {
     const delta = Number.isFinite(dt) && dt > 0 ? dt : 0;
 
     if (active) {
       if (Number.isFinite(heading)) {
         if (lastHeading !== null) {
-          const deltaAngle = heading - lastHeading;
+          const rawDelta = heading - lastHeading;
+          const deltaAngle = Math.atan2(Math.sin(rawDelta), Math.cos(rawDelta));
           if (deltaAngle !== 0) {
-            const projection = Math.cos(deltaAngle);
-            moveSpeed *= projection > 1e-12 ? projection : 0;
+            const shouldProject =
+              discreteTurn === true ||
+              (discreteTurn !== false &&
+                (delta === 0 || Math.abs(deltaAngle) / delta >= sharpTurnRate));
+            if (shouldProject) {
+              const projection = Math.cos(deltaAngle);
+              moveSpeed *= projection > 1e-12 ? projection : 0;
+            }
           }
         }
         lastHeading = heading;
