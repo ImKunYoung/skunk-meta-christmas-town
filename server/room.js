@@ -5406,12 +5406,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function handleSeat(socket, peer, message) {
       const mode = typeof message.mode === 'string' ? message.mode : '';
+      const seatSeq =
+        Number.isSafeInteger(message.seatSeq) && message.seatSeq >= 0 ? message.seatSeq : null;
+      const seatSeqField = seatSeq !== null ? { seatSeq } : {};
       const { player } = peer;
 
       if (mode === 'sit') {
         const benchId = typeof message.benchId === 'string' ? message.benchId.trim() : '';
         const rejectSeat = (reason) => {
-          send(socket, JSON.stringify({ type: 'seat_rejected', reason, benchId }));
+          send(socket, JSON.stringify({ type: 'seat_rejected', reason, benchId, ...seatSeqField }));
         };
         if (peer.riding) {
           rejectSeat('riding');
@@ -5482,6 +5485,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             angle: player.angle,
             sitting: true,
             sitDrop: slotPose.sitDrop,
+            ...seatSeqField,
           }),
         );
         return;
@@ -5515,6 +5519,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             floor: player.floor,
             angle: player.angle,
             sitting: false,
+            ...seatSeqField,
           }),
         );
       }
