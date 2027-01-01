@@ -20,144 +20,24 @@ import {
   updateVisitorRowVoice,
 } from '../src/visitor-card.js';
 import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 const HANGUL = /[\uac00-\ud7a3]/;
-
-function makeMockElement(tagName, id = '') {
-  const attrs = new Map();
-  const listeners = new Map();
-  const classSet = new Set();
-  let textVal = '';
-  const el = {
-    tagName: tagName.toUpperCase(),
-    id,
-    hidden: false,
-    disabled: false,
-    get textContent() {
-      return textVal;
-    },
-    set textContent(val) {
-      textVal = String(val ?? '');
-      if (!textVal) this.children = [];
-    },
-    value: '',
-    title: '',
-    dataset: {},
-    style: { setProperty() {}, removeProperty() {} },
-    children: [],
-    ownerDocument: null,
-    get className() {
-      return [...classSet].join(' ');
-    },
-    set className(val) {
-      classSet.clear();
-      for (const cls of String(val || '')
-        .split(/\s+/)
-        .filter(Boolean)) {
-        classSet.add(cls);
-      }
-    },
-    classList: {
-      add(...cls) {
-        for (const c of cls) classSet.add(c);
-      },
-      remove(...cls) {
-        for (const c of cls) classSet.delete(c);
-      },
-      toggle(c, force) {
-        if (force === true) classSet.add(c);
-        else if (force === false) classSet.delete(c);
-        else if (classSet.has(c)) classSet.delete(c);
-        else classSet.add(c);
-      },
-      contains(c) {
-        return classSet.has(c);
-      },
-    },
-    append(...nodes) {
-      for (const n of nodes) {
-        if (n) this.children.push(n);
-      }
-    },
-    setAttribute(k, v) {
-      attrs.set(k, String(v));
-    },
-    getAttribute(k) {
-      return attrs.has(k) ? attrs.get(k) : null;
-    },
-    removeAttribute(k) {
-      attrs.delete(k);
-    },
-    hasAttribute(k) {
-      return attrs.has(k);
-    },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    removeEventListener(type, fn) {
-      const list = listeners.get(type);
-      if (!list) return;
-      const i = list.indexOf(fn);
-      if (i >= 0) list.splice(i, 1);
-    },
-    dispatchEvent(evt) {
-      for (const fn of listeners.get(evt.type) ?? []) fn(evt);
-    },
-    click() {
-      this.dispatchEvent({
-        type: 'click',
-        target: this,
-        preventDefault() {},
-        stopPropagation() {},
-      });
-    },
-    focus() {},
-    contains(node) {
-      if (!node) return false;
-      if (node === this) return true;
-      return this.children.some((c) => c.contains?.(node));
-    },
-    querySelector(sel) {
-      if (sel.startsWith('#')) {
-        const targetId = sel.slice(1);
-        if (this.id === targetId) return this;
-        for (const c of this.children) {
-          const found = c.querySelector?.(sel);
-          if (found) return found;
-        }
-        return null;
-      }
-      if (sel.startsWith('.')) {
-        const cls = sel.slice(1);
-        if (classSet.has(cls)) return this;
-        for (const c of this.children) {
-          const found = c.querySelector?.(sel);
-          if (found) return found;
-        }
-        return null;
-      }
-      return null;
-    },
-    querySelectorAll(sel) {
-      const out = [];
-      const tag = sel.toUpperCase();
-      for (const c of this.children) {
-        if (c.tagName === tag) out.push(c);
-        if (c.querySelectorAll) out.push(...c.querySelectorAll(sel));
-      }
-      return out;
-    },
-  };
-  return el;
-}
 
 function withTestDom(fn) {
   const prevDoc = globalThis.document;
   const doc = {
     activeElement: null,
-    createElement: (tag) => makeMockElement(tag),
-    createElementNS: (_ns, tag) => makeMockElement(tag),
+    createElement: (tag) =>
+      createSimpleMockElement(tag, {
+        clearChildrenOnTextContent: true,
+        querySelectorIncludesSelf: true,
+      }),
+    createElementNS: (_ns, tag) =>
+      createSimpleMockElement(tag, {
+        clearChildrenOnTextContent: true,
+        querySelectorIncludesSelf: true,
+      }),
   };
   globalThis.document = doc;
   try {

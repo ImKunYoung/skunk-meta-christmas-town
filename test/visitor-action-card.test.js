@@ -21,75 +21,14 @@ import {
   VISITOR_PICK_HALF_WIDTH,
   VISITOR_PICK_HEIGHT,
 } from '../src/visitor-pick.js';
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 const HANGUL = /[가-힣]/;
-
-function makeMockElement(tagName) {
-  const attrs = new Map();
-  const children = [];
-  const styleProps = new Map();
-  const listeners = new Map();
-  const el = {
-    tagName: String(tagName).toUpperCase(),
-    type: '',
-    className: '',
-    id: '',
-    textContent: '',
-    title: '',
-    hidden: false,
-    disabled: false,
-    tabIndex: 0,
-    value: '',
-    min: '',
-    max: '',
-    step: '',
-    dataset: {},
-    children,
-    style: {
-      setProperty(k, v) {
-        styleProps.set(k, v);
-      },
-      getPropertyValue(k) {
-        return styleProps.get(k) ?? '';
-      },
-    },
-    setAttribute(k, v) {
-      attrs.set(k, String(v));
-    },
-    getAttribute(k) {
-      return attrs.has(k) ? attrs.get(k) : null;
-    },
-    hasAttribute(k) {
-      return attrs.has(k);
-    },
-    removeAttribute(k) {
-      attrs.delete(k);
-    },
-    append(...nodes) {
-      children.push(...nodes);
-    },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    dispatchEvent(event) {
-      for (const fn of listeners.get(event.type) ?? []) fn(event);
-    },
-    click() {
-      el.dispatchEvent({ type: 'click', target: el });
-    },
-    querySelector() {
-      return null;
-    },
-    remove() {},
-  };
-  return el;
-}
 
 function withMockDocument(fn) {
   const prevDoc = globalThis.document;
   globalThis.document = {
-    createElement: (tag) => makeMockElement(tag),
+    createElement: (tag) => createSimpleMockElement(tag),
   };
   try {
     return fn();
@@ -317,12 +256,12 @@ test('createVisitorCardElement renders dialog with all eight roster controls and
     const card = createVisitorCardElement(document, {
       t,
       createVoiceIcon: (id, cls) => {
-        const el = makeMockElement('svg');
+        const el = createSimpleMockElement('svg');
         el.className = cls;
         el.dataset.icon = id;
         return el;
       },
-      createVoiceIconGroup: () => [makeMockElement('svg')],
+      createVoiceIconGroup: () => [createSimpleMockElement('svg')],
     });
     assert.equal(card.item.id, 'visitor-action-card');
     assert.equal(card.item.getAttribute('role'), 'dialog');
@@ -427,12 +366,12 @@ test('shared visitor control builders support surface CSS classes, range/hand op
   setLocale('en');
   withMockDocument(() => {
     const createVoiceIcon = (id, cls) => {
-      const el = makeMockElement('svg');
+      const el = createSimpleMockElement('svg');
       el.className = cls;
       el.dataset.icon = id;
       return el;
     };
-    const createVoiceIconGroup = () => [makeMockElement('svg')];
+    const createVoiceIconGroup = () => [createSimpleMockElement('svg')];
 
     const selfBadges = createVisitorBadges(document, {
       t,
@@ -531,12 +470,12 @@ test('createVisitorCardElement exposes exact 30-property shape and hud-session r
     const card = createVisitorCardElement(document, {
       t,
       createVoiceIcon: (id, cls) => {
-        const el = makeMockElement('svg');
+        const el = createSimpleMockElement('svg');
         el.className = cls;
         el.dataset.icon = id;
         return el;
       },
-      createVoiceIconGroup: () => [makeMockElement('svg')],
+      createVoiceIconGroup: () => [createSimpleMockElement('svg')],
     });
     const expectedSharedKeys = [
       'item',
@@ -614,7 +553,7 @@ test('bindVisitorControlHandlers preserves availability checks, volume clamping,
   setLocale('en');
   withMockDocument(() => {
     const createVoiceIcon = (id, cls) => {
-      const el = makeMockElement('svg');
+      const el = createSimpleMockElement('svg');
       el.className = cls;
       el.dataset.icon = id;
       return el;
@@ -622,7 +561,7 @@ test('bindVisitorControlHandlers preserves availability checks, volume clamping,
     const controls = createVisitorCardElement(document, {
       t,
       createVoiceIcon,
-      createVoiceIconGroup: () => [makeMockElement('svg')],
+      createVoiceIconGroup: () => [createSimpleMockElement('svg')],
     });
 
     const eventsLog = [];
@@ -773,7 +712,7 @@ test('updateVisitorCardProfile renders role, bio, and safe HTTPS links, hides em
   setLocale('en');
   withMockDocument(() => {
     const createVoiceIcon = (id, cls) => {
-      const el = makeMockElement('svg');
+      const el = createSimpleMockElement('svg');
       el.className = cls;
       el.dataset.icon = id;
       return el;
@@ -781,7 +720,7 @@ test('updateVisitorCardProfile renders role, bio, and safe HTTPS links, hides em
     const card = createVisitorCardElement(document, {
       t,
       createVoiceIcon,
-      createVoiceIconGroup: () => [makeMockElement('svg')],
+      createVoiceIconGroup: () => [createSimpleMockElement('svg')],
     });
 
     // Empty profile keeps role, bio, links, and profile section hidden for compact layout
@@ -921,7 +860,7 @@ test('updateVisitorCardProfile includes hostname in EN and KO link aria-label an
         return false;
       },
       createElement(tag) {
-        const el = makeMockElement(tag);
+        const el = createSimpleMockElement(tag);
         el.ownerDocument = doc;
         el.parentElement = null;
         Object.defineProperty(el, 'isConnected', {

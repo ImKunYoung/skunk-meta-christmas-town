@@ -12,6 +12,7 @@ const MESSAGES_KO_HUD = MESSAGES.ko;
 
 import { createOfflineChatOutboxController } from '../src/offline-chat-outbox.js';
 import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 const HANGUL = /[가-힣]/;
 const SERVER_OPTIONS = {
@@ -20,82 +21,6 @@ const SERVER_OPTIONS = {
   joinRateBurst: 64,
   joinRateIntervalMs: 500,
 };
-
-function makeMockElement(tagName, id = '') {
-  const attrs = new Map();
-  const children = [];
-  const listeners = new Map();
-  const classes = new Set();
-  const el = {
-    tagName: String(tagName).toUpperCase(),
-    id,
-    type: '',
-    textContent: '',
-    title: '',
-    placeholder: '',
-    value: '',
-    hidden: false,
-    disabled: false,
-    open: false,
-    dataset: {},
-    children,
-    classList: {
-      add: (...c) => {
-        for (const item of c) classes.add(item);
-      },
-      remove: (...c) => {
-        for (const item of c) classes.delete(item);
-      },
-      toggle: (c, force) => {
-        const next = force === undefined ? !classes.has(c) : Boolean(force);
-        if (next) classes.add(c);
-        else classes.delete(c);
-        return next;
-      },
-      contains: (c) => classes.has(c),
-    },
-    setAttribute(k, v) {
-      attrs.set(k, String(v));
-    },
-    getAttribute(k) {
-      return attrs.has(k) ? attrs.get(k) : null;
-    },
-    hasAttribute(k) {
-      return attrs.has(k);
-    },
-    removeAttribute(k) {
-      attrs.delete(k);
-    },
-    append(...nodes) {
-      children.push(...nodes);
-    },
-    replaceChildren(...nodes) {
-      children.length = 0;
-      children.push(...nodes);
-    },
-    querySelector(selector) {
-      if (selector.startsWith('#')) {
-        const targetId = selector.slice(1);
-        const stack = [...children];
-        while (stack.length > 0) {
-          const cur = stack.shift();
-          if (cur.id === targetId) return cur;
-          if (Array.isArray(cur.children)) stack.push(...cur.children);
-        }
-      }
-      return null;
-    },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    click() {
-      for (const fn of listeners.get('click') ?? []) fn({ target: el });
-    },
-    focus() {},
-  };
-  return el;
-}
 
 test('host micsLocked mutes non-hosts immediately, blocks non-host unmute and voice frames, keeps host unmuted, and delivers state to late joiners', async (t) => {
   const srv = await startRoomServer(t, SERVER_OPTIONS);
@@ -430,11 +355,13 @@ test('HOST_MODERATION_CONTROLS_HTML and createHudRoomSwitcherController wire Loc
   assert.match(HOST_MODERATION_CONTROLS_HTML, /aria-pressed="false"/);
 
   setLocale('en');
-  const switcherEl = makeMockElement('details', 'hud-room-switcher');
-  const hostControlsEl = makeMockElement('div', 'hud-room-host-controls');
-  const micsLockToggleEl = makeMockElement('button', 'hud-room-mics-lock-toggle');
-  const chatPauseToggleEl = makeMockElement('button', 'hud-room-chat-pause-toggle');
-  const muteAllEl = makeMockElement('button', 'hud-room-mute-all');
+  const switcherEl = createSimpleMockElement('details', { id: 'hud-room-switcher' });
+  const hostControlsEl = createSimpleMockElement('div', { id: 'hud-room-host-controls' });
+  const micsLockToggleEl = createSimpleMockElement('button', { id: 'hud-room-mics-lock-toggle' });
+  const chatPauseToggleEl = createSimpleMockElement('button', {
+    id: 'hud-room-chat-pause-toggle',
+  });
+  const muteAllEl = createSimpleMockElement('button', { id: 'hud-room-mute-all' });
   hostControlsEl.append(muteAllEl, micsLockToggleEl, chatPauseToggleEl);
   switcherEl.append(hostControlsEl);
 
@@ -484,8 +411,8 @@ test('HOST_MODERATION_CONTROLS_HTML and createHudRoomSwitcherController wire Loc
 
 test('offlineChatOutbox does not retry chat_paused errors and restores draft text to empty input', () => {
   const sent = [];
-  const outboxEl = makeMockElement('div', 'chat-outbox');
-  const chatInput = makeMockElement('input', 'chat-input');
+  const outboxEl = createSimpleMockElement('div', { id: 'chat-outbox' });
+  const chatInput = createSimpleMockElement('input', { id: 'chat-input' });
   let clock = 1000;
 
   const outbox = createOfflineChatOutboxController({

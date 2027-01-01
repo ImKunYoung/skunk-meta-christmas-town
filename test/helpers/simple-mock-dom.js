@@ -79,6 +79,12 @@ export function createSimpleMockElement(tagName, options = {}) {
     value: '',
     type: '',
     title: '',
+    placeholder: '',
+    tabIndex: 0,
+    min: '',
+    max: '',
+    step: '',
+    isConnected: true,
     inert: false,
     dataset: {},
     ownerDocument,
@@ -201,6 +207,7 @@ export function createSimpleMockElement(tagName, options = {}) {
     },
     append(...nodes) {
       for (const node of nodes) {
+        if (!node || typeof node !== 'object') continue;
         el.insertBefore(node, null);
       }
     },
@@ -272,18 +279,37 @@ export function createSimpleMockElement(tagName, options = {}) {
       if (idx !== -1) list.splice(idx, 1);
     },
     dispatchEvent(event) {
-      for (const fn of listeners.get(event.type) ?? []) fn(event);
+      const evt = event.target === undefined ? { target: el, ...event } : event;
+      for (const fn of [...(listeners.get(evt.type) ?? [])]) fn(evt);
     },
     dispatch(type, event = {}) {
-      el.dispatchEvent({ preventDefault: () => {}, target: el, ...event, type });
+      el.dispatchEvent({
+        preventDefault: () => {},
+        stopPropagation: () => {},
+        target: el,
+        ...event,
+        type,
+      });
     },
     click() {
-      el.dispatchEvent({ type: 'click', target: el, detail: 1, preventDefault() {} });
+      el.dispatchEvent({
+        type: 'click',
+        target: el,
+        detail: 1,
+        preventDefault() {},
+        stopPropagation() {},
+      });
     },
     focus() {
       el.focusCount += 1;
       const targetDoc = el.ownerDocument ?? globalThis.document;
       if (targetDoc) targetDoc.activeElement = el;
+    },
+    blur() {
+      const targetDoc = el.ownerDocument ?? globalThis.document;
+      if (targetDoc && targetDoc.activeElement === el) {
+        targetDoc.activeElement = null;
+      }
     },
     getBoundingClientRect() {
       return { width: 800, height: 600, left: 0, top: 0, right: 800, bottom: 600 };

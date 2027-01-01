@@ -11,98 +11,7 @@ import {
   updateVisitorRowVoice,
 } from '../src/visitor-card.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
-
-function makeMockElement(tagName) {
-  const attrs = new Map();
-  const children = [];
-  const listeners = new Map();
-  const classes = new Set();
-  const el = {
-    tagName: String(tagName).toUpperCase(),
-    type: '',
-    get className() {
-      return [...classes].join(' ');
-    },
-    set className(val) {
-      classes.clear();
-      for (const cls of String(val).split(/\s+/).filter(Boolean)) classes.add(cls);
-    },
-    classList: {
-      add(...items) {
-        for (const cls of items) classes.add(cls);
-      },
-      remove(...items) {
-        for (const cls of items) classes.delete(cls);
-      },
-      contains(cls) {
-        return classes.has(cls);
-      },
-    },
-    id: '',
-    textContent: '',
-    title: '',
-    hidden: false,
-    disabled: false,
-    dataset: {},
-    children,
-    style: { setProperty() {} },
-    setAttribute(k, v) {
-      attrs.set(k, String(v));
-    },
-    getAttribute(k) {
-      return attrs.has(k) ? attrs.get(k) : null;
-    },
-    removeAttribute(k) {
-      attrs.delete(k);
-    },
-    append(...nodes) {
-      for (const node of nodes) {
-        if (node && typeof node === 'object') node.parentElement = el;
-        children.push(node);
-      }
-    },
-    replaceChildren(...nodes) {
-      children.length = 0;
-      el.append(...nodes);
-    },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    click() {
-      for (const fn of listeners.get('click') ?? []) {
-        fn({ type: 'click', target: el, stopPropagation() {} });
-      }
-    },
-    querySelector(sel) {
-      const cls = sel.startsWith('.') ? sel.slice(1) : sel;
-      for (const child of children) {
-        if (!child || typeof child !== 'object') continue;
-        if (child.classList?.contains(cls)) return child;
-        const found = child.querySelector?.(sel);
-        if (found) return found;
-      }
-      return null;
-    },
-    querySelectorAll(sel) {
-      const cls = sel.startsWith('.') ? sel.slice(1) : sel;
-      const out = [];
-      for (const child of children) {
-        if (!child || typeof child !== 'object') continue;
-        if (child.classList?.contains(cls)) out.push(child);
-        if (child.querySelectorAll) out.push(...child.querySelectorAll(sel));
-      }
-      return out;
-    },
-    contains(target) {
-      if (target === el) return true;
-      return children.some(
-        (child) => child && typeof child === 'object' && child.contains?.(target),
-      );
-    },
-  };
-  return el;
-}
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 test('server follow_invite delivers to target only for non-host visitors, enforces cooldowns/availability/blocks, and relays follow_invite_response', async (tc) => {
   const { origin } = await startRoomServer(tc, {
@@ -422,14 +331,14 @@ test('createFollowInviteController handles opt-in Follow, Jump to, Decline, and 
 
 test('visitor action rows render Invite to follow, disable with accessible reason for Busy/Quiet/cooldown, and bind click handler', () => {
   setLocale('en');
-  const doc = { createElement: (tag) => makeMockElement(tag), activeElement: null };
+  const doc = { createElement: (tag) => createSimpleMockElement(tag), activeElement: null };
   const prevDoc = globalThis.document;
   globalThis.document = doc;
   try {
     const controls = createVisitorActionRows(doc, {
       t,
       createVoiceIcon: (id, cls) => {
-        const el = makeMockElement('svg');
+        const el = createSimpleMockElement('svg');
         el.className = cls;
         el.dataset.icon = id;
         return el;
@@ -449,8 +358,8 @@ test('visitor action rows render Invite to follow, disable with accessible reaso
     bindVisitorControlHandlers(
       {
         ...controls,
-        volumeSlider: makeMockElement('input'),
-        volumeReset: makeMockElement('button'),
+        volumeSlider: createSimpleMockElement('input'),
+        volumeReset: createSimpleMockElement('button'),
       },
       {
         getPeerId: () => 'p1',
@@ -473,7 +382,7 @@ test('visitor action rows render Invite to follow, disable with accessible reaso
     controls.inviteFollowBtn.click();
     assert.deepEqual(invited, ['p1']);
 
-    const row = { item: makeMockElement('li'), ...controls };
+    const row = { item: createSimpleMockElement('li'), ...controls };
     const baseOpts = {
       self: { id: 'self', name: 'Mina', x: 0, north: 0, floor: 0 },
       blockedPeers,
@@ -570,16 +479,16 @@ test('background-alerts records and replays follow_invite on visibility return a
   assert.equal(doc.title, 'Coco');
 
   // Toast onDismiss fires on dismiss button click, not on action click
-  const toastDoc = { createElement: (tag) => makeMockElement(tag), activeElement: null };
-  const interactiveToast = makeMockElement('div');
+  const toastDoc = { createElement: (tag) => createSimpleMockElement(tag), activeElement: null };
+  const interactiveToast = createSimpleMockElement('div');
   const toastCtrl = createHudToastController({
-    statusToast: makeMockElement('div'),
+    statusToast: createSimpleMockElement('div'),
     interactiveToast,
     doc: toastDoc,
     t,
     buildLangNodes: (segs) => segs.map((s) => s.text),
     segmentText: (str) => [{ text: str }],
-    createVoiceIcon: () => makeMockElement('svg'),
+    createVoiceIcon: () => createSimpleMockElement('svg'),
     restoreFocusBeforeHide: () => false,
     isTrackableToastReturnFocus: () => false,
     focusWorld: () => {},
@@ -798,14 +707,14 @@ test('createFollowInviteController runs a 1-second cooldown interval updating vi
   const timeouts = new Map();
   const intervals = new Map();
 
-  const doc = { createElement: (tag) => makeMockElement(tag), activeElement: null };
+  const doc = { createElement: (tag) => createSimpleMockElement(tag), activeElement: null };
   const prevDoc = globalThis.document;
   globalThis.document = doc;
   try {
     const controls = createVisitorActionRows(doc, {
       t,
       createVoiceIcon: (id, cls) => {
-        const el = makeMockElement('svg');
+        const el = createSimpleMockElement('svg');
         el.className = cls;
         el.dataset.icon = id;
         return el;
@@ -813,7 +722,7 @@ test('createFollowInviteController runs a 1-second cooldown interval updating vi
       playerName: 'Mateo',
     });
     const peer = { id: 'p1', name: 'Mateo', status: 'active', quietMode: false };
-    const row = { item: makeMockElement('li'), ...controls };
+    const row = { item: createSimpleMockElement('li'), ...controls };
     const baseOpts = {
       self: { id: 'self', name: 'Mina', x: 0, north: 0, floor: 0 },
       blockedPeers: new Set(),

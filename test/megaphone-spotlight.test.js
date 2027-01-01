@@ -22,6 +22,7 @@ import {
 } from '../src/voice-range.js';
 import { createVoiceZoneShellController } from '../src/voice-zone-shell.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+import { createSimpleMockElement } from './helpers/simple-mock-dom.js';
 
 const HANGUL = /[가-힣]/;
 const SERVER_OPTIONS = {
@@ -43,124 +44,14 @@ async function expectNoBinaryFrame(client, waitMs = 120) {
   );
 }
 
-function makeMockElement(tagName, id = '', ownerDocument = null) {
-  const attrs = new Map();
-  const children = [];
-  const listeners = new Map();
-  const classes = new Set();
-  const styleProps = new Map();
-  const el = {
-    tagName: String(tagName).toUpperCase(),
-    id,
-    ownerDocument,
-    type: '',
-    className: '',
-    textContent: '',
-    title: '',
-    hidden: false,
-    disabled: false,
-    inert: false,
-    isConnected: true,
-    dataset: {},
-    children,
-    parent: null,
-    style: {
-      setProperty(k, v) {
-        styleProps.set(k, String(v));
-      },
-      getPropertyValue(k) {
-        return styleProps.get(k) ?? '';
-      },
-    },
-    classList: {
-      add: (...c) => {
-        for (const item of c) classes.add(item);
-      },
-      remove: (...c) => {
-        for (const item of c) classes.delete(item);
-      },
-      toggle: (c, force) => {
-        if (force === undefined) {
-          if (classes.has(c)) classes.delete(c);
-          else classes.add(c);
-        } else if (force) {
-          classes.add(c);
-        } else {
-          classes.delete(c);
-        }
-      },
-      contains: (c) => classes.has(c) || String(el.className).split(/\s+/).includes(c),
-    },
-    setAttribute(k, v) {
-      attrs.set(k, String(v));
-    },
-    getAttribute(k) {
-      return attrs.has(k) ? attrs.get(k) : null;
-    },
-    hasAttribute(k) {
-      return attrs.has(k);
-    },
-    removeAttribute(k) {
-      attrs.delete(k);
-    },
-    append(...nodes) {
-      for (const n of nodes) {
-        if (n && typeof n === 'object') {
-          n.parent = el;
-          children.push(n);
-        }
-      }
-    },
-    replaceChildren(...nodes) {
-      children.length = 0;
-      el.append(...nodes);
-    },
-    contains(target) {
-      if (!target) return false;
-      if (target === el) return true;
-      return children.some((c) => typeof c?.contains === 'function' && c.contains(target));
-    },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, new Set());
-      listeners.get(type).add(fn);
-    },
-    removeEventListener(type, fn) {
-      listeners.get(type)?.delete(fn);
-    },
-    dispatchEvent(event) {
-      const evt = { target: el, ...event };
-      for (const fn of [...(listeners.get(evt.type) ?? [])]) {
-        fn(evt);
-      }
-    },
-    click() {
-      el.dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
-    },
-    focus() {
-      if (el.ownerDocument) {
-        el.ownerDocument.activeElement = el;
-      }
-    },
-    blur() {
-      if (el.ownerDocument?.activeElement === el) {
-        el.ownerDocument.activeElement = null;
-      }
-    },
-    getBoundingClientRect() {
-      return { left: 100, top: 40, width: 120, height: 28, right: 220, bottom: 68 };
-    },
-  };
-  return el;
-}
-
 function makeMockDoc() {
   return {
     activeElement: null,
     createElement(tag) {
-      return makeMockElement(tag);
+      return createSimpleMockElement(tag);
     },
     createElementNS(_ns, tag) {
-      return makeMockElement(tag);
+      return createSimpleMockElement(tag);
     },
   };
 }
@@ -441,10 +332,10 @@ test('client: voice-range computes megaphone and guest spotlight while isolating
 test('client: voice-zone-shell displays megaphone/spotlight badge and hides it inside private zones', () => {
   setLocale('en');
   let mode = 'megaphone';
-  const badgeEl = makeMockElement('div', 'private-zone-badge');
-  const labelEl = makeMockElement('span', 'private-zone-label');
-  const spotlightBadgeEl = makeMockElement('div', 'spotlight-zone-badge');
-  const spotlightLabelEl = makeMockElement('span', 'spotlight-zone-label');
+  const badgeEl = createSimpleMockElement('div', { id: 'private-zone-badge' });
+  const labelEl = createSimpleMockElement('span', { id: 'private-zone-label' });
+  const spotlightBadgeEl = createSimpleMockElement('div', { id: 'spotlight-zone-badge' });
+  const spotlightLabelEl = createSimpleMockElement('span', { id: 'spotlight-zone-label' });
 
   const ctrl = createVoiceZoneShellController({
     badgeEl,
@@ -481,11 +372,11 @@ test('client: voice-zone-shell renders inline Leave spotlight button only for gu
   setLocale('en');
   let mode = 'megaphone';
   let leaveClicks = 0;
-  const badgeEl = makeMockElement('div', 'private-zone-badge');
-  const labelEl = makeMockElement('span', 'private-zone-label');
-  const spotlightBadgeEl = makeMockElement('div', 'spotlight-zone-badge');
-  const spotlightLabelEl = makeMockElement('span', 'spotlight-zone-label');
-  const spotlightLeaveButtonEl = makeMockElement('button', 'spotlight-leave-btn');
+  const badgeEl = createSimpleMockElement('div', { id: 'private-zone-badge' });
+  const labelEl = createSimpleMockElement('span', { id: 'private-zone-label' });
+  const spotlightBadgeEl = createSimpleMockElement('div', { id: 'spotlight-zone-badge' });
+  const spotlightLabelEl = createSimpleMockElement('span', { id: 'spotlight-zone-label' });
+  const spotlightLeaveButtonEl = createSimpleMockElement('button', { id: 'spotlight-leave-btn' });
 
   const ctrl = createVoiceZoneShellController({
     badgeEl,
@@ -532,16 +423,31 @@ test('client: voice-zone-shell restores focus to HUD candidates or fallback befo
   let mode = 'spotlight';
   let fallbackCalls = 0;
 
-  const badgeEl = makeMockElement('div', 'private-zone-badge', doc);
-  const labelEl = makeMockElement('span', 'private-zone-label', doc);
-  const spotlightBadgeEl = makeMockElement('div', 'spotlight-zone-badge', doc);
-  const spotlightLabelEl = makeMockElement('span', 'spotlight-zone-label', doc);
-  const spotlightLeaveButtonEl = makeMockElement('button', 'spotlight-leave-btn', doc);
+  const badgeEl = createSimpleMockElement('div', { id: 'private-zone-badge', ownerDocument: doc });
+  const labelEl = createSimpleMockElement('span', {
+    id: 'private-zone-label',
+    ownerDocument: doc,
+  });
+  const spotlightBadgeEl = createSimpleMockElement('div', {
+    id: 'spotlight-zone-badge',
+    ownerDocument: doc,
+  });
+  const spotlightLabelEl = createSimpleMockElement('span', {
+    id: 'spotlight-zone-label',
+    ownerDocument: doc,
+  });
+  const spotlightLeaveButtonEl = createSimpleMockElement('button', {
+    id: 'spotlight-leave-btn',
+    ownerDocument: doc,
+  });
   spotlightBadgeEl.append(spotlightLabelEl, spotlightLeaveButtonEl);
 
-  const micButton = makeMockElement('button', 'mic-toggle', doc);
-  const voiceButton = makeMockElement('button', 'voice-toggle', doc);
-  const hudTitle = makeMockElement('button', 'hud-title', doc);
+  const micButton = createSimpleMockElement('button', { id: 'mic-toggle', ownerDocument: doc });
+  const voiceButton = createSimpleMockElement('button', {
+    id: 'voice-toggle',
+    ownerDocument: doc,
+  });
+  const hudTitle = createSimpleMockElement('button', { id: 'hud-title', ownerDocument: doc });
 
   const ctrl = createVoiceZoneShellController({
     badgeEl,
@@ -633,7 +539,7 @@ test('client: voice-zone-shell restores focus to HUD candidates or fallback befo
 test('client: active-speaker-hud renders Megaphone and Spotlight tags and passes chip element on click', () => {
   setLocale('en');
   const doc = makeMockDoc();
-  const pill = makeMockElement('div', 'active-speaker-pill');
+  const pill = createSimpleMockElement('div', { id: 'active-speaker-pill' });
   const self = { id: 'listener-1', name: 'Elena', x: 50, north: 0, floor: 0, speaking: false };
   const host = {
     id: 'host-1',
@@ -701,7 +607,7 @@ test('client: visitor-card syncVisitorHostActions toggles Spotlight Speaker / En
   const doc = makeMockDoc();
   const rows = createVisitorActionRows(doc, {
     t,
-    createVoiceIcon: () => makeMockElement('svg'),
+    createVoiceIcon: () => createSimpleMockElement('svg'),
   });
   const peer = { id: 'guest-1', name: 'Mateo', speaking: false, handRaised: false };
 
@@ -767,25 +673,11 @@ test('client: Room Host Controls disable Megaphone at 3-speaker spotlight cap wi
 
   const doc = { activeElement: null };
   function makeHostEl(tagName, id = '') {
-    const el = makeMockElement(tagName, id);
-    el.ownerDocument = doc;
-    el.disabled = false;
-    el.title = '';
-    el.focus = () => {
-      doc.activeElement = el;
-    };
-    el.contains = (target) => target === el || el.children.some((c) => c.contains?.(target));
-    el.querySelector = (selector) => {
-      if (!selector.startsWith('#')) return null;
-      const targetId = selector.slice(1);
-      if (el.id === targetId) return el;
-      for (const child of el.children) {
-        const found = child.querySelector?.(selector);
-        if (found) return found;
-      }
-      return null;
-    };
-    return el;
+    return createSimpleMockElement(tagName, {
+      id,
+      ownerDocument: doc,
+      querySelectorIncludesSelf: true,
+    });
   }
 
   const switcherEl = makeHostEl('details', 'hud-room-switcher');
@@ -1108,12 +1000,12 @@ test('server: enabling megaphone inside a private voice zone reports pausedInPri
 test('client: room moderation controller exempts spotlighted guest from mic lock, updates banner, and shows private-zone megaphone pause toast', () => {
   setLocale('en');
   const doc = makeMockDoc();
-  const hudStack = makeMockElement('div', 'hud-stack');
-  const spotlightZoneBadge = makeMockElement('div', 'spotlight-zone-badge');
-  const activeSpeakerPill = makeMockElement('div', 'active-speaker-pill');
+  const hudStack = createSimpleMockElement('div', { id: 'hud-stack' });
+  const spotlightZoneBadge = createSimpleMockElement('div', { id: 'spotlight-zone-badge' });
+  const activeSpeakerPill = createSimpleMockElement('div', { id: 'active-speaker-pill' });
   hudStack.append(spotlightZoneBadge, activeSpeakerPill);
-  const micButton = makeMockElement('button', 'mic-toggle');
-  const touchPttButton = makeMockElement('button', 'touch-ptt');
+  const micButton = createSimpleMockElement('button', { id: 'mic-toggle' });
+  const touchPttButton = createSimpleMockElement('button', { id: 'touch-ptt' });
   const toasts = [];
   const announced = [];
   let stopLocalMicCalls = 0;
