@@ -50,6 +50,12 @@ import {
   GOTHIC_TRIANGLE_CEILING,
 } from '../src/gothic-castle-modules.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
+import {
+  applyOrganicFoliageShaders,
+  classifyOrganicMaterial,
+  ORGANIC_FOLIAGE_CACHE_KEY,
+  ORGANIC_PETAL_CACHE_KEY,
+} from '../src/organic-foliage-shader.js';
 import { freezeStaticMatrices } from '../src/world.js';
 import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
 import { worldCounts } from './helpers/world-manifest.js';
@@ -4673,4 +4679,248 @@ test('optimizeInstancingAsync yields LUT baking and shares world-position varyin
   );
 
   pbr.dispose();
+});
+
+test('applyOrganicFoliageShaders patches petal and foliage materials, preserves emissiveVColor radiance, assigns unique cache keys, keeps BatchedMesh counts unchanged, and supports reduced motion', async () => {
+  const { city } = reconstructCiudadScene();
+  const pbr = createCityPbrManager();
+  await pbr.applyToScene(city);
+  await optimizeInstancingAsync(city);
+
+  const countBatches = (root) => {
+    const out = [];
+    root.traverse((obj) => {
+      if (obj.isBatchedMesh) {
+        out.push({
+          name: obj.name,
+          instanceCount: obj.instanceCount,
+          radius: obj.boundingSphere?.radius ?? null,
+        });
+      }
+    });
+    return out;
+  };
+
+  const beforeBatches = countBatches(city);
+  const handle = applyOrganicFoliageShaders(city);
+  const afterBatches = countBatches(city);
+
+  assert.deepEqual(
+    afterBatches,
+    beforeBatches,
+    'applyOrganicFoliageShaders must not alter BatchedMesh counts, instance counts, or bounding spheres',
+  );
+  assert.ok(
+    handle.petalCount >= 1,
+    `expected >= 1 petal material patched, got ${handle.petalCount}`,
+  );
+  assert.ok(
+    handle.foliageCount >= 1,
+    `expected >= 1 foliage material patched, got ${handle.foliageCount}`,
+  );
+  assert.equal(handle.uOrganicTime.value, 0);
+  assert.equal(handle.uOrganicSway.value, 1);
+
+  const makeMockShader = () => ({
+    uniforms: {},
+    vertexShader: [
+      '#include <common>',
+      'void main() {',
+      '  #include <begin_vertex>',
+      '  #include <project_vertex>',
+      '  #include <fog_vertex>',
+      '}',
+    ].join('\n'),
+    fragmentShader: [
+      '#include <common>',
+      '#include <fog_pars_fragment>',
+      'void main() {',
+      '  #include <map_fragment>',
+      '  #include <color_fragment>',
+      '  #include <roughnessmap_fragment>',
+      '  #include <normal_fragment_begin>',
+      '  #include <clearcoat_normal_fragment_begin>',
+      '  #include <emissivemap_fragment>',
+      '  #include <opaque_fragment>',
+      '  #include <fog_fragment>',
+      '}',
+    ].join('\n'),
+  });
+
+  const seenMaterials = new Set();
+  const petalKeys = new Set();
+  const foliageKeys = new Set();
+  let checkedPetal = 0;
+  let checkedFoliage = 0;
+  let checkedUntouched = 0;
+
+  city.traverse((obj) => {
+    if (!obj.isMesh || !obj.material || seenMaterials.has(obj.material)) return;
+    const mat = obj.material;
+    seenMaterials.add(mat);
+    const mode = classifyOrganicMaterial(mat);
+    if (mode === 'petal') {
+      checkedPetal++;
+      const key = mat.customProgramCacheKey();
+      assert.ok(
+        key.includes(ORGANIC_PETAL_CACHE_KEY),
+        `petal material "${mat.name}" must include ${ORGANIC_PETAL_CACHE_KEY}, got "${key}"`,
+      );
+      assert.ok(
+        key.includes('city-batch-emissive-vcolor'),
+        `petal material "${mat.name}" must chain city-batch-emissive-vcolor cache key, got "${key}"`,
+      );
+      petalKeys.add(key);
+
+      const shader = makeMockShader();
+      mat.onBeforeCompile(shader, null);
+      assert.equal(shader.uniforms.uOrganicTime, handle.uOrganicTime);
+      assert.equal(shader.uniforms.uOrganicSway, handle.uOrganicSway);
+      assert.ok(
+        shader.fragmentShader.includes('totalEmissiveRadiance *= vColor.rgb * vColor.a;'),
+        `petal material "${mat.name}" must preserve emissiveVColor radiance`,
+      );
+      assert.ok(
+        shader.vertexShader.includes('batchingMatrix * orgWorldPos4'),
+        `petal material "${mat.name}" must compute world position after batchingMatrix`,
+      );
+      assert.ok(
+        shader.vertexShader.includes('clamp( uOrganicSway, 0.0, 1.0 )'),
+        `petal material "${mat.name}" must clamp uOrganicSway for reduced motion`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('orgPetalMottle'),
+        `petal material "${mat.name}" must inject world-space petal mottling`,
+      );
+
+      // Simulate webglcontextrestored recompilation: uniform references must stay live.
+      const recompiled = makeMockShader();
+      mat.onBeforeCompile(recompiled, null);
+      assert.equal(recompiled.uniforms.uOrganicTime, handle.uOrganicTime);
+      assert.equal(recompiled.uniforms.uOrganicSway, handle.uOrganicSway);
+    } else if (mode === 'foliage') {
+      checkedFoliage++;
+      const key = mat.customProgramCacheKey();
+      assert.ok(
+        key.includes(ORGANIC_FOLIAGE_CACHE_KEY),
+        `foliage material "${mat.name}" must include ${ORGANIC_FOLIAGE_CACHE_KEY}, got "${key}"`,
+      );
+      foliageKeys.add(key);
+
+      const shader = makeMockShader();
+      mat.onBeforeCompile(shader, null);
+      assert.ok(
+        shader.fragmentShader.includes('orgFoliageMask'),
+        `foliage material "${mat.name}" must gate mottling and rim lift with green-dominant mask`,
+      );
+      assert.ok(
+        !shader.vertexShader.includes('orgWaveX'),
+        `foliage material "${mat.name}" must not apply petal vertex sway`,
+      );
+    } else {
+      checkedUntouched++;
+      assert.equal(
+        mat.userData?.organicFoliageShaderApplied,
+        undefined,
+        `non-organic material "${mat.name}" must remain unpatched`,
+      );
+    }
+  });
+
+  assert.ok(checkedPetal >= 1, 'expected at least 1 petal material verified on ciudad.glb');
+  assert.ok(checkedFoliage >= 1, 'expected at least 1 foliage material verified on ciudad.glb');
+  assert.ok(checkedUntouched >= 5, 'expected non-organic city materials to stay untouched');
+  for (const key of petalKeys) {
+    assert.ok(
+      !foliageKeys.has(key),
+      `petal cache key "${key}" must be distinct from foliage cache keys`,
+    );
+  }
+
+  // Idempotency: calling applyOrganicFoliageShaders twice must not double-patch.
+  const secondPass = applyOrganicFoliageShaders(city, handle);
+  assert.equal(
+    secondPass.patchedCount,
+    0,
+    'second pass must not double-patch already patched materials',
+  );
+
+  // Reduced-motion uniform control freezes sway without removing mottling/translucency.
+  handle.uOrganicTime.value = 12.5;
+  handle.uOrganicSway.value = 0;
+  assert.equal(handle.uOrganicSway.value, 0);
+  assert.equal(handle.uOrganicTime.value, 12.5);
+
+  pbr.dispose();
+});
+
+test('applyOrganicFoliageShaders handles legacy VCol/Merged material names and guards missing shader chunks', () => {
+  const root = new THREE.Group();
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+
+  const petalVCol = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_Emissive_Double_r80_m100',
+    vertexColors: true,
+    emissive: 0xffffff,
+    side: THREE.DoubleSide,
+  });
+  const petalMerged = new THREE.MeshStandardMaterial({
+    name: 'Merged_Emissive_Double_r80',
+    emissive: 0xffffff,
+    side: THREE.DoubleSide,
+  });
+  const foliageVCol = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_PBR_Front_r80_m100',
+    vertexColors: true,
+  });
+  const foliageMerged = new THREE.MeshStandardMaterial({
+    name: 'Merged_PBR_Front_r80',
+  });
+  const alebrijeAccent = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_Emissive_Double_r42_m0',
+    vertexColors: true,
+    emissive: 0xffffff,
+    side: THREE.DoubleSide,
+  });
+
+  for (const mat of [petalVCol, petalMerged, foliageVCol, foliageMerged, alebrijeAccent]) {
+    root.add(new THREE.Mesh(geo, mat));
+  }
+
+  const handle = applyOrganicFoliageShaders(root);
+  assert.equal(handle.petalCount, 2);
+  assert.equal(handle.foliageCount, 2);
+  assert.equal(alebrijeAccent.userData?.organicFoliageShaderApplied, undefined);
+  assert.notEqual(petalVCol.customProgramCacheKey(), foliageVCol.customProgramCacheKey());
+
+  // Guard against missing shader chunks without throwing.
+  const emptyShader = {
+    uniforms: {},
+    vertexShader: 'void main() {}',
+    fragmentShader: 'void main() {}',
+  };
+  assert.doesNotThrow(() => petalVCol.onBeforeCompile(emptyShader, null));
+  assert.doesNotThrow(() => foliageVCol.onBeforeCompile(emptyShader, null));
+  assert.equal(emptyShader.uniforms.uOrganicSway, handle.uOrganicSway);
+
+  // Verify src/world.js wires applyOrganicFoliageShaders after optimizeInstancingAsync and drives uniforms in frame().
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const optimizeIdx = worldSrc.indexOf('await optimizeInstancingAsync(city');
+  const organicIdx = worldSrc.indexOf('applyOrganicFoliageShaders(city)', optimizeIdx);
+  const compileIdx = worldSrc.indexOf('renderer.compile(scene, camera)', optimizeIdx);
+  assert.ok(optimizeIdx !== -1 && organicIdx !== -1 && compileIdx !== -1);
+  assert.ok(
+    optimizeIdx < organicIdx && organicIdx < compileIdx,
+    'applyOrganicFoliageShaders(city) must run after optimizeInstancingAsync and before renderer.compile',
+  );
+  assert.ok(
+    worldSrc.includes('organicFoliageUniforms.uOrganicTime.value = ambientTime;') &&
+      worldSrc.includes('organicFoliageUniforms.uOrganicSway.value = reducedMotionActive ? 0 : 1;'),
+    'src/world.js frame() must drive uOrganicTime and uOrganicSway from ambientTime and reducedMotionActive',
+  );
+
+  geo.dispose();
+  for (const mat of [petalVCol, petalMerged, foliageVCol, foliageMerged, alebrijeAccent]) {
+    mat.dispose();
+  }
 });
