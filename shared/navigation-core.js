@@ -533,10 +533,14 @@ export function createNavigation(initialDistrict = null, options = null) {
   let blockNormalN = 0;
   let surfaceVisitStamp = EMPTY_UINT32;
   let surfaceVisitToken = 0;
-  let boundaryBestScore = Infinity;
-  let boundaryBestNx = 0;
-  let boundaryBestNn = 0;
-  let boundaryFoundEdge = false;
+  let boundaryOpposingScore = Infinity;
+  let boundaryOpposingNx = 0;
+  let boundaryOpposingNn = 0;
+  let boundaryFoundOpposing = false;
+  let boundaryFallbackScore = Infinity;
+  let boundaryFallbackNx = 0;
+  let boundaryFallbackNn = 0;
+  let boundaryFoundFallback = false;
   let clampBestT = 0;
   let clampBestFloor = 0;
   let clampFailT = 1;
@@ -1135,12 +1139,18 @@ export function createNavigation(initialDistrict = null, options = null) {
     }
 
     const dot = moveDx * enx + moveDn * enn;
-    const score = dist + (dot < -1e-9 ? -1 : 0);
-    if (score < boundaryBestScore) {
-      boundaryBestScore = score;
-      boundaryBestNx = enx;
-      boundaryBestNn = enn;
-      boundaryFoundEdge = true;
+    if (dot < -1e-9) {
+      if (dist < boundaryOpposingScore) {
+        boundaryOpposingScore = dist;
+        boundaryOpposingNx = enx;
+        boundaryOpposingNn = enn;
+        boundaryFoundOpposing = true;
+      }
+    } else if (dist < boundaryFallbackScore) {
+      boundaryFallbackScore = dist;
+      boundaryFallbackNx = enx;
+      boundaryFallbackNn = enn;
+      boundaryFoundFallback = true;
     }
   }
 
@@ -1267,10 +1277,14 @@ export function createNavigation(initialDistrict = null, options = null) {
   }
 
   function extractSurfaceBoundaryNormal(desc, x, north, floor, moveDx, moveDn) {
-    boundaryBestScore = Infinity;
-    boundaryBestNx = 0;
-    boundaryBestNn = 0;
-    boundaryFoundEdge = false;
+    boundaryOpposingScore = Infinity;
+    boundaryOpposingNx = 0;
+    boundaryOpposingNn = 0;
+    boundaryFoundOpposing = false;
+    boundaryFallbackScore = Infinity;
+    boundaryFallbackNx = 0;
+    boundaryFallbackNn = 0;
+    boundaryFoundFallback = false;
 
     let failMask = 0;
     let sumX = 0;
@@ -1340,14 +1354,26 @@ export function createNavigation(initialDistrict = null, options = null) {
       considerSurfaceBoundaryEdges(desc, x, north, floor, moveDx, moveDn, failMask);
     }
 
-    if (boundaryFoundEdge) {
-      blockNormalX = boundaryBestNx;
-      blockNormalN = boundaryBestNn;
+    if (boundaryFoundOpposing) {
+      blockNormalX = boundaryOpposingNx;
+      blockNormalN = boundaryOpposingNn;
+      return true;
+    }
+
+    const sumLen = Math.hypot(sumX, sumN);
+    if (sumLen > 1e-9 && sumX * moveDx + sumN * moveDn < -1e-9) {
+      blockNormalX = sumX / sumLen;
+      blockNormalN = sumN / sumLen;
+      return true;
+    }
+
+    if (boundaryFoundFallback) {
+      blockNormalX = boundaryFallbackNx;
+      blockNormalN = boundaryFallbackNn;
       return true;
     }
 
     // Fallback: average inward direction from failing 8-offset footing probes
-    const sumLen = Math.hypot(sumX, sumN);
     if (sumLen > 1e-9) {
       blockNormalX = sumX / sumLen;
       blockNormalN = sumN / sumLen;
@@ -1588,6 +1614,117 @@ export function createNavigation(initialDistrict = null, options = null) {
     clampBestFloor = bestFloor;
   }
 
+  function tryStandoffStep(
+    startX,
+    startN,
+    startFloor,
+    baseX,
+    baseN,
+    dx,
+    dn,
+    nx,
+    nn,
+    fullDx,
+    fullDn,
+    maxDist,
+  ) {
+    for (let i = 0; i < STANDOFF_DISTANCES.length; i++) {
+      const standoff = STANDOFF_DISTANCES[i];
+      let candX = baseX + dx + nx * standoff;
+      let candN = baseN + dn + nn * standoff;
+      let stepDx = candX - startX;
+      let stepDn = candN - startN;
+      const stepDist = Math.hypot(stepDx, stepDn);
+      if (stepDist <= MIN_SLIDE_MOVED) continue;
+      if (stepDist > maxDist) {
+        const scale = maxDist / stepDist;
+        stepDx *= scale;
+        stepDn *= scale;
+        candX = startX + stepDx;
+        candN = startN + stepDn;
+      }
+      if (stepDx * fullDx + stepDn * fullDn <= 0) continue;
+      const f = moveFloor(startX, startN, candX, candN, startFloor);
+      if (f !== undefined) {
+        const finalized = finalizeQuantizedStep(
+          startX,
+          startN,
+          startFloor,
+          candX,
+          candN,
+          f,
+          maxDist,
+          nx,
+          nn,
+        );
+        if (finalized && finalized.moved > MIN_SLIDE_MOVED) return finalized;
+      }
+    }
+    return null;
+  }
+
+  function tryForwardAngularProbe(
+    startX,
+    startN,
+    startFloor,
+    sinA,
+    cosA,
+    distance,
+    preferSign,
+    nx,
+    nn,
+  ) {
+    for (let i = 0; i < ANGULAR_PROBE_COS.length; i++) {
+      const cOff = ANGULAR_PROBE_COS[i];
+      const sOffMag = ANGULAR_PROBE_SIN[i];
+      const projDist = distance * cOff;
+      for (let side = 0; side < 2; side++) {
+        const sOff = side === 0 ? preferSign * sOffMag : -preferSign * sOffMag;
+        const dirX = sinA * cOff + cosA * sOff;
+        const dirN = cosA * cOff - sinA * sOff;
+        if (projDist > MIN_SLIDE_MOVED) {
+          const candX = startX + dirX * projDist;
+          const candN = startN + dirN * projDist;
+          const f = moveFloor(startX, startN, candX, candN, startFloor);
+          if (f !== undefined) {
+            const finalized = finalizeQuantizedStep(
+              startX,
+              startN,
+              startFloor,
+              candX,
+              candN,
+              f,
+              distance,
+              nx,
+              nn,
+            );
+            if (finalized && finalized.moved > MIN_SLIDE_MOVED) return finalized;
+          }
+        }
+        if (distance > MIN_SLIDE_MOVED) {
+          const candX = startX + dirX * distance;
+          const candN = startN + dirN * distance;
+          const f = moveFloor(startX, startN, candX, candN, startFloor);
+          if (f !== undefined) {
+            const finalized = finalizeQuantizedStep(
+              startX,
+              startN,
+              startFloor,
+              candX,
+              candN,
+              f,
+              distance,
+              nx,
+              nn,
+            );
+            if (finalized && finalized.moved > MIN_SLIDE_MOVED) return finalized;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   function resolveStep(x, north, floor, angle, distance, moveFloorFn = moveFloor) {
     if (moveFloorFn !== moveFloor) {
       return resolveSlidingStep(x, north, floor, angle, distance, moveFloorFn);
@@ -1666,10 +1803,17 @@ export function createNavigation(initialDistrict = null, options = null) {
               const normalDot = nx1 * nx2 + nn1 * nn2;
               if (normalDot < 0.999) {
                 const dot2 = tx * nx2 + tn * nn2;
+                let hasValidTx2 = false;
+                let tx2 = 0;
+                let tn2 = 0;
                 if (dot2 < 0) {
-                  const tx2 = tx - dot2 * nx2;
-                  const tn2 = tn - dot2 * nn2;
-                  if (tx2 * nx1 + tn2 * nn1 >= -1e-6 && tx2 * tx2 + tn2 * tn2 > 1e-12) {
+                  tx2 = tx - dot2 * nx2;
+                  tn2 = tn - dot2 * nn2;
+                  if (
+                    tx2 * nx1 + tn2 * nn1 >= -1e-6 &&
+                    tx2 * tx2 + tn2 * tn2 > SECONDARY_TANGENT_EPS_SQ
+                  ) {
+                    hasValidTx2 = true;
                     const candX2 = curX + tx2;
                     const candN2 = curN + tn2;
                     const candDist2 = Math.hypot(candX2 - x, candN2 - north);
@@ -1687,33 +1831,82 @@ export function createNavigation(initialDistrict = null, options = null) {
                           nx2,
                           nn2,
                         );
-                        if (finalized) return finalized;
+                        if (finalized && finalized.moved > MIN_SLIDE_MOVED) return finalized;
                       }
                     }
                   }
                 }
-              } else {
-                // Same constraint grazed due to quantization/FP drift: nudge outward by CONTACT_STANDOFF
-                const nudgeX = curX + tx + nx1 * CONTACT_STANDOFF;
-                const nudgeN = curN + tn + nn1 * CONTACT_STANDOFF;
-                const nudgeDist = Math.hypot(nudgeX - x, nudgeN - north);
-                if (nudgeDist <= distance + 1e-9) {
-                  const fNudge = moveFloor(x, north, nudgeX, nudgeN, floor);
-                  if (fNudge !== undefined) {
-                    const finalized = finalizeQuantizedStep(
+                if (hasValidTx2) {
+                  const standoff2 = tryStandoffStep(
+                    x,
+                    north,
+                    floor,
+                    curX,
+                    curN,
+                    tx2,
+                    tn2,
+                    nx2,
+                    nn2,
+                    fullDx,
+                    fullDn,
+                    distance,
+                  );
+                  if (standoff2) return standoff2;
+                }
+                const standoff1 = tryStandoffStep(
+                  x,
+                  north,
+                  floor,
+                  curX,
+                  curN,
+                  tx,
+                  tn,
+                  nx1,
+                  nn1,
+                  fullDx,
+                  fullDn,
+                  distance,
+                );
+                if (standoff1) return standoff1;
+                if (normalDot > -0.99) {
+                  const cnx = nx1 + nx2;
+                  const cnn = nn1 + nn2;
+                  const cLen = Math.hypot(cnx, cnn);
+                  if (cLen > 1e-9) {
+                    const standoffBoth = tryStandoffStep(
                       x,
                       north,
                       floor,
-                      nudgeX,
-                      nudgeN,
-                      fNudge,
+                      curX,
+                      curN,
+                      tx,
+                      tn,
+                      cnx / cLen,
+                      cnn / cLen,
+                      fullDx,
+                      fullDn,
                       distance,
-                      nx1,
-                      nn1,
                     );
-                    if (finalized) return finalized;
+                    if (standoffBoth) return standoffBoth;
                   }
                 }
+              } else {
+                // Same constraint grazed due to quantization/FP drift or diverging curb: nudge outward
+                const standoffSame = tryStandoffStep(
+                  x,
+                  north,
+                  floor,
+                  curX,
+                  curN,
+                  tx,
+                  tn,
+                  nx1,
+                  nn1,
+                  fullDx,
+                  fullDn,
+                  distance,
+                );
+                if (standoffSame) return standoffSame;
               }
             }
 
@@ -1735,9 +1928,32 @@ export function createNavigation(initialDistrict = null, options = null) {
                   nx1,
                   nn1,
                 );
-                if (finalized) return finalized;
+                if (
+                  finalized &&
+                  (finalized.moved > MIN_SLIDE_MOVED || distance <= MIN_SLIDE_MOVED)
+                ) {
+                  return finalized;
+                }
               }
             }
+
+            // Bounded forward angular fallback when tangent clamping yields zero progress
+            const invDist = 1 / distance;
+            const sinA = fullDx * invDist;
+            const cosA = fullDn * invDist;
+            const preferSign = cosA * tx - sinA * tn >= 0 ? 1 : -1;
+            const angularStep = tryForwardAngularProbe(
+              x,
+              north,
+              floor,
+              sinA,
+              cosA,
+              distance,
+              preferSign,
+              nx1,
+              nn1,
+            );
+            if (angularStep) return angularStep;
           }
         }
       } else if (Math.abs(remDx) > AXIS_EPSILON && Math.abs(remDn) > AXIS_EPSILON) {
@@ -2094,6 +2310,12 @@ const MAX_SLIDE_SUBSTEP = 0.04;
 const MAX_SLIDE_SUBSTEPS = 32;
 const CONTACT_CLAMP_ITERS = 6;
 const CONTACT_STANDOFF = 0.0018;
+const MIN_SLIDE_MOVED = 1e-4;
+const SECONDARY_TANGENT_EPS_SQ = 1e-6;
+const STANDOFF_DISTANCES = [CONTACT_STANDOFF, 0.005, 0.012, 0.025];
+const ANGULAR_PROBE_DEGREES = [12, 24, 36, 48, 60, 72, 80];
+const ANGULAR_PROBE_COS = ANGULAR_PROBE_DEGREES.map((d) => Math.cos((d * Math.PI) / 180));
+const ANGULAR_PROBE_SIN = ANGULAR_PROBE_DEGREES.map((d) => Math.sin((d * Math.PI) / 180));
 const AXIS_EPSILON = 1e-12;
 
 function clampSlideContact(x, north, dx, dn, floor, moveFloor) {
