@@ -18,6 +18,7 @@ import {
 } from '../shared/transit-platform-specs.js';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { getCharacterPbrTextures } from './character-pbr-textures.js';
+import { applySharedCityPbrToMaterial } from './city-pbr.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import {
   localizeCableCar,
@@ -100,22 +101,55 @@ export function computeCableCarEta(lineCars, endKey) {
 }
 
 function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55, options = {}) {
-  const { metalness = 0, map, roughnessMap, bumpMap, bumpScale } = options;
-  return applyFresnelRimShader(
-    applyAtmosphericFogShader(
-      new THREE.MeshStandardMaterial({
-        color: hex,
-        roughness,
-        metalness,
-        ...(emissive ? { emissive, emissiveIntensity: emIntensity } : {}),
-        ...(map ? { map } : {}),
-        ...(roughnessMap ? { roughnessMap } : {}),
-        ...(bumpMap ? { bumpMap } : {}),
-        ...(bumpScale !== undefined ? { bumpScale } : {}),
-      }),
-    ),
-    FRESNEL_RIM_PRESETS.architecture,
-  );
+  const {
+    metalness = 0,
+    map,
+    roughnessMap,
+    bumpMap,
+    bumpScale,
+    pbrSet = null,
+    worldSpace = false,
+  } = options;
+  const mat = new THREE.MeshStandardMaterial({
+    color: hex,
+    roughness,
+    metalness,
+    ...(emissive ? { emissive, emissiveIntensity: emIntensity } : {}),
+    ...(map ? { map } : {}),
+    ...(roughnessMap ? { roughnessMap } : {}),
+    ...(bumpMap ? { bumpMap } : {}),
+    ...(bumpScale !== undefined ? { bumpScale } : {}),
+  });
+  if (pbrSet) {
+    applySharedCityPbrToMaterial(mat, pbrSet, { worldSpace, preserveRoughness: !worldSpace });
+  }
+  return applyFresnelRimShader(applyAtmosphericFogShader(mat), FRESNEL_RIM_PRESETS.architecture);
+}
+
+const TRANSIT_UV_TILE_SIZE = 2.0;
+
+function scaleBoxGeometryUvs(boxGeo, w, h, d, tileSize = TRANSIT_UV_TILE_SIZE) {
+  const uv = boxGeo.attributes.uv;
+  if (uv?.count !== 24) return boxGeo;
+  const faceDims = [
+    [d, h],
+    [d, h],
+    [w, d],
+    [w, d],
+    [w, h],
+    [w, h],
+  ];
+  for (let face = 0; face < 6; face++) {
+    const [fw, fh] = faceDims[face];
+    const uScale = fw / tileSize;
+    const vScale = fh / tileSize;
+    const base = face * 4;
+    for (let i = 0; i < 4; i++) {
+      uv.setXY(base + i, uv.getX(base + i) * uScale, uv.getY(base + i) * vScale);
+    }
+  }
+  uv.needsUpdate = true;
+  return boxGeo;
 }
 
 function mergeBucket(geometries) {
@@ -137,7 +171,12 @@ function buildTemplateGeometriesFromParts(parts, bucketKeys) {
   for (const part of parts) {
     let g;
     if (part.kind === 'box') {
-      g = new THREE.BoxGeometry(part.w, part.h, part.d);
+      g = scaleBoxGeometryUvs(
+        new THREE.BoxGeometry(part.w, part.h, part.d),
+        part.w,
+        part.h,
+        part.d,
+      );
       if (part.rotateX) g.rotateX(part.rotateX);
     } else if (part.kind === 'cylinder') {
       g = new THREE.CylinderGeometry(
@@ -1197,7 +1236,7 @@ function buildCableBoardingPlatformsGeometry(lineEntries) {
 }
 
 export function createTransitSystem(scene) {
-  const { brushedMetal: metalPbr, wood: woodPbr, bone: stonePbr } = getCharacterPbrTextures();
+  const { bone: conductorBonePbr } = getCharacterPbrTextures();
   const trolleys = [];
   const cablecars = [];
   const trolleyInstancedMeshes = [];
@@ -1222,40 +1261,48 @@ export function createTransitSystem(scene) {
       const trolleySharedMats = {
         iron: makeMat(0x1f2d3d, 0, 0, 0.48, {
           metalness: 0.78,
-          roughnessMap: metalPbr.roughnessMap,
-          bumpMap: metalPbr.bumpMap,
-          bumpScale: 0.018,
+          pbrSet: 'metal',
+          worldSpace: false,
         }),
-        roof: makeMat(0x3a2648, 0, 0, 0.6),
+        roof: makeMat(0x3a2648, 0, 0, 0.6, {
+          metalness: 0.22,
+          pbrSet: 'metal',
+          worldSpace: false,
+        }),
         winGlow: makeMat(0xffe19c, 0xffc14d, 1.35, 0.2),
         lampGlow: makeMat(0xfff4c8, 0xffdb7a, 2.1, 0.2),
-        ivory: makeMat(0xfff0cc, 0, 0, 0.7),
+        ivory: makeMat(0xfff0cc, 0, 0, 0.7, {
+          map: conductorBonePbr.map,
+          roughnessMap: conductorBonePbr.roughnessMap,
+          bumpMap: conductorBonePbr.bumpMap,
+          bumpScale: 0.015,
+        }),
         wood: makeMat(0x5d3028, 0, 0, 0.65, {
-          map: woodPbr.map,
-          roughnessMap: woodPbr.roughnessMap,
-          bumpMap: woodPbr.bumpMap,
-          bumpScale: 0.022,
+          pbrSet: 'wood',
+          worldSpace: false,
         }),
       };
       const count = activeSpecs.length;
       const bodyMat = makeMat(0xffffff, 0, 0, 0.52, {
         metalness: 0.18,
-        roughnessMap: metalPbr.roughnessMap,
-        bumpMap: metalPbr.bumpMap,
-        bumpScale: 0.01,
+        pbrSet: 'metal',
+        worldSpace: false,
       });
       const trimMat = makeMat(0xffffff, 0, 0, 0.45, {
         metalness: 0.62,
-        roughnessMap: metalPbr.roughnessMap,
-        bumpMap: metalPbr.bumpMap,
-        bumpScale: 0.016,
+        pbrSet: 'metal',
+        worldSpace: false,
       });
       const stripeMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.35,
-        metalness: 0,
+        metalness: 0.25,
         emissive: 0xffffff,
         emissiveIntensity: 0.65,
+      });
+      applySharedCityPbrToMaterial(stripeMat, 'metal', {
+        worldSpace: false,
+        preserveRoughness: true,
       });
       stripeMat.onBeforeCompile = (shader) => {
         shader.fragmentShader = shader.fragmentShader.replace(
@@ -1334,21 +1381,18 @@ export function createTransitSystem(scene) {
       const gondolaSharedMats = {
         iron: makeMat(0x1f3042, 0, 0, 0.45, {
           metalness: 0.82,
-          roughnessMap: metalPbr.roughnessMap,
-          bumpMap: metalPbr.bumpMap,
-          bumpScale: 0.018,
+          pbrSet: 'metal',
+          worldSpace: false,
         }),
         gold: makeMat(0xf0ad58, 0xf0ad58, 0.35, 0.4, {
           metalness: 0.72,
-          roughnessMap: metalPbr.roughnessMap,
-          bumpMap: metalPbr.bumpMap,
-          bumpScale: 0.015,
+          pbrSet: 'metal',
+          worldSpace: false,
         }),
         cabin: makeMat(0x8e2a5c, 0, 0, 0.55, {
           metalness: 0.15,
-          roughnessMap: metalPbr.roughnessMap,
-          bumpMap: metalPbr.bumpMap,
-          bumpScale: 0.01,
+          pbrSet: 'metal',
+          worldSpace: false,
         }),
         glow: makeMat(0xffe7a8, 0xffbf48, 1.65, 0.2),
       };
@@ -1373,9 +1417,8 @@ export function createTransitSystem(scene) {
       let sharedIndex = 0;
       const runtimeCableMat = makeMat(0x2a3a4a, 0, 0, 0.42, {
         metalness: 0.82,
-        roughnessMap: metalPbr.roughnessMap,
-        bumpMap: metalPbr.bumpMap,
-        bumpScale: 0.015,
+        pbrSet: 'metal',
+        worldSpace: false,
       });
       ownedMaterials.push(runtimeCableMat);
 
@@ -1391,7 +1434,11 @@ export function createTransitSystem(scene) {
 
         const lineCycleOffset = entryIndex / lineEntries.length;
         const accentHex = resolveCableCarAccentColor(line.color);
-        const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
+        const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3, {
+          metalness: 0.32,
+          pbrSet: 'metal',
+          worldSpace: false,
+        });
         ownedMaterials.push(accentMat);
         const accentMesh = makeInstancedMesh(gondolaTemplates.accent, accentMat, cars.length);
         const accentIndex = gondolaAccentInstancedMeshes.length;
@@ -1441,10 +1488,8 @@ export function createTransitSystem(scene) {
       if (boardingPlatforms.deck) {
         const platformDeckMat = makeMat(0x7a687e, 0, 0, 0.76, {
           metalness: 0.08,
-          map: stonePbr.map,
-          roughnessMap: stonePbr.roughnessMap,
-          bumpMap: stonePbr.bumpMap,
-          bumpScale: 0.02,
+          pbrSet: 'paving',
+          worldSpace: true,
         });
         ownedGeometries.push(boardingPlatforms.deck);
         ownedMaterials.push(platformDeckMat);
@@ -1461,9 +1506,8 @@ export function createTransitSystem(scene) {
       if (boardingPlatforms.iron) {
         const platformIronMat = makeMat(0x1f3042, 0, 0, 0.45, {
           metalness: 0.82,
-          roughnessMap: metalPbr.roughnessMap,
-          bumpMap: metalPbr.bumpMap,
-          bumpScale: 0.018,
+          pbrSet: 'metal',
+          worldSpace: true,
         });
         ownedGeometries.push(boardingPlatforms.iron);
         ownedMaterials.push(platformIronMat);
@@ -1478,9 +1522,8 @@ export function createTransitSystem(scene) {
       if (boardingPlatforms.brass) {
         const platformBrassMat = makeMat(0xf0ad58, 0xf0ad58, 0.18, 0.38, {
           metalness: 0.74,
-          roughnessMap: metalPbr.roughnessMap,
-          bumpMap: metalPbr.bumpMap,
-          bumpScale: 0.015,
+          pbrSet: 'metal',
+          worldSpace: true,
         });
         ownedGeometries.push(boardingPlatforms.brass);
         ownedMaterials.push(platformBrassMat);
@@ -1978,6 +2021,7 @@ export function createTransitSystem(scene) {
     getRiderPose,
     getDisembarkPlatform,
     getNextStationPlatform,
+    textureTargets: ownedMaterials,
     dispose,
   };
 }

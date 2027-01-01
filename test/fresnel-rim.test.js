@@ -390,8 +390,14 @@ test('expansion overlays, runtime benches, Gothic castle, and transit materials 
     { id: 'rim-bench', x: 0, north: 5, floor: 0, yaw: 0, runtime: true },
   ]);
   assert.ok(benches);
-  assert.equal(benches.mesh.material.customProgramCacheKey(), `coco-atmospheric-fog-v1|${archKey}`);
-  assertFogAndRimCompile(benches.mesh.material, 'runtime-bench');
+  const benchMats = Array.isArray(benches.mesh.material)
+    ? benches.mesh.material
+    : [benches.mesh.material];
+  assert.equal(benchMats.length, 5);
+  for (const mat of benchMats) {
+    assert.equal(mat.customProgramCacheKey(), `coco-atmospheric-fog-v1|${archKey}`);
+    assertFogAndRimCompile(mat, `runtime-bench(${mat.name})`);
+  }
   benches.dispose();
 
   // Gothic castle modules (4-material pool)
@@ -448,7 +454,7 @@ test('expansion overlays, runtime benches, Gothic castle, and transit materials 
     assertFogAndRimCompile(mat, `gothic(${key})`);
   }
   assert.deepEqual([...gothicKeys].sort(), [
-    `coco-atmospheric-fog-v1|${archKey}`,
+    `city-pbr-macro|coco-atmospheric-fog-v1|${archKey}`,
     `gothic-batched-emissive-vcolor|coco-atmospheric-fog-v1|${archKey}`,
   ]);
   gothic.dispose();

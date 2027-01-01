@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
-import { getCharacterPbrTextures } from './character-pbr-textures.js';
+import { applySharedCityPbrToMaterial } from './city-pbr.js';
 import { createGothicHallCandles } from './gothic-hall-candles.js';
 import { GRAPHICS_PRESETS } from './graphics.js';
 import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
@@ -117,35 +117,31 @@ function resolveGothicLodDistances(graphicsSettings) {
   };
 }
 
+const GOTHIC_MATERIAL_PBR_SETS = Object.freeze({
+  'weathered-stone': 'masonry',
+  'dark-slate': 'masonry',
+  'wrought-iron': 'metal',
+});
+
 function getGothicMaterialPreset(key) {
-  const { bone: stonePbr, brushedMetal: ironPbr } = getCharacterPbrTextures();
   switch (key) {
     case 'weathered-stone':
       return {
         color: 0x5a5d6e,
         roughness: 0.84,
         metalness: 0.04,
-        roughnessMap: stonePbr.roughnessMap,
-        bumpMap: stonePbr.bumpMap,
-        bumpScale: 0.025,
       };
     case 'dark-slate':
       return {
         color: 0x24293a,
         roughness: 0.68,
         metalness: 0.14,
-        roughnessMap: stonePbr.roughnessMap,
-        bumpMap: stonePbr.bumpMap,
-        bumpScale: 0.018,
       };
     case 'wrought-iron':
       return {
         color: 0x1b1e28,
         roughness: 0.45,
         metalness: 0.72,
-        roughnessMap: ironPbr.roughnessMap,
-        bumpMap: ironPbr.bumpMap,
-        bumpScale: 0.015,
       };
     case 'stained-glass':
       return {
@@ -2440,6 +2436,12 @@ export function buildGothicCastleModules(
     resolveLodDistances: resolveGothicLodDistances,
     lodMoveThresholdSq: 0,
     trackTriangles: true,
+    onCreateMaterial(material, key) {
+      const pbrSet = GOTHIC_MATERIAL_PBR_SETS[key];
+      if (pbrSet) {
+        applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true });
+      }
+    },
   });
 }
 

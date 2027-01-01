@@ -119,3 +119,50 @@ export function applyObjectTextureFiltering(
   }
   return applyMaterialTextureFiltering(root, anisotropy, maxAnisotropy, visited);
 }
+
+let runtimePbrAnisotropy = 1;
+let runtimeSoftwareRenderer = false;
+const runtimePbrAnisotropyListeners = new Set();
+
+export function getRuntimePbrAnisotropy() {
+  return runtimeSoftwareRenderer ? 1 : runtimePbrAnisotropy;
+}
+
+export function isRuntimeSoftwareRenderer() {
+  return runtimeSoftwareRenderer;
+}
+
+export function setRuntimeSoftwareRenderer(enabled) {
+  const next = Boolean(enabled);
+  if (runtimeSoftwareRenderer === next) return runtimeSoftwareRenderer;
+  runtimeSoftwareRenderer = next;
+  const effective = getRuntimePbrAnisotropy();
+  for (const listener of runtimePbrAnisotropyListeners) {
+    listener(effective, runtimeSoftwareRenderer);
+  }
+  return runtimeSoftwareRenderer;
+}
+
+export function setRuntimePbrAnisotropy(anisotropy = 1, maxAnisotropy) {
+  const next =
+    maxAnisotropy !== undefined
+      ? clampAnisotropy(anisotropy, maxAnisotropy)
+      : Number.isFinite(anisotropy)
+        ? Math.max(1, anisotropy)
+        : 1;
+  runtimePbrAnisotropy = next;
+  const effective = getRuntimePbrAnisotropy();
+  for (const listener of runtimePbrAnisotropyListeners) {
+    listener(effective, runtimeSoftwareRenderer);
+  }
+  return effective;
+}
+
+export function registerRuntimePbrAnisotropyListener(listener) {
+  if (typeof listener !== 'function') return () => {};
+  runtimePbrAnisotropyListeners.add(listener);
+  listener(getRuntimePbrAnisotropy(), runtimeSoftwareRenderer);
+  return () => {
+    runtimePbrAnisotropyListeners.delete(listener);
+  };
+}

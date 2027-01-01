@@ -107,18 +107,28 @@ test('shared calavera, runtime bench, and transit materials attach procedural PB
   assert.ok(eyeMat.roughnessMap);
   assert.ok(shoeMat.roughnessMap && shoeMat.bumpMap);
 
-  // Runtime benches: UV attribute + procedural roughness/bump maps
+  // Runtime benches: UV attribute + 5 distinct surface material groups with 256x256 city PBR maps
   const benchScene = new THREE.Scene();
   const benchHandle = createRuntimeBenches(benchScene, benches);
   assert.ok(benchHandle);
   const uvAttr = benchHandle.mesh.geometry.attributes.uv;
   assert.ok(uvAttr, 'runtime bench geometry must expose uv attribute');
   assert.equal(uvAttr.count, benchHandle.mesh.geometry.attributes.position.count);
-  assert.ok(benchHandle.mesh.material.roughnessMap, 'bench material must have roughnessMap');
-  assert.ok(benchHandle.mesh.material.bumpMap, 'bench material must have bumpMap');
+  assert.ok(Array.isArray(benchHandle.mesh.material), 'bench must use multi-material groups');
+  assert.equal(benchHandle.mesh.material.length, 5, 'bench must have 5 distinct surface materials');
+  for (const mat of benchHandle.mesh.material.slice(0, 4)) {
+    assert.ok(mat.map, `${mat.name} must have albedo map`);
+    assert.ok(mat.roughnessMap, `${mat.name} must have roughnessMap`);
+    assert.ok(mat.normalMap, `${mat.name} must have normalMap`);
+  }
+  assert.equal(
+    benchHandle.mesh.material[4].emissive.getHex(),
+    0xffbe55,
+    'bench lantern glass must emit amber glow',
+  );
   benchHandle.dispose();
 
-  // Transit vehicles: metalness and brushed-metal / wood maps
+  // Transit vehicles: metalness and 256x256 city PBR metal / wood maps
   const transitScene = new THREE.Scene();
   createTransitSystem(transitScene);
   let metallicCount = 0;
@@ -128,13 +138,19 @@ test('shared calavera, runtime bench, and transit materials attach procedural PB
     if (obj.material.metalness >= 0.6) {
       metallicCount += 1;
       assert.ok(obj.material.roughnessMap, 'metallic transit part must have roughnessMap');
-      assert.ok(obj.material.bumpMap, 'metallic transit part must have bumpMap');
+      assert.ok(
+        obj.material.normalMap || obj.material.bumpMap,
+        'metallic transit part must have normalMap or bumpMap',
+      );
     }
     if (obj.material.color.getHex() === 0x5d3028) {
       woodMappedCount += 1;
       assert.ok(obj.material.map, 'trolley wood must have wood albedo map');
       assert.ok(obj.material.roughnessMap, 'trolley wood must have roughnessMap');
-      assert.ok(obj.material.bumpMap, 'trolley wood must have bumpMap');
+      assert.ok(
+        obj.material.normalMap || obj.material.bumpMap,
+        'trolley wood must have normalMap or bumpMap',
+      );
     }
   });
   assert.ok(
@@ -283,62 +299,74 @@ test('all consumer modules rebind to fresh PBR textures and contact shadows afte
     assert.equal(eyeMat.roughnessMap, bundle2.bone.roughnessMap);
     assert.equal(shoeMat.roughnessMap, bundle2.leather.roughnessMap);
 
-    // Runtime benches use fresh wood textures
+    // Runtime benches use 256x256 shared city PBR sets across 5 distinct surface classes
     const benchScene = new THREE.Scene();
     const benchHandle = createRuntimeBenches(benchScene, benches);
-    assert.equal(benchHandle.mesh.material.roughnessMap, bundle2.wood.roughnessMap);
-    assert.equal(benchHandle.mesh.material.bumpMap, bundle2.wood.bumpMap);
+    assert.ok(Array.isArray(benchHandle.mesh.material));
+    assert.equal(benchHandle.mesh.material.length, 5);
+    assert.equal(benchHandle.mesh.material[0].userData.pbrSet, 'wood');
+    assert.equal(benchHandle.mesh.material[1].userData.pbrSet, 'fabric');
+    assert.equal(benchHandle.mesh.material[2].userData.pbrSet, 'metal');
+    assert.equal(benchHandle.mesh.material[3].userData.pbrSet, 'metal');
     benchHandle.dispose();
 
-    // Transit vehicles use fresh brushedMetal and wood textures
+    // Transit vehicles use fresh skull-bone textures on conductor ivory and 256x256 city PBR sets on vehicle parts
     const transitScene = new THREE.Scene();
     const transitHandle = createTransitSystem(transitScene);
-    let foundFreshTransitMetal = false;
-    let foundFreshTransitWood = false;
+    let foundFreshConductorBone = false;
+    let foundTransitCityPbr = false;
     transitScene.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
-      if (obj.material.roughnessMap === bundle2.brushedMetal.roughnessMap) {
-        foundFreshTransitMetal = true;
+      if (obj.material.map === bundle2.bone.map) {
+        foundFreshConductorBone = true;
       }
-      if (obj.material.map === bundle2.wood.map) {
-        foundFreshTransitWood = true;
+      if (obj.material.userData?.pbrSet === 'metal' || obj.material.userData?.pbrSet === 'wood') {
+        foundTransitCityPbr = true;
       }
     });
-    assert.ok(foundFreshTransitMetal, 'transit must bind fresh brushedMetal textures');
-    assert.ok(foundFreshTransitWood, 'transit must bind fresh wood textures');
+    assert.ok(foundFreshConductorBone, 'transit conductor ivory must bind fresh bone textures');
+    assert.ok(foundTransitCityPbr, 'transit vehicles must bind shared 256x256 city PBR sets');
     transitHandle.dispose();
 
-    // Expansion overlays, gothic castle, and wizarding village use fresh lazy presets
+    // Expansion overlays, gothic castle, and wizarding village use 256x256 city PBR sets (never bone)
     const overlayScene = new THREE.Scene();
     const overlayHandle = buildExpansionOverlays(overlayScene, overlays.slice(0, 2));
-    let foundFreshOverlayMap = false;
+    let foundOverlayCityPbr = false;
     overlayScene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      assert.notEqual(
+        obj.material.roughnessMap,
+        bundle2.bone.roughnessMap,
+        'overlays must not bind bone textures',
+      );
       if (
-        obj.isMesh &&
-        obj.material &&
-        (obj.material.roughnessMap === bundle2.bone.roughnessMap ||
-          obj.material.roughnessMap === bundle2.brushedMetal.roughnessMap)
+        obj.material.userData?.pbrSet === 'masonry' ||
+        obj.material.userData?.pbrSet === 'metal'
       ) {
-        foundFreshOverlayMap = true;
+        foundOverlayCityPbr = true;
       }
     });
-    assert.ok(foundFreshOverlayMap, 'expansion overlays must bind fresh PBR textures');
+    assert.ok(foundOverlayCityPbr, 'expansion overlays must bind shared city PBR sets');
     overlayHandle.dispose();
 
     const gothicScene = new THREE.Scene();
     const gothicHandle = buildGothicCastleModules(gothicScene, gothicModules.slice(0, 1));
-    let foundFreshGothicMap = false;
+    let foundGothicCityPbr = false;
     gothicScene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      assert.notEqual(
+        obj.material.roughnessMap,
+        bundle2.bone.roughnessMap,
+        'gothic modules must not bind bone textures',
+      );
       if (
-        obj.isMesh &&
-        obj.material &&
-        (obj.material.roughnessMap === bundle2.bone.roughnessMap ||
-          obj.material.roughnessMap === bundle2.brushedMetal.roughnessMap)
+        obj.material.userData?.pbrSet === 'masonry' ||
+        obj.material.userData?.pbrSet === 'metal'
       ) {
-        foundFreshGothicMap = true;
+        foundGothicCityPbr = true;
       }
     });
-    assert.ok(foundFreshGothicMap, 'gothic castle modules must bind fresh PBR textures');
+    assert.ok(foundGothicCityPbr, 'gothic castle modules must bind shared city PBR sets');
     gothicHandle.dispose();
 
     const wizardingScene = new THREE.Scene();
@@ -346,18 +374,24 @@ test('all consumer modules rebind to fresh PBR textures and contact shadows afte
       wizardingScene,
       wizardingModules.slice(0, 1),
     );
-    let foundFreshWizardingMap = false;
+    let foundWizardingCityPbr = false;
     wizardingScene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      assert.notEqual(
+        obj.material.roughnessMap,
+        bundle2.bone.roughnessMap,
+        'wizarding modules must not bind bone textures',
+      );
       if (
-        obj.isMesh &&
-        obj.material &&
-        (obj.material.roughnessMap === bundle2.bone.roughnessMap ||
-          obj.material.roughnessMap === bundle2.brushedMetal.roughnessMap)
+        obj.material.userData?.pbrSet === 'paving' ||
+        obj.material.userData?.pbrSet === 'masonry' ||
+        obj.material.userData?.pbrSet === 'wood' ||
+        obj.material.userData?.pbrSet === 'metal'
       ) {
-        foundFreshWizardingMap = true;
+        foundWizardingCityPbr = true;
       }
     });
-    assert.ok(foundFreshWizardingMap, 'wizarding village modules must bind fresh PBR textures');
+    assert.ok(foundWizardingCityPbr, 'wizarding village modules must bind shared city PBR sets');
     wizardingHandle.dispose();
 
     // Characters & NPCs use fresh fabric/straw/wood/metal maps and fresh contactShadow resources

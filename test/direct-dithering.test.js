@@ -157,7 +157,10 @@ test('bloom-off dithering synchronizes existing and lazy-mounted subsystems and 
     const alebrijeScene = new THREE.Scene();
     const alebrijes = createSoaringAlebrijes(alebrijeScene);
 
-    const collected = new Set([sky.material, ...cityMats, benches.mesh.material]);
+    const benchMats = Array.isArray(benches.mesh.material)
+      ? benches.mesh.material
+      : [benches.mesh.material];
+    const collected = new Set([sky.material, ...cityMats, ...benchMats]);
     const collectOpaqueFogged = (root) => {
       root.traverse((obj) => {
         if (

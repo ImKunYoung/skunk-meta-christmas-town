@@ -78,8 +78,19 @@ export function applyBatchedEmissiveColorShader(
   } = {},
 ) {
   if (material.userData?.[userDataFlag]) return material;
-  material.customProgramCacheKey = () => cacheKey;
-  material.onBeforeCompile = (shader) => {
+  const prevBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey;
+  material.customProgramCacheKey = () => {
+    const base =
+      prevCacheKey && prevCacheKey !== THREE.Material.prototype.customProgramCacheKey
+        ? prevCacheKey.call(material)
+        : '';
+    return base ? `${base}|${cacheKey}` : cacheKey;
+  };
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevBeforeCompile && prevBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
+      prevBeforeCompile.call(material, shader, renderer);
+    }
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n#if defined( USE_BATCHING_COLOR ) || defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR )\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',

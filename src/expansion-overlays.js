@@ -14,7 +14,7 @@ import {
 } from '../shared/overlay-specs.js';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
-import { getCharacterPbrTextures } from './character-pbr-textures.js';
+import { applySharedCityPbrToMaterial } from './city-pbr.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { GRAPHICS_PRESETS } from './graphics.js';
 import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
@@ -87,25 +87,24 @@ function spanBetween(bottomY, topY, embedBottom = 0, embedTop = 0) {
   return { centerY: y0 + height * 0.5, height };
 }
 
+const OVERLAY_MATERIAL_PBR_SETS = Object.freeze({
+  stone: 'masonry',
+  iron: 'metal',
+  trim: 'metal',
+});
+
 function getSharedMaterialPreset(key) {
-  const { bone: bonePbr, brushedMetal: metalPbr } = getCharacterPbrTextures();
   switch (key) {
     case 'stone':
       return {
         color: 0x3b2854,
         roughness: 0.72,
-        roughnessMap: bonePbr.roughnessMap,
-        bumpMap: bonePbr.bumpMap,
-        bumpScale: 0.02,
       };
     case 'iron':
       return {
         color: 0x262936,
         roughness: 0.55,
         metalness: 0.55,
-        roughnessMap: metalPbr.roughnessMap,
-        bumpMap: metalPbr.bumpMap,
-        bumpScale: 0.015,
       };
     case 'trim':
       return {
@@ -113,9 +112,6 @@ function getSharedMaterialPreset(key) {
         emissive: 0x3a2040,
         emissiveIntensity: 0.25,
         roughness: 0.45,
-        roughnessMap: metalPbr.roughnessMap,
-        bumpMap: metalPbr.bumpMap,
-        bumpScale: 0.012,
       };
     case 'lantern-glow':
       return {
@@ -1746,6 +1742,12 @@ export function buildExpansionOverlays(
     resolveLodDistances: resolveOverlayLodDistances,
     lodMoveThresholdSq: OVERLAY_LOD_MOVE_THRESHOLD_SQ,
     trackTriangles: false,
+    onCreateMaterial(material, key) {
+      const pbrSet = OVERLAY_MATERIAL_PBR_SETS[key];
+      if (pbrSet) {
+        applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true });
+      }
+    },
     beforeMount(defs) {
       for (const def of defs) {
         if (def?.kind === 'terrace-bridge' && !terraceBridges.includes(def)) {
@@ -1762,6 +1764,24 @@ export function buildExpansionOverlays(
   });
 }
 
+const RUNTIME_BENCH_SURFACE_CLASSES = Object.freeze(['wood', 'fabric', 'iron', 'trim', 'lantern']);
+
+function classifyRuntimeBenchPart(hex) {
+  switch (hex) {
+    case 0x7b2242:
+      return 1; // fabric cushion
+    case 0x262936:
+      return 2; // wrought iron
+    case 0xb07c45:
+    case 0xe8b954:
+      return 3; // bronze and gold trim
+    case 0xffbe55:
+      return 4; // emissive amber lantern glass
+    default:
+      return 0; // wood slats (0x4b2a1e)
+  }
+}
+
 function buildRuntimeBenchGeometry() {
   const partCount = RUNTIME_BENCH_PARTS.length;
   const vertsPerBox = 24;
@@ -1772,39 +1792,65 @@ function buildRuntimeBenchGeometry() {
   const colors = new Float32Array(partCount * vertsPerBox * 3);
   const indices = new Uint16Array(partCount * indicesPerBox);
   const color = new THREE.Color();
+  const tileSize = 2.0;
 
-  for (let p = 0; p < partCount; p++) {
-    const [cx, cy, cz, sx, sy, sz, hex] = RUNTIME_BENCH_PARTS[p];
-    const box = new THREE.BoxGeometry(sx, sy, sz);
-    const posAttr = box.attributes.position;
-    const normAttr = box.attributes.normal;
-    const uvAttr = box.attributes.uv;
-    const idxAttr = box.index;
-    const vOff = p * vertsPerBox;
-    color.setHex(hex);
-    for (let v = 0; v < vertsPerBox; v++) {
-      const dst = (vOff + v) * 3;
-      positions[dst] = posAttr.getX(v) + cx;
-      positions[dst + 1] = posAttr.getY(v) + cy;
-      positions[dst + 2] = posAttr.getZ(v) + cz;
-      normals[dst] = normAttr.getX(v);
-      normals[dst + 1] = normAttr.getY(v);
-      normals[dst + 2] = normAttr.getZ(v);
-      const uvDst = (vOff + v) * 2;
-      uvs[uvDst] = uvAttr.getX(v);
-      uvs[uvDst + 1] = uvAttr.getY(v);
-      colors[dst] = color.r;
-      colors[dst + 1] = color.g;
-      colors[dst + 2] = color.b;
-    }
-    const iOff = p * indicesPerBox;
-    for (let i = 0; i < indicesPerBox; i++) {
-      indices[iOff + i] = idxAttr.getX(i) + vOff;
-    }
-    box.dispose();
+  const groupedParts = RUNTIME_BENCH_SURFACE_CLASSES.map(() => []);
+  for (let i = 0; i < partCount; i++) {
+    const part = RUNTIME_BENCH_PARTS[i];
+    groupedParts[classifyRuntimeBenchPart(part[6])].push(part);
   }
 
   const geo = new THREE.BufferGeometry();
+  let p = 0;
+  for (let groupIdx = 0; groupIdx < groupedParts.length; groupIdx++) {
+    const groupParts = groupedParts[groupIdx];
+    const startIndex = p * indicesPerBox;
+    for (let j = 0; j < groupParts.length; j++) {
+      const [cx, cy, cz, sx, sy, sz, hex] = groupParts[j];
+      const box = new THREE.BoxGeometry(sx, sy, sz);
+      const posAttr = box.attributes.position;
+      const normAttr = box.attributes.normal;
+      const uvAttr = box.attributes.uv;
+      const idxAttr = box.index;
+      const vOff = p * vertsPerBox;
+      const faceDims = [
+        [sz, sy],
+        [sz, sy],
+        [sx, sz],
+        [sx, sz],
+        [sx, sy],
+        [sx, sy],
+      ];
+      color.setHex(hex);
+      for (let v = 0; v < vertsPerBox; v++) {
+        const dst = (vOff + v) * 3;
+        positions[dst] = posAttr.getX(v) + cx;
+        positions[dst + 1] = posAttr.getY(v) + cy;
+        positions[dst + 2] = posAttr.getZ(v) + cz;
+        normals[dst] = normAttr.getX(v);
+        normals[dst + 1] = normAttr.getY(v);
+        normals[dst + 2] = normAttr.getZ(v);
+        const [fw, fh] = faceDims[v >> 2];
+        const uvDst = (vOff + v) * 2;
+        uvs[uvDst] = (uvAttr.getX(v) * fw) / tileSize;
+        uvs[uvDst + 1] = (uvAttr.getY(v) * fh) / tileSize;
+        colors[dst] = color.r;
+        colors[dst + 1] = color.g;
+        colors[dst + 2] = color.b;
+      }
+      const iOff = p * indicesPerBox;
+      for (let i = 0; i < indicesPerBox; i++) {
+        indices[iOff + i] = idxAttr.getX(i) + vOff;
+      }
+      box.dispose();
+      p += 1;
+    }
+    const indexCount = groupParts.length * indicesPerBox;
+    if (indexCount > 0) {
+      geo.addGroup(startIndex, indexCount, groupIdx);
+    }
+  }
+
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
@@ -1814,25 +1860,45 @@ function buildRuntimeBenchGeometry() {
   return geo;
 }
 
+function createRuntimeBenchMaterials() {
+  const buildBenchMat = (name, props, pbrSet = null) => {
+    const mat = new THREE.MeshStandardMaterial({
+      name,
+      vertexColors: true,
+      ...props,
+    });
+    if (pbrSet) {
+      applySharedCityPbrToMaterial(mat, pbrSet, { worldSpace: false });
+    }
+    return applyFresnelRimShader(applyAtmosphericFogShader(mat), FRESNEL_RIM_PRESETS.architecture);
+  };
+
+  const wood = buildBenchMat('runtime-bench-wood', { roughness: 0.68, metalness: 0.04 }, 'wood');
+  const fabric = buildBenchMat(
+    'runtime-bench-fabric',
+    { roughness: 0.88, metalness: 0.0 },
+    'fabric',
+  );
+  const iron = buildBenchMat('runtime-bench-iron', { roughness: 0.48, metalness: 0.72 }, 'metal');
+  const trim = buildBenchMat('runtime-bench-trim', { roughness: 0.36, metalness: 0.78 }, 'metal');
+  const lantern = buildBenchMat('runtime-bench-lantern', {
+    color: 0xffffff,
+    emissive: 0xffbe55,
+    emissiveIntensity: 1.35,
+    roughness: 0.22,
+    metalness: 0.05,
+  });
+  lantern.userData = { ...lantern.userData, altitudeFogEmissive: true };
+
+  return [wood, fabric, iron, trim, lantern];
+}
+
 export function createRuntimeBenches(scene, defs = districtBenches) {
   const runtimeDefs = (defs ?? []).filter((b) => b?.runtime);
   if (runtimeDefs.length === 0) return null;
-  const { wood: woodPbr } = getCharacterPbrTextures();
   const geo = buildRuntimeBenchGeometry();
-  const mat = applyFresnelRimShader(
-    applyAtmosphericFogShader(
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.62,
-        metalness: 0.14,
-        roughnessMap: woodPbr.roughnessMap,
-        bumpMap: woodPbr.bumpMap,
-        bumpScale: 0.022,
-      }),
-    ),
-    FRESNEL_RIM_PRESETS.architecture,
-  );
-  const mesh = new THREE.InstancedMesh(geo, mat, runtimeDefs.length);
+  const materials = createRuntimeBenchMaterials();
+  const mesh = new THREE.InstancedMesh(geo, materials, runtimeDefs.length);
   mesh.name = 'runtime-hillside-benches';
   mesh.frustumCulled = true;
   const dummy = new THREE.Object3D();
@@ -1851,11 +1917,14 @@ export function createRuntimeBenches(scene, defs = districtBenches) {
   scene.add(mesh);
   return {
     mesh,
+    materials,
     count: runtimeDefs.length,
     dispose() {
       scene.remove(mesh);
       geo.dispose();
-      mat.dispose();
+      for (const mat of materials) {
+        mat.dispose();
+      }
     },
   };
 }
