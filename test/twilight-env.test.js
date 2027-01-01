@@ -4,9 +4,11 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import {
   createTwilightEnvDataTexture,
+  createTwilightEnvDataTextureAsync,
   createTwilightEnvironmentController,
   ENV_HEIGHT,
   ENV_WIDTH,
+  sampleTwilightRadiance,
 } from '../src/twilight-env.js';
 
 function createDeferred() {
@@ -334,4 +336,168 @@ test('src/world.js wires twilight environment loading, intensity scaling, contex
     /twilight-env\.hdr/,
     'src/twilight-env.js must not reference static twilight-env.hdr',
   );
+});
+
+test('sampleTwilightRadiance writes into a reusable output buffer identically to default allocation', () => {
+  const dirs = [
+    [0, 1, 0],
+    [0, -1, 0],
+    [0.32, 0.36, -0.87],
+    [-0.6, 0.12, 0.79],
+    [0.8, 0.45, -0.39],
+  ];
+  const reusable = new Float64Array(3);
+  for (const [dx, dy, dz] of dirs) {
+    const len = Math.hypot(dx, dy, dz);
+    const nx = dx / len;
+    const ny = dy / len;
+    const nz = dz / len;
+    const fresh = sampleTwilightRadiance(nx, ny, nz);
+    const returned = sampleTwilightRadiance(nx, ny, nz, reusable);
+    assert.equal(returned, reusable, 'expected sampleTwilightRadiance to return provided buffer');
+    assert.equal(reusable[0], fresh[0]);
+    assert.equal(reusable[1], fresh[1]);
+    assert.equal(reusable[2], fresh[2]);
+  }
+});
+
+test('createTwilightEnvDataTextureAsync matches synchronous output byte-for-byte and yields before row 0', async () => {
+  for (const type of [THREE.HalfFloatType, THREE.FloatType]) {
+    const syncTex = createTwilightEnvDataTexture({ type });
+    const slices = [];
+    let sliceStart = performance.now();
+    const asyncPromise = createTwilightEnvDataTextureAsync({
+      type,
+      sliceBudgetMs: 8,
+      yieldBeforeStart: true,
+      yieldSlice: () => {
+        slices.push(performance.now() - sliceStart);
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            sliceStart = performance.now();
+            resolve();
+          }, 0),
+        );
+      },
+    });
+    const asyncTex = await asyncPromise;
+    slices.push(performance.now() - sliceStart);
+    try {
+      assert.ok(asyncTex?.isDataTexture, 'expected async DataTexture');
+      assert.deepEqual(
+        asyncTex.image.data,
+        syncTex.image.data,
+        `expected byte-identical twilight env data for type=${type}`,
+      );
+      assert.ok(slices.length >= 2, `expected multiple cooperative slices, got ${slices.length}`);
+      const longTasks = slices.filter((ms) => ms >= 50);
+      assert.equal(
+        longTasks.length,
+        0,
+        `expected zero >=50 ms Long Task slices, got ${longTasks.map((ms) => ms.toFixed(2)).join(', ')}`,
+      );
+    } finally {
+      syncTex.dispose();
+      asyncTex?.dispose?.();
+    }
+  }
+});
+
+test('createTwilightEnvironmentController default async load yields before row 0 and cancels cleanly on dispose() or context loss', async () => {
+  // 1. Default load yields before row 0 (does not block synchronous caller)
+  const scene = new THREE.Scene();
+  const renderTarget = createMockRenderTarget(1);
+  let pmremCalls = 0;
+  let yieldCount = 0;
+  const controller = createTwilightEnvironmentController({
+    renderer: {},
+    scene,
+    yieldSlice: () => {
+      yieldCount += 1;
+      return new Promise((resolve) => setTimeout(resolve, 0));
+    },
+    createPmremGenerator: () => ({
+      compileEquirectangularShader() {},
+      fromEquirectangular(tex) {
+        pmremCalls += 1;
+        assert.ok(tex.isDataTexture);
+        return renderTarget;
+      },
+      dispose() {},
+    }),
+  });
+
+  const loadPromise = controller.load();
+  assert.equal(
+    yieldCount,
+    1,
+    'expected load() to hit the pre-row-0 yield synchronously before processing rows',
+  );
+  assert.equal(pmremCalls, 0);
+  const rt = await loadPromise;
+  assert.equal(rt, renderTarget);
+  assert.equal(pmremCalls, 1);
+  assert.ok(yieldCount >= 2, `expected row-chunk yields after pre-row-0 yield, got ${yieldCount}`);
+  controller.dispose();
+
+  // 2. Disposing mid-synthesis cancels remaining rows without creating PMREM or leaking DataTexture
+  const disposeScene = new THREE.Scene();
+  let disposeYields = 0;
+  let disposePmremCalls = 0;
+  const warnings = [];
+  const disposingController = createTwilightEnvironmentController({
+    renderer: {},
+    scene: disposeScene,
+    sliceBudgetMs: 0,
+    yieldSlice: () => {
+      disposeYields += 1;
+      if (disposeYields === 3) {
+        disposingController.dispose();
+      }
+      return Promise.resolve();
+    },
+    createPmremGenerator: () => {
+      disposePmremCalls += 1;
+      return { fromEquirectangular: () => createMockRenderTarget(), dispose() {} };
+    },
+    onWarn: (msg, err) => warnings.push([msg, err]),
+  });
+
+  const cancelled = await disposingController.load();
+  assert.equal(cancelled, null);
+  assert.equal(disposeYields, 3, 'expected twilight row loop to abort immediately on dispose()');
+  assert.equal(disposePmremCalls, 0);
+  assert.equal(disposeScene.environment, null);
+  assert.deepEqual(warnings, []);
+
+  // 3. Context loss mid-synthesis cancels remaining rows cleanly
+  const lostScene = new THREE.Scene();
+  let contextLost = false;
+  let lostYields = 0;
+  let lostPmremCalls = 0;
+  const lostController = createTwilightEnvironmentController({
+    renderer: {},
+    scene: lostScene,
+    sliceBudgetMs: 0,
+    isContextLost: () => contextLost,
+    yieldSlice: () => {
+      lostYields += 1;
+      if (lostYields === 2) {
+        contextLost = true;
+      }
+      return Promise.resolve();
+    },
+    createPmremGenerator: () => {
+      lostPmremCalls += 1;
+      return { fromEquirectangular: () => createMockRenderTarget(), dispose() {} };
+    },
+    onWarn: (msg, err) => warnings.push([msg, err]),
+  });
+
+  const lostResult = await lostController.load();
+  assert.equal(lostResult, null);
+  assert.equal(lostYields, 2, 'expected twilight row loop to abort immediately on context loss');
+  assert.equal(lostPmremCalls, 0);
+  assert.equal(lostScene.environment, null);
+  assert.deepEqual(warnings, []);
 });
