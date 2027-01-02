@@ -12,19 +12,22 @@ import {
 const MAX_ACTIVE_STROKES = 120;
 const ORPHAN_STROKE_MULTIPLIER = 3;
 
-const COLOR_BADGE_THEMES = Object.freeze({
-  '#3ce8c9': Object.freeze({ bg: '#2dd4bf', text: '#00201c', glow: 'rgba(87, 241, 219, 0.55)' }),
-  '#fabc45': Object.freeze({ bg: '#ee9800', text: '#2a1700', glow: 'rgba(255, 185, 95, 0.72)' }),
-  '#ffb4ab': Object.freeze({ bg: '#ffb4ab', text: '#4a070b', glow: 'rgba(255, 180, 171, 0.6)' }),
-  '#e0e0fe': Object.freeze({ bg: '#c1def5', text: '#0b1e2e', glow: 'rgba(193, 222, 245, 0.55)' }),
+export const MEETING_SCREEN_ZOOM_MIN = 1;
+export const MEETING_SCREEN_ZOOM_MAX = 4;
+export const MEETING_SCREEN_ZOOM_STEP = 0.25;
+export const MEETING_SCREEN_ZOOM_DOUBLE_CLICK = 2;
+export const MEETING_SCREEN_DEFAULT_VIEWPORT = Object.freeze({
+  zoom: MEETING_SCREEN_ZOOM_MIN,
+  panX: 0,
+  panY: 0,
 });
 
-export function getAnnotationBadgeTheme(color) {
-  const key = typeof color === 'string' ? color.trim().toLowerCase() : '';
-  return COLOR_BADGE_THEMES[key] ?? COLOR_BADGE_THEMES['#3ce8c9'];
+function roundViewportNumber(value, scale = 1000) {
+  const rounded = Math.round(value * scale) / scale;
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
-export function computeVideoContentRect(stageWidth, stageHeight, videoWidth, videoHeight) {
+function computeBaseVideoContentRect(stageWidth, stageHeight, videoWidth, videoHeight) {
   const safeStageW = Number.isFinite(stageWidth) && stageWidth > 0 ? stageWidth : 0;
   const safeStageH = Number.isFinite(stageHeight) && stageHeight > 0 ? stageHeight : 0;
   if (safeStageW <= 0 || safeStageH <= 0) {
@@ -46,13 +49,155 @@ export function computeVideoContentRect(stageWidth, stageHeight, videoWidth, vid
   };
 }
 
+export function clampScreenViewport(viewport, stageWidth, stageHeight, videoWidth, videoHeight) {
+  const rawZoom = Number(viewport?.zoom);
+  const clampedZoom = Number.isFinite(rawZoom)
+    ? Math.min(MEETING_SCREEN_ZOOM_MAX, Math.max(MEETING_SCREEN_ZOOM_MIN, rawZoom))
+    : MEETING_SCREEN_ZOOM_MIN;
+  const zoom = roundViewportNumber(clampedZoom, 1000);
+  if (zoom <= MEETING_SCREEN_ZOOM_MIN) {
+    return { zoom: MEETING_SCREEN_ZOOM_MIN, panX: 0, panY: 0 };
+  }
+  const safeStageW = Number.isFinite(stageWidth) && stageWidth > 0 ? stageWidth : 0;
+  const safeStageH = Number.isFinite(stageHeight) && stageHeight > 0 ? stageHeight : 0;
+  if (safeStageW <= 0 || safeStageH <= 0) {
+    return { zoom, panX: 0, panY: 0 };
+  }
+  const baseRect = computeBaseVideoContentRect(safeStageW, safeStageH, videoWidth, videoHeight);
+  const maxPanX = Math.max(0, (baseRect.width * zoom - safeStageW) / 2);
+  const maxPanY = Math.max(0, (baseRect.height * zoom - safeStageH) / 2);
+  const rawPanX = Number(viewport?.panX);
+  const rawPanY = Number(viewport?.panY);
+  const panX = Number.isFinite(rawPanX) ? Math.min(maxPanX, Math.max(-maxPanX, rawPanX)) : 0;
+  const panY = Number.isFinite(rawPanY) ? Math.min(maxPanY, Math.max(-maxPanY, rawPanY)) : 0;
+  return {
+    zoom,
+    panX: roundViewportNumber(panX, 100),
+    panY: roundViewportNumber(panY, 100),
+  };
+}
+
+export function computeAnchoredScreenViewport(
+  viewport,
+  nextZoom,
+  anchorX,
+  anchorY,
+  stageWidth,
+  stageHeight,
+  videoWidth,
+  videoHeight,
+) {
+  const safeStageW = Number.isFinite(stageWidth) && stageWidth > 0 ? stageWidth : 0;
+  const safeStageH = Number.isFinite(stageHeight) && stageHeight > 0 ? stageHeight : 0;
+  const current = clampScreenViewport(viewport, safeStageW, safeStageH, videoWidth, videoHeight);
+  const targetZoom = Number.isFinite(Number(nextZoom))
+    ? Math.min(MEETING_SCREEN_ZOOM_MAX, Math.max(MEETING_SCREEN_ZOOM_MIN, Number(nextZoom)))
+    : current.zoom;
+  if (targetZoom <= MEETING_SCREEN_ZOOM_MIN || safeStageW <= 0 || safeStageH <= 0) {
+    return clampScreenViewport(
+      { zoom: targetZoom, panX: 0, panY: 0 },
+      safeStageW,
+      safeStageH,
+      videoWidth,
+      videoHeight,
+    );
+  }
+  const ax = Number.isFinite(anchorX) ? anchorX : safeStageW / 2;
+  const ay = Number.isFinite(anchorY) ? anchorY : safeStageH / 2;
+  const centerX = safeStageW / 2;
+  const centerY = safeStageH / 2;
+  const relX = (ax - centerX - current.panX) / current.zoom;
+  const relY = (ay - centerY - current.panY) / current.zoom;
+  const nextPanX = ax - centerX - relX * targetZoom;
+  const nextPanY = ay - centerY - relY * targetZoom;
+  return clampScreenViewport(
+    { zoom: targetZoom, panX: nextPanX, panY: nextPanY },
+    safeStageW,
+    safeStageH,
+    videoWidth,
+    videoHeight,
+  );
+}
+
+export function formatScreenVideoTransform(viewport) {
+  const zoom = Number(viewport?.zoom);
+  const panX = Number(viewport?.panX);
+  const panY = Number(viewport?.panY);
+  const safeZoom = Number.isFinite(zoom) ? zoom : MEETING_SCREEN_ZOOM_MIN;
+  const safePanX = Number.isFinite(panX) ? panX : 0;
+  const safePanY = Number.isFinite(panY) ? panY : 0;
+  if (safeZoom <= MEETING_SCREEN_ZOOM_MIN && safePanX === 0 && safePanY === 0) {
+    return '';
+  }
+  return `translate3d(${roundViewportNumber(safePanX, 100)}px, ${roundViewportNumber(safePanY, 100)}px, 0) scale(${roundViewportNumber(safeZoom, 1000)})`;
+}
+
+function resolveOverlayClipRect(contentRect, stageRect) {
+  const left = Number.isFinite(contentRect?.left) ? contentRect.left : 0;
+  const top = Number.isFinite(contentRect?.top) ? contentRect.top : 0;
+  const width = Math.max(0, Number.isFinite(contentRect?.width) ? contentRect.width : 0);
+  const height = Math.max(0, Number.isFinite(contentRect?.height) ? contentRect.height : 0);
+  const stageW = Number(stageRect?.width);
+  const stageH = Number(stageRect?.height);
+  if (!Number.isFinite(stageW) || stageW <= 0 || !Number.isFinite(stageH) || stageH <= 0) {
+    return { left, top, width, height };
+  }
+  const visLeft = Math.max(0, left);
+  const visTop = Math.max(0, top);
+  const visRight = Math.min(stageW, left + width);
+  const visBottom = Math.min(stageH, top + height);
+  return {
+    left: visLeft,
+    top: visTop,
+    width: Math.max(0, visRight - visLeft),
+    height: Math.max(0, visBottom - visTop),
+  };
+}
+
+const COLOR_BADGE_THEMES = Object.freeze({
+  '#3ce8c9': Object.freeze({ bg: '#2dd4bf', text: '#00201c', glow: 'rgba(87, 241, 219, 0.55)' }),
+  '#fabc45': Object.freeze({ bg: '#ee9800', text: '#2a1700', glow: 'rgba(255, 185, 95, 0.72)' }),
+  '#ffb4ab': Object.freeze({ bg: '#ffb4ab', text: '#4a070b', glow: 'rgba(255, 180, 171, 0.6)' }),
+  '#e0e0fe': Object.freeze({ bg: '#c1def5', text: '#0b1e2e', glow: 'rgba(193, 222, 245, 0.55)' }),
+});
+
+export function getAnnotationBadgeTheme(color) {
+  const key = typeof color === 'string' ? color.trim().toLowerCase() : '';
+  return COLOR_BADGE_THEMES[key] ?? COLOR_BADGE_THEMES['#3ce8c9'];
+}
+
+export function computeVideoContentRect(
+  stageWidth,
+  stageHeight,
+  videoWidth,
+  videoHeight,
+  viewport = null,
+) {
+  const baseRect = computeBaseVideoContentRect(stageWidth, stageHeight, videoWidth, videoHeight);
+  if (baseRect.width <= 0 || baseRect.height <= 0 || !viewport) {
+    return baseRect;
+  }
+  const clamped = clampScreenViewport(viewport, stageWidth, stageHeight, videoWidth, videoHeight);
+  if (clamped.zoom <= MEETING_SCREEN_ZOOM_MIN && clamped.panX === 0 && clamped.panY === 0) {
+    return baseRect;
+  }
+  const width = baseRect.width * clamped.zoom;
+  const height = baseRect.height * clamped.zoom;
+  return {
+    left: (stageWidth - width) / 2 + clamped.panX,
+    top: (stageHeight - height) / 2 + clamped.panY,
+    width,
+    height,
+  };
+}
+
 export function clientPointToVideoNormalized(
   clientX,
   clientY,
   stageRect,
   videoWidth,
   videoHeight,
-  { clamp = false } = {},
+  { clamp = false, viewport = null } = {},
 ) {
   if (!stageRect || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
   const contentRect = computeVideoContentRect(
@@ -60,6 +205,7 @@ export function clientPointToVideoNormalized(
     stageRect.height,
     videoWidth,
     videoHeight,
+    viewport,
   );
   if (contentRect.width <= 0 || contentRect.height <= 0) return null;
   const rawX = (clientX - stageRect.left - contentRect.left) / contentRect.width;
@@ -372,18 +518,29 @@ export function renderScreenAnnotationCanvas(
       : 1,
     dirty,
     strokeVersion = null,
+    stageRect = null,
   } = {},
 ) {
   if (!canvas) return;
-  applyOverlayContentRect(canvas, contentRect);
-  const left = Math.round((contentRect?.left ?? 0) * 100) / 100;
-  const top = Math.round((contentRect?.top ?? 0) * 100) / 100;
-  const cssW = Math.max(0, Math.round(contentRect?.width ?? 0));
-  const cssH = Math.max(0, Math.round(contentRect?.height ?? 0));
+  const overlayRect = resolveOverlayClipRect(contentRect, stageRect);
+  applyOverlayContentRect(canvas, overlayRect);
+  const left = Math.round(overlayRect.left * 100) / 100;
+  const top = Math.round(overlayRect.top * 100) / 100;
+  const cssW = Math.max(0, Math.round(overlayRect.width));
+  const cssH = Math.max(0, Math.round(overlayRect.height));
+  const contentLeft = Math.round((contentRect?.left ?? 0) * 100) / 100;
+  const contentTop = Math.round((contentRect?.top ?? 0) * 100) / 100;
+  const contentW = Math.max(0, Number.isFinite(contentRect?.width) ? contentRect.width : 0);
+  const contentH = Math.max(0, Number.isFinite(contentRect?.height) ? contentRect.height : 0);
+  const contentWRound = Math.round(contentW * 100) / 100;
+  const contentHRound = Math.round(contentH * 100) / 100;
+  const offsetX = (contentRect?.left ?? 0) - overlayRect.left;
+  const offsetY = (contentRect?.top ?? 0) - overlayRect.top;
   const targetW = Math.max(1, Math.round(cssW * dpr));
   const targetH = Math.max(1, Math.round(cssH * dpr));
   const strokeList = Array.isArray(strokes) ? strokes : [];
-  const isEmpty = cssW <= 0 || cssH <= 0 || strokeList.length === 0;
+  const isEmpty =
+    cssW <= 0 || cssH <= 0 || contentW <= 0 || contentH <= 0 || strokeList.length === 0;
   let hasFading = false;
   if (!isEmpty) {
     for (let i = 0; i < strokeList.length; i += 1) {
@@ -401,6 +558,10 @@ export function renderScreenAnnotationCanvas(
     prev.top === top &&
     prev.cssW === cssW &&
     prev.cssH === cssH &&
+    prev.contentLeft === contentLeft &&
+    prev.contentTop === contentTop &&
+    prev.contentW === contentWRound &&
+    prev.contentH === contentHRound &&
     prev.dpr === dpr &&
     canvas.width === targetW &&
     canvas.height === targetH;
@@ -442,6 +603,10 @@ export function renderScreenAnnotationCanvas(
     top,
     cssW,
     cssH,
+    contentLeft,
+    contentTop,
+    contentW: contentWRound,
+    contentH: contentHRound,
     dpr,
     isEmpty,
     strokeVersion: hasFading ? null : strokeVersion,
@@ -474,24 +639,24 @@ export function renderScreenAnnotationCanvas(
     ctx.shadowBlur = 8;
 
     ctx.beginPath();
-    const firstX = pts[0][0] * cssW;
-    const firstY = pts[0][1] * cssH;
+    const firstX = offsetX + pts[0][0] * contentW;
+    const firstY = offsetY + pts[0][1] * contentH;
     ctx.moveTo(firstX, firstY);
     if (pts.length === 1) {
       ctx.lineTo(firstX + 0.01, firstY + 0.01);
     } else {
       for (let i = 1; i < pts.length; i += 1) {
-        ctx.lineTo(pts[i][0] * cssW, pts[i][1] * cssH);
+        ctx.lineTo(offsetX + pts[i][0] * contentW, offsetY + pts[i][1] * contentH);
       }
     }
     ctx.stroke();
 
     if (stroke.authorName) {
-      let minY = pts[0][1] * cssH;
-      let anchorX = pts[0][0] * cssW;
+      let minY = firstY;
+      let anchorX = firstX;
       for (let i = 1; i < pts.length; i += 1) {
-        const px = pts[i][0] * cssW;
-        const py = pts[i][1] * cssH;
+        const px = offsetX + pts[i][0] * contentW;
+        const py = offsetY + pts[i][1] * contentH;
         if (py < minY || (py === minY && px > anchorX)) {
           minY = py;
           anchorX = px;
@@ -522,14 +687,26 @@ export function renderScreenAnnotationCanvas(
   ctx.restore();
 }
 
-export function renderScreenPointersLayer(layerEl, pointers, contentRect, { doc = null } = {}) {
+export function renderScreenPointersLayer(
+  layerEl,
+  pointers,
+  contentRect,
+  { doc = null, stageRect = null } = {},
+) {
   if (!layerEl) return;
-  applyOverlayContentRect(layerEl, contentRect);
+  const overlayRect = resolveOverlayClipRect(contentRect, stageRect);
+  applyOverlayContentRect(layerEl, overlayRect);
   const ownerDoc =
     doc ?? layerEl.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
-  const cssW = Math.max(0, contentRect?.width ?? 0);
-  const cssH = Math.max(0, contentRect?.height ?? 0);
-  const list = Array.isArray(pointers) && cssW > 0 && cssH > 0 ? pointers : [];
+  const cssW = Math.max(0, overlayRect.width);
+  const cssH = Math.max(0, overlayRect.height);
+  const contentW = Math.max(0, Number.isFinite(contentRect?.width) ? contentRect.width : 0);
+  const contentH = Math.max(0, Number.isFinite(contentRect?.height) ? contentRect.height : 0);
+  const offsetX = (contentRect?.left ?? 0) - overlayRect.left;
+  const offsetY = (contentRect?.top ?? 0) - overlayRect.top;
+  const isClipped = Boolean(stageRect && (contentW > cssW + 0.5 || contentH > cssH + 0.5));
+  const list =
+    Array.isArray(pointers) && cssW > 0 && cssH > 0 && contentW > 0 && contentH > 0 ? pointers : [];
 
   const existingNodes = new Map();
   const children = layerEl.children;
@@ -649,8 +826,15 @@ export function renderScreenPointersLayer(layerEl, pointers, contentRect, { doc 
   for (let i = 0; i < workList.length; i += 1) {
     const { pointer, cursorEl, meta } = workList[i];
     const nextText = meta.lastText || '';
-    const xPx = Number((pointer.x * cssW).toFixed(2));
-    const yPx = Number((pointer.y * cssH).toFixed(2));
+    const xPx = Number((offsetX + pointer.x * contentW).toFixed(2));
+    const yPx = Number((offsetY + pointer.y * contentH).toFixed(2));
+    const isOffscreen = isClipped && (xPx < 0 || xPx > cssW || yPx < 0 || yPx > cssH);
+    if (Boolean(cursorEl.hidden) !== isOffscreen) {
+      cursorEl.hidden = isOffscreen;
+    }
+    if (isOffscreen) {
+      continue;
+    }
     const estimatedLabelW =
       meta.cachedLabelWidth > 0
         ? meta.cachedLabelWidth
