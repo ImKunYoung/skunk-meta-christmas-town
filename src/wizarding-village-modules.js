@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
+import { applyAltitudeFogShader } from './city-batching.js';
 import { applySharedCityPbrToMaterial } from './city-pbr.js';
 import { applyContactAoEdgeWearShader } from './contact-ao-edge-wear.js';
 import { wrapDistrictRuntimeWithOverlayEffect } from './district-overlay-effect-runtime.js';
@@ -1199,26 +1201,33 @@ function buildWizardingZoneSignature(zones) {
  * Floating candles (InstancedMesh wax bodies + HDR flames) and ambient sparkle particles
  * (THREE.Points shader) suspended above the wizarding village high street and village square.
  */
-export function createWizardingAtmosphere(initialDefs = []) {
+export function createWizardingAtmosphere(initialDefs = [], { altitudeFogStrengthUniform } = {}) {
   const group = new THREE.Group();
   group.name = 'WizardingVillageAtmosphere';
 
   const bodyGeometry = new THREE.CylinderGeometry(0.052, 0.064, CANDLE_BODY_HEIGHT, 6, 1);
-  const bodyMaterial = new THREE.MeshStandardMaterial({
-    color: 0xf7ecd6,
-    emissive: 0xffa644,
-    emissiveIntensity: 0.32,
-    roughness: 0.76,
-    metalness: 0.02,
-    fog: true,
-  });
+  const bodyMaterial = applyAltitudeFogShader(
+    applyAtmosphericFogShader(
+      new THREE.MeshStandardMaterial({
+        color: 0xf7ecd6,
+        emissive: 0xffa644,
+        emissiveIntensity: 0.32,
+        roughness: 0.76,
+        metalness: 0.02,
+        fog: true,
+      }),
+    ),
+    { altitudeFogStrengthUniform },
+  );
 
   const flameGeometry = new THREE.ConeGeometry(0.044, CANDLE_FLAME_HEIGHT, 5, 1);
   const flameMaterial = new THREE.MeshBasicMaterial({
-    color: new THREE.Color().setRGB(2.55, 1.52, 0.46),
-    toneMapped: false,
+    color: new THREE.Color().setRGB(1.65, 0.96, 0.28),
+    toneMapped: true,
     fog: true,
   });
+  flameMaterial.userData = { ...flameMaterial.userData, altitudeFogEmissive: true };
+  applyAltitudeFogShader(applyAtmosphericFogShader(flameMaterial), { altitudeFogStrengthUniform });
 
   const sparkleMaterial = createParticleShaderMaterial({
     size: 0.22,
@@ -1661,10 +1670,19 @@ export function buildWizardingVillageModules(scene, moduleDefs = [], options = {
 export function buildWizardingVillageRuntime(
   scene,
   moduleDefs = [],
-  { pointScale = 1, particleDensity = 1, cellSize = WIZARDING_SPATIAL_CELL_SIZE, ...options } = {},
+  {
+    pointScale = 1,
+    particleDensity = 1,
+    cellSize = WIZARDING_SPATIAL_CELL_SIZE,
+    altitudeFogStrengthUniform,
+    ...options
+  } = {},
 ) {
   const village = buildWizardingVillageModules(scene, moduleDefs, { cellSize, ...options });
-  const atmosphere = createWizardingAtmosphere(moduleDefs);
+  // Patch candle materials directly here because wrapDistrictRuntimeWithOverlayEffect mounts
+  // effect.group on scene outside village.group (note: Gothic Castle overlays mounted via
+  // wrapDistrictRuntimeWithOverlayEffect still bypass wrapAltitudeFogMount until a shared refactor lands).
+  const atmosphere = createWizardingAtmosphere(moduleDefs, { altitudeFogStrengthUniform });
 
   return wrapDistrictRuntimeWithOverlayEffect({
     scene,

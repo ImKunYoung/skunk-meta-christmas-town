@@ -10,6 +10,7 @@ import {
   WIZARDING_CLEARANCE,
   WIZARDING_MODULE_KINDS,
 } from '../shared/wizarding-colliders.js';
+import { getDirectDitheringEnabled, setDirectDitheringEnabled } from '../src/direct-dithering.js';
 import { buildElevationMapGeometry, classifyElevationTier } from '../src/district-map-elevation.js';
 import { buildFresnelRimCacheKey, FRESNEL_RIM_PRESETS } from '../src/fresnel-rim.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
@@ -1536,6 +1537,115 @@ test('buildWizardingVillageRuntime gates distant atmosphere updates via updateLo
     assert.equal(bodyMeshes[0].instanceMatrix.version, v0[0] + 1);
     assert.ok(runtime.getAtmosphereStats().drawCalls > 0);
   } finally {
+    runtime.dispose();
+  }
+});
+
+test('Wizarding Village candle materials apply atmospheric fog, altitude fog, direct dithering, and ACES tone mapping while keeping sparkles additive', () => {
+  const prevDither = getDirectDitheringEnabled();
+  const sharedAltitudeUniform = { value: 0.85 };
+  const scene = new THREE.Scene();
+  const runtime = buildWizardingVillageRuntime(scene, district.wizardingModules, {
+    altitudeFogStrengthUniform: sharedAltitudeUniform,
+  });
+
+  try {
+    const atmGroup = scene.children.find((c) => c.name === 'WizardingVillageAtmosphere');
+    assert.ok(atmGroup, 'expected WizardingVillageAtmosphere group in scene');
+
+    const bodyMesh = atmGroup.children.find(
+      (c) => c.isInstancedMesh && c.name.startsWith('wizarding-candles-body:'),
+    );
+    const flameMesh = atmGroup.children.find(
+      (c) => c.isInstancedMesh && c.name.startsWith('wizarding-candles-flame:'),
+    );
+    const sparklePoints = atmGroup.children.find(
+      (c) => c.isPoints && c.name.startsWith('wizarding-sparkles:'),
+    );
+    assert.ok(bodyMesh, 'expected instanced candle body mesh');
+    assert.ok(flameMesh, 'expected instanced candle flame mesh');
+    assert.ok(sparklePoints, 'expected sparkle Points object');
+
+    const bodyMaterial = bodyMesh.material;
+    const flameMaterial = flameMesh.material;
+    const sparkleMaterial = sparklePoints.material;
+
+    assert.equal(flameMaterial.toneMapped, true, 'flameMaterial must enable ACES tone mapping');
+    assert.equal(bodyMaterial.toneMapped, true, 'bodyMaterial must keep tone mapping enabled');
+
+    for (const [label, mat, shaderLibKey] of [
+      ['bodyMaterial', bodyMaterial, 'standard'],
+      ['flameMaterial', flameMaterial, 'basic'],
+    ]) {
+      assert.equal(
+        mat.userData?.atmosphericFogApplied,
+        true,
+        `${label} must have atmosphericFogApplied === true`,
+      );
+      assert.equal(
+        mat.userData?.altitudeFogShaderApplied,
+        true,
+        `${label} must have altitudeFogShaderApplied === true`,
+      );
+      assert.equal(
+        mat.userData?.altitudeFogEmissive,
+        true,
+        `${label} must have altitudeFogEmissive === true`,
+      );
+      const cacheKey = mat.customProgramCacheKey?.() ?? '';
+      assert.ok(
+        cacheKey.includes('coco-atmospheric-fog-v1') && cacheKey.includes('city-alt-fog-emissive'),
+        `${label} cacheKey "${cacheKey}" must include both atmospheric fog and emissive altitude fog`,
+      );
+
+      const shader = {
+        uniforms: {},
+        vertexShader: THREE.ShaderLib[shaderLibKey].vertexShader,
+        fragmentShader: THREE.ShaderLib[shaderLibKey].fragmentShader,
+      };
+      mat.onBeforeCompile(shader, null);
+      assert.equal(
+        shader.uniforms.uAltitudeFogStrength,
+        sharedAltitudeUniform,
+        `${label} must bind the shared altitudeFogStrengthUniform`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('atmosFogColor'),
+        `${label} fragment shader must include atmospheric fog`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('uAltitudeFogStrength') &&
+          shader.fragmentShader.includes('cocoDensityScale'),
+        `${label} fragment shader must fold altitude fog into atmospheric fog`,
+      );
+    }
+
+    // Direct dithering registration toggles both candle materials when bloom is disabled/enabled
+    setDirectDitheringEnabled(true);
+    assert.equal(bodyMaterial.dithering, true, 'bodyMaterial must enable dithering when bloom off');
+    assert.equal(
+      flameMaterial.dithering,
+      true,
+      'flameMaterial must enable dithering when bloom off',
+    );
+    setDirectDitheringEnabled(false);
+    assert.equal(
+      bodyMaterial.dithering,
+      false,
+      'bodyMaterial must disable dithering when bloom on',
+    );
+    assert.equal(
+      flameMaterial.dithering,
+      false,
+      'flameMaterial must disable dithering when bloom on',
+    );
+
+    // Sparkle Points keep additive glow behavior untouched
+    assert.equal(sparkleMaterial.blending, THREE.AdditiveBlending);
+    assert.equal(sparkleMaterial.userData?.atmosphericFogApplied, undefined);
+    assert.equal(sparkleMaterial.userData?.altitudeFogShaderApplied, undefined);
+  } finally {
+    setDirectDitheringEnabled(prevDither);
     runtime.dispose();
   }
 });

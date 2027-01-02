@@ -1607,9 +1607,12 @@ export function createWorld(canvas, names, initialGraphics) {
       const rt = m[buildKey](scene, initialDefs, {
         pointScale: getPointScale(),
         particleDensity: graphics.particleDensity,
+        altitudeFogStrengthUniform: altitudeFogStrength,
       });
       assign(rt);
       lastDistrictDefs[key] = initialDefs;
+      // Note: wrapAltitudeFogMount traverses rt.group only; Gothic Castle overlays mounted
+      // via wrapDistrictRuntimeWithOverlayEffect still bypass wrapAltitudeFogMount until a shared refactor lands.
       wrapAltitudeFogMount(rt, applyAltitudeFogToCity);
       registerSurfaceTextureTarget(rt.group);
       rt.updateLod(camera.position, graphics);

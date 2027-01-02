@@ -547,9 +547,9 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
     assert.ok(names.includes(existingName), `missing baseline view ${existingName}`);
   }
 
-  // The 6 original primary views + 2 Gothic Castle primary views + 1 hardware-shader alley view trigger full-page navigations.
+  // The 6 original primary views + 2 Gothic Castle primary views + 1 hardware-shader alley view + 2 Wizarding Village primary views trigger full-page navigations.
   const primaryViews = LIGHTING_VIEWS.filter((view) => !view.pairedFrom);
-  assert.equal(primaryViews.length, 9);
+  assert.equal(primaryViews.length, 11);
 
   const alleyHwShaders = LIGHTING_VIEWS.find((view) => view.name === 'alley-lower-city-hw-shaders');
   assert.ok(alleyHwShaders, 'missing hardware-shader alley-lower-city lighting view');
@@ -571,7 +571,26 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
   assert.equal(gothicInterior.category, 'corridor');
   assert.equal(gothicInterior.checkSkyBanding, false);
 
-  for (const view of [alleyHwShaders, gothicExterior, gothicInterior]) {
+  const wizardingHighStreet = LIGHTING_VIEWS.find(
+    (view) => view.name === 'wizarding-village-high-street',
+  );
+  const wizardingSquare = LIGHTING_VIEWS.find((view) => view.name === 'wizarding-village-square');
+  assert.ok(wizardingHighStreet, 'missing Wizarding Village high street lighting view');
+  assert.equal(wizardingHighStreet.category, 'corridor');
+  assert.equal(wizardingHighStreet.bloom, true);
+  assert.equal(wizardingHighStreet.checkSkyBanding, true);
+  assert.ok(wizardingSquare, 'missing Wizarding Village square lighting view');
+  assert.equal(wizardingSquare.category, 'landmark');
+  assert.equal(wizardingSquare.bloom, true);
+  assert.equal(wizardingSquare.checkSkyBanding, true);
+
+  for (const view of [
+    alleyHwShaders,
+    gothicExterior,
+    gothicInterior,
+    wizardingHighStreet,
+    wizardingSquare,
+  ]) {
     const params = new URLSearchParams(view.query);
     const x = Number(params.get('x'));
     const north = Number(params.get('z'));
@@ -581,7 +600,7 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
       resolvedFloor !== undefined &&
         Math.abs(resolvedFloor - floor) <= 0.25 &&
         canStand(x, north, resolvedFloor),
-      `Gothic lighting view "${view.name}" (${view.query}) is not standable`,
+      `Lighting view "${view.name}" (${view.query}) is not standable`,
     );
   }
 

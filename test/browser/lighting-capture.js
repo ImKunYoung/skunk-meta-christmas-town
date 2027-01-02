@@ -144,6 +144,20 @@ export const LIGHTING_VIEWS = Object.freeze([
     bloom: true,
     checkSkyBanding: false,
   }),
+  Object.freeze({
+    name: 'wizarding-village-high-street',
+    category: 'corridor',
+    query: '?x=-252&z=225.5&floor=8.1&yaw=-1.35',
+    bloom: true,
+    checkSkyBanding: true,
+  }),
+  Object.freeze({
+    name: 'wizarding-village-square',
+    category: 'landmark',
+    query: '?x=-290&z=232&floor=8.1&yaw=-1.5708',
+    bloom: true,
+    checkSkyBanding: true,
+  }),
 ]);
 
 export function parseCliArgs(argv = process.argv.slice(2)) {
