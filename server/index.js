@@ -100,6 +100,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   let uploadChatAsset = () => ({ status: 503, error: 'unavailable' });
   let getChatAsset = () => ({ status: 404, error: 'not_found' });
   let getChatAssetMemoryBytes = () => 0;
+  let getBinaryAssetMemoryBytes = () => 0;
 
   function isSameOriginRequest(req) {
     const { host, origin } = req.headers;
@@ -529,6 +530,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   uploadChatAsset = roomManager.uploadChatAsset;
   getChatAsset = roomManager.getChatAsset;
   getChatAssetMemoryBytes = roomManager.getChatAssetMemoryBytes;
+  getBinaryAssetMemoryBytes = roomManager.getBinaryAssetMemoryBytes;
   return {
     http,
     getMeetingDeckMemoryBytes() {
@@ -539,6 +541,9 @@ export function createCityServer(publicOrigin = null, options = {}) {
     },
     getChatAssetMemoryBytes() {
       return getChatAssetMemoryBytes();
+    },
+    getBinaryAssetMemoryBytes() {
+      return getBinaryAssetMemoryBytes();
     },
     stop() {
       deckUploadRateLimiter.clear();
@@ -581,6 +586,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (forwardedIpHeader) roomOptions.forwardedIpHeader = forwardedIpHeader;
   const maxRooms = parsePositiveInt(process.env.MAX_ROOMS);
   if (maxRooms) roomOptions.maxRooms = maxRooms;
+  const maxBinaryAssetMemoryBytes = parsePositiveInt(process.env.MAX_BINARY_ASSET_MEMORY_BYTES);
+  if (maxBinaryAssetMemoryBytes) roomOptions.maxBinaryAssetMemoryBytes = maxBinaryAssetMemoryBytes;
   const maxConnectionsPerIp = parsePositiveInt(process.env.MAX_CONNECTIONS_PER_IP);
   if (maxConnectionsPerIp) roomOptions.maxConnectionsPerIp = maxConnectionsPerIp;
   const maxPlayersPerIp = parsePositiveInt(process.env.MAX_PLAYERS_PER_IP);
