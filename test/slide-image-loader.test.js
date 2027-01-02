@@ -11,6 +11,7 @@ import {
 import { MESSAGES, setLocale, t as translateHud } from '../src/i18n.js';
 import {
   createSlideImageLoader,
+  resolveSlideImageLoader,
   SLIDE_IMAGE_RETRY_COOLDOWN_MS,
 } from '../src/slide-image-loader.js';
 
@@ -784,4 +785,47 @@ test('createPresentationScreens falls back safely with a minimal custom imageLoa
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('resolveSlideImageLoader returns explicit loader, creates default loader, or forwards custom loader options', async () => {
+  const provided = createSlideImageLoader();
+  assert.equal(resolveSlideImageLoader({ slideImageLoader: provided }), provided);
+
+  const defaultLoader = resolveSlideImageLoader();
+  assert.equal(typeof defaultLoader.load, 'function');
+  assert.equal(typeof defaultLoader.clear, 'function');
+  assert.notEqual(defaultLoader, provided);
+
+  const fetchCalls = [];
+  const createdUrls = [];
+  const revokedUrls = [];
+  const customLoader = resolveSlideImageLoader({
+    getSessionToken: () => 'tok-custom',
+    fetchFn: async (url, init) => {
+      fetchCalls.push({ url, token: init?.headers?.['X-Coco-Session-Token'] });
+      return {
+        ok: true,
+        blob: async () => ({ type: 'image/png', size: 4 }),
+      };
+    },
+    createObjectURL: () => {
+      const blobUrl = `blob:custom-${createdUrls.length + 1}`;
+      createdUrls.push(blobUrl);
+      return blobUrl;
+    },
+    revokeObjectURL: (blobUrl) => {
+      revokedUrls.push(blobUrl);
+    },
+  });
+
+  const url = '/api/rooms/main/meeting-spots/meeting-consejo/deck/d1/assets/a1';
+  const initial = customLoader.load(url);
+  assert.equal(initial.status, 'loading');
+  assert.deepEqual(fetchCalls, [{ url, token: 'tok-custom' }]);
+
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(createdUrls, ['blob:custom-1']);
+
+  customLoader.clear();
+  assert.deepEqual(revokedUrls, ['blob:custom-1']);
 });

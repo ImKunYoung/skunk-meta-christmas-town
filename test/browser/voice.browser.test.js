@@ -127,14 +127,17 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await page
       .getByRole('button', { name: 'Mic', exact: true, pressed: false })
       .waitFor({ timeout: 60_000 });
-    await page.locator('#audio-settings summary').click();
+    await openSettingsPopover(page);
     await page.waitForFunction(
       () =>
         document.querySelector('#settings-audio-toggle')?.getAttribute('aria-pressed') === 'true',
       null,
-      { timeout: 60_000 },
+      { timeout: 60_000, polling: 100 },
     );
-    await page.locator('#audio-settings summary').click();
+    await page.evaluate(() => {
+      const details = document.getElementById('audio-settings');
+      if (details) details.open = false;
+    });
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(await trackStates(page), []);
     return { page, mic, traffic, errors };
@@ -165,8 +168,13 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   assert.ok(!overlaps(micBox, leaveBox), 'mic toggle overlaps leave button');
   assert.ok(micBox.x + micBox.width <= 320.5);
   assert.ok(leaveBox.x + leaveBox.width <= 320.5);
-  if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
+  if (process.env.VOICE_SCREENSHOT) {
+    await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT, animations: 'disabled' });
+  }
 
+  // Synthetic click bypasses window pointerdown, so refresh Sol's activity before unmuting
+  // in case joining Luna under software WebGL exceeded IDLE_AFK_MS (180s).
+  await a.page.evaluate(() => window.dispatchEvent(new Event('pointerdown')));
   await a.mic.dispatchEvent('click');
   await a.page
     .getByRole('button', { name: 'Mic', exact: true, pressed: true })
@@ -1981,6 +1989,34 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     });
   };
 
+  const waitForPoliteAnnouncement = async (page, fromIndex, pattern) => {
+    try {
+      await page.waitForFunction(
+        ({ startIndex, source, flags }) => {
+          const regex = new RegExp(source, flags);
+          return (
+            window.ghostProbe?.livePoliteAnnouncements
+              ?.slice(startIndex)
+              .some((msg) => regex.test(msg)) ?? false
+          );
+        },
+        { startIndex: fromIndex, source: pattern.source, flags: pattern.flags },
+        { timeout: 10_000, polling: 100 },
+      );
+    } catch (error) {
+      const announcements = await page
+        .evaluate(() => [...(window.ghostProbe?.livePoliteAnnouncements ?? [])])
+        .catch(() => null);
+      if (announcements !== null) {
+        throw new Error(
+          `Timed out waiting for polite announcement ${pattern} from index ${fromIndex}; got: ${JSON.stringify(announcements)}`,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  };
+
   // 1. Desktop #ghost-toggle verification
   const desktopContext = await browser.newContext({
     viewport: { width: 680, height: 480 },
@@ -2068,6 +2104,11 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     null,
     { timeout: 10_000, polling: 100 },
   );
+  await waitForPoliteAnnouncement(
+    desktopPage,
+    announcementsBeforeOn,
+    /Ghost pass-through enabled/i,
+  );
   const afterClickOn = await readDesktopGhostState();
   assert.equal(afterClickOn.state, 'on');
   assert.equal(afterClickOn.pillHidden, false);
@@ -2103,6 +2144,11 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     () => document.getElementById('ghost-toggle')?.getAttribute('aria-pressed') === 'false',
     null,
     { timeout: 10_000, polling: 100 },
+  );
+  await waitForPoliteAnnouncement(
+    desktopPage,
+    announcementsBeforeOff,
+    /Ghost pass-through disabled/i,
   );
   const afterClickOff = await readDesktopGhostState();
   assert.equal(afterClickOff.state, 'off');
@@ -2247,6 +2293,11 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
   await touchPage.evaluate(() => {
     document.getElementById('touch-ghost').blur();
   });
+  await waitForPoliteAnnouncement(
+    touchPage,
+    touchAnnouncementsBeforeOn,
+    /Ghost pass-through enabled/i,
+  );
   const touchAfterOn = await readTouchGhostState();
   assert.equal(touchAfterOn.pressed, 'true');
   assert.equal(touchAfterOn.state, 'on');
@@ -2256,6 +2307,7 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     touchAfterOn.announcements
       .slice(touchAnnouncementsBeforeOn)
       .some((msg) => /Ghost pass-through enabled/i.test(msg)),
+    `expected Ghost enabled announcement in #hud-live-polite, got: ${JSON.stringify(touchAfterOn.announcements)}`,
   );
 
   // Second synthetic click toggles #touch-ghost off and announces politely.
@@ -2268,6 +2320,11 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     null,
     { timeout: 10_000, polling: 100 },
   );
+  await waitForPoliteAnnouncement(
+    touchPage,
+    touchAnnouncementsBeforeOff,
+    /Ghost pass-through disabled/i,
+  );
   const touchAfterOff = await readTouchGhostState();
   assert.equal(touchAfterOff.state, 'off');
   assert.equal(touchAfterOff.pillHidden, true);
@@ -2275,6 +2332,7 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     touchAfterOff.announcements
       .slice(touchAnnouncementsBeforeOff)
       .some((msg) => /Ghost pass-through disabled/i.test(msg)),
+    `expected Ghost disabled announcement in #hud-live-polite, got: ${JSON.stringify(touchAfterOff.announcements)}`,
   );
 
   // Escape cancels an active click-toggled #touch-ghost state.
@@ -2908,6 +2966,7 @@ test('private meeting spot anchors 6.2 m voice halo, hides badge and halo in Pho
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 1280, height: 720 },
+    deviceScaleFactor: process.env.CAPTURE_PRIVATE_HALO_SCREENSHOTS ? 1 : 0.25,
   });
   const page = await context.newPage();
   page.setDefaultTimeout(60_000);

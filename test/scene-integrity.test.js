@@ -1061,6 +1061,22 @@ test('visual-audit manifest covers all 6 scene categories with >= 2 distinct sta
       `expected at least 1 multi-angle viewpoint in expansion district "${expansion.id}"`,
     );
   }
+  const gothicAngles = VISUAL_AUDIT_MANIFEST.filter(
+    (vp) => vp.district === 'gothic-castle',
+  ).flatMap((vp) => vp.angles);
+  const upperGothicAngles = gothicAngles.filter((angle) => angle.floor > 23.7);
+  assert.ok(
+    upperGothicAngles.length >= 4,
+    `expected at least 4 upper Gothic Castle angles above 23.7 m, got ${upperGothicAngles.length}`,
+  );
+  assert.ok(
+    upperGothicAngles.some((angle) => angle.floor >= 45),
+    'expected Gothic Castle visual audit manifest to include the 45.0 m Clock Tower Belfry',
+  );
+  assert.ok(
+    upperGothicAngles.some((angle) => angle.floor >= 32.9 && angle.floor < 45),
+    'expected Gothic Castle visual audit manifest to include corner turret decks (32.9 m / 35.4 m)',
+  );
   assert.ok(
     validation.angleCount >=
       (VISUAL_AUDIT_CATEGORIES.length + VISUAL_AUDIT_EXPANSION_DISTRICTS.length) * 2,

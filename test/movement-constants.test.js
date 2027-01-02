@@ -32,7 +32,7 @@ import {
   RUN_SPEED as sharedRunSpeed,
   WALK_SPEED as sharedWalkSpeed,
 } from '../shared/navigation-shared.js';
-import { stepDisplayFloor } from '../src/world.js';
+import { getThirdPersonMinCameraY, stepDisplayFloor } from '../src/world.js';
 
 function simulateFloorSteps(startFloor, targetFloor, duration, hz, options) {
   const stepCount = Math.round(duration * hz);
@@ -161,7 +161,111 @@ test('shared/movement-constants.js exports match existing physics values and nav
   assert.equal(navRunSpeed, movementConstants.RUN_SPEED);
 });
 
-test('client and server modules import centralized movement constants and world.js preserves raw floor clearance', () => {
+test('getThirdPersonMinCameraY smooths 0.18m stair steps at 60Hz and 120Hz without single-frame snaps', () => {
+  const startFloor = 4.0;
+  const targetFloor = startFloor + STEP_HEIGHT;
+  const clearance = 0.35;
+
+  for (const hz of [60, 120]) {
+    const dt = 1 / hz;
+    let visualFloor = startFloor;
+    let prevMinY = getThirdPersonMinCameraY(visualFloor, startFloor, clearance);
+    let maxFrameDelta = 0;
+
+    for (let i = 0; i < hz; i++) {
+      visualFloor = stepDisplayFloor(visualFloor, targetFloor, dt);
+      const minY = getThirdPersonMinCameraY(visualFloor, targetFloor, clearance);
+      const expectedSmoothed = visualFloor + clearance;
+      assert.ok(
+        Math.abs(minY - expectedSmoothed) < 1e-12,
+        `${hz}Hz frame ${i}: expected minY to follow visualFloor + clearance`,
+      );
+      assert.ok(minY >= targetFloor, `${hz}Hz frame ${i}: minY must stay >= physical floor`);
+      assert.ok(minY >= prevMinY - 1e-12, `${hz}Hz frame ${i}: minY must be monotonic upward`);
+      maxFrameDelta = Math.max(maxFrameDelta, minY - prevMinY);
+      prevMinY = minY;
+    }
+
+    const expectedFirstDelta = STEP_HEIGHT * (1 - Math.exp(-FLOOR_SMOOTH_RATE / hz));
+    assert.ok(
+      Math.abs(maxFrameDelta - expectedFirstDelta) < 1e-12,
+      `${hz}Hz max delta ${maxFrameDelta} should match smoothed step ${expectedFirstDelta}`,
+    );
+    assert.ok(
+      maxFrameDelta < STEP_HEIGHT * 0.3,
+      `${hz}Hz max delta ${maxFrameDelta} must avoid single-frame 0.18m snap`,
+    );
+    assert.equal(prevMinY, targetFloor + clearance);
+  }
+});
+
+test('getThirdPersonMinCameraY descends smoothly above physical floor and guards large upward jumps', () => {
+  const clearance = 0.35;
+
+  // Downward 0.18m step: visualFloor + clearance stays strictly above floor + clearance and floor.
+  const downStart = 4.0;
+  const downTarget = downStart - STEP_HEIGHT;
+  let visualFloor = downStart;
+  let prevMinY = getThirdPersonMinCameraY(visualFloor, downStart, clearance);
+  for (let i = 0; i < 60; i++) {
+    visualFloor = stepDisplayFloor(visualFloor, downTarget, 1 / 60);
+    const minY = getThirdPersonMinCameraY(visualFloor, downTarget, clearance);
+    assert.ok(minY >= downTarget + clearance - 1e-12, 'descent must stay >= floor + clearance');
+    assert.ok(minY > downTarget, 'descent must stay strictly above physical floor');
+    assert.ok(minY <= prevMinY + 1e-12, 'descent must be monotonically non-increasing');
+    prevMinY = minY;
+  }
+  assert.equal(prevMinY, downTarget + clearance);
+
+  // Large upward jumps between clearance (0.35m) and FLOOR_SMOOTH_SNAP_THRESHOLD (0.75m):
+  // physical floor guard prevents camY from dipping below floor on initial frames.
+  for (const jump of [0.35, 0.5, 0.75]) {
+    const start = 2.0;
+    const target = start + jump;
+    let vf = start;
+    for (let i = 0; i < 60; i++) {
+      vf = stepDisplayFloor(vf, target, 1 / 60);
+      const minY = getThirdPersonMinCameraY(vf, target, clearance);
+      assert.ok(
+        minY >= target,
+        `jump=${jump} frame=${i}: minY (${minY}) must never dip below physical floor (${target})`,
+      );
+      assert.equal(minY, Math.max(vf + clearance, target));
+    }
+    assert.equal(getThirdPersonMinCameraY(vf, target, clearance), target + clearance);
+  }
+});
+
+test('getThirdPersonMinCameraY snaps immediately with reducedMotion, riding, teleports, and handles non-finite inputs', () => {
+  const clearance = 0.35;
+
+  // reducedMotion and riding snap visualFloor === floor immediately.
+  for (const options of [{ reducedMotion: true }, { riding: true }]) {
+    const vf = stepDisplayFloor(4.0, 4.18, 1 / 60, options);
+    assert.equal(vf, 4.18);
+    assert.equal(getThirdPersonMinCameraY(vf, 4.18, clearance), 4.18 + clearance);
+  }
+
+  // Teleports exceeding FLOOR_SMOOTH_SNAP_THRESHOLD snap visualFloor === floor immediately.
+  const teleportTarget = 4.0 + FLOOR_SMOOTH_SNAP_THRESHOLD + 0.1;
+  const teleportVf = stepDisplayFloor(4.0, teleportTarget, 1 / 60);
+  assert.equal(teleportVf, teleportTarget);
+  assert.equal(
+    getThirdPersonMinCameraY(teleportVf, teleportTarget, clearance),
+    teleportTarget + clearance,
+  );
+
+  // First player frame (null displayFloor) snaps directly to floor.
+  const firstVf = stepDisplayFloor(null, 5.25, 1 / 60);
+  assert.equal(getThirdPersonMinCameraY(firstVf, 5.25, clearance), 5.25 + clearance);
+
+  // Non-finite fallbacks.
+  assert.equal(getThirdPersonMinCameraY(Number.NaN, 3.0, clearance), 3.0 + clearance);
+  assert.equal(getThirdPersonMinCameraY(3.5, Number.NaN, clearance), 3.5 + clearance);
+  assert.ok(Number.isNaN(getThirdPersonMinCameraY(Number.NaN, Number.NaN, clearance)));
+});
+
+test('client and server modules import centralized movement constants and world.js clamps third-person camera to smoothed visualFloor', () => {
   const navClientSrc = readFileSync(
     new URL('../shared/navigation-client.js', import.meta.url),
     'utf8',
@@ -177,12 +281,21 @@ test('client and server modules import centralized movement constants and world.
   assert.match(roomSrc, /from\s+'\.\.\/shared\/movement-constants\.js'/);
   assert.match(worldSrc, /from\s+'\.\.\/shared\/movement-constants\.js'/);
 
-  // Camera clearance in third-person must continue using raw player floor.
-  const clearanceMatches = worldSrc.match(/floor\s*\+\s*CAMERA_MIN_FLOOR_CLEARANCE/g) ?? [];
+  // Camera clearance in third-person must use smoothed visualFloor with physical floor guard.
+  const rawClearanceMatches = worldSrc.match(/floor\s*\+\s*CAMERA_MIN_FLOOR_CLEARANCE/g) ?? [];
   assert.equal(
-    clearanceMatches.length,
+    rawClearanceMatches.length,
+    0,
+    'src/world.js must not clamp third-person camera directly against raw floor + CAMERA_MIN_FLOOR_CLEARANCE',
+  );
+  const smoothedClearanceMatches =
+    worldSrc.match(
+      /getThirdPersonMinCameraY\(\s*visualFloor\s*,\s*floor\s*,\s*CAMERA_MIN_FLOOR_CLEARANCE\s*,?\s*\)/g,
+    ) ?? [];
+  assert.equal(
+    smoothedClearanceMatches.length,
     2,
-    'src/world.js must keep raw floor + CAMERA_MIN_FLOOR_CLEARANCE for both rawY and camY',
+    'src/world.js must use getThirdPersonMinCameraY(visualFloor, floor, CAMERA_MIN_FLOOR_CLEARANCE) for both rawY and camY',
   );
   assert.match(worldSrc, /const eye = visualFloor \+ eyeHeight;/);
   assert.match(worldSrc, /const pivotY = visualFloor \+ \(sitting \? 1\.05 : 1\.48\);/);

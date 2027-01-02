@@ -2,13 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import * as THREE from 'three';
-import { regionAt } from '../shared/navigation.js';
+import { canStand, floorAt, regionAt } from '../shared/navigation.js';
 import { isEnclosedLocation } from '../shared/navigation-shared.js';
-import {
-  applyMoodAtmosphereValues,
-  createMoodAtmosphereController,
-  INTERIOR_ZONE_FILL,
-} from '../src/city-batching.js';
+import { BASELINE_ATMOSPHERE } from '../src/atmosphere-presets.js';
+import { createMoodAtmosphereController, INTERIOR_ZONE_FILL } from '../src/city-batching.js';
 import { BLOOM_CONFIG } from '../src/world.js';
 import {
   LIGHTING_VIEWS,
@@ -550,9 +547,36 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
     assert.ok(names.includes(existingName), `missing baseline view ${existingName}`);
   }
 
-  // Only the 6 original primary views trigger full-page navigations.
+  // The 6 original primary views + 2 Gothic Castle primary views trigger full-page navigations.
   const primaryViews = LIGHTING_VIEWS.filter((view) => !view.pairedFrom);
-  assert.equal(primaryViews.length, 6);
+  assert.equal(primaryViews.length, 8);
+
+  const gothicExterior = LIGHTING_VIEWS.find(
+    (view) => view.name === 'landmark-gothic-castle-courtyard',
+  );
+  const gothicInterior = LIGHTING_VIEWS.find(
+    (view) => view.name === 'corridor-gothic-candlelit-hall',
+  );
+  assert.ok(gothicExterior, 'missing Gothic Castle exterior lighting view');
+  assert.equal(gothicExterior.category, 'landmark');
+  assert.equal(gothicExterior.checkSkyBanding, true);
+  assert.ok(gothicInterior, 'missing Gothic Castle interior lighting view');
+  assert.equal(gothicInterior.category, 'corridor');
+  assert.equal(gothicInterior.checkSkyBanding, false);
+
+  for (const view of [gothicExterior, gothicInterior]) {
+    const params = new URLSearchParams(view.query);
+    const x = Number(params.get('x'));
+    const north = Number(params.get('z'));
+    const floor = Number(params.get('floor'));
+    const resolvedFloor = floorAt(x, north, floor);
+    assert.ok(
+      resolvedFloor !== undefined &&
+        Math.abs(resolvedFloor - floor) <= 0.25 &&
+        canStand(x, north, resolvedFloor),
+      `Gothic lighting view "${view.name}" (${view.query}) is not standable`,
+    );
+  }
 
   const uiOn = LIGHTING_VIEWS.find((view) => view.name === 'landmark-plaza-ui-bloom-on');
   const uiOff = LIGHTING_VIEWS.find((view) => view.name === 'landmark-plaza-ui-bloom-off');
@@ -579,29 +603,6 @@ test('dark-zone and interior fill lighting lifts shadowed bounce while preservin
     threshold: BLOOM_CONFIG.threshold,
   };
 
-  // zoneFill = 0 (open landmarks) stays strictly invariant
-  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, BLOOM_CONFIG);
-  assert.ok(Math.abs(hemiLight.groundColor.r - 0.21) < 1e-6);
-  assert.ok(Math.abs(hemiLight.groundColor.g - 0.044) < 1e-6);
-  assert.ok(Math.abs(hemiLight.groundColor.b - 0.18) < 1e-6);
-  assert.equal(hemiLight.intensity, 1.14);
-  assert.equal(personalLight.distance, 16);
-  assert.equal(personalLight.decay, 1.85);
-  assert.equal(personalLight.intensity, 2.1);
-  assert.equal(bloomPass.strength, BLOOM_CONFIG.strength);
-  assert.equal(bloomPass.radius, BLOOM_CONFIG.radius);
-  assert.equal(bloomPass.threshold, BLOOM_CONFIG.threshold);
-
-  // zoneFill = 1.0 (Lower City / cave / tunnel) lifts ground bounce and personalLight reach
-  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 1, 0, BLOOM_CONFIG);
-  assert.ok(hemiLight.groundColor.r > 0.4 && hemiLight.groundColor.g > 0.15);
-  assert.ok(hemiLight.intensity > 1.38);
-  assert.ok(personalLight.distance > 28);
-  assert.ok(personalLight.decay < 1.45);
-  assert.ok(personalLight.intensity > 3.0);
-  assert.equal(bloomPass.strength, BLOOM_CONFIG.strength);
-
-  // Controller applies partial fill for enclosed interiors such as casa-reloj-hearth
   const controller = createMoodAtmosphereController({
     scene: { fog: new THREE.FogExp2('#251858', 0.0024) },
     hemiLight,
@@ -611,7 +612,35 @@ test('dark-zone and interior fill lighting lifts shadowed bounce while preservin
     sharedFogUniforms: {},
   });
   const cameraDir = new THREE.Vector3(0, 0, -1);
+  const baselineGround = new THREE.Color(BASELINE_ATMOSPHERE.hemiGroundColor);
 
+  // zoneFill = 0 (open landmarks) stays strictly invariant
+  controller.step('outdoor', { floor: 0.9 }, cameraDir, 1, bloomPass, BLOOM_CONFIG);
+  assert.ok(Math.abs(hemiLight.groundColor.r - baselineGround.r) < 1e-6);
+  assert.ok(Math.abs(hemiLight.groundColor.g - baselineGround.g) < 1e-6);
+  assert.ok(Math.abs(hemiLight.groundColor.b - baselineGround.b) < 1e-6);
+  assert.equal(hemiLight.intensity, 1.14);
+  assert.equal(personalLight.distance, 16);
+  assert.equal(personalLight.decay, 1.85);
+  assert.equal(personalLight.intensity, 2.1);
+  assert.equal(bloomPass.strength, BLOOM_CONFIG.strength);
+  assert.equal(bloomPass.radius, BLOOM_CONFIG.radius);
+  assert.equal(bloomPass.threshold, BLOOM_CONFIG.threshold);
+
+  // zoneFill = 1.0 (Lower City / cave / tunnel) lifts ground bounce and personalLight reach
+  controller.step('outdoor', { floor: -4 }, cameraDir, 1, bloomPass, BLOOM_CONFIG);
+  assert.ok(Math.abs(hemiLight.groundColor.r - Math.min(1, baselineGround.r * 1.75 + 0.06)) < 1e-6);
+  assert.ok(Math.abs(hemiLight.groundColor.g - Math.min(1, baselineGround.g * 1.75 + 0.06)) < 1e-6);
+  assert.ok(
+    Math.abs(hemiLight.groundColor.b - Math.min(1, baselineGround.b * 1.75 + 0.06 * 0.85)) < 1e-6,
+  );
+  assert.ok(Math.abs(hemiLight.intensity - (1.14 + 0.22)) < 1e-6);
+  assert.equal(personalLight.distance, 30);
+  assert.ok(Math.abs(personalLight.decay - 1.35) < 1e-6);
+  assert.ok(Math.abs(personalLight.intensity - (2.1 + 1.15)) < 1e-6);
+  assert.equal(bloomPass.strength, BLOOM_CONFIG.strength);
+
+  // Controller applies partial fill for enclosed interiors such as casa-reloj-hearth
   controller.step('interior', { floor: 3.0441 }, cameraDir, 1, bloomPass, BLOOM_CONFIG);
   const interiorGroundLum =
     0.2126 * hemiLight.groundColor.r +

@@ -7841,6 +7841,7 @@ export function createHudSession(bridge) {
 
   function ensureActiveBeforeUnmute() {
     clearPresenceMicPrompt();
+    markLocalActivity();
     if (self?.status !== 'away') return;
     sendPresenceStatus('active', false, { statusExpiresAt: null });
   }

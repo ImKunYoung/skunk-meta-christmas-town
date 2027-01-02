@@ -45,7 +45,13 @@ import {
 } from './focus.js';
 import { t } from './i18n-core.js';
 import { createKeyboard2DSurfaceController } from './meeting-keyboard-surface.js';
-import { createSlideImageLoader, sharedSlideImageLoader } from './slide-image-loader.js';
+import {
+  evaluateMeetingSlideFeedback,
+  hydrateMeetingMap,
+  resolveDoc,
+  resolveMeetingActorName,
+} from './meeting-runtime-helpers.js';
+import { resolveSlideImageLoader, sharedSlideImageLoader } from './slide-image-loader.js';
 
 const MEETING_WHITEBOARD_ANNOUNCE_KEY = 'meeting-whiteboard';
 
@@ -139,30 +145,6 @@ export const MEETING_BOARD_BODY_HTML = `  <div id="meeting-board-body" class="me
 ${MEETING_BOARD_BODY_INNER_HTML}
   </div>`;
 
-function evaluateMeetingSlideFeedback({
-  self,
-  spot,
-  presenterId = null,
-  blockedPeers = null,
-  quietMode = false,
-}) {
-  const isNearby =
-    Boolean(self && spot) &&
-    Math.hypot(self.x - spot.x, self.north - spot.north) <= spot.radius + 4 &&
-    Math.abs(self.floor - spot.floor) <= 2.4;
-  const isPresenter = Boolean(self && presenterId && presenterId === self.id);
-  const isBlocked = Boolean(presenterId && blockedPeers?.has(presenterId));
-  const shouldPlayEffects = !isBlocked && isNearby && (isPresenter || !quietMode);
-  const shouldShowToast = !isBlocked && (isPresenter || (isNearby && !quietMode));
-  return {
-    isNearby,
-    isPresenter,
-    isBlocked,
-    shouldPlayEffects,
-    shouldShowToast,
-  };
-}
-
 function isInteractiveDescendantTarget(target, root) {
   let node = target;
   while (node && node !== root) {
@@ -182,22 +164,9 @@ function isInteractiveDescendantTarget(target, root) {
   return false;
 }
 
-function resolveDoc(...elements) {
-  for (const el of elements) {
-    if (el?.ownerDocument) return el.ownerDocument;
-  }
-  return typeof document !== 'undefined' ? document : null;
-}
-
 function resolveMeetingSpot(packet, meetingSpots) {
   if (!packet || typeof packet.spotId !== 'string' || !packet.spotId) return null;
   return meetingSpots.find((s) => s.id === packet.spotId) ?? null;
-}
-
-function resolveMeetingActorName(explicitName, actorId, others, self) {
-  if (typeof explicitName === 'string' && explicitName.trim()) return explicitName.trim();
-  if (actorId && self?.id && actorId === self.id && self.name) return self.name;
-  return (actorId && others?.get?.(actorId)?.name) || '';
 }
 
 function dispatchMeetingToast(title, detail, dedupeKey, { showToast, announcer, announcement }) {
@@ -244,15 +213,6 @@ function dispatchMeetingPacketFeedback(
       announcement: typeof announcement === 'function' ? announcement(actorName) : announcement,
     },
   );
-}
-
-function hydrateMeetingMap(targetMap, rawEntries, normalizeEntry) {
-  targetMap.clear();
-  if (!rawEntries || typeof rawEntries !== 'object') return;
-  for (const [spotId, entry] of Object.entries(rawEntries)) {
-    const normalized = normalizeEntry(entry);
-    if (normalized) targetMap.set(spotId, normalized);
-  }
 }
 
 export function mountMeetingBoardBody(
@@ -2244,21 +2204,13 @@ export function createMeetingWhiteboardHudController({
       onFallback: focusWorld,
     });
   }
-  const hasCustomImageLoaderOpts =
-    typeof getSessionToken === 'function' ||
-    typeof fetchFn === 'function' ||
-    typeof createObjectURL === 'function' ||
-    typeof revokeObjectURL === 'function';
-  const activeSlideImageLoader =
-    slideImageLoader ??
-    (hasCustomImageLoaderOpts
-      ? createSlideImageLoader({
-          getSessionToken,
-          fetchFn,
-          createObjectURL,
-          revokeObjectURL,
-        })
-      : createSlideImageLoader());
+  const activeSlideImageLoader = resolveSlideImageLoader({
+    slideImageLoader,
+    getSessionToken,
+    fetchFn,
+    createObjectURL,
+    revokeObjectURL,
+  });
 
   let cachedBoardStageRect = null;
   let cachedBoardCanvasRect = null;

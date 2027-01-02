@@ -16,11 +16,15 @@ import {
   parseYouTubeVideoId,
   validateMeetingWatchAction,
 } from '../shared/meeting.js';
+import { spots } from '../shared/navigation.js';
 import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import {
   applyMeetingWatchPacket,
+  createPrivateMeetingRuntime,
   createPrivateZoneHudController,
+  MEETING_WATCH_ANNOUNCE_KEY,
 } from '../src/hud-meeting-runtime.js';
+import { localizeSpot, setLocale, t } from '../src/i18n-core.js';
 import { createMeetingWatchPlayer } from '../src/meeting-watch.js';
 import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
@@ -470,4 +474,431 @@ test('meeting drawer markup has 7 tabs in order, nocookie iframe referrerpolicy,
   controller.setWatchExpanded(true);
   assert.equal(slideBodyEl.hidden, true);
   assert.equal(watchBodyEl.hidden, false);
+});
+
+function createFocusAwareWatchDom() {
+  const doc = {
+    body: null,
+    activeElement: null,
+    contains(node) {
+      return Boolean(doc.body?.contains(node));
+    },
+  };
+
+  const byId = new Map();
+
+  function makeEl(tag, id = '') {
+    const attrs = new Map();
+    const listeners = new Map();
+    let hidden = false;
+    let disabled = false;
+
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      type: '',
+      value: '',
+      max: '100',
+      inert: false,
+      isConnected: true,
+      dataset: {},
+      style: {},
+      parentNode: null,
+      parentElement: null,
+      childNodes: [],
+      ownerDocument: doc,
+      focusCalls: [],
+      textContent: '',
+      get hidden() {
+        return hidden;
+      },
+      set hidden(next) {
+        const nextHidden = Boolean(next);
+        if (nextHidden && !hidden && doc.activeElement && el.contains(doc.activeElement)) {
+          doc.activeElement = doc.body;
+        }
+        hidden = nextHidden;
+      },
+      get disabled() {
+        return disabled;
+      },
+      set disabled(next) {
+        const nextDisabled = Boolean(next);
+        if (nextDisabled && !disabled && doc.activeElement === el) {
+          doc.activeElement = doc.body;
+        }
+        disabled = nextDisabled;
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      hasAttribute(name) {
+        return attrs.has(name);
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      focus(opts) {
+        el.focusCalls.push(opts ?? null);
+        doc.activeElement = el;
+      },
+      contains(node) {
+        if (!node) return false;
+        if (node === el) return true;
+        return el.childNodes.some((child) => child.contains(node));
+      },
+      appendChild(child) {
+        child.parentNode = el;
+        child.parentElement = el;
+        el.childNodes.push(child);
+        return child;
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatchEvent(event) {
+        for (const fn of listeners.get(event.type) ?? []) {
+          fn({ preventDefault() {}, target: el, ...event });
+        }
+      },
+      scrollIntoView() {},
+    };
+
+    if (id) byId.set(id, el);
+    return el;
+  }
+
+  const body = makeEl('body');
+  doc.body = body;
+  doc.activeElement = body;
+
+  const reader = makeEl('section', 'meeting-slide-reader');
+  const watchToggleEl = makeEl('button', 'meeting-watch-toggle');
+  const watchBodyEl = makeEl('div', 'meeting-watch-body');
+  const watchSummaryEl = makeEl('span', 'meeting-watch-summary');
+  const watchFormEl = makeEl('form', 'meeting-watch-form');
+  const watchUrlInputEl = makeEl('input', 'meeting-watch-url-input');
+  const watchLoadBtnEl = makeEl('button', 'meeting-watch-load-btn');
+  const watchClearBtnEl = makeEl('button', 'meeting-watch-clear-btn');
+  const watchErrorEl = makeEl('p', 'meeting-watch-error');
+  watchErrorEl.hidden = true;
+  const watchStageEl = makeEl('div', 'meeting-watch-stage');
+  const watchEmptyEl = makeEl('div', 'meeting-watch-empty');
+  const watchOverlayTopEl = makeEl('div', 'meeting-watch-overlay-top');
+  const watchTitlePillEl = makeEl('span', 'meeting-watch-title-pill');
+  const watchStatusPillEl = makeEl('span', 'meeting-watch-status-pill');
+  const watchStatusLabelEl = makeEl('span', 'meeting-watch-status-label');
+  const watchAutoplayPromptEl = makeEl('div', 'meeting-watch-autoplay-prompt');
+  watchAutoplayPromptEl.hidden = true;
+  const watchUnmutePlayBtnEl = makeEl('button', 'meeting-watch-unmute-play-btn');
+  const watchPlayBtnEl = makeEl('button', 'meeting-watch-play-btn');
+  const watchTimeEl = makeEl('span', 'meeting-watch-time');
+  const watchSeekEl = makeEl('input', 'meeting-watch-seek');
+  const watchMuteBtnEl = makeEl('button', 'meeting-watch-mute-btn');
+  const watchVolumeEl = makeEl('input', 'meeting-watch-volume');
+
+  body.appendChild(reader);
+  reader.appendChild(watchToggleEl);
+  reader.appendChild(watchSummaryEl);
+  reader.appendChild(watchBodyEl);
+  watchBodyEl.appendChild(watchFormEl);
+  watchFormEl.appendChild(watchUrlInputEl);
+  watchFormEl.appendChild(watchLoadBtnEl);
+  watchFormEl.appendChild(watchClearBtnEl);
+  watchBodyEl.appendChild(watchErrorEl);
+  watchBodyEl.appendChild(watchStageEl);
+  watchStageEl.appendChild(watchEmptyEl);
+  watchStageEl.appendChild(watchOverlayTopEl);
+  watchOverlayTopEl.appendChild(watchTitlePillEl);
+  watchOverlayTopEl.appendChild(watchStatusPillEl);
+  watchStatusPillEl.appendChild(watchStatusLabelEl);
+  watchStageEl.appendChild(watchAutoplayPromptEl);
+  watchAutoplayPromptEl.appendChild(watchUnmutePlayBtnEl);
+  watchBodyEl.appendChild(watchPlayBtnEl);
+  watchBodyEl.appendChild(watchTimeEl);
+  watchBodyEl.appendChild(watchSeekEl);
+  watchBodyEl.appendChild(watchMuteBtnEl);
+  watchBodyEl.appendChild(watchVolumeEl);
+
+  return {
+    doc,
+    byId,
+    getElementById: (id) => byId.get(id) ?? null,
+    elements: {
+      reader,
+      watchToggleEl,
+      watchBodyEl,
+      watchSummaryEl,
+      watchFormEl,
+      watchUrlInputEl,
+      watchLoadBtnEl,
+      watchClearBtnEl,
+      watchErrorEl,
+      watchStageEl,
+      watchEmptyEl,
+      watchOverlayTopEl,
+      watchTitlePillEl,
+      watchStatusPillEl,
+      watchStatusLabelEl,
+      watchAutoplayPromptEl,
+      watchUnmutePlayBtnEl,
+      watchPlayBtnEl,
+      watchTimeEl,
+      watchSeekEl,
+      watchMuteBtnEl,
+      watchVolumeEl,
+    },
+  };
+}
+
+test('Watch tab error state sets aria-invalid, aria-describedby, announces assertively, and clears on input, load, and reset', () => {
+  setLocale('en');
+  assert.doesNotMatch(
+    MEETING_SLIDE_READER_HTML,
+    /id="meeting-watch-error"[^>]*\b(?:role="alert"|aria-live=)/,
+  );
+
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { doc, byId, getElementById, elements } = createFocusAwareWatchDom();
+  const assertiveAnnouncements = [];
+  const resetKeys = [];
+  const announcer = {
+    announcePolite: () => {},
+    announceAssertive: (text, opts) => assertiveAnnouncements.push({ text, opts }),
+    resetKey: (key) => resetKeys.push(key),
+  };
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Elena',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    triggerMeetingWatchAction: () => true,
+    announcer,
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // 1. Invalid URL submission associates error, announces assertively with dedicated dedupeKey, and focuses input.
+  elements.watchUrlInputEl.value = 'https://vimeo.com/123456';
+  elements.watchFormEl.dispatchEvent({ type: 'submit', preventDefault() {} });
+  assert.equal(elements.watchErrorEl.hidden, false);
+  assert.equal(elements.watchErrorEl.textContent, t('meeting.watchErrorInvalidUrl'));
+  assert.equal(elements.watchUrlInputEl.getAttribute('aria-invalid'), 'true');
+  assert.equal(elements.watchUrlInputEl.getAttribute('aria-describedby'), 'meeting-watch-error');
+  assert.equal(doc.activeElement, elements.watchUrlInputEl);
+  assert.equal(assertiveAnnouncements.length, 1);
+  assert.equal(assertiveAnnouncements[0].text, t('meeting.watchErrorInvalidUrl'));
+  assert.equal(assertiveAnnouncements[0].opts.dedupeKey, 'meeting-watch-error');
+  assert.notEqual(assertiveAnnouncements[0].opts.dedupeKey, MEETING_WATCH_ANNOUNCE_KEY);
+
+  // 2. Typing into the URL input clears ARIA error attributes and resets dedupeKey without announcing.
+  elements.watchUrlInputEl.value = 'https://youtu.be/dQw4w9WgXcQ';
+  elements.watchUrlInputEl.dispatchEvent({ type: 'input' });
+  assert.equal(elements.watchErrorEl.hidden, true);
+  assert.equal(elements.watchErrorEl.textContent, '');
+  assert.equal(elements.watchUrlInputEl.getAttribute('aria-invalid'), null);
+  assert.equal(elements.watchUrlInputEl.getAttribute('aria-describedby'), null);
+  assert.equal(assertiveAnnouncements.length, 1);
+  assert.ok(resetKeys.includes('meeting-watch-error'));
+  assert.ok(!resetKeys.includes(MEETING_WATCH_ANNOUNCE_KEY));
+
+  // 3. Re-trigger error, then reset runtime -> clears error state and resets dedupeKey without announcing.
+  elements.watchUrlInputEl.value = 'not-a-url';
+  elements.watchFormEl.dispatchEvent({ type: 'submit', preventDefault() {} });
+  assert.equal(elements.watchUrlInputEl.getAttribute('aria-invalid'), 'true');
+  assert.equal(assertiveAnnouncements.length, 2);
+
+  resetKeys.length = 0;
+  runtime.reset();
+  assert.equal(elements.watchErrorEl.hidden, true);
+  assert.equal(elements.watchErrorEl.textContent, '');
+  assert.equal(elements.watchUrlInputEl.getAttribute('aria-invalid'), null);
+  assert.equal(elements.watchUrlInputEl.getAttribute('aria-describedby'), null);
+  assert.equal(assertiveAnnouncements.length, 2);
+  assert.ok(resetKeys.includes('meeting-watch-error'));
+
+  // 4. Headless / null announcer still updates ARIA and visible error state safely, and video load clears it.
+  const domNoAnnouncer = createFocusAwareWatchDom();
+  let watchState = createIdleMeetingWatch();
+  const controller = createPrivateZoneHudController({
+    ...domNoAnnouncer.elements,
+    slideReaderEl: domNoAnnouncer.elements.reader,
+    getWatch: () => watchState,
+    announcer: null,
+    t,
+    localizeSpot,
+  });
+  controller.setWatchError('Invalid URL');
+  assert.equal(domNoAnnouncer.elements.watchErrorEl.hidden, false);
+  assert.equal(domNoAnnouncer.elements.watchErrorEl.textContent, 'Invalid URL');
+  assert.equal(domNoAnnouncer.elements.watchUrlInputEl.getAttribute('aria-invalid'), 'true');
+  assert.equal(
+    domNoAnnouncer.elements.watchUrlInputEl.getAttribute('aria-describedby'),
+    'meeting-watch-error',
+  );
+
+  watchState = {
+    status: 'playing',
+    videoId: 'dQw4w9WgXcQ',
+    title: 'Demo',
+    positionSec: 0,
+    durationSec: 120,
+    updatedAtMs: 1000,
+  };
+  controller.setActiveZone(consejo);
+  assert.equal(domNoAnnouncer.elements.watchErrorEl.hidden, true);
+  assert.equal(domNoAnnouncer.elements.watchErrorEl.textContent, '');
+  assert.equal(domNoAnnouncer.elements.watchUrlInputEl.getAttribute('aria-invalid'), null);
+  assert.equal(domNoAnnouncer.elements.watchUrlInputEl.getAttribute('aria-describedby'), null);
+});
+
+test('renderWatch restores focus instead of dropping to document.body when disabling or hiding Watch controls', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { doc, elements } = createFocusAwareWatchDom();
+  let watchState = {
+    status: 'playing',
+    videoId: 'dQw4w9WgXcQ',
+    title: 'Demo Video',
+    positionSec: 10,
+    durationSec: 120,
+    updatedAtMs: 1000,
+  };
+  let presenter = null;
+  let playerSnap = {
+    ready: true,
+    muted: false,
+    volume: 75,
+    durationSec: 120,
+    currentTimeSec: 10,
+    autoplayBlocked: true,
+    title: 'Demo Video',
+  };
+  let focusWorldCalls = 0;
+
+  const controller = createPrivateZoneHudController({
+    ...elements,
+    slideReaderEl: elements.reader,
+    getSlide: () => ({ id: 'slide-1', title: 'Agenda', bullets: [] }),
+    getWatch: () => watchState,
+    getPresenter: () => presenter,
+    getSelfId: () => 'viewer-1',
+    getIsRoomHost: () => false,
+    getWatchPlayerSnapshot: () => playerSnap,
+    focusWorld: () => {
+      focusWorldCalls += 1;
+    },
+    nowFn: () => 1000,
+    t,
+    localizeSpot,
+  });
+
+  controller.setActiveZone(consejo);
+  controller.setWatchExpanded(true);
+  assert.equal(elements.reader.hidden, false);
+  assert.equal(elements.watchAutoplayPromptEl.hidden, false);
+  assert.equal(elements.watchClearBtnEl.disabled, false);
+  assert.equal(elements.watchPlayBtnEl.disabled, false);
+  assert.equal(elements.watchSeekEl.disabled, false);
+
+  // 1. Hiding watchAutoplayPromptEl while Unmute and Play button is focused restores focus to watchUrlInputEl.
+  elements.watchUnmutePlayBtnEl.focus();
+  assert.equal(doc.activeElement?.id, elements.watchUnmutePlayBtnEl.id);
+  playerSnap = { ...playerSnap, autoplayBlocked: false };
+  controller.syncWatch(consejo.id);
+  assert.equal(elements.watchAutoplayPromptEl.hidden, true);
+  assert.equal(doc.activeElement?.id, elements.watchUrlInputEl.id);
+
+  // 2. Disabling watchClearBtnEl, watchPlayBtnEl, and watchSeekEl when video is cleared moves focus to watchUrlInputEl.
+  for (const control of [elements.watchClearBtnEl, elements.watchPlayBtnEl, elements.watchSeekEl]) {
+    watchState = {
+      status: 'playing',
+      videoId: 'dQw4w9WgXcQ',
+      title: 'Demo Video',
+      positionSec: 10,
+      durationSec: 120,
+      updatedAtMs: 1000,
+    };
+    controller.syncWatch(consejo.id);
+    control.focus();
+    assert.equal(doc.activeElement?.id, control.id);
+
+    watchState = createIdleMeetingWatch();
+    controller.syncWatch(consejo.id);
+    assert.equal(control.disabled, true);
+    assert.equal(doc.activeElement?.id, elements.watchUrlInputEl.id);
+  }
+
+  // 3. Presenter lock disabling watchUrlInputEl, watchLoadBtnEl, watchClearBtnEl, watchPlayBtnEl, or watchSeekEl
+  // keeps focus inside the Watch panel on watchMuteBtnEl.
+  for (const control of [
+    elements.watchUrlInputEl,
+    elements.watchLoadBtnEl,
+    elements.watchClearBtnEl,
+    elements.watchPlayBtnEl,
+    elements.watchSeekEl,
+  ]) {
+    presenter = null;
+    watchState = {
+      status: 'playing',
+      videoId: 'dQw4w9WgXcQ',
+      title: 'Demo Video',
+      positionSec: 10,
+      durationSec: 120,
+      updatedAtMs: 1000,
+    };
+    controller.syncWatch(consejo.id);
+    control.focus();
+    assert.equal(doc.activeElement?.id, control.id);
+
+    presenter = { id: 'presenter-2', name: 'Carlos', locked: true };
+    controller.syncPresenter(consejo.id);
+    assert.equal(control.disabled, true);
+    assert.equal(doc.activeElement?.id, elements.watchMuteBtnEl.id);
+  }
+
+  // 4. Hiding watchAutoplayPromptEl while presenter-locked restores focus to watchMuteBtnEl (skipping disabled URL/load controls).
+  playerSnap = { ...playerSnap, autoplayBlocked: true };
+  controller.syncWatch(consejo.id);
+  assert.equal(elements.watchAutoplayPromptEl.hidden, false);
+  elements.watchUnmutePlayBtnEl.focus();
+  playerSnap = { ...playerSnap, autoplayBlocked: false };
+  controller.syncWatch(consejo.id);
+  assert.equal(elements.watchAutoplayPromptEl.hidden, true);
+  assert.equal(doc.activeElement?.id, elements.watchMuteBtnEl.id);
+
+  // 5. Fallback chain: if watchMuteBtnEl is unavailable, focus moves to watchToggleEl; if that is also unavailable, focusWorld runs.
+  presenter = null;
+  controller.syncPresenter(consejo.id);
+  elements.watchMuteBtnEl.hidden = true;
+  elements.watchUrlInputEl.focus();
+  presenter = { id: 'presenter-2', name: 'Carlos', locked: true };
+  controller.syncPresenter(consejo.id);
+  assert.equal(doc.activeElement?.id, elements.watchToggleEl.id);
+
+  presenter = null;
+  controller.syncPresenter(consejo.id);
+  elements.watchToggleEl.hidden = true;
+  elements.watchLoadBtnEl.focus();
+  presenter = { id: 'presenter-2', name: 'Carlos', locked: true };
+  controller.syncPresenter(consejo.id);
+  assert.equal(focusWorldCalls, 1);
 });

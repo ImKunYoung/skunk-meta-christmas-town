@@ -138,40 +138,346 @@ function createLinearTexture(gl) {
   return tex;
 }
 
-function saveWebGL2State(gl) {
-  const prevActiveTexture = gl.getParameter(gl.ACTIVE_TEXTURE);
-  const prevFramebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-  const prevProgram = gl.getParameter(gl.CURRENT_PROGRAM);
-  const prevViewport = gl.getParameter(gl.VIEWPORT);
-  const prevVao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
-  const prevFlipY = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
-  const prevBlend = gl.isEnabled(gl.BLEND);
-  const prevScissor = gl.isEnabled(gl.SCISSOR_TEST);
+const GL_DRAW_FRAMEBUFFER = 0x8ca9;
+const webgl2StateTrackers = new WeakMap();
+
+function createWebGL2StateSnapshot() {
+  return {
+    prevActiveTexture: 0,
+    prevFramebuffer: null,
+    prevProgram: null,
+    prevViewport: new Int32Array(4),
+    prevVao: null,
+    prevFlipY: false,
+    prevBlend: false,
+    prevScissor: false,
+    prevTex0: null,
+    prevTex1: null,
+    prevTex2: null,
+  };
+}
+
+function clearWebGL2StateSnapshot(snapshot) {
+  if (!snapshot) return;
+  snapshot.prevFramebuffer = null;
+  snapshot.prevProgram = null;
+  snapshot.prevVao = null;
+  snapshot.prevTex0 = null;
+  snapshot.prevTex1 = null;
+  snapshot.prevTex2 = null;
+}
+
+function ensureWebGL2StateTracker(gl) {
+  if (!gl || typeof gl !== 'object') return null;
+  if (webgl2StateTrackers.has(gl)) {
+    return webgl2StateTrackers.get(gl);
+  }
+
+  const requiredMethods = [
+    'bindFramebuffer',
+    'useProgram',
+    'viewport',
+    'bindVertexArray',
+    'activeTexture',
+    'bindTexture',
+    'pixelStorei',
+    'enable',
+    'disable',
+    'deleteFramebuffer',
+    'deleteVertexArray',
+    'deleteTexture',
+    'getParameter',
+    'isEnabled',
+  ];
+  for (const name of requiredMethods) {
+    if (typeof gl[name] !== 'function') {
+      webgl2StateTrackers.set(gl, null);
+      return null;
+    }
+  }
+
+  const origBindFramebuffer = gl.bindFramebuffer;
+  const origUseProgram = gl.useProgram;
+  const origViewport = gl.viewport;
+  const origBindVertexArray = gl.bindVertexArray;
+  const origActiveTexture = gl.activeTexture;
+  const origBindTexture = gl.bindTexture;
+  const origPixelStorei = gl.pixelStorei;
+  const origEnable = gl.enable;
+  const origDisable = gl.disable;
+  const origDeleteFramebuffer = gl.deleteFramebuffer;
+  const origDeleteVertexArray = gl.deleteVertexArray;
+  const origDeleteTexture = gl.deleteTexture;
+
+  const drawFramebufferTarget =
+    typeof gl.DRAW_FRAMEBUFFER === 'number' ? gl.DRAW_FRAMEBUFFER : GL_DRAW_FRAMEBUFFER;
+  const appliedWrappers = [];
+  const installWrapper = (name, wrapper) => {
+    const hadOwn = Object.hasOwn(gl, name);
+    const prevDescriptor = hadOwn ? Object.getOwnPropertyDescriptor(gl, name) : null;
+    gl[name] = wrapper;
+    appliedWrappers.push({ name, hadOwn, prevDescriptor });
+  };
+
+  try {
+    const initialActiveTexture = gl.getParameter(gl.ACTIVE_TEXTURE);
+    const initialFramebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING) ?? null;
+    const initialProgram = gl.getParameter(gl.CURRENT_PROGRAM) ?? null;
+    const rawViewport = gl.getParameter(gl.VIEWPORT);
+    const initialViewport = new Int32Array(4);
+    if (rawViewport && rawViewport.length >= 4) {
+      initialViewport[0] = rawViewport[0];
+      initialViewport[1] = rawViewport[1];
+      initialViewport[2] = rawViewport[2];
+      initialViewport[3] = rawViewport[3];
+    }
+    const initialVao = gl.getParameter(gl.VERTEX_ARRAY_BINDING) ?? null;
+    const initialFlipY = Boolean(gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL));
+    const initialBlend = Boolean(gl.isEnabled(gl.BLEND));
+    const initialScissor = Boolean(gl.isEnabled(gl.SCISSOR_TEST));
+
+    origActiveTexture.call(gl, gl.TEXTURE0);
+    const initialTex0 = gl.getParameter(gl.TEXTURE_BINDING_2D) ?? null;
+    origActiveTexture.call(gl, gl.TEXTURE1);
+    const initialTex1 = gl.getParameter(gl.TEXTURE_BINDING_2D) ?? null;
+    origActiveTexture.call(gl, gl.TEXTURE2);
+    const initialTex2 = gl.getParameter(gl.TEXTURE_BINDING_2D) ?? null;
+    if (typeof initialActiveTexture === 'number') {
+      origActiveTexture.call(gl, initialActiveTexture);
+    }
+
+    const tracker = {
+      activeTexture: typeof initialActiveTexture === 'number' ? initialActiveTexture : gl.TEXTURE0,
+      framebuffer: initialFramebuffer,
+      program: initialProgram,
+      viewport: initialViewport,
+      vao: initialVao,
+      unpackFlipY: initialFlipY,
+      blend: initialBlend,
+      scissor: initialScissor,
+      tex0: initialTex0,
+      tex1: initialTex1,
+      tex2: initialTex2,
+    };
+
+    installWrapper('bindFramebuffer', function trackedBindFramebuffer(target, framebuffer) {
+      const result = origBindFramebuffer.call(this, target, framebuffer);
+      if (target === gl.FRAMEBUFFER || target === drawFramebufferTarget) {
+        tracker.framebuffer = framebuffer ?? null;
+      }
+      return result;
+    });
+    installWrapper('useProgram', function trackedUseProgram(program) {
+      const result = origUseProgram.call(this, program);
+      tracker.program = program ?? null;
+      return result;
+    });
+    installWrapper('viewport', function trackedViewport(x, y, width, height) {
+      const result = origViewport.call(this, x, y, width, height);
+      tracker.viewport[0] = x;
+      tracker.viewport[1] = y;
+      tracker.viewport[2] = width;
+      tracker.viewport[3] = height;
+      return result;
+    });
+    installWrapper('bindVertexArray', function trackedBindVertexArray(vao) {
+      const result = origBindVertexArray.call(this, vao);
+      tracker.vao = vao ?? null;
+      return result;
+    });
+    installWrapper('activeTexture', function trackedActiveTexture(textureUnit) {
+      const result = origActiveTexture.call(this, textureUnit);
+      tracker.activeTexture = textureUnit;
+      return result;
+    });
+    installWrapper('bindTexture', function trackedBindTexture(target, texture) {
+      const result = origBindTexture.call(this, target, texture);
+      if (target === gl.TEXTURE_2D) {
+        const bound = texture ?? null;
+        if (tracker.activeTexture === gl.TEXTURE0) {
+          tracker.tex0 = bound;
+        } else if (tracker.activeTexture === gl.TEXTURE1) {
+          tracker.tex1 = bound;
+        } else if (tracker.activeTexture === gl.TEXTURE2) {
+          tracker.tex2 = bound;
+        }
+      }
+      return result;
+    });
+    installWrapper('pixelStorei', function trackedPixelStorei(pname, param) {
+      const result = origPixelStorei.call(this, pname, param);
+      if (pname === gl.UNPACK_FLIP_Y_WEBGL) {
+        tracker.unpackFlipY = Boolean(param);
+      }
+      return result;
+    });
+    installWrapper('enable', function trackedEnable(cap) {
+      const result = origEnable.call(this, cap);
+      if (cap === gl.BLEND) {
+        tracker.blend = true;
+      } else if (cap === gl.SCISSOR_TEST) {
+        tracker.scissor = true;
+      }
+      return result;
+    });
+    installWrapper('disable', function trackedDisable(cap) {
+      const result = origDisable.call(this, cap);
+      if (cap === gl.BLEND) {
+        tracker.blend = false;
+      } else if (cap === gl.SCISSOR_TEST) {
+        tracker.scissor = false;
+      }
+      return result;
+    });
+    installWrapper('deleteFramebuffer', function trackedDeleteFramebuffer(framebuffer) {
+      const result = origDeleteFramebuffer.call(this, framebuffer);
+      if (framebuffer && tracker.framebuffer === framebuffer) {
+        tracker.framebuffer = null;
+      }
+      return result;
+    });
+    installWrapper('deleteVertexArray', function trackedDeleteVertexArray(vao) {
+      const result = origDeleteVertexArray.call(this, vao);
+      if (vao && tracker.vao === vao) {
+        tracker.vao = null;
+      }
+      return result;
+    });
+    installWrapper('deleteTexture', function trackedDeleteTexture(texture) {
+      const result = origDeleteTexture.call(this, texture);
+      if (texture) {
+        if (tracker.tex0 === texture) tracker.tex0 = null;
+        if (tracker.tex1 === texture) tracker.tex1 = null;
+        if (tracker.tex2 === texture) tracker.tex2 = null;
+      }
+      return result;
+    });
+
+    webgl2StateTrackers.set(gl, tracker);
+    return tracker;
+  } catch {
+    for (let i = appliedWrappers.length - 1; i >= 0; i -= 1) {
+      const { name, hadOwn, prevDescriptor } = appliedWrappers[i];
+      try {
+        if (hadOwn && prevDescriptor) {
+          Object.defineProperty(gl, name, prevDescriptor);
+        } else {
+          delete gl[name];
+        }
+      } catch {
+        // Ignore rollback errors on non-configurable contexts.
+      }
+    }
+    webgl2StateTrackers.set(gl, null);
+    return null;
+  }
+}
+
+function saveWebGL2State(gl, target = null) {
+  const state = target || createWebGL2StateSnapshot();
+  const tracker = webgl2StateTrackers.has(gl)
+    ? webgl2StateTrackers.get(gl)
+    : ensureWebGL2StateTracker(gl);
+  if (tracker) {
+    state.prevActiveTexture = tracker.activeTexture;
+    state.prevFramebuffer = tracker.framebuffer;
+    state.prevProgram = tracker.program;
+    state.prevViewport[0] = tracker.viewport[0];
+    state.prevViewport[1] = tracker.viewport[1];
+    state.prevViewport[2] = tracker.viewport[2];
+    state.prevViewport[3] = tracker.viewport[3];
+    state.prevVao = tracker.vao;
+    state.prevFlipY = tracker.unpackFlipY;
+    state.prevBlend = tracker.blend;
+    state.prevScissor = tracker.scissor;
+    state.prevTex0 = tracker.tex0;
+    state.prevTex1 = tracker.tex1;
+    state.prevTex2 = tracker.tex2;
+    return state;
+  }
+
+  state.prevActiveTexture = gl.getParameter(gl.ACTIVE_TEXTURE);
+  state.prevFramebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  state.prevProgram = gl.getParameter(gl.CURRENT_PROGRAM);
+  const rawViewport = gl.getParameter(gl.VIEWPORT);
+  if (rawViewport && rawViewport.length >= 4) {
+    state.prevViewport[0] = rawViewport[0];
+    state.prevViewport[1] = rawViewport[1];
+    state.prevViewport[2] = rawViewport[2];
+    state.prevViewport[3] = rawViewport[3];
+  }
+  state.prevVao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+  state.prevFlipY = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+  state.prevBlend = gl.isEnabled(gl.BLEND);
+  state.prevScissor = gl.isEnabled(gl.SCISSOR_TEST);
 
   gl.activeTexture(gl.TEXTURE0);
-  const prevTex0 = gl.getParameter(gl.TEXTURE_BINDING_2D);
+  state.prevTex0 = gl.getParameter(gl.TEXTURE_BINDING_2D);
   gl.activeTexture(gl.TEXTURE1);
-  const prevTex1 = gl.getParameter(gl.TEXTURE_BINDING_2D);
+  state.prevTex1 = gl.getParameter(gl.TEXTURE_BINDING_2D);
   gl.activeTexture(gl.TEXTURE2);
-  const prevTex2 = gl.getParameter(gl.TEXTURE_BINDING_2D);
+  state.prevTex2 = gl.getParameter(gl.TEXTURE_BINDING_2D);
 
-  return {
-    prevActiveTexture,
-    prevFramebuffer,
-    prevProgram,
-    prevViewport,
-    prevVao,
-    prevFlipY,
-    prevBlend,
-    prevScissor,
-    prevTex0,
-    prevTex1,
-    prevTex2,
-  };
+  return state;
 }
 
 function restoreWebGL2State(gl, state) {
   if (!state) return;
+  const tracker = webgl2StateTrackers.get(gl) ?? null;
+  if (tracker) {
+    if (tracker.framebuffer !== state.prevFramebuffer) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, state.prevFramebuffer);
+    }
+    if (tracker.program !== state.prevProgram) {
+      gl.useProgram(state.prevProgram);
+    }
+    if (
+      state.prevViewport &&
+      state.prevViewport.length >= 4 &&
+      (tracker.viewport[0] !== state.prevViewport[0] ||
+        tracker.viewport[1] !== state.prevViewport[1] ||
+        tracker.viewport[2] !== state.prevViewport[2] ||
+        tracker.viewport[3] !== state.prevViewport[3])
+    ) {
+      gl.viewport(
+        state.prevViewport[0],
+        state.prevViewport[1],
+        state.prevViewport[2],
+        state.prevViewport[3],
+      );
+    }
+    if (tracker.vao !== state.prevVao) {
+      gl.bindVertexArray(state.prevVao);
+    }
+    if (tracker.tex0 !== state.prevTex0) {
+      if (tracker.activeTexture !== gl.TEXTURE0) gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, state.prevTex0);
+    }
+    if (tracker.tex1 !== state.prevTex1) {
+      if (tracker.activeTexture !== gl.TEXTURE1) gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, state.prevTex1);
+    }
+    if (tracker.tex2 !== state.prevTex2) {
+      if (tracker.activeTexture !== gl.TEXTURE2) gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, state.prevTex2);
+    }
+    if (tracker.activeTexture !== state.prevActiveTexture) {
+      gl.activeTexture(state.prevActiveTexture);
+    }
+    if (tracker.unpackFlipY !== state.prevFlipY) {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, state.prevFlipY);
+    }
+    if (tracker.blend !== state.prevBlend) {
+      if (state.prevBlend) gl.enable(gl.BLEND);
+      else gl.disable(gl.BLEND);
+    }
+    if (tracker.scissor !== state.prevScissor) {
+      if (state.prevScissor) gl.enable(gl.SCISSOR_TEST);
+      else gl.disable(gl.SCISSOR_TEST);
+    }
+    return;
+  }
+
   gl.bindFramebuffer(gl.FRAMEBUFFER, state.prevFramebuffer);
   gl.useProgram(state.prevProgram);
   if (state.prevViewport && state.prevViewport.length >= 4) {
@@ -198,11 +504,14 @@ function restoreWebGL2State(gl, state) {
 }
 
 function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
+  ensureWebGL2StateTracker(gl);
   let blurProgram = null;
   let compositeProgram = null;
   let vao = null;
   let quadVbo = null;
   let videoTex = null;
+  let videoTexWidth = 0;
+  let videoTexHeight = 0;
   let blurTempTex = null;
   let blurOutTex = null;
   let presetTex = null;
@@ -212,8 +521,9 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
   let blurWidth = 0;
   let blurHeight = 0;
   let disposed = false;
+  const stateSnapshot = createWebGL2StateSnapshot();
 
-  const prevState = saveWebGL2State(gl);
+  const prevState = saveWebGL2State(gl, stateSnapshot);
   try {
     blurProgram = createProgram(gl, BLUR_VERTEX_SHADER_SRC, BLUR_FRAGMENT_SHADER_SRC);
     compositeProgram = createProgram(gl, BLUR_VERTEX_SHADER_SRC, COMPOSITE_FRAGMENT_SHADER_SRC);
@@ -305,7 +615,7 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
       },
       resize(width, height) {
         if (disposed || gl.isContextLost?.()) return;
-        const state = saveWebGL2State(gl);
+        const state = saveWebGL2State(gl, stateSnapshot);
         try {
           allocateBlurTargets(width, height);
         } finally {
@@ -319,7 +629,7 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
       ) {
         if (disposed || gl.isContextLost?.()) return;
         const sigma = Math.max(blurPx * BLUR_CANVAS_SCALE, 0.25);
-        const state = saveWebGL2State(gl);
+        const state = saveWebGL2State(gl, stateSnapshot);
         try {
           allocateBlurTargets(width, height);
 
@@ -331,7 +641,27 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
           // Upload source video frame to reusable GPU texture
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, videoTex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+          const sourceWidth = Math.max(
+            0,
+            Math.floor(Number(image?.videoWidth || image?.naturalWidth || image?.width) || 0),
+          );
+          const sourceHeight = Math.max(
+            0,
+            Math.floor(Number(image?.videoHeight || image?.naturalHeight || image?.height) || 0),
+          );
+          if (
+            typeof gl.texSubImage2D === 'function' &&
+            sourceWidth > 0 &&
+            sourceHeight > 0 &&
+            sourceWidth === videoTexWidth &&
+            sourceHeight === videoTexHeight
+          ) {
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
+          } else {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+            videoTexWidth = sourceWidth;
+            videoTexHeight = sourceHeight;
+          }
 
           let backgroundTex = blurOutTex;
           if (presetCanvas) {
@@ -410,12 +740,15 @@ function createWebGL2BlurCompositor(gl, initialWidth, initialHeight) {
         blurTempFbo = null;
         blurOutFbo = null;
         videoTex = null;
+        videoTexWidth = 0;
+        videoTexHeight = 0;
         blurTempTex = null;
         blurOutTex = null;
         presetTex = null;
         uploadedPresetVersion = -1;
         vao = null;
         quadVbo = null;
+        clearWebGL2StateSnapshot(stateSnapshot);
       },
     };
   } catch (err) {
@@ -660,8 +993,15 @@ export function warmWebcamBlurSegmenter({
   let sharedCanvas = canvas;
   if (!sharedCanvas && doc && typeof doc.createElement === 'function') {
     const candidate = doc.createElement('canvas');
-    if (candidate?.getContext?.('webgl2')) {
+    const candidateGl = candidate?.getContext?.('webgl2');
+    if (candidateGl) {
+      ensureWebGL2StateTracker(candidateGl);
       sharedCanvas = candidate;
+    }
+  } else if (sharedCanvas) {
+    const sharedGl = sharedCanvas.getContext?.('webgl2');
+    if (sharedGl) {
+      ensureWebGL2StateTracker(sharedGl);
     }
   }
 

@@ -20,10 +20,10 @@ export const VISUAL_AUDIT_EXPANSION_DISTRICTS = Object.freeze([
   Object.freeze({
     id: 'gothic-castle',
     label: 'Gothic Castle',
-    minX: -18.8,
-    maxX: 18.8,
-    minNorth: 518,
-    maxNorth: 625,
+    minX: -23,
+    maxX: 23,
+    minNorth: 489,
+    maxNorth: 632.4,
   }),
   Object.freeze({
     id: 'wizarding-village',
@@ -208,6 +208,84 @@ export const VISUAL_AUDIT_MANIFEST = Object.freeze(
           north: 599,
           floor: 23.7,
           yaw: 1.15,
+        },
+      ],
+    },
+    {
+      id: 'gothic-castle-clock-belfry',
+      category: 'landmarks',
+      district: 'gothic-castle',
+      label: 'Gothic Castle Clock Tower Belfry (45.0 m)',
+      angles: [
+        {
+          id: 'belfry-south-overlook',
+          label:
+            'Clock Tower Belfry south deck overlooking the Candlelit Hall roof, corner turrets, and courtyard',
+          x: 0,
+          north: 622,
+          floor: 45,
+          yaw: Math.PI,
+        },
+        {
+          id: 'belfry-ne-corner',
+          label:
+            'Clock Tower Belfry northeast corner framing the belfry parapets, stairwell, and west turrets',
+          x: 2.5,
+          north: 627.5,
+          floor: 45,
+          yaw: -2.3562,
+        },
+      ],
+    },
+    {
+      id: 'gothic-castle-turrets-ramparts',
+      category: 'terraces',
+      district: 'gothic-castle',
+      label: 'Gothic Castle Corner Turret Decks, Turret Stairs & North Ramparts',
+      angles: [
+        {
+          id: 'sw-turret-deck',
+          label:
+            'Southwest conical turret deck (32.9 m) overlooking the SW turret stairs, courtyard, and east flank',
+          x: -18.8,
+          north: 547,
+          floor: 32.9,
+          yaw: 0.5,
+        },
+        {
+          id: 'nw-turret-deck',
+          label:
+            'Northwest conical turret deck (35.4 m) framing the NW turret stairs, north ramparts, and Clock Tower',
+          x: -18.8,
+          north: 613.38,
+          floor: 35.4,
+          yaw: 1.5708,
+        },
+      ],
+    },
+    {
+      id: 'gothic-castle-far-lod-skyline',
+      category: 'landmarks',
+      district: 'gothic-castle',
+      label: 'Gothic Castle Far-LOD Skyline Silhouette',
+      angles: [
+        {
+          id: 'acantilado-noroeste-overlook',
+          label:
+            'Acantilado Noroeste station platform looking NNE at the far-LOD Gothic Castle spires and turrets',
+          x: -120.5,
+          north: 350,
+          floor: 25.16,
+          yaw: 0.47,
+        },
+        {
+          id: 'mirador-velas-overlook',
+          label:
+            'Estacion Mirador Velas platform looking north across the central valley at the far-LOD Gothic Castle skyline',
+          x: 0,
+          north: 391.5,
+          floor: 23.8,
+          yaw: 0,
         },
       ],
     },

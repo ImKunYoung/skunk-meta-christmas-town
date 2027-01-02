@@ -15,6 +15,7 @@ import { applyPbrWorldSpaceShader } from './city-pbr.js';
 import {
   applyCityTriplanarShader,
   CITY_TRIPLANAR_CACHE_KEY,
+  CITY_TRIPLANAR_MIN_ROUGHNESS,
   CITY_TRIPLANAR_QUALITY,
   disposeCityTriplanarLuts,
   getCityTriplanarLuts,
@@ -31,6 +32,7 @@ import { scaleParticleCount } from './graphics.js';
 export {
   applyCityTriplanarShader,
   CITY_TRIPLANAR_CACHE_KEY,
+  CITY_TRIPLANAR_MIN_ROUGHNESS,
   CITY_TRIPLANAR_QUALITY,
   disposeCityTriplanarLuts,
   getCityTriplanarLuts,
@@ -1579,63 +1581,6 @@ export function clearWizardingGatewayCorridor(city) {
 }
 
 export const INTERIOR_ZONE_FILL = 0.45;
-
-export const GOTHIC_HALL_BLOOM_ADJUSTMENT = Object.freeze({
-  strengthScale: 1.35,
-  radiusScale: 1.25,
-  thresholdOffset: -0.15,
-  minThreshold: 1.2,
-});
-
-export function resolveGothicHallBloomTarget(baseBloom = null) {
-  const rawStrength = baseBloom?.bloomStrength ?? baseBloom?.strength;
-  const rawRadius = baseBloom?.bloomRadius ?? baseBloom?.radius;
-  const rawThreshold = baseBloom?.bloomThreshold ?? baseBloom?.threshold;
-  const bs = Number.isFinite(rawStrength) ? rawStrength : 0.095;
-  const br = Number.isFinite(rawRadius) ? rawRadius : 0.16;
-  const bt = Number.isFinite(rawThreshold) ? rawThreshold : 1.6;
-  return {
-    baseStrength: bs,
-    baseRadius: br,
-    baseThreshold: bt,
-    strength: bs * GOTHIC_HALL_BLOOM_ADJUSTMENT.strengthScale,
-    radius: br * GOTHIC_HALL_BLOOM_ADJUSTMENT.radiusScale,
-    threshold: Math.max(
-      GOTHIC_HALL_BLOOM_ADJUSTMENT.minThreshold,
-      bt + GOTHIC_HALL_BLOOM_ADJUSTMENT.thresholdOffset,
-    ),
-  };
-}
-
-export function applyMoodAtmosphereValues(
-  hemiLight,
-  personalLight,
-  bloomPass,
-  zoneFill = 0,
-  gothicBlend = 0,
-  baseBloom = null,
-) {
-  const g = Math.max(0, Math.min(1, gothicBlend));
-  const zf = Math.max(0, Math.min(1, zoneFill));
-  const k = 1 - g;
-  hemiLight.color.setRGB(0.545 + 0.345 * g, 0.349 + 0.19 * g, 0.914 - 0.659 * g);
-  hemiLight.groundColor.setRGB(
-    (0.21 + 0.26 * zf) * k + 0.42 * g,
-    (0.044 + 0.156 * zf) * k + 0.21 * g,
-    (0.18 + 0.18 * zf) * k + 0.09 * g,
-  );
-  hemiLight.intensity = 1.14 + Math.min(0.32, 0.32 * zf + 0.08 * g);
-  personalLight.color.setRGB(1, 0.468 - 0.088 * g, 0.084 - 0.042 * g);
-  personalLight.distance = 16 + 16 * zf + 8 * g;
-  personalLight.decay = 1.85 - 0.55 * zf - 0.2 * g;
-  personalLight.intensity = 2.1 + Math.min(1.3, 1.3 * zf + 0.45 * g);
-  if (bloomPass) {
-    const target = resolveGothicHallBloomTarget(baseBloom);
-    bloomPass.strength = target.baseStrength + (target.strength - target.baseStrength) * g;
-    bloomPass.radius = target.baseRadius + (target.radius - target.baseRadius) * g;
-    bloomPass.threshold = target.baseThreshold + (target.threshold - target.baseThreshold) * g;
-  }
-}
 
 export function createMoodAtmosphereController({
   scene,
