@@ -28,6 +28,7 @@ import {
   isEligibleContactAoMaterial,
   SHARED_CONTACT_AO_TERRACE_UNIFORM,
 } from '../src/contact-ao-edge-wear.js';
+import { parseHardwareShadersOverride, resolveSoftwareRendererConfig } from '../src/diagnostics.js';
 import { buildExpansionOverlays } from '../src/expansion-overlays.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from '../src/fresnel-rim.js';
 import {
@@ -464,4 +465,123 @@ test('static PBR batches remain mergeable in optimizeInstancingAsync without pre
 
   pbr.dispose();
   geo.dispose();
+});
+
+test('Contact AO fragment shader uses strictly monotonic smoothstep bounds, calibrated floor >= 0.62, and indirect-only attenuation', () => {
+  const configs = [
+    { mode: 'world-terrace', primitiveEdges: false },
+    { mode: 'world-terrace', primitiveEdges: true },
+    { mode: 'object-base', primitiveEdges: false },
+    { mode: 'object-base', primitiveEdges: true },
+  ];
+
+  for (const cfg of configs) {
+    const label = `${cfg.mode}${cfg.primitiveEdges ? '+prim' : ''}`;
+    const mat = new THREE.MeshStandardMaterial({ name: `ao-cal-${label}`, roughness: 0.8 });
+    applyContactAoEdgeWearShader(mat, cfg);
+    const shader = compileMockShader(mat);
+    const frag = shader.fragmentShader;
+
+    // Every numeric smoothstep(edge0, edge1, x) in the injected Contact AO / edge wear shader must have edge0 < edge1.
+    const smoothstepMatches = [
+      ...frag.matchAll(/smoothstep\(\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*,/g),
+    ];
+    assert.ok(
+      smoothstepMatches.length >= 6,
+      `${label}: expected numeric smoothstep calls in fragment shader`,
+    );
+    for (const match of smoothstepMatches) {
+      const edge0 = Number(match[1]);
+      const edge1 = Number(match[2]);
+      assert.ok(
+        edge0 < edge1,
+        `${label}: smoothstep(${match[1]}, ${match[2]}, ...) must have strictly increasing bounds`,
+      );
+    }
+
+    // Underside mask uses inverted smoothstep result with monotonic bounds (-0.85, 0.18).
+    assert.match(frag, /1\.0\s*-\s*smoothstep\(\s*-0\.85\s*,\s*0\.18\s*,\s*cocoCawWorldN\.y\s*\)/);
+
+    // cocoCawAo minimum floor is raised to >= 0.62 (target 0.62..0.68).
+    const aoFloorMatch = frag.match(
+      /float cocoCawAo = clamp\(\s*1\.0 - cocoCawOccl \* uContactAoStrength \* cocoCawMacroFade,\s*([0-9.]+),\s*1\.0\s*\);/,
+    );
+    assert.ok(aoFloorMatch, `${label}: expected calibrated cocoCawAo clamp`);
+    const aoFloor = Number(aoFloorMatch[1]);
+    assert.ok(
+      aoFloor >= 0.62 && aoFloor <= 0.68,
+      `${label}: expected cocoCawAo floor in [0.62, 0.68], got ${aoFloor}`,
+    );
+
+    // cocoCawOccl maximum clamp is lowered to stack safely with PBR aoMap.
+    const occlClampMatch = frag.match(
+      /float cocoCawOccl = clamp\([^,]+,\s*0\.0,\s*([0-9.]+)\s*\);/,
+    );
+    assert.ok(occlClampMatch, `${label}: expected cocoCawOccl clamp`);
+    const occlMax = Number(occlClampMatch[1]);
+    assert.ok(
+      occlMax > 0.2 && occlMax <= 0.38,
+      `${label}: expected cocoCawOccl max clamp in (0.2, 0.38], got ${occlMax}`,
+    );
+
+    // Contact AO attenuates indirect diffuse & indirect specular only, never directDiffuse.
+    assert.equal(
+      frag.includes('reflectedLight.directDiffuse *='),
+      false,
+      `${label}: Contact AO must not attenuate reflectedLight.directDiffuse`,
+    );
+    assert.match(frag, /reflectedLight\.indirectDiffuse \*=/);
+    assert.match(frag, /reflectedLight\.indirectSpecular \*=/);
+  }
+});
+
+test('hardwareShaders URL query override bypasses softwareRenderer shader gating while preserving detectedSoftwareRenderer for anisotropy capping', () => {
+  const swiftshader = {
+    webgl2: true,
+    renderer: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))',
+  };
+  const hardwareGpu = {
+    webgl2: true,
+    renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11)',
+  };
+
+  assert.equal(parseHardwareShadersOverride(''), false);
+  assert.equal(parseHardwareShadersOverride('?x=59&z=120&floor=-3.6&yaw=0'), false);
+  assert.equal(parseHardwareShadersOverride('?hardwareShaders=0'), false);
+  assert.equal(parseHardwareShadersOverride('?hardwareShaders=false'), false);
+  assert.equal(parseHardwareShadersOverride('?hardwareShaders=1'), true);
+  assert.equal(
+    parseHardwareShadersOverride('?x=59&z=120&floor=-3.6&yaw=0&hardwareShaders=1'),
+    true,
+  );
+  assert.equal(parseHardwareShadersOverride('?hardwareShaders=true'), true);
+
+  // Default SwiftShader keeps softwareRenderer=true.
+  assert.deepEqual(
+    resolveSoftwareRendererConfig(swiftshader, { search: '?x=59&z=120&floor=-3.6&yaw=0' }),
+    {
+      detectedSoftwareRenderer: true,
+      forceHardwareShaders: false,
+      softwareRenderer: true,
+    },
+  );
+
+  // Opt-in hardwareShaders=1 sets softwareRenderer=false while keeping detectedSoftwareRenderer=true.
+  assert.deepEqual(
+    resolveSoftwareRendererConfig(swiftshader, {
+      search: '?x=59&z=120&floor=-3.6&yaw=0&hardwareShaders=1',
+    }),
+    {
+      detectedSoftwareRenderer: true,
+      forceHardwareShaders: true,
+      softwareRenderer: false,
+    },
+  );
+
+  // Hardware GPU always keeps detectedSoftwareRenderer=false and softwareRenderer=false.
+  assert.deepEqual(resolveSoftwareRendererConfig(hardwareGpu, { search: '' }), {
+    detectedSoftwareRenderer: false,
+    forceHardwareShaders: false,
+    softwareRenderer: false,
+  });
 });

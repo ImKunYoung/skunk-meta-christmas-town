@@ -47,7 +47,7 @@ import {
 } from './character-pbr-lifecycle.js';
 import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
 import { disposeCityTriplanarLuts } from './city-triplanar-lifecycle.js';
-import { isSoftwareWebglRenderer, readWebglRendererInfo } from './diagnostics.js';
+import { readWebglRendererInfo, resolveSoftwareRendererConfig } from './diagnostics.js';
 import {
   registerDirectDitherMaterial,
   setDirectDitheringEnabled,
@@ -1332,8 +1332,11 @@ export function createWorld(canvas, names, initialGraphics) {
   }
   applyPixelRatio();
   const maxAnisotropy = getRendererMaxAnisotropy(renderer);
-  const softwareRenderer = isSoftwareWebglRenderer(readWebglRendererInfo(renderer.getContext?.()));
-  const effectiveMaxAnisotropy = softwareRenderer ? 1 : maxAnisotropy;
+  const { detectedSoftwareRenderer, softwareRenderer } = resolveSoftwareRendererConfig(
+    readWebglRendererInfo(renderer.getContext?.()),
+    { search: typeof window !== 'undefined' ? window.location?.search : '' },
+  );
+  const effectiveMaxAnisotropy = detectedSoftwareRenderer ? 1 : maxAnisotropy;
   let effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, effectiveMaxAnisotropy);
   setRuntimeSoftwareRenderer(softwareRenderer);
   setRuntimePbrAnisotropy(effectiveAnisotropy, effectiveMaxAnisotropy);
@@ -3043,7 +3046,10 @@ export function createWorld(canvas, names, initialGraphics) {
         graphics,
         { enclosed: targetEnclosed },
       );
-      cityFarLod?.update(camera.position, graphics.preset, { softwareRenderer });
+      cityFarLod?.update(camera.position, graphics.preset, {
+        anisotropy: effectiveAnisotropy,
+        softwareRenderer,
+      });
       expansionOverlays?.updateLod?.(camera.position, graphics);
       gothicCastle?.updateLod?.(camera.position, graphics);
       wizardingVillage?.updateLod?.(camera.position, graphics);

@@ -547,9 +547,16 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
     assert.ok(names.includes(existingName), `missing baseline view ${existingName}`);
   }
 
-  // The 6 original primary views + 2 Gothic Castle primary views trigger full-page navigations.
+  // The 6 original primary views + 2 Gothic Castle primary views + 1 hardware-shader alley view trigger full-page navigations.
   const primaryViews = LIGHTING_VIEWS.filter((view) => !view.pairedFrom);
-  assert.equal(primaryViews.length, 8);
+  assert.equal(primaryViews.length, 9);
+
+  const alleyHwShaders = LIGHTING_VIEWS.find((view) => view.name === 'alley-lower-city-hw-shaders');
+  assert.ok(alleyHwShaders, 'missing hardware-shader alley-lower-city lighting view');
+  assert.equal(alleyHwShaders.category, 'corridor');
+  assert.equal(alleyHwShaders.hardwareShaders, true);
+  assert.equal(alleyHwShaders.preset, 'high');
+  assert.equal(new URLSearchParams(alleyHwShaders.query).get('hardwareShaders'), '1');
 
   const gothicExterior = LIGHTING_VIEWS.find(
     (view) => view.name === 'landmark-gothic-castle-courtyard',
@@ -564,7 +571,7 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
   assert.equal(gothicInterior.category, 'corridor');
   assert.equal(gothicInterior.checkSkyBanding, false);
 
-  for (const view of [gothicExterior, gothicInterior]) {
+  for (const view of [alleyHwShaders, gothicExterior, gothicInterior]) {
     const params = new URLSearchParams(view.query);
     const x = Number(params.get('x'));
     const north = Number(params.get('z'));

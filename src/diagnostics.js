@@ -6,6 +6,24 @@ export function isSoftwareWebglRenderer(rendererInfo) {
   return typeof name === 'string' && SOFTWARE_WEBGL_RENDERER_RE.test(name);
 }
 
+export function parseHardwareShadersOverride(search) {
+  if (typeof search !== 'string' || !search) return false;
+  const raw = new URLSearchParams(search).get('hardwareShaders');
+  if (typeof raw !== 'string') return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+}
+
+export function resolveSoftwareRendererConfig(rendererInfo, { search = '' } = {}) {
+  const detectedSoftwareRenderer = isSoftwareWebglRenderer(rendererInfo);
+  const forceHardwareShaders = parseHardwareShadersOverride(search);
+  return {
+    detectedSoftwareRenderer,
+    forceHardwareShaders,
+    softwareRenderer: detectedSoftwareRenderer && !forceHardwareShaders,
+  };
+}
+
 export function readWebglRendererInfo(gl) {
   try {
     if (!gl || typeof gl.getParameter !== 'function') {

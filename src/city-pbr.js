@@ -9,7 +9,7 @@ import {
 export const CITY_PBR_SETS = Object.freeze({
   plaster: Object.freeze({
     id: 'plaster',
-    normalScale: 0.55,
+    normalScale: 0.5,
     aoIntensity: 0.45,
     useMetalnessMap: false,
     roughnessMapMean: 0.9836,
@@ -17,24 +17,24 @@ export const CITY_PBR_SETS = Object.freeze({
   }),
   masonry: Object.freeze({
     id: 'masonry',
-    normalScale: 0.78,
-    aoIntensity: 0.55,
+    normalScale: 0.48,
+    aoIntensity: 0.5,
     useMetalnessMap: false,
     roughnessMapMean: 0.9001,
     metalnessMapMean: 1,
   }),
   paving: Object.freeze({
     id: 'paving',
-    normalScale: 0.85,
-    aoIntensity: 0.6,
+    normalScale: 0.45,
+    aoIntensity: 0.5,
     useMetalnessMap: false,
     roughnessMapMean: 0.8779,
     metalnessMapMean: 1,
   }),
   wood: Object.freeze({
     id: 'wood',
-    normalScale: 0.65,
-    aoIntensity: 0.5,
+    normalScale: 0.55,
+    aoIntensity: 0.48,
     useMetalnessMap: false,
     roughnessMapMean: 0.8838,
     metalnessMapMean: 1,
@@ -214,7 +214,9 @@ const PBR_WORLD_NORMAL_MAPS_FRAGMENT = /* glsl */ `#ifdef USE_NORMALMAP_OBJECTSP
 #endif`;
 
 const PBR_WORLD_AO_FRAGMENT = /* glsl */ `#ifdef USE_AOMAP
-  float ambientOcclusion = ( texture2D( aoMap, cocoWorldUv ).r - 1.0 ) * aoMapIntensity + 1.0;
+  float cocoPbrLuma = dot( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) );
+  float cocoPbrShadowProtect = smoothstep( 0.005, 0.028, cocoPbrLuma );
+  float ambientOcclusion = ( texture2D( aoMap, cocoWorldUv ).r - 1.0 ) * ( aoMapIntensity * cocoPbrShadowProtect ) + 1.0;
   #if defined( STANDARD )
     reflectedLight.indirectDiffuse *= computeMultiBounceOcclusion( ambientOcclusion, material.diffuseContribution );
   #else

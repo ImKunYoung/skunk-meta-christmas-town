@@ -253,24 +253,26 @@ function buildContactAoFragment(worldPosExpr, useObjectBase) {
     ? /* glsl */ `float cocoCawTerraceProx = computeContactTerraceProximity( ${worldPosExpr}.y ) * cocoCawWallMask;
   float cocoCawLocalBase = ( 1.0 - smoothstep( 0.0, 0.85, max( vContactBaseHeight, 0.0 ) ) ) * step( -0.05, vContactBaseHeight ) * cocoCawWallMask;
   float cocoCawGroundProx = max( cocoCawTerraceProx, cocoCawLocalBase * 0.88 );
-  float cocoCawOccl = clamp( cocoCawGroundProx * 0.46 + cocoCawUnder * 0.34, 0.0, 0.60 );`
+  float cocoCawOccl = clamp( cocoCawGroundProx * 0.24 + cocoCawUnder * 0.14, 0.0, 0.32 );`
     : /* glsl */ `float cocoCawTerraceProx = computeContactTerraceProximity( ${worldPosExpr}.y ) * cocoCawWallMask;
-  float cocoCawOccl = clamp( cocoCawTerraceProx * 0.44 + cocoCawUnder * 0.34, 0.0, 0.58 );`;
+  float cocoCawOccl = clamp( cocoCawTerraceProx * 0.22 + cocoCawUnder * 0.14, 0.0, 0.32 );`;
 
   return /* glsl */ `if ( uContactAoStrength > 0.001 && cocoCawMacroFade > 0.001 ) {
   float cocoCawWallMask = 1.0 - smoothstep( 0.45, 0.82, abs( cocoCawWorldN.y ) );
-  float cocoCawUnder = smoothstep( 0.18, -0.85, cocoCawWorldN.y );
+  float cocoCawUnder = 1.0 - smoothstep( -0.85, 0.18, cocoCawWorldN.y );
   ${groundExpr}
-  float cocoCawAo = clamp( 1.0 - cocoCawOccl * uContactAoStrength * cocoCawMacroFade, 0.38, 1.0 );
+  float cocoCawAo = clamp( 1.0 - cocoCawOccl * uContactAoStrength * cocoCawMacroFade, 0.65, 1.0 );
+  float cocoCawLuma = dot( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) );
+  float cocoCawShadowProtect = smoothstep( 0.005, 0.028, cocoCawLuma );
+  float cocoCawEffectiveAo = mix( 1.0, cocoCawAo, cocoCawShadowProtect );
   #if defined( STANDARD )
-    reflectedLight.indirectDiffuse *= computeMultiBounceOcclusion( cocoCawAo, material.diffuseContribution );
+    reflectedLight.indirectDiffuse *= computeMultiBounceOcclusion( cocoCawEffectiveAo, material.diffuseContribution );
     float cocoCawDotNV = saturate( dot( geometryNormal, geometryViewDir ) );
-    float cocoCawSpecAo = computeSpecularOcclusion( cocoCawDotNV, cocoCawAo, material.roughness );
+    float cocoCawSpecAo = computeSpecularOcclusion( cocoCawDotNV, cocoCawEffectiveAo, material.roughness );
     reflectedLight.indirectSpecular *= computeMultiBounceOcclusion( cocoCawSpecAo, material.specularColorBlended );
   #else
-    reflectedLight.indirectDiffuse *= cocoCawAo;
+    reflectedLight.indirectDiffuse *= cocoCawEffectiveAo;
   #endif
-  reflectedLight.directDiffuse *= mix( 1.0, cocoCawAo, 0.52 );
 }`;
 }
 

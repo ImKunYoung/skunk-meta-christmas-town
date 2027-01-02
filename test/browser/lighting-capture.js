@@ -108,6 +108,15 @@ export const LIGHTING_VIEWS = Object.freeze([
     checkSkyBanding: true,
   }),
   Object.freeze({
+    name: 'alley-lower-city-hw-shaders',
+    category: 'corridor',
+    query: '?x=59&z=120&floor=-3.6&yaw=0&hardwareShaders=1',
+    bloom: true,
+    preset: 'high',
+    hardwareShaders: true,
+    checkSkyBanding: true,
+  }),
+  Object.freeze({
     name: 'corridor-casa-reloj-hearth',
     category: 'corridor',
     query: '?spot=casa-reloj-hearth',
@@ -310,6 +319,9 @@ async function captureLosslessPng(page, outDir, view, { returnBytes = false } = 
   };
   if (view.uiOverlay) {
     entry.uiOverlay = view.uiOverlay;
+  }
+  if (view.hardwareShaders) {
+    entry.hardwareShaders = true;
   }
   return returnBytes ? { entry, pngBytes } : entry;
 }
