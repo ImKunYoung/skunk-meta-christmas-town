@@ -1696,6 +1696,24 @@
   color: #ffe2a8;
   background: #f59e0b2b;
 }
+#emote-bar .emote-dance-btn[aria-pressed="true"],
+.emote-dance-btn[aria-pressed="true"] {
+  background: #f59e0b;
+  border-color: #ffc174;
+  color: #2a1700;
+  box-shadow: 0 0 16px #f59e0b61;
+}
+#emote-bar .emote-dance-btn[aria-pressed="true"]:hover,
+.emote-dance-btn[aria-pressed="true"]:hover {
+  background: #fbbf24;
+  border-color: #ffddb8;
+}
+#emote-bar .emote-dance-btn[aria-pressed="true"] kbd,
+.emote-dance-btn[aria-pressed="true"] kbd {
+  border-color: #2a17004d;
+  color: #2a1700;
+  background: #2a170029;
+}
 .emote-self-badge {
   padding: 6px 14px;
   border-radius: 999px;
@@ -1707,7 +1725,8 @@
   pointer-events: none;
   white-space: nowrap;
 }
-.emote-self-badge[data-hand-raised="true"] {
+.emote-self-badge[data-hand-raised="true"],
+.emote-self-badge[data-dancing="true"] {
   background: #382112f0;
   border-color: #ffc32d;
   color: #ffe2a8;

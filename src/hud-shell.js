@@ -1,131 +1,155 @@
 import { mountTemplateRoot } from './hud-template-mount.js';
 
-export const HUD_SVG_SYMBOLS_HTML = `<symbol id="icon-chat" viewBox="0 0 24 24">
-<path d="M3 4h18v12H9l-6 4Zm4 5h10M7 12h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-emoji" viewBox="0 0 24 24">
-<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
-<circle cx="9" cy="10" r="1.1" fill="currentColor"/>
-<circle cx="15" cy="10" r="1.1" fill="currentColor"/>
-<path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-</symbol>
-<symbol id="icon-mic-muted" viewBox="0 0 24 24">
-<path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Zm-3 6v1a6 6 0 0 0 12 0v-1m-6 7v4m-3 0h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-<path d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-</symbol>
-<symbol id="icon-voice" viewBox="0 0 24 24">
-<path d="M4 9v6h4l5 4V5L8 9H4Zm11.5 1a4 4 0 0 1 0 4m2.5-6.5a7.5 7.5 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-speaking" viewBox="0 0 24 24">
-<path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-5v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-</symbol>
-<symbol id="icon-music" viewBox="0 0 24 24">
-<path d="M9 18V6l11-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11-2a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-compass" viewBox="0 0 24 24">
-<path d="M12 2a10 10 0 1 1-.001 20.001A10 10 0 0 1 12 2Zm4.5 5.5-2.6 6.4-6.4 2.6 2.6-6.4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-respawn" viewBox="0 0 24 24">
-<path d="M9 14 4 9l5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M20 20v-7a4 4 0 0 0-4-4H4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-home" viewBox="0 0 24 24">
-<path d="M3 10.5 12 3l9 7.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M5.5 9.5V20h13V9.5M9.5 20v-6h5v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-plus" viewBox="0 0 24 24">
-<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-</symbol>
-<symbol id="icon-minus" viewBox="0 0 24 24">
-<path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-</symbol>
-<symbol id="icon-chevron-up" viewBox="0 0 24 24">
-<path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-chevron-down" viewBox="0 0 24 24">
-<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-chevron-left" viewBox="0 0 24 24">
-<path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-chevron-right" viewBox="0 0 24 24">
-<path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-check" viewBox="0 0 24 24">
-<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/>
-<path d="m8.5 12.2 2.4 2.4 4.8-5.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-circle" viewBox="0 0 24 24">
-<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/>
-</symbol>
-<symbol id="icon-keys" viewBox="0 0 24 24">
-<rect x="2.5" y="5.5" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
-<path d="M6.5 9.5h1m3 0h1m3 0h1m3 0h1M6.5 12.5h1m3 0h1m3 0h1m3 0h1M8 15.5h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-</symbol>
-<symbol id="icon-link" viewBox="0 0 24 24">
-<path d="M10 14a4.5 4.5 0 0 0 6.36 0l2.83-2.83a4.5 4.5 0 0 0-6.36-6.36L11.2 6.44M14 10a4.5 4.5 0 0 0-6.36 0l-2.83 2.83a4.5 4.5 0 0 0 6.36 6.36l1.63-1.63" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-expand" viewBox="0 0 24 24">
-<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-close" viewBox="0 0 24 24">
-<path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-search" viewBox="0 0 24 24">
-<circle cx="11" cy="11" r="6.8" fill="none" stroke="currentColor" stroke-width="1.8"/>
-<path d="m16.2 16.2 4.3 4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-</symbol>
-<symbol id="icon-sliders" viewBox="0 0 24 24">
-<path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-<circle cx="9" cy="6" r="2" fill="currentColor"/>
-<circle cx="15" cy="12" r="2" fill="currentColor"/>
-<circle cx="11" cy="18" r="2" fill="currentColor"/>
-</symbol>
-<symbol id="icon-camera-view" viewBox="0 0 24 24">
-<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-<circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.6"/>
-</symbol>
-<symbol id="icon-photo" viewBox="0 0 24 24">
-<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.4-2h5.2L16 6h1.5A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-<circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
-</symbol>
-<symbol id="icon-orbit" viewBox="0 0 24 24">
-<path d="M20 12a8 8 0 0 1-13.66 5.66M4 12a8 8 0 0 1 13.66-5.66" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-<path d="M16.5 4.5 18 6.5l-2.4.6M7.5 19.5 6 17.5l2.4-.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="12" cy="12" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6"/>
-</symbol>
-<symbol id="icon-timer" viewBox="0 0 24 24">
-<line x1="10" y1="2.5" x2="14" y2="2.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-<line x1="12" y1="13.5" x2="15.2" y2="10.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-<circle cx="12" cy="13.5" r="7.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
-</symbol>
-<symbol id="icon-copy" viewBox="0 0 24 24">
-<rect x="8.5" y="8.5" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-<path d="M5.5 15.5h-1A1.5 1.5 0 0 1 3 14V4.5A1.5 1.5 0 0 1 4.5 3H14a1.5 1.5 0 0 1 1.5 1.5v1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-help" viewBox="0 0 24 24">
-<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
-<path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.6-2.4 2-2.4 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-<circle cx="12" cy="17" r="1" fill="currentColor"/>
-</symbol>
-<symbol id="icon-quiet" viewBox="0 0 24 24">
-<path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-bell" viewBox="0 0 24 24">
-<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-door" viewBox="0 0 24 24">
-<path d="M5 20V5.5A1.5 1.5 0 0 1 6.5 4h9A1.5 1.5 0 0 1 17 5.5V20M3 20h18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="13.5" cy="12" r="1.1" fill="currentColor"/>
-</symbol>
-<symbol id="icon-hand" viewBox="0 0 24 24">
-<path d="M18 11.5V6a1.5 1.5 0 0 0-3 0v4.5m0-5.5V4.5a1.5 1.5 0 0 0-3 0V10m0-4.5a1.5 1.5 0 0 0-3 0v6.5m0-3.5a1.5 1.5 0 0 0-3 0V14a6 6 0 0 0 12 0v-2.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-</symbol>
-<symbol id="icon-megaphone" viewBox="0 0 24 24">
-<path d="M4 10.5v3a1.5 1.5 0 0 0 1.5 1.5H7l2.2 4.5a1 1 0 0 0 1.8-.8L9.6 15H11l8 3.5v-13L11 9H5.5A1.5 1.5 0 0 0 4 10.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M21 9.5a3.5 3.5 0 0 1 0 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-</symbol>`;
+const svgSym = (id, body) => `<symbol id="icon-${id}" viewBox="0 0 24 24">${body}</symbol>`;
+const svgPath = (d, w = 1.6, extra = ' stroke-linecap="round" stroke-linejoin="round"') =>
+  `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}"${extra}/>`;
+const svgCircle = (cx, cy, r, w = 1.6) =>
+  w === 0
+    ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="currentColor"/>`
+    : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="currentColor" stroke-width="${w}"/>`;
+
+export const HUD_SVG_SYMBOLS_HTML = [
+  svgSym('chat', svgPath('M3 4h18v12H9l-6 4Zm4 5h10M7 12h6', 1.5)),
+  svgSym(
+    'emoji',
+    svgCircle(12, 12, 9) +
+      svgCircle(9, 10, 1.1, 0) +
+      svgCircle(15, 10, 1.1, 0) +
+      svgPath('M8.5 14.2a4.2 4.2 0 0 0 7 0', 1.6, ' stroke-linecap="round"'),
+  ),
+  `<symbol id="icon-mic-muted" viewBox="0 0 24 24">${svgPath('M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Zm-3 6v1a6 6 0 0 0 12 0v-1m-6 7v4m-3 0h6', 1.5, ' stroke-linecap="round"')}${svgPath('M3 3l18 18', 2, ' stroke-linecap="round"')}</symbol>`,
+  svgSym('voice', svgPath('M4 9v6h4l5 4V5L8 9H4Zm11.5 1a4 4 0 0 1 0 4m2.5-6.5a7.5 7.5 0 0 1 0 9')),
+  svgSym(
+    'speaking',
+    svgPath('M4 10v4m4-7v10m4-13v16m4-12v8m4-5v2', 1.8, ' stroke-linecap="round"'),
+  ),
+  svgSym(
+    'music',
+    svgPath(
+      'M9 18V6l11-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11-2a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
+    ),
+  ),
+  svgSym(
+    'compass',
+    svgPath(
+      'M12 2a10 10 0 1 1-.001 20.001A10 10 0 0 1 12 2Zm4.5 5.5-2.6 6.4-6.4 2.6 2.6-6.4Z',
+      1.5,
+    ),
+  ),
+  `<symbol id="icon-respawn" viewBox="0 0 24 24">${svgPath('M9 14 4 9l5-5', 1.7)}${svgPath('M20 20v-7a4 4 0 0 0-4-4H4', 1.7)}</symbol>`,
+  svgSym(
+    'home',
+    svgPath('M3 10.5 12 3l9 7.5', 1.7) + svgPath('M5.5 9.5V20h13V9.5M9.5 20v-6h5v6', 1.7),
+  ),
+  svgSym('plus', svgPath('M12 5v14M5 12h14', 1.8, ' stroke-linecap="round"')),
+  svgSym('minus', svgPath('M5 12h14', 1.8, ' stroke-linecap="round"')),
+  svgSym('chevron-up', svgPath('m6 15 6-6 6 6', 1.9)),
+  svgSym('chevron-down', svgPath('m6 9 6 6 6-6', 1.9)),
+  svgSym('chevron-left', svgPath('m15 6-6 6 6 6', 1.9)),
+  svgSym('chevron-right', svgPath('m9 6 6 6-6 6', 1.9)),
+  svgSym('check', svgCircle(12, 12, 9, 1.7) + svgPath('m8.5 12.2 2.4 2.4 4.8-5.1', 1.8)),
+  svgSym('circle', svgCircle(12, 12, 9, 1.5)),
+  svgSym(
+    'keys',
+    '<rect x="2.5" y="5.5" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/>' +
+      svgPath(
+        'M6.5 9.5h1m3 0h1m3 0h1m3 0h1M6.5 12.5h1m3 0h1m3 0h1m3 0h1M8 15.5h8',
+        1.6,
+        ' stroke-linecap="round"',
+      ),
+  ),
+  svgSym(
+    'link',
+    svgPath(
+      'M10 14a4.5 4.5 0 0 0 6.36 0l2.83-2.83a4.5 4.5 0 0 0-6.36-6.36L11.2 6.44M14 10a4.5 4.5 0 0 0-6.36 0l-2.83 2.83a4.5 4.5 0 0 0 6.36 6.36l1.63-1.63',
+    ),
+  ),
+  svgSym('expand', svgPath('M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5', 1.7)),
+  svgSym('close', svgPath('M6 6l12 12M18 6 6 18', 1.8)),
+  svgSym(
+    'search',
+    svgCircle(11, 11, 6.8, 1.8) + svgPath('m16.2 16.2 4.3 4.3', 1.8, ' stroke-linecap="round"'),
+  ),
+  svgSym(
+    'sliders',
+    svgPath('M4 6h16M4 12h16M4 18h16', 1.6, ' stroke-linecap="round"') +
+      svgCircle(9, 6, 2, 0) +
+      svgCircle(15, 12, 2, 0) +
+      svgCircle(11, 18, 2, 0),
+  ),
+  svgSym(
+    'camera-view',
+    svgPath(
+      'M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z',
+      1.6,
+      ' stroke-linejoin="round"',
+    ) + svgCircle(12, 12, 2.8),
+  ),
+  svgSym(
+    'photo',
+    svgPath(
+      'M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.4-2h5.2L16 6h1.5A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z',
+      1.6,
+      ' stroke-linejoin="round"',
+    ) + svgCircle(12, 13, 3.4),
+  ),
+  svgSym(
+    'orbit',
+    svgPath(
+      'M20 12a8 8 0 0 1-13.66 5.66M4 12a8 8 0 0 1 13.66-5.66',
+      1.6,
+      ' stroke-linecap="round"',
+    ) +
+      svgPath('M16.5 4.5 18 6.5l-2.4.6M7.5 19.5 6 17.5l2.4-.6') +
+      svgCircle(12, 12, 2.3),
+  ),
+  svgSym(
+    'timer',
+    '<line x1="10" y1="2.5" x2="14" y2="2.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><line x1="12" y1="13.5" x2="15.2" y2="10.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>' +
+      svgCircle(12, 13.5, 7.5, 1.7),
+  ),
+  svgSym(
+    'copy',
+    '<rect x="8.5" y="8.5" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>' +
+      svgPath(
+        'M5.5 15.5h-1A1.5 1.5 0 0 1 3 14V4.5A1.5 1.5 0 0 1 4.5 3H14a1.5 1.5 0 0 1 1.5 1.5v1',
+        1.7,
+      ),
+  ),
+  svgSym(
+    'help',
+    svgCircle(12, 12, 9) +
+      svgPath('M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.6-2.4 2-2.4 3.4', 1.6, ' stroke-linecap="round"') +
+      svgCircle(12, 17, 1, 0),
+  ),
+  svgSym(
+    'quiet',
+    '<path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
+  ),
+  svgSym(
+    'bell',
+    svgPath('M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9', 1.7) +
+      svgPath('M13.73 21a2 2 0 0 1-3.46 0', 1.7),
+  ),
+  svgSym(
+    'door',
+    svgPath('M5 20V5.5A1.5 1.5 0 0 1 6.5 4h9A1.5 1.5 0 0 1 17 5.5V20M3 20h18') +
+      svgCircle(13.5, 12, 1.1, 0),
+  ),
+  svgSym(
+    'hand',
+    svgPath(
+      'M18 11.5V6a1.5 1.5 0 0 0-3 0v4.5m0-5.5V4.5a1.5 1.5 0 0 0-3 0V10m0-4.5a1.5 1.5 0 0 0-3 0v6.5m0-3.5a1.5 1.5 0 0 0-3 0V14a6 6 0 0 0 12 0v-2.5Z',
+      1.7,
+    ),
+  ),
+  svgSym(
+    'megaphone',
+    svgPath(
+      'M4 10.5v3a1.5 1.5 0 0 0 1.5 1.5H7l2.2 4.5a1 1 0 0 0 1.8-.8L9.6 15H11l8 3.5v-13L11 9H5.5A1.5 1.5 0 0 0 4 10.5Z',
+    ) + svgPath('M21 9.5a3.5 3.5 0 0 1 0 5', 1.6, ' stroke-linecap="round"'),
+  ),
+].join('\n');
 
 export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hidden>
 <div class="hud-top">
@@ -239,11 +263,13 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 <button type="button" class="emote-btn reflow-btn" data-emote="clap" aria-label="Clap 2" data-i18n-aria-label="emote.clapAria" aria-keyshortcuts="2" data-i18n-title="emote.clapAria" title="Clap 2"><span class="emote-icon" aria-hidden="true">👏</span><kbd aria-hidden="true">2</kbd></button>
 <button type="button" class="emote-btn reflow-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span class="emote-icon" aria-hidden="true">🎉</span><kbd aria-hidden="true">3</kbd></button>
 <button type="button" class="emote-btn reflow-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span class="emote-icon" aria-hidden="true">❤️</span><kbd aria-hidden="true">4</kbd></button>
+<button type="button" id="dance-btn" class="emote-btn emote-dance-btn reflow-btn" data-emote="dance" aria-pressed="false" aria-label="Dance Z" data-i18n-aria-label="emote.danceAria" aria-keyshortcuts="z" data-i18n-title="emote.danceAria" title="Dance Z"><span class="emote-icon" aria-hidden="true">💃</span><kbd aria-hidden="true">Z</kbd></button>
+<button type="button" class="emote-btn reflow-btn" data-emote="confetti" aria-label="Confetti 6" data-i18n-aria-label="emote.confettiAria" aria-keyshortcuts="6" data-i18n-title="emote.confettiAria" title="Confetti 6"><span class="emote-icon" aria-hidden="true">🎊</span><kbd aria-hidden="true">6</kbd></button>
 <button type="button" id="emote-picker-toggle" class="emote-btn emote-picker-toggle reflow-btn" aria-expanded="false" aria-haspopup="dialog" aria-controls="emote-picker-popover" aria-label="More reactions" data-i18n-aria-label="emote.pickerToggleAria" title="More reactions" data-i18n-title="emote.pickerToggleAria"><svg aria-hidden="true"><use href="#icon-emoji"/></svg></button>
 <div id="emote-picker-popover" class="emote-picker-popover" role="dialog" aria-label="Emoji reactions" data-i18n-aria-label="emote.pickerAria" hidden></div>
 <button type="button" class="emote-btn emote-hand-btn reflow-btn" id="raise-hand-btn" data-action="raise-hand" aria-pressed="false" aria-label="Raise hand 5" data-i18n-aria-label="emote.raiseHandAria" aria-keyshortcuts="5" data-i18n-title="emote.raiseHandAria" title="Raise hand 5"><svg class="emote-hand-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg><span id="raise-hand-label" class="emote-hand-label" data-i18n="emote.raiseHand">Raise hand</span> <kbd aria-hidden="true">5</kbd></button>
 </div>
-<div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <b>·</b> <span id="click-walk-hint" class="controls-highlight"><kbd><span data-i18n="controls.clickGround">Click ground</span></kbd> <span data-i18n="controls.walk">walk</span></span> <span id="interact-hint" data-char-shortcut-hint><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>5</kbd> <span data-i18n="controls.raiseHand">raise hand</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>C</kbd> <span data-i18n="controls.view">view</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>P</kbd> <span data-i18n="controls.photo">photo</span></span> <span data-char-shortcut-hint><b>·</b> <span id="ghost-hint"><span data-i18n="controls.hold">Hold</span> <kbd>G</kbd> <span data-i18n="controls.ghost">ghost</span></span></span> <span data-char-shortcut-hint><b>·</b> <span id="mic-hint"><kbd>V</kbd> <span data-i18n="controls.mute">mute</span></span></span> <span data-char-shortcut-hint><b>·</b> <kbd>M</kbd> <span data-i18n="controls.map">map</span></span> <b>·</b> <span id="look-hint">Drag to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+<div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <b>·</b> <span id="click-walk-hint" class="controls-highlight"><kbd><span data-i18n="controls.clickGround">Click ground</span></kbd> <span data-i18n="controls.walk">walk</span></span> <span id="interact-hint" data-char-shortcut-hint><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>Z</kbd> <span data-i18n="controls.dance">dance</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>6</kbd> <span data-i18n="controls.confetti">confetti</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>5</kbd> <span data-i18n="controls.raiseHand">raise hand</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>C</kbd> <span data-i18n="controls.view">view</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>P</kbd> <span data-i18n="controls.photo">photo</span></span> <span data-char-shortcut-hint><b>·</b> <span id="ghost-hint"><span data-i18n="controls.hold">Hold</span> <kbd>G</kbd> <span data-i18n="controls.ghost">ghost</span></span></span> <span data-char-shortcut-hint><b>·</b> <span id="mic-hint"><kbd>V</kbd> <span data-i18n="controls.mute">mute</span></span></span> <span data-char-shortcut-hint><b>·</b> <kbd>M</kbd> <span data-i18n="controls.map">map</span></span> <b>·</b> <span id="look-hint">Drag to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
 </div>
 <div class="side-panels">
 <div class="chat plaque">

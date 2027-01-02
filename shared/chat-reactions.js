@@ -18,6 +18,8 @@ export const NAMED_EMOTE_EMOJIS = Object.freeze({
   clap: '👏',
   cheer: '🎉',
   heart: '❤️',
+  dance: '💃',
+  confetti: '🎊',
 });
 
 const NAMED_EMOTE_BY_EMOJI = new Map(

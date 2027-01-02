@@ -236,7 +236,7 @@ const MEETING_SCREEN_ANNOTATION_BURST = 24;
 const MEETING_NOTES_FEEDBACK_HALO = 4;
 const MEETING_SCREEN_VISIBILITY_HALO = 24;
 const MEETING_SPOT_FLOOR_TOLERANCE = PRIVATE_ZONE_FLOOR_TOLERANCE;
-const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
+const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart', 'dance', 'confetti']);
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
 const TRANSIT_INTERVAL = 250;
@@ -5625,6 +5625,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         quietMode,
         handRaised,
         handRaisedAt,
+        dancing: false,
         profile,
       };
       const idBytes = Buffer.from(player.id, 'ascii');
@@ -5863,12 +5864,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
           : undefined;
       const changed =
         !checkChanged || !samePose(player, x, north, floor, angle, nextSitting, nextSitDrop);
+      const movedPosition = Math.hypot(x - player.x, north - player.north) > 1e-4;
+      const sittingChanged = nextSitting !== Boolean(player.sitting);
       player.x = x;
       player.north = north;
       player.floor = floor;
       player.angle = angle;
       if (sitting !== undefined) {
         player.sitting = nextSitting;
+      }
+      if (player.dancing && (movedPosition || sittingChanged)) {
+        player.dancing = false;
+        broadcast({ type: 'emote', id: player.id, emote: 'dance', active: false });
       }
       if (player.sitting && nextSitDrop !== undefined) {
         player.sitDrop = nextSitDrop;
@@ -10640,9 +10647,27 @@ export function attachRoom(http, publicOrigin, options = {}) {
         ) {
           return;
         }
+        if (message.emote === 'dance') {
+          const active = typeof message.active === 'boolean' ? message.active : true;
+          if (!active) {
+            if (!peer.player.dancing) return;
+            peer.player.dancing = false;
+            broadcast({ type: 'emote', id: peer.player.id, emote: 'dance', active: false });
+            return;
+          }
+          const now = performance.now();
+          if (now - peer.emoteAt < EMOTE_INTERVAL) return;
+          peer.emoteAt = now;
+          peer.player.dancing = true;
+          broadcast({ type: 'emote', id: peer.player.id, emote: 'dance', active: true });
+          return;
+        }
         const now = performance.now();
         if (now - peer.emoteAt < EMOTE_INTERVAL) return;
         peer.emoteAt = now;
+        if (peer.player.dancing && EMOTES.has(message.emote)) {
+          peer.player.dancing = false;
+        }
         broadcast({ type: 'emote', id: peer.player.id, emote: message.emote });
       }
       if (message.type === 'raise_hand' && typeof message.raised === 'boolean') {

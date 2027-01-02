@@ -953,3 +953,37 @@ test('createAlebrijeStardust syncSwoops uploads up to 4 active or draining trail
   assert.equal(mat.uniforms.uSwoop2Meta.value.x, -1);
   assert.equal(mat.uniforms.uSwoop3Meta.value.x, -1);
 });
+
+test('createFireworks spawn confetti uploads burst particles at avatar origin and respects zero density', () => {
+  const fireworks = createFireworks();
+  const geo = fireworks.points.geometry;
+  const posAttr = geo.attributes.position;
+  const colAttr = geo.attributes.color;
+  const timingAttr = geo.attributes.aTiming;
+
+  const posV0 = posAttr.version;
+  fireworks.update(0.1, 1080);
+  fireworks.spawn(4.2, 3.8, -9.1, 'confetti', 0.45);
+
+  assert.ok(posAttr.version > posV0, 'confetti spawn must upload updated position VBO');
+  assert.equal(geo.drawRange.count > 0, true, 'confetti spawn must have non-zero drawRange');
+  // First 56 vertices belong to slot 0 at (4.2, 3.8, -9.1)
+  assert.ok(Math.abs(posAttr.array[0] - 4.2) < 1e-4);
+  assert.ok(Math.abs(posAttr.array[1] - 3.8) < 1e-4);
+  assert.ok(Math.abs(posAttr.array[2] - -9.1) < 1e-4);
+  assert.ok(Math.abs(timingAttr.array[0] - 0.1) < 1e-4, 'spawn start time matches elapsed clock');
+  assert.ok(timingAttr.array[1] > 0, 'confetti lifetime must be positive');
+
+  // Verify non-zero confetti palette color uploaded
+  let maxRgb = 0;
+  for (let i = 0; i < 56 * 3; i++) {
+    if (colAttr.array[i] > maxRgb) maxRgb = colAttr.array[i];
+  }
+  assert.ok(maxRgb > 0.5, 'confetti particles must have visible RGB color');
+
+  // Zero density disables rendering safely without throwing
+  fireworks.setDensity(0);
+  assert.equal(geo.drawRange.count, 0);
+  assert.equal(fireworks.points.visible, false);
+  assert.doesNotThrow(() => fireworks.spawn(1, 2, -3, 'confetti', 0.45));
+});

@@ -568,6 +568,42 @@ button.avatar-name[aria-expanded="true"] {
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
 }
+.emote-picker-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #f59e0b38;
+}
+.emote-picker-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--control-border);
+  background: #261b38;
+  color: var(--cream);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+.emote-picker-action:hover {
+  background: #36274d;
+  border-color: var(--gold);
+}
+.emote-picker-action[aria-pressed="true"] {
+  background: #f59e0b;
+  border-color: #ffc174;
+  color: #2a1700;
+}
+.emote-picker-action[aria-disabled="true"] {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
 .emote-picker-item {
   display: inline-flex;
   align-items: center;
