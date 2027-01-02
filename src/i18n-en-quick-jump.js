@@ -15,7 +15,7 @@ export const MESSAGES_EN_QUICK_JUMP = {
   'quickJump.clearHomeAria': 'Clear {name} as home landmark',
   'quickJump.homeBadge': 'Home',
   'quickJump.actionSetHome': 'Set Home',
-  'quickJump.setHomeAria': 'Set {name} as home landmark',
+  'quickJump.setHomeAria': 'Set Home: {name}',
   'quickJump.homeSetAnnounced': 'Home landmark set to {name}.',
   'quickJump.homeClearedAnnounced':
     'Home landmark cleared. Fresh joins will spawn at Marigold Bridge.',

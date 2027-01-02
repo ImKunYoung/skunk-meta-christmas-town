@@ -340,7 +340,7 @@ export function createQuickJumpModal({
             title: '',
             onClick: () => {
               onSetHomeSpot(spot.id, { title });
-              render({ preserveActiveKey: true });
+              render({ preserveActiveKey: true, restoreFocus: true });
             },
           });
         }
@@ -536,6 +536,11 @@ export function createQuickJumpModal({
   function render({ preserveActiveKey = false, restoreFocus = false } = {}) {
     const previousKey =
       preserveActiveKey && activeIndex >= 0 && items[activeIndex] ? items[activeIndex].key : null;
+    const activeEl = doc?.activeElement ?? null;
+    const hadFocusInResults = Boolean(
+      getFocusedRowButtonSlot() || (activeEl && resultsEl?.contains?.(activeEl)),
+    );
+    const shouldRestoreFocus = Boolean(restoreFocus || hadFocusInResults);
     const sections = buildSections();
     items = [];
     rowElements = [];
@@ -557,6 +562,9 @@ export function createQuickJumpModal({
       }
       searchInput?.setAttribute?.('aria-expanded', 'false');
       syncActiveSelection();
+      if (shouldRestoreFocus) {
+        focusElement(searchInput, { doc });
+      }
       return items;
     }
 
@@ -774,7 +782,7 @@ export function createQuickJumpModal({
       activeIndex = items.length > 0 ? 0 : -1;
     }
     syncActiveSelection();
-    if (restoreFocus) {
+    if (shouldRestoreFocus) {
       const activeEntry = activeIndex >= 0 ? rowEntries[activeIndex] : null;
       const candidates = [
         activeEntry?.primaryBtn,

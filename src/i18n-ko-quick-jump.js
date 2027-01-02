@@ -15,7 +15,7 @@ export const MESSAGES_KO_QUICK_JUMP = {
   'quickJump.clearHomeAria': '{name} 홈 명소 해제',
   'quickJump.homeBadge': '홈',
   'quickJump.actionSetHome': '홈 지정',
-  'quickJump.setHomeAria': '{name}을(를) 홈 명소로 지정',
+  'quickJump.setHomeAria': '홈 지정: {name}',
   'quickJump.homeSetAnnounced': '홈 명소가 {name}(으)로 설정되었습니다.',
   'quickJump.homeClearedAnnounced':
     '홈 명소가 해제되었습니다. 새 입장 시 마리골드 다리에서 시작합니다.',
