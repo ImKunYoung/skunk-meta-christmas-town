@@ -8,9 +8,10 @@ export function wrapDistrictRuntimeWithOverlayEffect({
   particleDensity = 1,
   methodNames,
 }) {
+  const mountParent = typeof runtime?.group?.add === 'function' ? runtime.group : scene;
   effect.setScale(pointScale);
   effect.setDensity(particleDensity);
-  scene.add(effect.group);
+  mountParent.add(effect.group);
 
   let hasLodCamera = false;
   const cachedLodCamera = { x: 0, z: 0 };
@@ -80,7 +81,7 @@ export function wrapDistrictRuntimeWithOverlayEffect({
       return effect.getStats();
     },
     dispose() {
-      scene.remove(effect.group);
+      mountParent.remove?.(effect.group);
       effect.dispose();
       runtime.dispose();
     },

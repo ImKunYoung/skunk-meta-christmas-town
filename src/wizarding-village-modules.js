@@ -1679,9 +1679,8 @@ export function buildWizardingVillageRuntime(
   } = {},
 ) {
   const village = buildWizardingVillageModules(scene, moduleDefs, { cellSize, ...options });
-  // Patch candle materials directly here because wrapDistrictRuntimeWithOverlayEffect mounts
-  // effect.group on scene outside village.group (note: Gothic Castle overlays mounted via
-  // wrapDistrictRuntimeWithOverlayEffect still bypass wrapAltitudeFogMount until a shared refactor lands).
+  // Also pass altitudeFogStrengthUniform so standalone createWizardingAtmosphere callers
+  // receive altitude fog patching even before wrapAltitudeFogMount traverses village.group.
   const atmosphere = createWizardingAtmosphere(moduleDefs, { altitudeFogStrengthUniform });
 
   return wrapDistrictRuntimeWithOverlayEffect({

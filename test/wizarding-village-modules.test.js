@@ -249,7 +249,11 @@ test('src/wizarding-village-modules.js stays within isolated render budgets, sup
   const archRimKey = buildFresnelRimCacheKey(FRESNEL_RIM_PRESETS.architecture);
   const uniqueMaterials = new Set();
   let emissiveMatFound = false;
-  for (const child of runtime.group.children) {
+  const chunkChildren = runtime.group.children.filter(
+    (child) => child.name !== 'WizardingVillageAtmosphere',
+  );
+  assert.ok(chunkChildren.length > 0, 'expected BatchedMesh children in WizardingVillageModules');
+  for (const child of chunkChildren) {
     assert.ok(child.isBatchedMesh, 'expected BatchedMesh children in WizardingVillageModules');
     assert.match(
       child.name,
@@ -1513,7 +1517,7 @@ test('buildWizardingVillageRuntime gates distant atmosphere updates via updateLo
   const scene = new THREE.Scene();
   const runtime = buildWizardingVillageRuntime(scene, district.wizardingModules);
   try {
-    const atmGroup = scene.children.find((c) => c.name === 'WizardingVillageAtmosphere');
+    const atmGroup = runtime.group.children.find((c) => c.name === 'WizardingVillageAtmosphere');
     assert.ok(atmGroup);
     const bodyMeshes = atmGroup.children.filter(
       (c) => c.isInstancedMesh && c.name.startsWith('wizarding-candles-body:'),
@@ -1550,8 +1554,8 @@ test('Wizarding Village candle materials apply atmospheric fog, altitude fog, di
   });
 
   try {
-    const atmGroup = scene.children.find((c) => c.name === 'WizardingVillageAtmosphere');
-    assert.ok(atmGroup, 'expected WizardingVillageAtmosphere group in scene');
+    const atmGroup = runtime.group.children.find((c) => c.name === 'WizardingVillageAtmosphere');
+    assert.ok(atmGroup, 'expected WizardingVillageAtmosphere group under runtime.group');
 
     const bodyMesh = atmGroup.children.find(
       (c) => c.isInstancedMesh && c.name.startsWith('wizarding-candles-body:'),

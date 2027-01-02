@@ -3,11 +3,25 @@ import test from 'node:test';
 import { wrapDistrictRuntimeWithOverlayEffect } from '../src/district-overlay-effect-runtime.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 
-function createHarness({ pointScale = 1.5, particleDensity = 0.75 } = {}) {
+function createHarness({
+  pointScale = 1.5,
+  particleDensity = 0.75,
+  runtimeGroupHasAdd = true,
+} = {}) {
   const events = [];
   const updateCalls = [];
   const effectGroup = { name: 'EffectGroup' };
-  const runtimeGroup = { name: 'RuntimeGroup' };
+  const runtimeGroup = runtimeGroupHasAdd
+    ? {
+        name: 'RuntimeGroup',
+        add(obj) {
+          events.push(['runtime.group.add', obj]);
+        },
+        remove(obj) {
+          events.push(['runtime.group.remove', obj]);
+        },
+      }
+    : { name: 'RuntimeGroup' };
   const scene = {
     add(obj) {
       events.push(['scene.add', obj]);
@@ -80,13 +94,13 @@ function createHarness({ pointScale = 1.5, particleDensity = 0.75 } = {}) {
   return { wrapped, events, updateCalls, effectGroup, runtimeGroup };
 }
 
-test('wrapDistrictRuntimeWithOverlayEffect initializes effect in order, spreads base runtime, and disposes in order', async () => {
+test('wrapDistrictRuntimeWithOverlayEffect initializes effect in order, mounts under runtime.group, and disposes in order', async () => {
   const { wrapped, events, effectGroup, runtimeGroup } = createHarness();
 
   assert.deepEqual(events, [
     ['effect.setScale', 1.5],
     ['effect.setDensity', 0.75],
-    ['scene.add', effectGroup],
+    ['runtime.group.add', effectGroup],
   ]);
 
   assert.equal(wrapped.group, runtimeGroup);
@@ -106,6 +120,23 @@ test('wrapDistrictRuntimeWithOverlayEffect initializes effect in order, spreads 
     ['runtime.mountAsync', defs],
     ['effect.setScale', 2.25],
     ['effect.setDensity', 0.5],
+    ['runtime.group.remove', effectGroup],
+    ['effect.dispose'],
+    ['runtime.dispose'],
+  ]);
+});
+
+test('wrapDistrictRuntimeWithOverlayEffect falls back to scene.add and scene.remove when runtime.group has no add method', () => {
+  const { wrapped, events, effectGroup } = createHarness({ runtimeGroupHasAdd: false });
+
+  assert.deepEqual(events, [
+    ['effect.setScale', 1.5],
+    ['effect.setDensity', 0.75],
+    ['scene.add', effectGroup],
+  ]);
+
+  wrapped.dispose();
+  assert.deepEqual(events.slice(3), [
     ['scene.remove', effectGroup],
     ['effect.dispose'],
     ['runtime.dispose'],

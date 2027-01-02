@@ -270,8 +270,8 @@ test('Gothic Castle idempotent mount(sameDefs) retains all 3 GPU objects with 0 
   const runtime = buildGothicCastleRuntime(scene, district.gothicModules);
 
   try {
-    const candleGroup = scene.children.find((c) => c.name === 'GothicHallCandles');
-    assert.ok(candleGroup, 'expected GothicHallCandles group in scene');
+    const candleGroup = runtime.group.children.find((c) => c.name === 'GothicHallCandles');
+    assert.ok(candleGroup, 'expected GothicHallCandles group under runtime.group');
 
     const instancedMeshes = candleGroup.children.filter((c) => c.isInstancedMesh);
     const pointObjects = candleGroup.children.filter((c) => c.isPoints);
@@ -351,8 +351,8 @@ test('Wizarding Village idempotent mount(sameDefs) retains all 6 GPU objects wit
   const runtime = buildWizardingVillageRuntime(scene, district.wizardingModules);
 
   try {
-    const atmGroup = scene.children.find((c) => c.name === 'WizardingVillageAtmosphere');
-    assert.ok(atmGroup, 'expected WizardingVillageAtmosphere group in scene');
+    const atmGroup = runtime.group.children.find((c) => c.name === 'WizardingVillageAtmosphere');
+    assert.ok(atmGroup, 'expected WizardingVillageAtmosphere group under runtime.group');
 
     const instancedMeshes = atmGroup.children.filter((c) => c.isInstancedMesh);
     const pointObjects = atmGroup.children.filter((c) => c.isPoints);

@@ -1611,8 +1611,6 @@ export function createWorld(canvas, names, initialGraphics) {
       });
       assign(rt);
       lastDistrictDefs[key] = initialDefs;
-      // Note: wrapAltitudeFogMount traverses rt.group only; Gothic Castle overlays mounted
-      // via wrapDistrictRuntimeWithOverlayEffect still bypass wrapAltitudeFogMount until a shared refactor lands.
       wrapAltitudeFogMount(rt, applyAltitudeFogToCity);
       registerSurfaceTextureTarget(rt.group);
       rt.updateLod(camera.position, graphics);
