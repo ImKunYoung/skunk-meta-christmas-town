@@ -7319,6 +7319,108 @@ test('all NPCs track regionName/enclosed and enforce enclosure isolation across 
   });
 });
 
+test('nearbyNpcs enforces enclosure isolation across outdoor, indoor, cross-room, and fallback queries', () => {
+  withMockDom(({ namesContainer }) => {
+    const mockRegionAt = (x) => {
+      if (x < 10) return ['Plaza of Memories'];
+      if (x < 20) return ['Café Marigold'];
+      return ['Palacio de los Recuerdos'];
+    };
+
+    const makeNpc = (id, path, speed = 0) => ({
+      id,
+      name: id,
+      role: 'Barista',
+      color: '#ff9d42',
+      hat: 'none',
+      prop: 'coffee',
+      sound: 'coffee',
+      floor: path[0][2],
+      speed,
+      path,
+      lines: ['Hola'],
+    });
+
+    const synthNpcs = [
+      makeNpc('nearby-out', [[9, 0, 0]]),
+      makeNpc('nearby-cafe-west', [[11, 0, 0]]),
+      makeNpc('nearby-cafe-east', [[18.5, 0, 0]]),
+      makeNpc('nearby-palacio', [[21, 0, 0]]),
+    ];
+
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, {
+      isIndexed: () => false,
+      npcs: synthNpcs,
+      regionAt: mockRegionAt,
+    });
+    const outNpc = sys.getAgentById('nearby-out');
+    const cafeWest = sys.getAgentById('nearby-cafe-west');
+    const cafeEast = sys.getAgentById('nearby-cafe-east');
+    const palacioNpc = sys.getAgentById('nearby-palacio');
+
+    // 1. Outdoor-to-indoor exclusion: x=9.5 is 1.5m from cafeWest (x=11) across the wall
+    const fromOutdoor = sys.nearbyNpcs(9.5, 0, 0, 3.6);
+    assert.deepEqual(
+      fromOutdoor.map((a) => a.id),
+      [outNpc.id],
+      'outdoor query must include outdoor NPC and exclude indoor Cafe NPC across wall',
+    );
+
+    // 2. Indoor-to-outdoor exclusion: x=10.5 is 1.5m from outNpc (x=9) across the wall
+    const fromCafeWest = sys.nearbyNpcs(10.5, 0, 0, 3.6);
+    assert.deepEqual(
+      fromCafeWest.map((a) => a.id),
+      [cafeWest.id],
+      'indoor Cafe query must include same-room Cafe NPC and exclude outdoor NPC across wall',
+    );
+
+    // 3. Cross-room exclusion: Café Marigold <-> Palacio de los Recuerdos boundary at x=20
+    const fromCafeEast = sys.nearbyNpcs(19.5, 0, 0, 3.6);
+    assert.deepEqual(
+      fromCafeEast.map((a) => a.id),
+      [cafeEast.id],
+      'Cafe query near room boundary must exclude adjacent Palacio NPC',
+    );
+    const fromPalacio = sys.nearbyNpcs(20.5, 0, 0, 3.6);
+    assert.deepEqual(
+      fromPalacio.map((a) => a.id),
+      [palacioNpc.id],
+      'Palacio query near room boundary must exclude adjacent Cafe NPC',
+    );
+
+    // 4. Same-enclosure multi-NPC inclusion
+    const wideCafe = sys.nearbyNpcs(14.75, 0, 0, 4.2);
+    assert.deepEqual(
+      wideCafe.map((a) => a.id).sort(),
+      [cafeEast.id, cafeWest.id],
+      'same-enclosure Cafe query must return all in-range NPCs in the same room',
+    );
+
+    // 5. Non-finite coordinate guard
+    assert.deepEqual(sys.nearbyNpcs(Number.NaN, 0, 0, 3.6), []);
+    assert.deepEqual(sys.nearbyNpcs(9, Number.POSITIVE_INFINITY, 0, 3.6), []);
+    assert.deepEqual(sys.nearbyNpcs(9, 0, undefined, 3.6), []);
+
+    sys.dispose();
+
+    // 6. Undefined regionAt fallback keeps outdoor queries compatible
+    const fallbackScene = new THREE.Scene();
+    const fallbackSys = createNpcSystem(fallbackScene, namesContainer, {
+      isIndexed: () => false,
+      npcs: [makeNpc('fallback-out', [[9, 0, 0]])],
+      regionAt: () => undefined,
+    });
+    const fallbackNear = fallbackSys.nearbyNpcs(9.5, 0, 0, 3.6);
+    assert.deepEqual(
+      fallbackNear.map((a) => a.id),
+      ['fallback-out'],
+      'undefined regionAt should resolve both caller and agent to outdoor and match',
+    );
+    fallbackSys.dispose();
+  });
+});
+
 test('performer-audience listening dwells: activation, ensembleCentroid facing, ENSEMBLE_TEMPO sync, prop-safe pose, cooldown, performer protection, enclosure/floor isolation, and preemption', () => {
   withMockDom(({ namesContainer }) => {
     const baseMusicianA = district.npcs.find((n) => n.id === 'npc-cafe-marigold-gtr');
