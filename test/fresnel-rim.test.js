@@ -460,7 +460,7 @@ test('expansion overlays, runtime benches, Gothic castle, and transit materials 
     assertFogAndRimCompile(mat, `gothic(${key})`);
   }
   assert.deepEqual([...gothicKeys].sort(), [
-    `city-pbr-macro|coco-contact-ao-wear-v1:object-base|coco-atmospheric-fog-v1|${archKey}`,
+    `city-pbr-macro|coco-contact-ao-wear-v1:world-terrace:prim|coco-atmospheric-fog-v1|${archKey}`,
     `gothic-batched-emissive-vcolor|coco-atmospheric-fog-v1|${archKey}`,
   ]);
   gothic.dispose();

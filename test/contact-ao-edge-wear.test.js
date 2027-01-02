@@ -12,9 +12,12 @@ import {
 } from '../src/city-pbr.js';
 import {
   applyCityTriplanarShader,
+  CITY_TRIPLANAR_LUT_SIZE,
   CITY_TRIPLANAR_QUALITY,
   disposeCityTriplanarLuts,
+  getCityTriplanarLutsAsync,
   hasCachedCityTriplanarLuts,
+  NEUTRAL_CITY_TRIPLANAR_NOISE_LUT,
   SHARED_CITY_TRIPLANAR_UNIFORMS,
   syncCityTriplanarQuality,
 } from '../src/city-triplanar.js';
@@ -44,11 +47,11 @@ function compileMockShader(material) {
   return shader;
 }
 
-test('CITY_TERRACE_ELEVATIONS covers canonical terrace elevations from shared/district.json and packs all 24 vec4 uniform values', () => {
+test('CITY_TERRACE_ELEVATIONS covers canonical terrace elevations including upper Gothic decks and packs all 28 vec4 uniform values', () => {
   const district = JSON.parse(
     readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
   );
-  const majorWalkFloors = [-3.6, 1.8, 2.7, 7.2, 12.6, 18.0, 23.4];
+  const majorWalkFloors = [-3.6, 1.8, 2.7, 7.2, 12.6, 18.0, 23.4, 29.3, 32.9, 35.4, 45.0];
   for (const y of majorWalkFloors) {
     assert.ok(
       CITY_TERRACE_ELEVATIONS.includes(y),
@@ -56,10 +59,16 @@ test('CITY_TERRACE_ELEVATIONS covers canonical terrace elevations from shared/di
     );
   }
   assert.ok(district.overlays.length >= 65);
-  assert.equal(CITY_TERRACE_ELEVATIONS.length, 24);
-  assert.equal(SHARED_CONTACT_AO_TERRACE_UNIFORM.value.length, 6);
+  assert.equal(CITY_TERRACE_ELEVATIONS.length, 28);
+  assert.equal(SHARED_CONTACT_AO_TERRACE_UNIFORM.value.length, 7);
   const packed = SHARED_CONTACT_AO_TERRACE_UNIFORM.value.flatMap((v) => [v.x, v.y, v.z, v.w]);
   assert.deepEqual(packed, [...CITY_TERRACE_ELEVATIONS]);
+  for (const gothicDeckY of [29.3, 32.9, 35.4, 45.0]) {
+    assert.ok(
+      packed.includes(gothicDeckY),
+      `expected SHARED_CONTACT_AO_TERRACE_UNIFORM to include ${gothicDeckY}m`,
+    );
+  }
 });
 
 test('applyContactAoEdgeWearShader composes cleanly with city-pbr, city-triplanar, fresnel-rim, and atmospheric-fog without duplicate varyings or uniform redefinitions', () => {
@@ -161,7 +170,7 @@ test('isEligibleContactAoMaterial skips emissive-only and transparent materials 
   assert.equal(transparentMat.userData?.contactAoEdgeWearApplied, undefined);
 });
 
-test('expansion overlays, Gothic castle modules, and Wizarding village modules apply object-base contact AO & edge wear to opaque presets and skip emissive presets within budgets', () => {
+test('expansion overlays, Gothic castle modules, and Wizarding village modules apply world-terrace contact AO & primitive edge wear to opaque presets and skip emissive presets within budgets', () => {
   const assertDistrictMaterials = (root, expectedOpaqueCount, label) => {
     const seen = new Set();
     let opaquePatched = 0;
@@ -182,8 +191,13 @@ test('expansion overlays, Gothic castle modules, and Wizarding village modules a
           );
           assert.equal(
             mat.userData.contactAoEdgeWearMode,
-            'object-base',
-            `${label} opaque preset must use object-base contact AO mode`,
+            'world-terrace',
+            `${label} opaque preset must use world-terrace contact AO mode`,
+          );
+          assert.equal(
+            mat.userData.contactAoPrimitiveEdges,
+            true,
+            `${label} opaque preset must enable metric primitive box-edge wear`,
           );
           const key = mat.customProgramCacheKey();
           const cawIdx = key.indexOf(CONTACT_AO_EDGE_WEAR_CACHE_KEY);
@@ -194,9 +208,22 @@ test('expansion overlays, Gothic castle modules, and Wizarding village modules a
           );
 
           const shader = compileMockShader(mat);
-          assert.match(shader.vertexShader, /varying float vContactLocalY;/);
-          assert.match(shader.vertexShader, /vContactLocalY = position\.y;/);
-          assert.match(shader.fragmentShader, /cocoCawLocalBase/);
+          assert.equal(
+            shader.vertexShader.includes('vContactLocalY = position.y'),
+            false,
+            `${label} must not emit unscaled vContactLocalY = position.y`,
+          );
+          assert.equal(
+            shader.fragmentShader.includes('cocoCawLocalBase'),
+            false,
+            `${label} must not darken mid-air blocks with object-base AO`,
+          );
+          assert.match(shader.vertexShader, /varying vec3 vContactLocalPos;/);
+          assert.match(shader.vertexShader, /varying vec3 vContactBoxScale;/);
+          assert.match(shader.vertexShader, /varying vec3 vContactLocalN;/);
+          assert.match(shader.vertexShader, /mat3 cocoCawBasis = mat3\( modelMatrix \);/);
+          assert.match(shader.fragmentShader, /cocoCawBoxEdge/);
+          assert.match(shader.fragmentShader, /computeContactTerraceProximity/);
           assert.match(shader.fragmentShader, /cocoCawWear/);
         } else {
           emissiveSkipped += 1;
@@ -235,6 +262,119 @@ test('expansion overlays, Gothic castle modules, and Wizarding village modules a
   const wizardingHandle = buildWizardingVillageModules(wizardingScene, wizardingModules);
   assertDistrictMaterials(wizardingHandle.group, 5, 'wizarding-village');
   wizardingHandle.dispose();
+});
+
+test('object-base mode emits world-scale metric base height (0.0m to 0.85m) instead of unscaled position.y', () => {
+  const mat = new THREE.MeshStandardMaterial({ name: 'metric-object-base', roughness: 0.8 });
+  applyContactAoEdgeWearShader(mat, { mode: 'object-base', primitiveEdges: true });
+  const shader = compileMockShader(mat);
+
+  assert.equal(shader.vertexShader.includes('vContactLocalY'), false);
+  assert.match(shader.vertexShader, /varying float vContactBaseHeight;/);
+  assert.match(shader.vertexShader, /mat3 cocoCawBasis = mat3\( modelMatrix \);/);
+  assert.match(shader.vertexShader, /cocoCawBasis = cocoCawBasis \* mat3\( instanceMatrix \);/);
+  assert.match(shader.vertexShader, /cocoCawBasis = cocoCawBasis \* mat3\( batchingMatrix \);/);
+  assert.match(
+    shader.vertexShader,
+    /vContactBaseHeight = \( position\.y \+ 0\.5 \) \* cocoCawScale\.y;/,
+  );
+  assert.match(
+    shader.fragmentShader,
+    /smoothstep\( 0\.0, 0\.85, max\( vContactBaseHeight, 0\.0 \) \)/,
+  );
+  assert.match(shader.fragmentShader, /cocoCawBoxEdge/);
+  assert.match(shader.fragmentShader, /cocoCawRidgeEdge/);
+});
+
+test('compiling PBR and runtime district shaders on low preset or softwareRenderer keeps LUTs unallocated and binds 1x1 neutral placeholder until async bake completes on medium/high', async () => {
+  try {
+    for (const cfg of [
+      { label: 'low preset', preset: 'low', softwareRenderer: false },
+      { label: 'softwareRenderer', preset: 'high', softwareRenderer: true },
+    ]) {
+      disposeCityTriplanarLuts();
+      syncCityTriplanarQuality(cfg.preset, 8, { softwareRenderer: cfg.softwareRenderer });
+      assert.equal(hasCachedCityTriplanarLuts(), false);
+      assert.equal(
+        SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNoiseLut.value,
+        NEUTRAL_CITY_TRIPLANAR_NOISE_LUT,
+      );
+      assert.equal(NEUTRAL_CITY_TRIPLANAR_NOISE_LUT.image.width, 1);
+      assert.equal(NEUTRAL_CITY_TRIPLANAR_NOISE_LUT.image.height, 1);
+
+      const pbrMat = new THREE.MeshStandardMaterial({ name: `pbr-${cfg.label}`, roughness: 0.8 });
+      applyPbrWorldSpaceShader(pbrMat);
+      const pbrShader = compileMockShader(pbrMat);
+
+      const gothicScene = new THREE.Scene();
+      const gothicHandle = buildGothicCastleModules(gothicScene, gothicModules.slice(0, 2));
+      const districtShaders = [];
+      const seen = new Set();
+      gothicHandle.group.traverse((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (seen.has(m) || !m.userData?.contactAoEdgeWearApplied) continue;
+          seen.add(m);
+          districtShaders.push(compileMockShader(m));
+        }
+      });
+      gothicHandle.dispose();
+
+      assert.ok(districtShaders.length >= 1, `${cfg.label}: expected patched district shaders`);
+      assert.equal(
+        hasCachedCityTriplanarLuts(),
+        false,
+        `${cfg.label}: compileMockShader must not synchronously allocate triplanar LUTs`,
+      );
+      for (const s of [pbrShader, ...districtShaders]) {
+        assert.equal(s.uniforms.uTriNoiseLut, SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNoiseLut);
+        assert.equal(s.uniforms.uTriNoiseLut.value, NEUTRAL_CITY_TRIPLANAR_NOISE_LUT);
+      }
+
+      const skipped = await getCityTriplanarLutsAsync();
+      assert.equal(
+        skipped,
+        null,
+        `${cfg.label}: getCityTriplanarLutsAsync must skip baking completely`,
+      );
+      assert.equal(hasCachedCityTriplanarLuts(), false);
+      assert.equal(
+        SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNoiseLut.value,
+        NEUTRAL_CITY_TRIPLANAR_NOISE_LUT,
+      );
+    }
+
+    // Upgrading to medium/high swaps SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNoiseLut.value without recompiling
+    disposeCityTriplanarLuts();
+    syncCityTriplanarQuality('low', 8);
+    const upgradeMat = new THREE.MeshStandardMaterial({ name: 'upgrade-pbr', roughness: 0.8 });
+    applyPbrWorldSpaceShader(upgradeMat);
+    const keyBefore = upgradeMat.customProgramCacheKey();
+    const versionBefore = upgradeMat.version;
+    const compiledShader = compileMockShader(upgradeMat);
+    assert.equal(compiledShader.uniforms.uTriNoiseLut.value, NEUTRAL_CITY_TRIPLANAR_NOISE_LUT);
+
+    syncCityTriplanarQuality('medium', 4);
+    const bakedLuts = await getCityTriplanarLutsAsync({
+      frameBudgetMs: 100,
+      yieldFrame: () => Promise.resolve(),
+    });
+    assert.ok(bakedLuts, 'medium preset must complete async LUT baking');
+    assert.equal(hasCachedCityTriplanarLuts(), true);
+    assert.equal(bakedLuts.noiseLut.image.width, CITY_TRIPLANAR_LUT_SIZE);
+    assert.equal(bakedLuts.noiseLut.image.height, CITY_TRIPLANAR_LUT_SIZE);
+    assert.equal(SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNoiseLut.value, bakedLuts.noiseLut);
+    assert.equal(
+      compiledShader.uniforms.uTriNoiseLut.value,
+      bakedLuts.noiseLut,
+      'already-compiled shaders must receive the 256x256 LUT via shared uniform swap',
+    );
+    assert.equal(upgradeMat.customProgramCacheKey(), keyBefore);
+    assert.equal(upgradeMat.version, versionBefore);
+  } finally {
+    syncCityTriplanarQuality('high', 8);
+  }
 });
 
 test('syncCityTriplanarQuality updates contact AO and edge wear uniforms across presets and softwareRenderer without recompilation', () => {

@@ -57,7 +57,24 @@ export const CITY_TRIPLANAR_QUALITY = Object.freeze({
   }),
 });
 
+function createNeutralTriplanarNoiseLut() {
+  const data = new Uint8Array([128, 128, 128, 128]);
+  const texture = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.name = 'CocoCityTriplanarNeutralNoiseLut';
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+export const NEUTRAL_CITY_TRIPLANAR_NOISE_LUT = createNeutralTriplanarNoiseLut();
+
 export const SHARED_CITY_TRIPLANAR_UNIFORMS = Object.freeze({
+  uTriNoiseLut: { value: NEUTRAL_CITY_TRIPLANAR_NOISE_LUT },
   uTriDetailStrength: { value: CITY_TRIPLANAR_QUALITY.high.detailStrength },
   uTriNormalStrength: { value: CITY_TRIPLANAR_QUALITY.high.normalStrength },
   uContactAoStrength: { value: CITY_TRIPLANAR_QUALITY.high.contactAoStrength },
@@ -80,6 +97,8 @@ let cachedTriplanarLuts = null;
 let pendingTriplanarLutsPromise = null;
 let triplanarBuildGeneration = 0;
 let syncedAnisotropy = CITY_TRIPLANAR_QUALITY.medium.anisotropy;
+let syncedGraphicsPreset = 'high';
+let syncedSoftwareRenderer = false;
 
 export function isTriplanarEnabledForPreset(preset = 'high', { softwareRenderer = false } = {}) {
   if (softwareRenderer) return false;
@@ -300,6 +319,7 @@ export function getCityTriplanarLuts() {
     cachedTriplanarLuts = buildCityTriplanarLuts(CITY_TRIPLANAR_LUT_SIZE);
     pendingTriplanarLutsPromise = null;
   }
+  SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNoiseLut.value = cachedTriplanarLuts.noiseLut;
   return cachedTriplanarLuts;
 }
 
@@ -308,8 +328,19 @@ export function getCityTriplanarLutsAsync({
   yieldFrame = nextPaint,
   rowBandSize = DEFAULT_TRIPLANAR_ROW_BAND_SIZE,
   sliceStart = null,
+  graphicsPreset = null,
+  softwareRenderer = null,
 } = {}) {
+  const resolvedPreset = graphicsPreset ?? syncedGraphicsPreset;
+  const resolvedSoftwareRenderer =
+    softwareRenderer === null ? syncedSoftwareRenderer : Boolean(softwareRenderer);
+  if (
+    !isTriplanarEnabledForPreset(resolvedPreset, { softwareRenderer: resolvedSoftwareRenderer })
+  ) {
+    return Promise.resolve(null);
+  }
   if (cachedTriplanarLuts) {
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNoiseLut.value = cachedTriplanarLuts.noiseLut;
     return Promise.resolve(cachedTriplanarLuts);
   }
   if (pendingTriplanarLutsPromise) {
@@ -370,6 +401,7 @@ export function getCityTriplanarLutsAsync({
     }
 
     cachedTriplanarLuts = finalizeTriplanarLuts(state);
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNoiseLut.value = cachedTriplanarLuts.noiseLut;
     return cachedTriplanarLuts;
   })();
 
@@ -385,6 +417,7 @@ export function getCityTriplanarLutsAsync({
 export function disposeCityTriplanarLuts() {
   triplanarBuildGeneration++;
   pendingTriplanarLutsPromise = null;
+  SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNoiseLut.value = NEUTRAL_CITY_TRIPLANAR_NOISE_LUT;
   if (!cachedTriplanarLuts) return;
   cachedTriplanarLuts.noiseLut?.dispose?.();
   cachedTriplanarLuts.normalLut?.dispose?.();
@@ -400,6 +433,8 @@ export function syncCityTriplanarQuality(
 ) {
   const key = parseGraphicsPreset(preset);
   const tier = CITY_TRIPLANAR_QUALITY[key] ?? CITY_TRIPLANAR_QUALITY.high;
+  syncedGraphicsPreset = key;
+  syncedSoftwareRenderer = Boolean(softwareRenderer);
   if (softwareRenderer) {
     SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value = 0;
     SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value = 0;

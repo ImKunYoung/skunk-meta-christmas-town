@@ -1649,7 +1649,7 @@ export function buildWizardingVillageModules(scene, moduleDefs = [], options = {
       const pbrSet = WIZARDING_MATERIAL_PBR_SETS[key];
       if (pbrSet) {
         applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true, contactAo: false });
-        applyContactAoEdgeWearShader(material, { mode: 'object-base' });
+        applyContactAoEdgeWearShader(material, { mode: 'world-terrace', primitiveEdges: true });
       }
       if (WIZARDING_EMISSIVE_MATERIALS.has(key)) {
         material.userData.altitudeFogEmissive = true;

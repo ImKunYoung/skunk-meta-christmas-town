@@ -1748,7 +1748,8 @@ export function buildExpansionOverlays(
       if (pbrSet) {
         applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true, contactAo: false });
         applyContactAoEdgeWearShader(material, {
-          mode: 'object-base',
+          mode: 'world-terrace',
+          primitiveEdges: true,
           allowAccentEmissive: key === 'trim',
         });
       }

@@ -328,8 +328,8 @@ test('runtime materials apply atmospheric fog with stable cache keys while firma
     }
   });
   assert.deepEqual([...overlayKeys].sort(), [
-    'city-pbr-macro|coco-contact-ao-wear-v1:object-base|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
-    'overlay-batched-emissive-vcolor|city-pbr-macro|coco-contact-ao-wear-v1:object-base|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
+    'city-pbr-macro|coco-contact-ao-wear-v1:world-terrace:prim|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
+    'overlay-batched-emissive-vcolor|city-pbr-macro|coco-contact-ao-wear-v1:world-terrace:prim|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
     'overlay-batched-emissive-vcolor|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
   ]);
   overlays.dispose();
