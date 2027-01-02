@@ -95,6 +95,7 @@ test('visitors see live positions, do not receive old chat, and are removed on b
     x: moved.x,
     north: moved.north,
     floor: aSelf.floor,
+    riding: false,
   });
 
   b.send({ type: 'chat', text: '<b>Viva</b>' });
@@ -557,6 +558,7 @@ test('transit rejects unknown vehicles and mismatched platforms and prevents voi
     x: hubPos.x,
     north: hubPos.north,
     floor: hubPos.floor,
+    riding: false,
   });
 
   // Attempt to board a trolley from a cable car platform (mismatched line).
@@ -577,6 +579,7 @@ test('transit rejects unknown vehicles and mismatched platforms and prevents voi
     x: hubPos.x,
     north: hubPos.north,
     floor: hubPos.floor,
+    riding: false,
   });
 
   // Victim speaks again: attacker must still receive 0 voice frames.
@@ -609,6 +612,7 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
     x: hubPos.x,
     north: hubPos.north,
     floor: hubPos.floor,
+    riding: true,
   });
 
   // Reject instant teleport to the far end of the same cable car route.
@@ -626,12 +630,19 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
     x: hubPos.x,
     north: hubPos.north,
     floor: hubPos.floor,
+    riding: true,
   });
 
   // Reject disembark-teleport to the far terminal when still at the start.
   rider.send({ type: 'transit', mode: 'disembark', x: 0, north: 464, floor: 18.9, angle: 0 });
   const disembarkedStart = await rider.nextPacket('position');
-  assert.deepEqual(disembarkedStart, { type: 'position', x: -24, north: 158, floor: 8.1 });
+  assert.deepEqual(disembarkedStart, {
+    type: 'position',
+    x: -24,
+    north: 158,
+    floor: 8.1,
+    riding: false,
+  });
   await takeMove(observer, rider.welcome.self.id);
 
   // Re-board and perform a legitimate incremental ride along the cable route.
@@ -655,6 +666,7 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
     x: -24,
     north: 158,
     floor: 8.1,
+    riding: false,
   });
   await takeMove(observer, rider.welcome.self.id);
 });
@@ -4997,7 +5009,13 @@ test('transit platform warp allows valid same-line platform jumps and rejects of
     angle: 0.5,
   });
   const warpedPos = await traveler.nextPacket('position');
-  assert.deepEqual(warpedPos, { type: 'position', x: 204.5, north: 218, floor: 8.1 });
+  assert.deepEqual(warpedPos, {
+    type: 'position',
+    x: 204.5,
+    north: 218,
+    floor: 8.1,
+    riding: false,
+  });
   const broadcastMove = await takeMove(observer, traveler.welcome.self.id);
   assert.equal(broadcastMove.x, 204.5);
   assert.equal(broadcastMove.north, 218);
@@ -5033,7 +5051,13 @@ test('transit platform warp clears sitting posture and broadcasts sitting: false
     angle: 0.5,
   });
   const warpedPos = await traveler.nextPacket('position');
-  assert.deepEqual(warpedPos, { type: 'position', x: 204.5, north: 218, floor: 8.1 });
+  assert.deepEqual(warpedPos, {
+    type: 'position',
+    x: 204.5,
+    north: 218,
+    floor: 8.1,
+    riding: false,
+  });
 
   const warpMove = await takeMove(observer, traveler.welcome.self.id);
   assert.equal(warpMove.x, 204.5);
@@ -5078,6 +5102,7 @@ test('transit disembark commits pose, preserves sitting state, and suppresses qu
     x: -24,
     north: 158,
     floor: 8.1,
+    riding: false,
   });
   const firstDisembark = await takeMove(observer, rider.welcome.self.id);
   assert.equal(firstDisembark.x, -24);
@@ -5097,6 +5122,7 @@ test('transit disembark commits pose, preserves sitting state, and suppresses qu
     x: -24,
     north: 158,
     floor: 8.1,
+    riding: false,
   });
 
   rider.send({ type: 'chat', text: 'disembark-noop-barrier' });

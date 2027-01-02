@@ -1853,6 +1853,7 @@ export function createHudSession(bridge) {
   let sitting = false;
   let activeBenchSeat = null; // { bench, benchId, slotIndex, sitDrop, returnPose: { x, north, floor } }
   let seatSeq = 0;
+  let transitSeq = 0;
   const moveEnvelope = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
   let lastDiscreteLocalAngle = null;
   let photoMode = false;
@@ -5249,7 +5250,10 @@ export function createHudSession(bridge) {
     setPrompt(resolved.active, resolved.index, resolved.candidates.length);
   }
 
-  function completePlatformArrival(dest, { mode, lineId, toastTitle, toastDetail }) {
+  function completePlatformArrival(
+    dest,
+    { mode, lineId, transitSeq: seq, toastTitle, toastDetail },
+  ) {
     self.x = dest.x;
     self.north = dest.north;
     self.floor = dest.floor;
@@ -5260,6 +5264,7 @@ export function createHudSession(bridge) {
           type: 'transit',
           mode,
           ...(lineId !== undefined ? { lineId } : {}),
+          ...(seq !== undefined ? { transitSeq: seq } : {}),
           x: dest.x,
           north: dest.north,
           floor: dest.floor,
@@ -5273,12 +5278,14 @@ export function createHudSession(bridge) {
 
   function disembarkRider(dest) {
     riding = null;
+    transitSeq += 1;
     world?.setRiding(false);
     manualSelectionId = null;
     manualSelectionOrigin = null;
     lastRideMoveHintAt = -Infinity;
     completePlatformArrival(dest, {
       mode: 'disembark',
+      transitSeq,
       toastTitle: t('toast.disembarkTitle', { station: localizeStation(dest) }),
       toastDetail: t('toast.disembarkDetail'),
     });
@@ -5408,9 +5415,23 @@ export function createHudSession(bridge) {
         delete self.sitDrop;
       }
       world.setSitting(false);
+      if (dirty && socket?.readyState === WebSocket.OPEN) {
+        socket.send(
+          JSON.stringify({
+            type: 'move',
+            x: quantizeMoveCoord(self.x),
+            north: quantizeMoveCoord(self.north),
+            angle: quantizeMoveCoord(self.angle),
+            sitting: false,
+          }),
+        );
+        dirty = false;
+        lastMove = performance.now();
+      }
       manualSelectionId = null;
       manualSelectionOrigin = null;
       lastRideMoveHintAt = -Infinity;
+      transitSeq += 1;
       riding = {
         kind: b.kind,
         vehicle: b.vehicle,
@@ -5421,7 +5442,9 @@ export function createHudSession(bridge) {
       playBell();
       world.celebrate('lanterns', self.x, self.north, self.floor);
       if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: 'transit', mode: 'board', vehicle: b.vehicle.id }));
+        socket.send(
+          JSON.stringify({ type: 'transit', mode: 'board', vehicle: b.vehicle.id, transitSeq }),
+        );
       }
       const vehicleName =
         b.kind === 'trolley' ? localizeTrolley(b.vehicle) : localizeCableCar(b.vehicle);
@@ -10381,6 +10404,7 @@ export function createHudSession(bridge) {
     world.clear(preserveCameraMode ? { preserveCameraMode: true } : undefined);
     zoneMoodHysteresis.reset();
     riding = null;
+    transitSeq += 1;
     sitting = false;
     activeBenchSeat = null;
     seatSeq += 1;
@@ -11745,9 +11769,19 @@ export function createHudSession(bridge) {
           checkInteractions();
           break;
         }
-        case 'position':
+        case 'position': {
           if (!self) break;
           moveEnvelope.reset();
+          let exitedRide = false;
+          if (packet.riding === false && riding) {
+            riding = null;
+            transitSeq += 1;
+            world.setRiding(false);
+            lastRideMoveHintAt = -Infinity;
+            manualSelectionId = null;
+            manualSelectionOrigin = null;
+            exitedRide = true;
+          }
           if (activeBenchSeat && canStand(packet.x, packet.north, packet.floor)) {
             activeBenchSeat = null;
             seatSeq += 1;
@@ -11761,11 +11795,42 @@ export function createHudSession(bridge) {
           self.floor = packet.floor;
           world.snapLocalVisuals(self);
           updatePlace();
+          if (exitedRide) {
+            checkInteractions();
+          }
           break;
+        }
+        case 'transit_rejected': {
+          if (!self) break;
+          if (packet.transitSeq != null && packet.transitSeq !== transitSeq) break;
+          riding = null;
+          world.setRiding(false);
+          lastRideMoveHintAt = -Infinity;
+          manualSelectionId = null;
+          manualSelectionOrigin = null;
+          moveEnvelope.reset();
+          if (
+            Number.isFinite(packet.x) &&
+            Number.isFinite(packet.north) &&
+            Number.isFinite(packet.floor)
+          ) {
+            self.x = packet.x;
+            self.north = packet.north;
+            self.floor = packet.floor;
+            world.snapLocalVisuals(self);
+            districtMap?.syncSelf({ positionChanged: true });
+          }
+          dirty = false;
+          positionDirty = false;
+          updatePlace();
+          checkInteractions();
+          break;
+        }
         case 'teleport': {
           if (!self) break;
           wayfinding?.stopFollowing({ reason: 'teleport', silent: true });
           riding = null;
+          transitSeq += 1;
           world.setRiding(false);
           lastRideMoveHintAt = -Infinity;
           if (activeBenchSeat) {
