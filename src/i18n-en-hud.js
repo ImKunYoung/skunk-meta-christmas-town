@@ -720,6 +720,7 @@ export const MESSAGES_EN_HUD = {
   'prompt.disembarkAt': 'Disembark at {station}',
   'prompt.teleportToStation': 'Go to {station}',
   'prompt.standUp': 'Stand up',
+  'prompt.benchPending': 'Sitting… · {name}',
   'prompt.talkTo': 'Talk to {name} ({role})',
   'prompt.fitnessReps': '{action} ({count} reps)',
   'prompt.candlesLit': '{action} ({count} lit)',
