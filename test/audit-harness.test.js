@@ -464,6 +464,64 @@ test('createAuditContext configures viewport, route blocking, storage preservati
     initScripts[1].fn(initScripts[1].arg);
     assert.equal(store.get(GRAPHICS_STORAGE_KEYS.preset), 'low');
     assert.equal(store.get(GRAPHICS_STORAGE_KEYS.bloom), 'true');
+
+    // Verify transient HUD banners and toasts are suppressed on init and on DOM mutations
+    const elements = new Map([
+      ['solo-welcome-banner', { hidden: false }],
+      ['event-toast', { hidden: false }],
+      ['interactive-toast', { hidden: false }],
+    ]);
+    let observerCallback = null;
+    let observedTarget = null;
+    let observedOptions = null;
+    const prevDocument = globalThis.document;
+    const prevMutationObserver = globalThis.MutationObserver;
+    globalThis.document = {
+      readyState: 'complete',
+      body: { nodeName: 'BODY' },
+      addEventListener() {},
+      getElementById: (id) => elements.get(id) ?? null,
+    };
+    globalThis.MutationObserver = class FakeMutationObserver {
+      constructor(cb) {
+        observerCallback = cb;
+      }
+      observe(target, opts) {
+        observedTarget = target;
+        observedOptions = opts;
+      }
+    };
+    try {
+      initScripts[0].fn(initScripts[0].arg);
+      assert.equal(elements.get('solo-welcome-banner').hidden, true);
+      assert.equal(elements.get('event-toast').hidden, true);
+      assert.equal(elements.get('interactive-toast').hidden, true);
+      assert.equal(observedTarget, globalThis.document.body);
+      assert.deepEqual(observedOptions, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['hidden'],
+      });
+
+      // Re-showing a toast triggers the observer to hide it again
+      elements.get('event-toast').hidden = false;
+      elements.get('interactive-toast').hidden = false;
+      observerCallback();
+      assert.equal(elements.get('event-toast').hidden, true);
+      assert.equal(elements.get('interactive-toast').hidden, true);
+    } finally {
+      if (prevDocument === undefined) {
+        delete globalThis.document;
+      } else {
+        globalThis.document = prevDocument;
+      }
+      if (prevMutationObserver === undefined) {
+        delete globalThis.MutationObserver;
+      } else {
+        globalThis.MutationObserver = prevMutationObserver;
+      }
+    }
   } finally {
     if (prevWindow === undefined) {
       delete globalThis.window;
