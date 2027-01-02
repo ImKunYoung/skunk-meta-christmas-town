@@ -2938,7 +2938,7 @@ export function buildGothicCastleModules(
       const pbrSet = GOTHIC_MATERIAL_PBR_SETS[key];
       if (pbrSet) {
         applySharedCityPbrToMaterial(material, pbrSet, { worldSpace: true, contactAo: false });
-        applyContactAoEdgeWearShader(material, { mode: 'object-base' });
+        applyContactAoEdgeWearShader(material, { mode: 'world-terrace', primitiveEdges: true });
       }
     },
   });

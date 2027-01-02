@@ -1033,7 +1033,7 @@ test('shared lantern-glow and trim materials inject BatchedMesh emissive color h
     const cacheKey = mat.customProgramCacheKey();
     assert.equal(
       cacheKey,
-      'city-pbr-macro|coco-contact-ao-wear-v1:object-base|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
+      'city-pbr-macro|coco-contact-ao-wear-v1:world-terrace:prim|coco-atmospheric-fog-v1|fresnel-rim:arch:270:3100:440',
       'expected stone and iron to share composed world-space PBR, contact AO/edge wear, atmospheric fog, and Fresnel rim cache key without emissive vColor',
     );
     const mockShader = {

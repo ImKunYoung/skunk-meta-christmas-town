@@ -740,6 +740,8 @@ export async function optimizeInstancingAsync(
     const prebakedLuts = await getCityTriplanarLutsAsync({
       frameBudgetMs: budget,
       sliceStart,
+      graphicsPreset: spatialOptions.graphicsPreset ?? 'high',
+      softwareRenderer: Boolean(spatialOptions.softwareRenderer),
       yieldFrame: async () => {
         await yieldFrame();
         sliceStart = now();
