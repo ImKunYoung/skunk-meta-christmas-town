@@ -239,6 +239,8 @@ export const MESSAGES_EN_MEETING = {
   'meeting.boardImageInputAria': 'Upload whiteboard image',
   'meeting.boardImageAltAria': 'Image alt text',
   'meeting.boardImageAltPlaceholder': 'Describe image (alt text)…',
+  'meeting.boardImageResizeSmallerAria': 'Shrink selected image',
+  'meeting.boardImageResizeLargerAria': 'Enlarge selected image',
   'meeting.boardImageDeleteAria': 'Delete selected image',
   'meeting.boardImageUploading': 'Uploading image…',
   'meeting.boardImageUploadFailed': 'Could not upload whiteboard image.',

@@ -2376,6 +2376,24 @@ export function createMeetingWhiteboardHudController({
     visual.hit.setAttribute('y2', String(y2));
   }
 
+  function resizeBoardImageByStep(targetEntry, deltaStep) {
+    if (targetEntry?.item?.type !== 'image' || targetEntry.isLockedByOther) return;
+    const targetItem = targetEntry.item;
+    const orig = {
+      x: targetItem.x ?? 0,
+      y: targetItem.y ?? 0,
+      w: targetItem.w ?? 0.42,
+      h: targetItem.h ?? 0.32,
+      naturalWidth: targetItem.naturalWidth,
+      naturalHeight: targetItem.naturalHeight,
+    };
+    const patch = computeAspectPreservingImageResize('se', orig, deltaStep, 0);
+    if (patch.x === orig.x && patch.y === orig.y && patch.w === orig.w && patch.h === orig.h) {
+      return;
+    }
+    onMoveBoardItem?.(targetEntry.zoneId, targetItem.id, patch);
+  }
+
   function renderBoardItems(
     zone,
     activePage,
@@ -2428,6 +2446,26 @@ export function createMeetingWhiteboardHudController({
         if (entry.delBtn && activeEl === entry.delBtn) {
           focusedItemId = id;
           focusedControl = 'delete';
+          break;
+        }
+        if (entry.imageAltInputEl && activeEl === entry.imageAltInputEl) {
+          focusedItemId = id;
+          focusedControl = 'imageAlt';
+          break;
+        }
+        if (entry.imageShrinkBtn && activeEl === entry.imageShrinkBtn) {
+          focusedItemId = id;
+          focusedControl = 'imageShrink';
+          break;
+        }
+        if (entry.imageEnlargeBtn && activeEl === entry.imageEnlargeBtn) {
+          focusedItemId = id;
+          focusedControl = 'imageEnlarge';
+          break;
+        }
+        if (entry.imageDelBtn && activeEl === entry.imageDelBtn) {
+          focusedItemId = id;
+          focusedControl = 'imageDelete';
           break;
         }
         if (
@@ -2563,6 +2601,8 @@ export function createMeetingWhiteboardHudController({
           resizeHandles: null,
           imageBarEl: null,
           imageAltInputEl: null,
+          imageShrinkBtn: null,
+          imageEnlargeBtn: null,
           imageDelBtn: null,
           hasEditBtn: false,
           hasDeleteBtn: false,
@@ -2639,6 +2679,18 @@ export function createMeetingWhiteboardHudController({
             ev.preventDefault?.();
             ev.stopPropagation?.();
             onNudgeBoardItem?.(createdEntry.zoneId, createdEntry.item.id, 0, step);
+          } else if (
+            createdEntry.item.type === 'image' &&
+            createdEntry.isSelected &&
+            !ev.ctrlKey &&
+            !ev.metaKey &&
+            !ev.altKey &&
+            (ev.key === '+' || ev.key === '=' || ev.key === '-' || ev.key === '_')
+          ) {
+            ev.preventDefault?.();
+            ev.stopPropagation?.();
+            const delta = ev.key === '+' || ev.key === '=' ? step : -step;
+            resizeBoardImageByStep(createdEntry, delta);
           }
         });
         bodyBtn.addEventListener?.('pointerdown', (ev) => {
@@ -2961,7 +3013,7 @@ export function createMeetingWhiteboardHudController({
                 if (ev.isComposing || ev.keyCode === 229) return;
                 ev.preventDefault?.();
                 onUpdateBoardImageAlt?.(entry.zoneId, entry.item.id, altInput.value);
-                altInput.blur?.();
+                entry.bodyBtn.focus?.();
               } else if (ev.key === 'Escape') {
                 ev.preventDefault?.();
                 altInput.value = entry.item.alt ?? '';
@@ -2972,6 +3024,37 @@ export function createMeetingWhiteboardHudController({
               onUpdateBoardImageAlt?.(entry.zoneId, entry.item.id, altInput.value);
             });
             entry.imageAltInputEl = altInput;
+
+            const shrinkBtn = doc.createElement('button');
+            shrinkBtn.type = 'button';
+            shrinkBtn.className = 'meeting-board-item-action meeting-board-image-resize target-min';
+            shrinkBtn.textContent = '−';
+            shrinkBtn.setAttribute('aria-label', translate('meeting.boardImageResizeSmallerAria'));
+            shrinkBtn.addEventListener?.('pointerdown', (ev) => {
+              ev.stopPropagation?.();
+              ev.preventDefault?.();
+            });
+            shrinkBtn.addEventListener?.('click', (ev) => {
+              ev.stopPropagation?.();
+              resizeBoardImageByStep(entry, ev.shiftKey ? -0.05 : -0.02);
+            });
+            entry.imageShrinkBtn = shrinkBtn;
+
+            const enlargeBtn = doc.createElement('button');
+            enlargeBtn.type = 'button';
+            enlargeBtn.className =
+              'meeting-board-item-action meeting-board-image-resize target-min';
+            enlargeBtn.textContent = '+';
+            enlargeBtn.setAttribute('aria-label', translate('meeting.boardImageResizeLargerAria'));
+            enlargeBtn.addEventListener?.('pointerdown', (ev) => {
+              ev.stopPropagation?.();
+              ev.preventDefault?.();
+            });
+            enlargeBtn.addEventListener?.('click', (ev) => {
+              ev.stopPropagation?.();
+              resizeBoardImageByStep(entry, ev.shiftKey ? 0.05 : 0.02);
+            });
+            entry.imageEnlargeBtn = enlargeBtn;
 
             const delBtn = doc.createElement('button');
             delBtn.type = 'button';
@@ -2995,7 +3078,15 @@ export function createMeetingWhiteboardHudController({
               entry.imageAltInputEl.value = expectedAlt;
             }
           }
-          const barChildren = [entry.imageAltInputEl];
+          const shrinkAria = translate('meeting.boardImageResizeSmallerAria');
+          if (entry.imageShrinkBtn.getAttribute?.('aria-label') !== shrinkAria) {
+            entry.imageShrinkBtn.setAttribute('aria-label', shrinkAria);
+          }
+          const enlargeAria = translate('meeting.boardImageResizeLargerAria');
+          if (entry.imageEnlargeBtn.getAttribute?.('aria-label') !== enlargeAria) {
+            entry.imageEnlargeBtn.setAttribute('aria-label', enlargeAria);
+          }
+          const barChildren = [entry.imageAltInputEl, entry.imageShrinkBtn, entry.imageEnlargeBtn];
           if (canDelete) barChildren.push(entry.imageDelBtn);
           reconcileChildren(entry.imageBarEl, barChildren, doc);
           desiredItemChildren.push(entry.imageBarEl);
@@ -3250,6 +3341,35 @@ export function createMeetingWhiteboardHudController({
           focusedEntry.delBtn
         ) {
           target = focusedEntry.delBtn;
+        } else if (
+          focusedControl === 'imageAlt' &&
+          focusedEntry.isSelected &&
+          !focusedEntry.isLockedByOther &&
+          focusedEntry.imageAltInputEl
+        ) {
+          target = focusedEntry.imageAltInputEl;
+        } else if (
+          focusedControl === 'imageShrink' &&
+          focusedEntry.isSelected &&
+          !focusedEntry.isLockedByOther &&
+          focusedEntry.imageShrinkBtn
+        ) {
+          target = focusedEntry.imageShrinkBtn;
+        } else if (
+          focusedControl === 'imageEnlarge' &&
+          focusedEntry.isSelected &&
+          !focusedEntry.isLockedByOther &&
+          focusedEntry.imageEnlargeBtn
+        ) {
+          target = focusedEntry.imageEnlargeBtn;
+        } else if (
+          focusedControl === 'imageDelete' &&
+          focusedEntry.isSelected &&
+          !focusedEntry.isLockedByOther &&
+          focusedEntry.hasDeleteBtn &&
+          focusedEntry.imageDelBtn
+        ) {
+          target = focusedEntry.imageDelBtn;
         } else {
           target = focusedEntry.bodyBtn;
         }
