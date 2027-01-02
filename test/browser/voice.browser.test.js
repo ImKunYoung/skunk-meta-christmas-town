@@ -1989,6 +1989,34 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     });
   };
 
+  const waitForPoliteAnnouncement = async (page, fromIndex, pattern) => {
+    try {
+      await page.waitForFunction(
+        ({ startIndex, source, flags }) => {
+          const regex = new RegExp(source, flags);
+          return (
+            window.ghostProbe?.livePoliteAnnouncements
+              ?.slice(startIndex)
+              .some((msg) => regex.test(msg)) ?? false
+          );
+        },
+        { startIndex: fromIndex, source: pattern.source, flags: pattern.flags },
+        { timeout: 10_000, polling: 100 },
+      );
+    } catch (error) {
+      const announcements = await page
+        .evaluate(() => [...(window.ghostProbe?.livePoliteAnnouncements ?? [])])
+        .catch(() => null);
+      if (announcements !== null) {
+        throw new Error(
+          `Timed out waiting for polite announcement ${pattern} from index ${fromIndex}; got: ${JSON.stringify(announcements)}`,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  };
+
   // 1. Desktop #ghost-toggle verification
   const desktopContext = await browser.newContext({
     viewport: { width: 680, height: 480 },
@@ -2076,6 +2104,11 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     null,
     { timeout: 10_000, polling: 100 },
   );
+  await waitForPoliteAnnouncement(
+    desktopPage,
+    announcementsBeforeOn,
+    /Ghost pass-through enabled/i,
+  );
   const afterClickOn = await readDesktopGhostState();
   assert.equal(afterClickOn.state, 'on');
   assert.equal(afterClickOn.pillHidden, false);
@@ -2111,6 +2144,11 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     () => document.getElementById('ghost-toggle')?.getAttribute('aria-pressed') === 'false',
     null,
     { timeout: 10_000, polling: 100 },
+  );
+  await waitForPoliteAnnouncement(
+    desktopPage,
+    announcementsBeforeOff,
+    /Ghost pass-through disabled/i,
   );
   const afterClickOff = await readDesktopGhostState();
   assert.equal(afterClickOff.state, 'off');
@@ -2255,6 +2293,11 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
   await touchPage.evaluate(() => {
     document.getElementById('touch-ghost').blur();
   });
+  await waitForPoliteAnnouncement(
+    touchPage,
+    touchAnnouncementsBeforeOn,
+    /Ghost pass-through enabled/i,
+  );
   const touchAfterOn = await readTouchGhostState();
   assert.equal(touchAfterOn.pressed, 'true');
   assert.equal(touchAfterOn.state, 'on');
@@ -2264,6 +2307,7 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     touchAfterOn.announcements
       .slice(touchAnnouncementsBeforeOn)
       .some((msg) => /Ghost pass-through enabled/i.test(msg)),
+    `expected Ghost enabled announcement in #hud-live-polite, got: ${JSON.stringify(touchAfterOn.announcements)}`,
   );
 
   // Second synthetic click toggles #touch-ghost off and announces politely.
@@ -2276,6 +2320,11 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     null,
     { timeout: 10_000, polling: 100 },
   );
+  await waitForPoliteAnnouncement(
+    touchPage,
+    touchAnnouncementsBeforeOff,
+    /Ghost pass-through disabled/i,
+  );
   const touchAfterOff = await readTouchGhostState();
   assert.equal(touchAfterOff.state, 'off');
   assert.equal(touchAfterOff.pillHidden, true);
@@ -2283,6 +2332,7 @@ test('ghost toggle and touch ghost support click toggles, pointer-hold click sup
     touchAfterOff.announcements
       .slice(touchAnnouncementsBeforeOff)
       .some((msg) => /Ghost pass-through disabled/i.test(msg)),
+    `expected Ghost disabled announcement in #hud-live-polite, got: ${JSON.stringify(touchAfterOff.announcements)}`,
   );
 
   // Escape cancels an active click-toggled #touch-ghost state.
