@@ -34,7 +34,8 @@ function withSyntheticNpcs(defs, fn) {
 function cloneNpcWithPath(id, path) {
   const base = district.npcs.find((n) => n.id === id);
   assert.ok(base, `expected base NPC ${id} in shared/district.json`);
-  return { ...base, path };
+  const { seatBenchId: _b, seatSlotIndex: _s, ...rest } = base;
+  return { ...rest, path };
 }
 
 function makeSyntheticBlockedNpcs() {
@@ -1006,15 +1007,23 @@ test('indexed live NPCs resolve all 92 starts and 154 moving segments directly w
       `expected 0 runtime A* findPath calls on directly walkable live district data, got ${findPathCalls}`,
     );
 
-    // All 92 NPCs must stand on valid surfaces where canStand returns true
+    // All NPCs must resolve to a standable position (or standable home coordinate when seated on a bench)
     const agents = sys.getAgents();
     assert.equal(agents.length, worldCounts.npcs);
     for (const a of agents) {
-      assert.equal(
-        canStand(a.x, a.north, a.floor),
-        true,
-        `NPC ${a.def.id} must resolve to a standable position, got (${a.x}, ${a.north}, ${a.floor})`,
-      );
+      if (a.sitting && a.seatPose) {
+        assert.equal(
+          canStand(a.homeX, a.homeNorth, a.homeFloor),
+          true,
+          `seated NPC ${a.def.id} must retain a standable home position, got (${a.homeX}, ${a.homeNorth}, ${a.homeFloor})`,
+        );
+      } else {
+        assert.equal(
+          canStand(a.x, a.north, a.floor),
+          true,
+          `NPC ${a.def.id} must resolve to a standable position, got (${a.x}, ${a.north}, ${a.floor})`,
+        );
+      }
     }
 
     // Stationary musicians must have spark anchor vertices matching their positions
@@ -1093,11 +1102,19 @@ test('indexed live NPCs resolve all 92 starts and 154 moving segments directly w
     }
     assert.equal(findPathCalls, 0, 'steady-state frames must not run A* pathfinding');
     for (const a of agents) {
-      assert.equal(
-        canStand(a.x, a.north, a.floor),
-        true,
-        `NPC ${a.def.id} must remain standable while walking at (${a.x}, ${a.north}, ${a.floor})`,
-      );
+      if (a.sitting && a.seatPose) {
+        assert.equal(
+          canStand(a.homeX, a.homeNorth, a.homeFloor),
+          true,
+          `seated NPC ${a.def.id} must retain standable home at (${a.homeX}, ${a.homeNorth}, ${a.homeFloor})`,
+        );
+      } else {
+        assert.equal(
+          canStand(a.x, a.north, a.floor),
+          true,
+          `NPC ${a.def.id} must remain standable while walking at (${a.x}, ${a.north}, ${a.floor})`,
+        );
+      }
     }
 
     // Exercise runtime snapping, stationary musician spark updates, budgeted multi-frame A* drain,
@@ -2207,8 +2224,16 @@ test('stationary NPCs derive initial spot baseYaw while unindexed and resolve op
     );
     assert.ok(navCalls > 0, 'expected nav clearance queries once indexed');
 
-    // Every stationary NPC must face an unobstructed direction (>= 1.5m clearance)
+    // Every standing stationary NPC must face an unobstructed direction (>= 1.5m clearance);
+    // seated stationary NPCs align baseYaw to their bench slot angle
     for (const a of stationary) {
+      if (a.sitting && a.seatPose) {
+        assert.ok(
+          Math.abs(angleDiff(a.baseYaw, a.seatPose.angle)) < 1e-4,
+          `seated NPC ${a.def.id} baseYaw=${a.baseYaw.toFixed(2)} must align to bench angle=${a.seatPose.angle.toFixed(2)}`,
+        );
+        continue;
+      }
       const ux = -Math.sin(a.baseYaw);
       const un = Math.cos(a.baseYaw);
       const tx = a.x + ux * 1.5;
@@ -2801,10 +2826,13 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
           ? 1
           : 0;
       const rPhase = agent.isMusical ? agent.rhythmPhase : agent.stride;
+      const sitBlend = agent.sitBlend ?? 0;
       const bodyY =
         Math.abs(Math.sin(moving ? agent.stride : rPhase)) *
-          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) +
-        agent.phrasePulse * 0.024;
+          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) *
+          (1 - sitBlend) -
+        (agent.sitDrop ?? 0) * sitBlend +
+        agent.phrasePulse * 0.024 * (1 - 0.5 * sitBlend);
       const bodyMat = new THREE.Matrix4().makeRotationY(agent.yaw);
       bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
       const invBody = bodyMat.clone().invert();
@@ -3022,10 +3050,13 @@ test('singers (marigold and lantern) and marigold maracas percussionists relax p
           ? 1
           : 0;
       const rPhase = agent.isMusical ? agent.rhythmPhase : agent.stride;
+      const sitBlend = agent.sitBlend ?? 0;
       const bodyY =
         Math.abs(Math.sin(moving ? agent.stride : rPhase)) *
-          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) +
-        agent.phrasePulse * 0.024;
+          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) *
+          (1 - sitBlend) -
+        (agent.sitDrop ?? 0) * sitBlend +
+        agent.phrasePulse * 0.024 * (1 - 0.5 * sitBlend);
       const bodyMat = new THREE.Matrix4().makeRotationY(agent.yaw);
       bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
       const invBody = bodyMat.clone().invert();
@@ -3116,7 +3147,9 @@ test('singers (marigold and lantern) and marigold maracas percussionists relax p
       sys.update(tTalk, 0.05, camera, 1280, 720);
       const talkLeft = extractSlotEuler(npc, 3, leftArmPos);
       const talkRight = extractSlotEuler(npc, 4, rightArmPos);
-      const expectedTalkIdleRx = Math.sin(tTalk * 2.2 + npc.stride) * 0.08;
+      const sitBlend = npc.sitBlend ?? 0;
+      const expectedTalkIdleRx =
+        Math.sin(tTalk * 2.2 + npc.stride) * 0.08 * (1 - sitBlend) + 0.42 * sitBlend;
       assert.ok(
         Math.abs(talkLeft.x - expectedTalkIdleRx) < 1e-3 && Math.abs(talkLeft.z - -0.12) < 1e-3,
         `talking ${label} left arm must stay relaxed after waveTimer expires, got rx=${talkLeft.x} rz=${talkLeft.z}`,
@@ -5321,22 +5354,32 @@ test('NPC rig geometry anchors violin bow & clipboard to handR, grounds shoes wi
       );
     }
 
-    // 2. Shoe grounding at Y = 0.000m (leg pivot = 0.74m) and ankle overlap (no gap)
+    // 2. Articulated thigh/shin/shoe grounding at Y = 0.000m (leg pivot = 0.74m, knee = -0.33m) and closed knee/ankle joints
     const sample = agents[0];
     const legLPieces = sample.pieces.filter((p) => p.slot === 1);
-    assert.equal(legLPieces.length, 2, 'expected leg and shoe on SLOT_LEG_L');
-    const legBox = pieceBox(legLPieces[0]);
-    const shoeBox = pieceBox(legLPieces[1]);
-    const shoeWorldBottom = 0.74 + shoeBox.min.y;
-    const shoeWorldTop = 0.74 + shoeBox.max.y;
-    const legWorldBottom = 0.74 + legBox.min.y;
+    const shinLPieces = sample.pieces.filter((p) => p.slot === 8);
+    assert.equal(legLPieces.length, 1, 'expected thigh piece on SLOT_LEG_L');
+    assert.equal(shinLPieces.length, 2, 'expected shin and shoe pieces on SLOT_SHIN_L');
+    const thighBox = pieceBox(legLPieces[0]);
+    const shinBox = pieceBox(shinLPieces[0]);
+    const shoeBox = pieceBox(shinLPieces[1]);
+    const kneeY = 0.74 - 0.33;
+    const thighWorldBottom = 0.74 + thighBox.min.y;
+    const shinWorldTop = kneeY + shinBox.max.y;
+    const shinWorldBottom = kneeY + shinBox.min.y;
+    const shoeWorldBottom = kneeY + shoeBox.min.y;
+    const shoeWorldTop = kneeY + shoeBox.max.y;
     assert.ok(
       Math.abs(shoeWorldBottom) < 1e-4,
       `expected shoe bottom grounded at Y=0.000m, got ${shoeWorldBottom.toFixed(4)}m`,
     );
     assert.ok(
-      legWorldBottom < shoeWorldTop,
-      `expected leg bottom (${legWorldBottom.toFixed(4)}m) to overlap shoe top (${shoeWorldTop.toFixed(4)}m)`,
+      thighWorldBottom < shinWorldTop,
+      `expected thigh bottom (${thighWorldBottom.toFixed(4)}m) to overlap shin top (${shinWorldTop.toFixed(4)}m)`,
+    );
+    assert.ok(
+      shinWorldBottom < shoeWorldTop,
+      `expected shin bottom (${shinWorldBottom.toFixed(4)}m) to overlap shoe top (${shoeWorldTop.toFixed(4)}m)`,
     );
 
     // 3. Dynamic nameplateY clears tophat (2.072m) and keeps >= 1.98m for shorter hats
@@ -5727,7 +5770,7 @@ test('remote visitor buffer: stationary NPC head tracking tracks nearest qualify
   const worldSrc = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
   assert.match(
     worldSrc,
-    /npcSystem\?\.update\(\s*ambientTime,\s*ambientDt,\s*camera,\s*width,\s*height,\s*player,\s*dt,\s*characters\.getActors\(\),?\s*\)/,
+    /npcSystem\?\.update\(\s*ambientTime,\s*ambientDt,\s*camera,\s*width,\s*height,\s*player,\s*dt,\s*characters\.getActors\(\)(?:,\s*sitting)?,?\s*\)/,
     'src/world.js must pass characters.getActors() to npcSystem?.update',
   );
 });
@@ -6441,10 +6484,13 @@ test('all 95 prop-carrying and accordion NPCs route waves to empty left arm, hol
           ? 1
           : 0;
       const rPhase = agent.isMusical ? agent.rhythmPhase : agent.stride;
+      const sitBlend = agent.sitBlend ?? 0;
       const bodyY =
         Math.abs(Math.sin(moving ? agent.stride : rPhase)) *
-          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) +
-        agent.phrasePulse * 0.024;
+          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) *
+          (1 - sitBlend) -
+        (agent.sitDrop ?? 0) * sitBlend +
+        agent.phrasePulse * 0.024 * (1 - 0.5 * sitBlend);
       const bodyMat = new THREE.Matrix4().makeRotationY(agent.yaw);
       bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
       const invBody = bodyMat.clone().invert();
@@ -7589,5 +7635,436 @@ test('performer-audience listening dwells: activation, ensembleCentroid facing, 
 
       sys.dispose();
     });
+  });
+});
+
+test('seated stationary NPCs: >= 12 district residents seated at startup with <= 28 InstancedMeshes and 0 nav calls while !isIndexed()', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    let navCalls = 0;
+    const countNav = () => {
+      navCalls += 1;
+      return undefined;
+    };
+    const sys = createNpcSystem(scene, namesContainer, {
+      isIndexed: () => false,
+      canStand: countNav,
+      floorAt: countNav,
+      moveFloor: countNav,
+      findStandableOffset: countNav,
+    });
+
+    let instancedMeshes = 0;
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) instancedMeshes += 1;
+    });
+    assert.ok(
+      instancedMeshes > 0 && instancedMeshes <= 28,
+      `expected <= 28 InstancedMeshes with articulated shins (0 new draw calls), got ${instancedMeshes}`,
+    );
+
+    const seated = sys.getAgents().filter((a) => a.sitting && a.seatBenchId);
+    assert.ok(
+      seated.length >= 12,
+      `expected at least 12 seated stationary residents at startup, got ${seated.length}`,
+    );
+
+    const benchById = new Map(district.benches.map((b) => [b.id, b]));
+    for (const a of seated) {
+      const bench = benchById.get(a.seatBenchId);
+      assert.ok(bench, `expected bench ${a.seatBenchId} for ${a.id}`);
+      assert.equal(a.sitBlend, 1, `${a.id} must start fully seated`);
+      assert.ok(a.sitDrop > 0.14 && a.sitDrop < 0.23, `${a.id} sitDrop=${a.sitDrop}`);
+      assert.ok(
+        Math.abs(a.nameplateY - (a.standingNameplateY - a.sitDrop)) < 1e-4,
+        `${a.id} nameplateY must be lowered by sitDrop`,
+      );
+      if (a.seatSlotPoses.length >= 3) {
+        assert.notEqual(
+          a.seatSlotIndex,
+          0,
+          `${a.id} on 3-slot bench ${a.seatBenchId} must pick an outer slot to leave center slot 0 open`,
+        );
+      }
+    }
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 10, 0);
+    camera.lookAt(0, 0, -50);
+    camera.updateMatrixWorld();
+    for (let f = 1; f <= 5; f++) {
+      sys.update(f * 0.05, 0.05, camera, 1440, 900);
+    }
+    assert.equal(navCalls, 0, 'expected 0 navigation queries while isIndexed() is false');
+    sys.dispose();
+  });
+});
+
+test('seated NPC pose matrices apply exact sitDrop, bent thigh/shin via CALAVERA_KNEE_PIVOT, SIT_ARM_PITCH, and head-only dialogue turn', async () => {
+  const { CALAVERA_KNEE_PIVOT } = await import('../src/calavera.js');
+  const { computeSeatedLegAngles, SIT_ARM_PITCH } = await import('../src/character.js');
+  const { computeBenchSlotPose } = await import('../shared/seating.js');
+
+  withMockDom(({ namesContainer }) => {
+    const testBenches = [
+      {
+        id: 'test-std-bench',
+        name: 'Test Standard Bench',
+        x: 0,
+        north: 0,
+        floor: 0,
+        yaw: 0.4,
+        label: 'Sit on Bench',
+      },
+      {
+        id: 'test-bistro-chair',
+        name: 'Test Bistro Chair',
+        x: 6,
+        north: 0,
+        floor: 0,
+        yaw: -0.3,
+        label: 'Sit at Bistro',
+      },
+      {
+        id: 'test-conf-seat-0-0',
+        name: 'Test Conference Seat',
+        x: 12,
+        north: 0,
+        floor: 0,
+        yaw: 0,
+        label: 'Sit at Conference Table',
+      },
+    ];
+    const baseNoProp = {
+      id: 'synth-seated-std',
+      name: 'Seated Standard',
+      role: '호스트',
+      color: '#e67e22',
+      hat: 'crown',
+      prop: 'none',
+      path: [[0, 1.5, 0]],
+      floor: 0,
+      speed: 0,
+      seatBenchId: 'test-std-bench',
+      seatSlotIndex: 1,
+    };
+    const bistroNpc = {
+      ...baseNoProp,
+      id: 'synth-seated-bistro',
+      prop: 'coffee',
+      path: [[6, 1.5, 0]],
+      seatBenchId: 'test-bistro-chair',
+      seatSlotIndex: 0,
+    };
+    const confNpc = {
+      ...baseNoProp,
+      id: 'synth-seated-conf',
+      path: [[12, 1.5, 0]],
+      seatBenchId: 'test-conf-seat-0-0',
+      seatSlotIndex: 0,
+    };
+
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, {
+      isIndexed: () => false,
+      npcs: [baseNoProp, bistroNpc, confNpc],
+      benches: testBenches,
+      spots: [],
+    });
+
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(6, 2.2, 8);
+    camera.lookAt(6, 1.0, 0);
+    camera.updateMatrixWorld();
+
+    sys.update(1.0, 0, camera, 1440, 900);
+
+    const expectedDrops = [
+      ['synth-seated-std', testBenches[0], 1, 0.155],
+      ['synth-seated-bistro', testBenches[1], 0, 0.215],
+      ['synth-seated-conf', testBenches[2], 0, 0.21],
+    ];
+    const instMat = new THREE.Matrix4();
+    const slotMat = new THREE.Matrix4();
+    const localMat = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+    for (const [id, bench, slotIdx, expectedDrop] of expectedDrops) {
+      const a = sys.getAgentById(id);
+      const pose = computeBenchSlotPose(bench, slotIdx);
+      assert.ok(Math.abs(a.x - pose.x) < 1e-4 && Math.abs(a.north - pose.north) < 1e-4);
+      assert.ok(Math.abs(a.sitDrop - expectedDrop) < 1e-4, `${id} sitDrop=${a.sitDrop}`);
+      assert.ok(
+        Math.abs(a.nameplateY - (a.standingNameplateY - expectedDrop)) < 1e-4,
+        `${id} nameplateY must be lowered by ${expectedDrop}`,
+      );
+
+      // Verify SLOT_BODY is lowered by -expectedDrop and SLOT_ROOT stays at floor + 0.016
+      const bodyPiece = a.pieces.find((p) => p.slot === 0);
+      const rootPiece = a.pieces.find((p) => p.slot === 7);
+      const bodyBatch = batches[bodyPiece.bucketIndex];
+      const rootBatch = batches[rootPiece.bucketIndex];
+      const invBodyPiece = bodyPiece.localMatrix.clone().invert();
+      let foundBodyMat = null;
+      for (let k = 0; k < bodyBatch.count; k++) {
+        bodyBatch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invBodyPiece);
+        pos.setFromMatrixPosition(slotMat);
+        if (Math.abs(pos.x - a.x) < 1e-3 && Math.abs(pos.z - -a.north) < 1e-3) {
+          foundBodyMat = slotMat.clone();
+          assert.ok(
+            Math.abs(pos.y - (a.floor - expectedDrop)) < 1e-4,
+            `${id} SLOT_BODY Y must equal floor - ${expectedDrop}, got ${pos.y}`,
+          );
+          break;
+        }
+      }
+      assert.ok(foundBodyMat, `expected packed SLOT_BODY for ${id}`);
+
+      let foundRoot = false;
+      for (let k = 0; k < rootBatch.count; k++) {
+        rootBatch.getMatrixAt(k, instMat);
+        pos.setFromMatrixPosition(instMat);
+        if (Math.abs(pos.x - a.x) < 1e-3 && Math.abs(pos.z - -a.north) < 1e-3) {
+          assert.ok(
+            Math.abs(pos.y - (a.floor + 0.016)) < 1e-4,
+            `${id} SLOT_ROOT shadow must stay grounded at floor + 0.016`,
+          );
+          foundRoot = true;
+          break;
+        }
+      }
+      assert.ok(foundRoot, `expected grounded SLOT_ROOT for ${id}`);
+
+      // Verify thigh (SLOT_LEG_L=1) and shin (SLOT_SHIN_L=8) bend angles & CALAVERA_KNEE_PIVOT
+      const { legPitch, kneePitch } = computeSeatedLegAngles(expectedDrop);
+      const invBody = foundBodyMat.clone().invert();
+      const legPiece = a.pieces.find((p) => p.slot === 1);
+      const legBatch = batches[legPiece.bucketIndex];
+      const invLegPiece = legPiece.localMatrix.clone().invert();
+      let foundLegMat = null;
+      for (let k = 0; k < legBatch.count; k++) {
+        legBatch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invLegPiece);
+        localMat.multiplyMatrices(invBody, slotMat);
+        localMat.decompose(pos, quat, scale);
+        if (pos.distanceTo(new THREE.Vector3(-0.105, 0.74, 0)) < 1e-3) {
+          euler.setFromRotationMatrix(localMat, 'XYZ');
+          assert.ok(
+            Math.abs(euler.x - legPitch) < 1e-3,
+            `${id} thigh pitch=${euler.x.toFixed(4)} must match ${legPitch.toFixed(4)}`,
+          );
+          foundLegMat = slotMat.clone();
+          break;
+        }
+      }
+      assert.ok(foundLegMat, `expected thigh SLOT_LEG_L for ${id}`);
+
+      const invLeg = foundLegMat.clone().invert();
+      const shinPiece = a.pieces.find((p) => p.slot === 8);
+      const shinBatch = batches[shinPiece.bucketIndex];
+      const invShinPiece = shinPiece.localMatrix.clone().invert();
+      let foundShin = false;
+      for (let k = 0; k < shinBatch.count; k++) {
+        shinBatch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invShinPiece);
+        localMat.multiplyMatrices(invLeg, slotMat);
+        localMat.decompose(pos, quat, scale);
+        if (
+          pos.distanceTo(
+            new THREE.Vector3(CALAVERA_KNEE_PIVOT.x, CALAVERA_KNEE_PIVOT.y, CALAVERA_KNEE_PIVOT.z),
+          ) < 1e-3
+        ) {
+          euler.setFromRotationMatrix(localMat, 'XYZ');
+          assert.ok(
+            Math.abs(euler.x - kneePitch) < 1e-3,
+            `${id} shin knee pitch=${euler.x.toFixed(4)} must match ${kneePitch.toFixed(4)}`,
+          );
+          foundShin = true;
+          break;
+        }
+      }
+      assert.ok(foundShin, `expected shin SLOT_SHIN_L at CALAVERA_KNEE_PIVOT for ${id}`);
+
+      // Verify free left arm receives SIT_ARM_PITCH
+      const armLPiece = a.pieces.find((p) => p.slot === 3);
+      const armLBatch = batches[armLPiece.bucketIndex];
+      const invArmLPiece = armLPiece.localMatrix.clone().invert();
+      let foundArmL = false;
+      for (let k = 0; k < armLBatch.count; k++) {
+        armLBatch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invArmLPiece);
+        localMat.multiplyMatrices(invBody, slotMat);
+        localMat.decompose(pos, quat, scale);
+        if (pos.distanceTo(new THREE.Vector3(-0.23, 1.22, 0)) < 1e-3) {
+          euler.setFromRotationMatrix(localMat, 'XYZ');
+          assert.ok(
+            Math.abs(euler.x - SIT_ARM_PITCH) < 1e-3,
+            `${id} free left arm pitch=${euler.x.toFixed(4)} must match SIT_ARM_PITCH=${SIT_ARM_PITCH}`,
+          );
+          foundArmL = true;
+          break;
+        }
+      }
+      assert.ok(foundArmL, `expected free left arm pitch for ${id}`);
+    }
+
+    // Verify seated dialogue turns SLOT_HEAD while keeping torso yaw locked to bench angle
+    const stdAgent = sys.getAgentById('synth-seated-std');
+    const benchYaw = stdAgent.seatPose.angle;
+    sys.talk(stdAgent, stdAgent.x + 2.5, stdAgent.north + 0.5);
+    assert.ok(
+      Math.abs(stdAgent.yaw - benchYaw) < 1e-4,
+      'talk() must keep seated NPC torso yaw locked to bench angle',
+    );
+    for (let f = 1; f <= 15; f++) {
+      sys.update(1.0 + f * 0.05, 0.05, camera, 1440, 900);
+    }
+    assert.ok(
+      Math.abs(stdAgent.yaw - benchYaw) < 1e-4,
+      `seated NPC torso yaw must remain locked to bench angle during dialogue, got ${stdAgent.yaw}`,
+    );
+    assert.ok(
+      Math.abs(stdAgent.headYaw) > 0.3,
+      `seated NPC must turn SLOT_HEAD toward player during dialogue, got headYaw=${stdAgent.headYaw}`,
+    );
+
+    sys.dispose();
+  });
+});
+
+test('seated NPCs yield bench slot to local player or remote visitor within 0.45m and return once slot clears', async () => {
+  const { computeBenchSlotPose } = await import('../shared/seating.js');
+
+  withMockDom(({ namesContainer }) => {
+    const benches = [
+      {
+        id: 'yield-3slot-bench',
+        name: 'Yield 3-Slot Bench',
+        x: 0,
+        north: 0,
+        floor: 0,
+        yaw: 0,
+        label: 'Sit on Bench',
+      },
+      {
+        id: 'yield-bistro-chair',
+        name: 'Yield Bistro Chair',
+        x: 10,
+        north: 0,
+        floor: 0,
+        yaw: 0,
+        label: 'Sit at Bistro',
+      },
+    ];
+    const npc3Slot = {
+      id: 'synth-yield-3slot',
+      name: 'Bench Resident',
+      role: '호스트',
+      color: '#e67e22',
+      hat: 'crown',
+      prop: 'none',
+      path: [[0, 1.8, 0]],
+      floor: 0,
+      speed: 0,
+      seatBenchId: 'yield-3slot-bench',
+      seatSlotIndex: 1,
+    };
+    const npc1Slot = {
+      id: 'synth-yield-bistro',
+      name: 'Bistro Resident',
+      role: '기타리스트',
+      color: '#d35400',
+      hat: 'sombrero',
+      prop: 'guitar',
+      path: [[10, 1.8, 0]],
+      floor: 0,
+      speed: 0,
+      seatBenchId: 'yield-bistro-chair',
+      seatSlotIndex: 0,
+    };
+
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, {
+      isIndexed: () => false,
+      npcs: [npc3Slot, npc1Slot],
+      benches,
+      spots: [],
+    });
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(5, 3, 10);
+    camera.lookAt(5, 1, 0);
+    camera.updateMatrixWorld();
+
+    const a3 = sys.getAgentById('synth-yield-3slot');
+    const a1 = sys.getAgentById('synth-yield-bistro');
+    const slot1Pose = computeBenchSlotPose(benches[0], 1);
+    const bistroPose = computeBenchSlotPose(benches[1], 0);
+
+    // 1. Local player sits on 3-slot bench's slot 1 -> NPC shifts to another open slot on the same bench
+    const localPlayer = { x: slot1Pose.x + 0.1, north: slot1Pose.north, floor: 0, sitting: true };
+    let t = 0;
+    for (let f = 0; f < 40; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, localPlayer, 0.05, null, true);
+    }
+    assert.equal(
+      a3.seatState,
+      'seated',
+      '3-slot NPC should settle into an open slot on same bench',
+    );
+    assert.notEqual(
+      a3.activeSeatSlotIndex,
+      1,
+      '3-slot NPC must move off occupied slot 1 to an open slot',
+    );
+    assert.ok(
+      Math.hypot(a3.x - localPlayer.x, a3.north - localPlayer.north) > 0.45,
+      'shifted NPC must not overlap seated local player',
+    );
+
+    // 2. Remote visitor sits on 1-slot bistro chair -> NPC stands up smoothly and moves to standable home
+    const remoteActors = new Map([
+      ['remote-1', { x: bistroPose.x, y: 0, z: -bistroPose.north, sitting: true }],
+    ]);
+    for (let f = 0; f < 40; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, remoteActors, false);
+    }
+    assert.equal(
+      a1.seatState,
+      'standing-home',
+      '1-slot NPC must stand at home when slot is occupied',
+    );
+    assert.equal(a1.sitting, false);
+    assert.equal(a1.sitBlend, 0);
+    assert.ok(
+      Math.hypot(a1.x - 10, a1.north - 1.8) < 0.05,
+      `1-slot NPC must move to home (10, 1.8), got (${a1.x.toFixed(2)}, ${a1.north.toFixed(2)})`,
+    );
+
+    // 3. Remote visitor leaves chair -> NPC returns smoothly to bench and sits back down
+    remoteActors.clear();
+    for (let f = 0; f < 50; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, remoteActors, false);
+    }
+    assert.equal(a1.seatState, 'seated', '1-slot NPC must return to bench once slot clears');
+    assert.equal(a1.sitting, true);
+    assert.equal(a1.sitBlend, 1);
+    assert.ok(
+      Math.hypot(a1.x - bistroPose.x, a1.north - bistroPose.north) < 0.05,
+      '1-slot NPC must return to bistro slot pose',
+    );
+
+    sys.dispose();
   });
 });

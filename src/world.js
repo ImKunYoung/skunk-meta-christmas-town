@@ -3075,6 +3075,7 @@ export function createWorld(canvas, names, initialGraphics) {
           player,
           dt,
           characters.getActors(),
+          sitting,
         );
         const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
         localAvatarUpdate.sitting = sitting;

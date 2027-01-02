@@ -124,19 +124,25 @@ test('NPC per-hat nameplateY clears tophat (>= 2.18m), sombrero (>= 2.06m), and 
     assert.ok(others.length > 0, 'expected non-tall-hat NPCs');
 
     for (const a of tophats) {
+      const drop = (a.sitDrop ?? 0) * (a.sitBlend ?? 0);
       assert.ok(
-        a.nameplateY >= 2.18,
-        `expected tophat ${a.id} nameplateY >= 2.18m, got ${a.nameplateY}`,
+        a.nameplateY >= 2.18 - drop,
+        `expected tophat ${a.id} nameplateY >= ${(2.18 - drop).toFixed(3)}m, got ${a.nameplateY}`,
       );
     }
     for (const a of sombreros) {
+      const drop = (a.sitDrop ?? 0) * (a.sitBlend ?? 0);
       assert.ok(
-        a.nameplateY >= 2.06,
-        `expected sombrero ${a.id} nameplateY >= 2.06m, got ${a.nameplateY}`,
+        a.nameplateY >= 2.06 - drop,
+        `expected sombrero ${a.id} nameplateY >= ${(2.06 - drop).toFixed(3)}m, got ${a.nameplateY}`,
       );
     }
     for (const a of others) {
-      assert.ok(a.nameplateY >= 1.98, `expected ${a.id} nameplateY >= 1.98m, got ${a.nameplateY}`);
+      const drop = (a.sitDrop ?? 0) * (a.sitBlend ?? 0);
+      assert.ok(
+        a.nameplateY >= 1.98 - drop,
+        `expected ${a.id} nameplateY >= ${(1.98 - drop).toFixed(3)}m, got ${a.nameplateY}`,
+      );
     }
 
     npcSys.dispose();
