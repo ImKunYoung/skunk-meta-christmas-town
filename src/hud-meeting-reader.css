@@ -37,7 +37,7 @@
 .meeting-slide-head {
   flex: 0 0 auto;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -71,7 +71,9 @@
 }
 .meeting-presenter-inline {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -783,7 +785,7 @@
 .meeting-tools-bar {
   flex: 0 0 auto;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: var(--target-gap);
   padding: 3px;
@@ -792,14 +794,7 @@
   border: 1px solid #44e2cd3d;
   min-width: 0;
   max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  touch-action: pan-x;
-  scrollbar-width: none;
-}
-.meeting-tools-bar::-webkit-scrollbar {
-  display: none;
+  overflow: visible;
 }
 .meeting-tools-bar[data-overflow-fade="right"] {
   -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 18px), transparent 100%);
@@ -859,6 +854,7 @@
   flex: 1 0 auto;
   min-width: var(--target-min);
   min-height: var(--target-min);
+  max-width: 100%;
   height: auto;
   display: inline-flex;
   align-items: center;
@@ -1505,6 +1501,9 @@ html[lang="ko"] .meeting-slide-reader {
   outline: 2px solid #ffcf87;
   outline-offset: -2px;
 }
+.meeting-slide-reader:has(#meeting-board-body:not([hidden])) {
+  width: min(600px, calc(100vw - 44px));
+}
 @media (max-width: 650px) {
   .meeting-slide-reader {
     width: min(362px, calc(100vw - 24px));
@@ -1513,6 +1512,9 @@ html[lang="ko"] .meeting-slide-reader {
     border-radius: 14px;
     font-size: 11px;
     gap: 5px;
+  }
+  .meeting-slide-reader:has(#meeting-board-body:not([hidden])) {
+    width: min(600px, calc(100vw - 24px));
   }
   .meeting-section-toggle {
     padding: 4px 4px;
@@ -1576,9 +1578,6 @@ html[lang="ko"] .meeting-slide-reader {
 }
 .hud-top:has(#meeting-slide-reader:not([hidden])) {
   max-height: min(54dvh, 420px);
-}
-.meeting-slide-reader:has(#meeting-board-body:not([hidden])) {
-  width: min(600px, calc(100vw - 44px));
 }
 .hud-top:has(#meeting-board-body:not([hidden])),
 .hud-top:has(#meeting-screen-body:not([hidden])) {

@@ -26,24 +26,87 @@ function makeTabElement(id) {
   };
 }
 
-test('hud-meeting-reader.css makes .meeting-tools-bar horizontally scrollable with edge fades and non-shrinking tabs', () => {
+const BOARD_CSS = readFileSync(
+  new URL('../src/meeting-whiteboard-tool.css', import.meta.url),
+  'utf8',
+);
+
+test('meeting drawer header, tabs, and whiteboard toolbars wrap cleanly without horizontal clipping', () => {
+  const headRule = MEETING_CSS.match(/(?:^|\n)\.meeting-slide-head\s*\{([^}]+)\}/);
+  assert.ok(headRule, 'expected .meeting-slide-head rule in src/hud-meeting-reader.css');
+  assert.match(headRule[1], /flex-wrap:\s*wrap\s*;/);
+  assert.doesNotMatch(headRule[1], /flex-wrap:\s*nowrap\s*;/);
+
+  const presenterInlineRule = MEETING_CSS.match(/(?:^|\n)\.meeting-presenter-inline\s*\{([^}]+)\}/);
+  assert.ok(
+    presenterInlineRule,
+    'expected .meeting-presenter-inline rule in src/hud-meeting-reader.css',
+  );
+  assert.match(presenterInlineRule[1], /min-width:\s*var\(--target-min\)\s*;/);
+  assert.match(presenterInlineRule[1], /min-height:\s*var\(--target-min\)\s*;/);
+
   const barRule = MEETING_CSS.match(/(?:^|\n)\.meeting-tools-bar\s*\{([^}]+)\}/);
   assert.ok(barRule, 'expected .meeting-tools-bar rule in src/hud-meeting-reader.css');
-  assert.match(barRule[1], /overflow-x:\s*auto\s*;/);
-  assert.match(barRule[1], /scrollbar-width:\s*none\s*;/);
+  assert.match(barRule[1], /flex-wrap:\s*wrap\s*;/);
+  assert.match(barRule[1], /overflow:\s*visible\s*;/);
   assert.match(barRule[1], /max-width:\s*100%\s*;/);
-
-  for (const state of ['right', 'left', 'both']) {
-    const fadeRule = MEETING_CSS.match(
-      new RegExp(`\\.meeting-tools-bar\\[data-overflow-fade="${state}"\\]\\s*\\{([^}]+)\\}`),
-    );
-    assert.ok(fadeRule, `expected .meeting-tools-bar[data-overflow-fade="${state}"] mask rule`);
-    assert.match(fadeRule[1], /mask-image:\s*linear-gradient\(/);
-  }
+  assert.doesNotMatch(barRule[1], /flex-wrap:\s*nowrap\s*;/);
+  assert.doesNotMatch(barRule[1], /overflow-x:\s*auto\s*;/);
+  assert.doesNotMatch(barRule[1], /touch-action:\s*pan-x\s*;/);
+  assert.doesNotMatch(barRule[1], /scrollbar-width:\s*none\s*;/);
 
   const toggleRule = MEETING_CSS.match(/(?:^|\n)\.meeting-section-toggle\s*\{([^}]+)\}/);
   assert.ok(toggleRule, 'expected .meeting-section-toggle rule in src/hud-meeting-reader.css');
   assert.match(toggleRule[1], /flex:\s*1 0 auto\s*;/);
+  assert.match(toggleRule[1], /min-width:\s*var\(--target-min\)\s*;/);
+  assert.match(toggleRule[1], /min-height:\s*var\(--target-min\)\s*;/);
+  assert.match(toggleRule[1], /max-width:\s*100%\s*;/);
+
+  const baseBoardRowRule = BOARD_CSS.match(
+    /\.meeting-board-tools,\s*\.meeting-board-colors,\s*\.meeting-board-actions\s*\{([^}]+)\}/,
+  );
+  assert.ok(
+    baseBoardRowRule,
+    'expected shared .meeting-board-tools/.meeting-board-colors/.meeting-board-actions rule',
+  );
+  assert.match(baseBoardRowRule[1], /flex-wrap:\s*wrap\s*;/);
+});
+
+test('meeting drawer and whiteboard @media (max-width: 650px) preserve calc(100vw - 24px) width and wrapping', () => {
+  const desktopBoardWidthIdx = MEETING_CSS.indexOf(
+    '.meeting-slide-reader:has(#meeting-board-body:not([hidden])) {',
+  );
+  const mobileMeeting650Idx = MEETING_CSS.indexOf('@media (max-width: 650px)');
+  assert.ok(
+    desktopBoardWidthIdx > 0 && mobileMeeting650Idx > desktopBoardWidthIdx,
+    'expected desktop whiteboard drawer width rule to appear before @media (max-width: 650px)',
+  );
+
+  const mobileMeeting650Block = MEETING_CSS.match(/@media \(max-width: 650px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(mobileMeeting650Block, 'expected @media (max-width: 650px) in hud-meeting-reader.css');
+  assert.match(
+    mobileMeeting650Block[1],
+    /\.meeting-slide-reader\s*\{[^}]*width:\s*min\(362px,\s*calc\(100vw - 24px\)\)\s*;/,
+  );
+  assert.match(
+    mobileMeeting650Block[1],
+    /\.meeting-slide-reader:has\(#meeting-board-body:not\(\[hidden\]\)\)\s*\{[^}]*calc\(100vw - 24px\)/,
+  );
+  assert.doesNotMatch(mobileMeeting650Block[1], /flex-wrap:\s*nowrap/);
+
+  const mobileBoard650Block = BOARD_CSS.match(/@media \(max-width: 650px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(
+    mobileBoard650Block,
+    'expected @media (max-width: 650px) in meeting-whiteboard-tool.css',
+  );
+  assert.doesNotMatch(mobileBoard650Block[1], /flex-wrap:\s*nowrap/);
+  assert.doesNotMatch(mobileBoard650Block[1], /overflow-x:\s*auto/);
+  assert.doesNotMatch(mobileBoard650Block[1], /touch-action:\s*pan-x/);
+  assert.doesNotMatch(mobileBoard650Block[1], /scrollbar-width:\s*none/);
+  assert.doesNotMatch(
+    mobileBoard650Block[1],
+    /\.meeting-board-tools\s*>\s*\*,\s*\.meeting-board-actions\s*>\s*\*/,
+  );
 });
 
 test('hud-meeting-reader.css protects board and screen stage heights and overrides coarse .hud-top caps', () => {
