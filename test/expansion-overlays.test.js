@@ -3515,6 +3515,7 @@ test('all 6 trolley-infill-station overlays align stair treads within +/-0.10m, 
     let totalFarTowerHits = 0;
     let totalTowerCaps = 0;
     let totalAbuttingSeams = 0;
+    let totalLandingTreadSeams = 0;
     const raycaster = new THREE.Raycaster();
     const rayMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 
@@ -3532,6 +3533,7 @@ test('all 6 trolley-infill-station overlays align stair treads within +/-0.10m, 
 
       // 1. Every flight has rise-derived step count (<= 0.20m riser) and treads within +/-0.10m of walkable ramp
       const stoneInsts = built.instances.filter((i) => i.material.key === 'stone');
+      const stationTreads = [];
       for (let fi = 0; fi < (def.flights ?? []).length; fi++) {
         totalFlights += 1;
         const [fx0, fx1, fn0, fn1, hStart, hEnd, axisRaw] = def.flights[fi];
@@ -3557,6 +3559,7 @@ test('all 6 trolley-infill-station overlays align stair treads within +/-0.10m, 
             );
           });
         const minRiseSteps = Math.ceil(Math.abs(dh) / 0.2);
+        stationTreads.push(...treads);
         assert.ok(
           treads.length >= minRiseSteps,
           `${def.id} flight[${fi}]: expected >= ${minRiseSteps} steps for rise=${Math.abs(dh).toFixed(2)}m, got ${treads.length}`,
@@ -3688,6 +3691,29 @@ test('all 6 trolley-infill-station overlays align stair treads within +/-0.10m, 
             `${def.id}: abutting landing curb top (${landCurb.max.y.toFixed(3)}) must sit cleanly below deck curb bottom (${deckCurb.min.y.toFixed(3)})`,
           );
         }
+        for (const tread of stationTreads) {
+          const treadOvX =
+            Math.min(landCurb.max.x, tread.max.x) - Math.max(landCurb.min.x, tread.min.x);
+          const treadOvZ =
+            Math.min(landCurb.max.z, tread.max.z) - Math.max(landCurb.min.z, tread.min.z);
+          if (treadOvX > 1e-4 && treadOvZ > 1e-4 && Math.abs(landCurb.max.y - tread.max.y) < 0.5) {
+            totalLandingTreadSeams += 1;
+            for (const [curbFace, curbY] of [
+              ['bottom', landCurb.min.y],
+              ['top', landCurb.max.y],
+            ]) {
+              for (const [treadFace, treadY] of [
+                ['bottom', tread.min.y],
+                ['top', tread.max.y],
+              ]) {
+                assert.ok(
+                  Math.abs(curbY - treadY) >= 0.01 - 1e-5,
+                  `${def.id}: landing curb ${curbFace} (${curbY.toFixed(4)}) and abutting stair tread ${treadFace} (${treadY.toFixed(4)}) must keep >= 0.01m vertical separation`,
+                );
+              }
+            }
+          }
+        }
       }
     }
 
@@ -3697,6 +3723,10 @@ test('all 6 trolley-infill-station overlays align stair treads within +/-0.10m, 
     assert.equal(totalFarTowerHits, 16, 'expected far-LOD raycast hits on all 16 tower pillars');
     assert.equal(totalTowerCaps, 16, 'expected closed stone caps on all 16 tower pillars');
     assert.equal(totalAbuttingSeams, 6, 'expected all 6 deck-to-landing curb seams verified');
+    assert.ok(
+      totalLandingTreadSeams > 0,
+      'expected abutting landing-curb-to-stair-tread seams to be verified',
+    );
 
     // 4. Full production overlay build stays within chunk and shared material budgets
     const fullScene = new THREE.Scene();
