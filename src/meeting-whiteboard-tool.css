@@ -948,33 +948,15 @@
   }
   .meeting-board-tools {
     flex: 1 0 100%;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
     max-width: 100%;
-    touch-action: pan-x;
-    scrollbar-width: none;
-  }
-  .meeting-board-tools::-webkit-scrollbar,
-  .meeting-board-actions::-webkit-scrollbar {
-    display: none;
   }
   .meeting-board-colors {
-    flex: 0 0 auto;
-    flex-wrap: nowrap;
+    flex: 0 1 auto;
+    max-width: 100%;
   }
   .meeting-board-actions {
     flex: 1 1 120px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
     max-width: 100%;
-    touch-action: pan-x;
-    scrollbar-width: none;
-  }
-  .meeting-board-tools > *,
-  .meeting-board-actions > * {
-    flex: 0 0 auto;
   }
   .meeting-board-stage {
     height: clamp(148px, 21dvh, 176px);
