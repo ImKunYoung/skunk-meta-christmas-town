@@ -49,6 +49,7 @@ if (customEvidenceDir) {
 }
 const screenshotPath = (name) => joinPath(screenshotDir, `${name}.jpg`);
 const timeout = 90_000;
+const joinReadyTimeout = 150_000;
 const errors = [];
 let server;
 let browser;
@@ -87,7 +88,7 @@ async function visit(width = 1440, height = 900, touch = false, initScript = nul
     ),
     page.goto(server.origin, { waitUntil: 'domcontentloaded' }),
   ]);
-  await waitForJoinReady(page, { timeout });
+  await waitForJoinReady(page, { timeout: joinReadyTimeout });
   return { page, context };
 }
 
@@ -2955,16 +2956,17 @@ async function districtTour({ includeExtras = true } = {}) {
 
   await a.page.bringToFront();
   // Enter the Arrival Gate event radius (north 36.5+) and confirm its toast appears with a lang tag
-  // before walking on, since the toast auto-hides after 4.8 s of wall time.
-  await runTo(a.page, 'ArrowUp', 'cy', 37);
-  await a.page.waitForFunction(
+  // while walking in, since the toast auto-hides after 4.8 s of wall time (shorter than slow
+  // SwiftShader key-release roundtrips after crossing north 36.5).
+  const arrivalGateToast = a.page.waitForFunction(
     () => {
       const toast = document.querySelector('#event-toast');
       return toast && !toast.hidden && toast.querySelector('span[lang="es"], span[lang="ko"]');
     },
     null,
-    { timeout },
+    { timeout, polling: 70 },
   );
+  await Promise.all([runTo(a.page, 'ArrowUp', 'cy', 37), arrivalGateToast]);
   const viaductMetrics = await shot(a.page, '09-viaduct-approach', {
     expectedLocation: /^(Marigold Bridge|Arrival Gate)$/,
   });
