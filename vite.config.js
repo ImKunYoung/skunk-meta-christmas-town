@@ -452,7 +452,13 @@ function buildPrunedDistrictAsset() {
           npc.floor,
           npc.speed,
         ];
-        if (npc.sound !== undefined) tuple.push(internNpcString(npc.sound));
+        if (npc.sound !== undefined || npc.seatBenchId !== undefined) {
+          tuple.push(npc.sound !== undefined ? internNpcString(npc.sound) : null);
+        }
+        if (npc.seatBenchId !== undefined) {
+          tuple.push(npc.seatBenchId);
+          if (npc.seatSlotIndex !== undefined) tuple.push(npc.seatSlotIndex);
+        }
         return tuple;
       })
     : [];

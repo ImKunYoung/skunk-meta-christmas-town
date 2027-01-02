@@ -3017,8 +3017,39 @@ def populate_npcs_and_path_events(layout):
          [(-304.0, 226.0, 8.1), (-304.0, 238.0, 8.1), (-292.0, 238.0, 8.1), (-292.0, 230.5, 8.1), (-292.0, 238.0, 8.1), (-304.0, 238.0, 8.1)], 8.1, 1.1, 'coffee'),
     ]
 
+    seated_npc_bench_slots = {
+        # Cafe musicians on bistro chairs (single-slot seats)
+        'npc-cafe-marigold-gtr': ('cafe-marigold-patio1', 0),
+        'npc-station-accordion': ('station-bistro-1', 0),
+        # Conference room members on conference chairs (single-slot seats)
+        'npc-meeting-member': ('meeting-consejo-seat-0-0', 0),
+        'npc-sky-meeting-host': ('meeting-mirador-seat-0-0', 0),
+        # Casa parlor & hearth residents on outer slot 1 of 3-slot benches (keeping center slot 0 open for players)
+        'npc-casa-plaza': ('casa-plaza-bench', 1),
+        'npc-casa-belfry': ('casa-belfry-bench', 1),
+        'npc-casa-balcony': ('casa-balcony-bench', 1),
+        'npc-casa-arco-w': ('casa-arco-oeste-bench', 1),
+        'npc-casa-w5-parlor': ('casa-w5-parlor-bench', 1),
+        'npc-casa-e5-study': ('casa-e5-study-bench', 1),
+        'npc-casa-e4-hearth': ('casa-e4-hearth-bench', 1),
+        'npc-casa-w6-hearth': ('casa-w6-hearth-bench', 1),
+        'npc-casa-e6-hearth': ('casa-e6-hearth-bench', 1),
+        'npc-casa-linternas-hearth': ('casa-linternas-hearth-bench', 1),
+        'npc-casa-acantilado-n-hearth': ('casa-acantilado-n-bench', 1),
+        'npc-casa-arco-e-hearth': ('casa-arco-e-hearth-bench', 1),
+        'npc-casa-reloj-hearth': ('casa-reloj-hearth-bench', 1),
+        'npc-casa-w2-hearth': ('casa-w2-hearth-bench', 1),
+        'npc-casa-e2-hearth': ('casa-e2-hearth-bench', 1),
+        'npc-casa-alebrijes-hearth': ('casa-alebrijes-hearth-bench', 1),
+        'npc-casa-panteon-hearth': ('casa-panteon-hearth-bench', 1),
+    }
+
     for rec in npc_defs:
-        layout.add_npc(*rec)
+        seat_info = seated_npc_bench_slots.get(rec[0])
+        if seat_info is not None:
+            layout.add_npc(*rec, seat_bench_id=seat_info[0], seat_slot_index=seat_info[1])
+        else:
+            layout.add_npc(*rec)
 
     # Zero-GLB Micro-Expansion Spots: Plazas & Flagship Casas (PR #576)
     expansion_spot_defs = [

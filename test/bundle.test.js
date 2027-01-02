@@ -978,6 +978,8 @@ test('production build emits a pruned district JSON asset and excludes district.
         npc.path,
         orig.path.map((pt) => pt.map((v) => round2(v))),
       );
+      assert.equal(npc.seatBenchId, orig.seatBenchId);
+      assert.equal(npc.seatSlotIndex, orig.seatSlotIndex);
       assert.equal(Object.hasOwn(npc, 'role'), false, `npc ${npc.id} must omit inline role`);
       assert.equal(Object.hasOwn(npc, 'lines'), false, `npc ${npc.id} must omit inline lines`);
     }
