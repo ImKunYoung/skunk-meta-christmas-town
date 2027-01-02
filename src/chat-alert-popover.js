@@ -22,7 +22,7 @@ export const CHAT_ALERT_POPOVER_HTML = `<div id="chat-alert-popover" class="chat
           <span class="chat-alert-row-label" data-i18n="chat.tabRoom">Room</span>
           <svg class="chat-alert-row-muted-icon" viewBox="0 0 24 24" aria-hidden="true" hidden><use href="#icon-bell"/><path d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
         </span>
-        <span class="chat-alert-row-note" data-i18n="chat.alertMentionsNote" hidden>Mentions still chime</span>
+        <span id="chat-alert-note-room" class="chat-alert-row-note" data-i18n="chat.alertMentionsNote" hidden>Mentions still chime</span>
       </div>
       <button type="button" id="chat-alert-switch-room" class="chat-alert-switch" role="switch" aria-checked="true" data-alert-switch="room" aria-label="Room" data-i18n-aria-label="chat.tabRoom"><span class="chat-alert-switch-knob" aria-hidden="true"></span></button>
     </div>
@@ -32,7 +32,7 @@ export const CHAT_ALERT_POPOVER_HTML = `<div id="chat-alert-popover" class="chat
           <span class="chat-alert-row-label" data-i18n="chat.tabNearby">Nearby</span>
           <svg class="chat-alert-row-muted-icon" viewBox="0 0 24 24" aria-hidden="true" hidden><use href="#icon-bell"/><path d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
         </span>
-        <span class="chat-alert-row-note" data-i18n="chat.alertMentionsNote" hidden>Mentions still chime</span>
+        <span id="chat-alert-note-nearby" class="chat-alert-row-note" data-i18n="chat.alertMentionsNote" hidden>Mentions still chime</span>
       </div>
       <button type="button" id="chat-alert-switch-nearby" class="chat-alert-switch" role="switch" aria-checked="true" data-alert-switch="nearby" aria-label="Nearby" data-i18n-aria-label="chat.tabNearby"><span class="chat-alert-switch-knob" aria-hidden="true"></span></button>
     </div>
@@ -128,6 +128,7 @@ export function createChatAlertPopoverController({
       const channelMuted = Boolean(state[ch.id]);
       const channelOn = !channelMuted;
       const labelText = t(ch.labelKey);
+      const showNote = Boolean(ch.note && globalOn && channelMuted);
       if (ch.label) ch.label.textContent = labelText;
       if (ch.row) {
         ch.row.classList?.toggle?.('is-muted', channelMuted || !globalOn);
@@ -138,12 +139,17 @@ export function createChatAlertPopoverController({
       }
       if (ch.note) {
         ch.note.textContent = t(ch.noteKey);
-        ch.note.hidden = !(globalOn && channelMuted);
+        ch.note.hidden = !showNote;
       }
       if (ch.toggle) {
         ch.toggle.setAttribute?.('aria-checked', String(globalOn && channelOn));
         ch.toggle.setAttribute?.('aria-label', labelText);
         ch.toggle.disabled = !globalOn;
+        if (showNote && ch.note?.id) {
+          ch.toggle.setAttribute?.('aria-describedby', ch.note.id);
+        } else {
+          ch.toggle.removeAttribute?.('aria-describedby');
+        }
       }
     }
     const mutedDmCount = Array.isArray(state.dmPartners) ? state.dmPartners.length : 0;

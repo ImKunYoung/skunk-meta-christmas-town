@@ -250,7 +250,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 <header>
 <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread reflow-pill" hidden>0</span></h2>
 <div class="chat-header-actions">
-<button type="button" class="chat-alert-toggle target-min" id="chat-alert-toggle" aria-haspopup="dialog" aria-expanded="false" data-state="on" aria-label="Chat alerts" data-i18n-aria-label="chat.alertAria" title="Chat alerts on" data-i18n-title="chat.alertOnTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="chat-alert-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+<button type="button" class="chat-alert-toggle target-min" id="chat-alert-toggle" aria-haspopup="dialog" aria-expanded="false" data-state="on" aria-label="Chat alerts on" data-i18n-aria-label="chat.alertOnTitle" title="Chat alerts on" data-i18n-title="chat.alertOnTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="chat-alert-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
 <button type="button" class="collapse target-min" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
 </div>
 </header>

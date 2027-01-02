@@ -486,6 +486,8 @@ export function createChatMuteUiController({
   persistMutes,
   onSyncUi,
   releaseHudFocus,
+  loadPopover = () =>
+    Promise.all([import('./chat-alert-popover.css'), import('./chat-alert-popover.js')]),
 } = {}) {
   let popoverCtrl = null;
   let pendingOpen = false;
@@ -493,38 +495,44 @@ export function createChatMuteUiController({
 
   const ensurePopover = createDeferredLoader(
     () =>
-      Promise.all([import('./chat-alert-popover.css'), import('./chat-alert-popover.js')]).then(
-        ([, { mountChatAlertPopover, createChatAlertPopoverController }]) => {
-          if (!popoverCtrl) {
-            const root = mountChatAlertPopover(chatAlertToggle?.closest?.('header'), doc);
-            popoverCtrl = createChatAlertPopoverController({
-              popover: root,
-              t,
-              getState: () => ({ enabled: getChatAlertsEnabled(), ...chatChannels.getMuteState() }),
-              onToggleGlobal: (next) =>
-                setChatAlertsEnabled(next, { persist: true, announce: true }),
-              onToggleChannel: (ch, next) =>
-                setChannelMuted(ch, next, { persist: true, announce: true }),
-              onClearMutedDms: () => clearMutedDmPartners({ announce: true }),
-            });
-            if (overlay) {
-              if (typeof overlay.setElement === 'function') {
-                overlay.setElement(root);
-              } else {
-                overlay.element = root;
-              }
+      loadPopover().then(([, { mountChatAlertPopover, createChatAlertPopoverController }]) => {
+        if (!popoverCtrl) {
+          const root = mountChatAlertPopover(chatAlertToggle?.closest?.('header'), doc);
+          popoverCtrl = createChatAlertPopoverController({
+            popover: root,
+            t,
+            getState: () => ({ enabled: getChatAlertsEnabled(), ...chatChannels.getMuteState() }),
+            onToggleGlobal: (next) => setChatAlertsEnabled(next, { persist: true, announce: true }),
+            onToggleChannel: (ch, next) =>
+              setChannelMuted(ch, next, { persist: true, announce: true }),
+            onClearMutedDms: () => clearMutedDmPartners({ announce: true }),
+          });
+          if (overlay) {
+            if (typeof overlay.setElement === 'function') {
+              overlay.setElement(root);
+            } else {
+              overlay.element = root;
             }
-            if (root?.id) chatAlertToggle?.setAttribute('aria-controls', root.id);
           }
-          return popoverCtrl;
-        },
-      ),
-    { fallback: null, logLabel: 'chat alert popover' },
+          if (root?.id) chatAlertToggle?.setAttribute('aria-controls', root.id);
+        }
+        return popoverCtrl;
+      }),
+    {
+      fallback: null,
+      triggers: chatAlertToggle ? [chatAlertToggle] : [],
+      logLabel: 'chat alert popover',
+      onError() {
+        pendingOpen = false;
+        overlayManager?.syncExpandedState?.('chat-alert-popover', false);
+      },
+    },
   );
 
   const overlay = overlayManager?.register?.('chat-alert-popover', {
     element: null,
     trigger: chatAlertToggle,
+    expandedTriggers: chatAlertToggle ? [chatAlertToggle] : [],
     isOpen: () => Boolean(pendingOpen || popoverCtrl?.isOpen?.()),
     open: () => {
       if (popoverCtrl) {
@@ -534,15 +542,20 @@ export function createChatMuteUiController({
         void ensurePopover().then((ctrl) => {
           if (!pendingOpen) return;
           pendingOpen = false;
-          ctrl?.open();
+          if (!ctrl) {
+            overlayManager?.syncExpandedState?.('chat-alert-popover', false);
+            return;
+          }
+          ctrl.open();
+          overlayManager?.syncExpandedState?.('chat-alert-popover', true);
         });
       }
-      overlayManager.syncExpandedState('chat-alert-popover', true);
+      overlayManager?.syncExpandedState?.('chat-alert-popover', true);
     },
     close: () => {
       pendingOpen = false;
       popoverCtrl?.close?.();
-      overlayManager.syncExpandedState('chat-alert-popover', false);
+      overlayManager?.syncExpandedState?.('chat-alert-popover', false);
     },
   });
 
@@ -592,14 +605,15 @@ export function createChatMuteUiController({
     if (!chatAlertToggle) return;
     const enabled = Boolean(getChatAlertsEnabled());
     const state = !enabled ? 'off' : chatChannels.hasAnyMuted() ? 'partial' : 'on';
-    chatAlertToggle.dataset.state = state;
-    chatAlertToggle.setAttribute('aria-label', t('chat.alertAria'));
-    chatAlertToggle.title =
+    const label =
       state === 'off'
         ? t('chat.alertOffTitle')
         : state === 'partial'
           ? t('chat.alertPartialTitle')
           : t('chat.alertOnTitle');
+    chatAlertToggle.dataset.state = state;
+    chatAlertToggle.setAttribute('aria-label', label);
+    chatAlertToggle.title = label;
     popoverCtrl?.sync?.();
   }
 

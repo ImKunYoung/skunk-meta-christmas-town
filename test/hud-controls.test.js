@@ -2187,7 +2187,7 @@ test('photo mode keyboard exit restores savedOpener when #photo-toggle is hidden
   assert.equal(focusWorldCount, worldFocusBefore + 1);
 });
 
-test('chat-alert-toggle acts as a dialog popover trigger with on/partial/off states and stable localized aria-label', async () => {
+test('chat-alert-toggle acts as a dialog popover trigger with on/partial/off states and localized state aria-label', async () => {
   const html =
     readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
     readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
@@ -2197,8 +2197,8 @@ test('chat-alert-toggle acts as a dialog popover trigger with on/partial/off sta
 
   const btnMatch = html.match(/<button\b[^>]*id="chat-alert-toggle"[^>]*>/);
   assert.ok(btnMatch, 'Expected #chat-alert-toggle in index.html');
-  assert.match(btnMatch[0], /\baria-label="Chat alerts"/);
-  assert.match(btnMatch[0], /\bdata-i18n-aria-label="chat\.alertAria"/);
+  assert.match(btnMatch[0], /\baria-label="Chat alerts on"/);
+  assert.match(btnMatch[0], /\bdata-i18n-aria-label="chat\.alertOnTitle"/);
   assert.match(btnMatch[0], /\baria-haspopup="dialog"/);
   assert.match(btnMatch[0], /\baria-expanded="false"/);
   assert.match(hudSrc, /overlayManager\.toggle\('chat-alert-popover'/);
@@ -2233,16 +2233,14 @@ test('chat-alert-toggle acts as a dialog popover trigger with on/partial/off sta
       persistMutes: (state) => saved.push(state),
     });
 
-    const expectedAria = t('chat.alertAria', null, locale);
-
     ctrl.syncAlertButton();
     assert.equal(button.dataset.state, 'on');
-    assert.equal(button.getAttribute('aria-label'), expectedAria);
+    assert.equal(button.getAttribute('aria-label'), t('chat.alertOnTitle', null, locale));
     assert.equal(button.title, t('chat.alertOnTitle', null, locale));
 
     ctrl.setChannelMuted('room', true, { announce: false });
     assert.equal(button.dataset.state, 'partial');
-    assert.equal(button.getAttribute('aria-label'), expectedAria);
+    assert.equal(button.getAttribute('aria-label'), t('chat.alertPartialTitle', null, locale));
     assert.equal(button.title, t('chat.alertPartialTitle', null, locale));
     assert.equal(saved.length, 1);
     assert.equal(saved[0].room, true);
@@ -2250,11 +2248,330 @@ test('chat-alert-toggle acts as a dialog popover trigger with on/partial/off sta
     globalEnabled = false;
     ctrl.syncAlertButton();
     assert.equal(button.dataset.state, 'off');
-    assert.equal(button.getAttribute('aria-label'), expectedAria);
+    assert.equal(button.getAttribute('aria-label'), t('chat.alertOffTitle', null, locale));
     assert.equal(button.title, t('chat.alertOffTitle', null, locale));
     // Saved per-channel mute flags remain intact when global alerts turn off
     assert.equal(store.isChannelMuted('room'), true);
   }
+});
+
+test('chat-alert-popover syncs aria-expanded on open, close, close-while-loading, load failure, and null fallback', async () => {
+  const { createChatMuteUiController } = await import('../src/hud-deferred-ui.js');
+  const { createChatChannelStore } = await import('../src/chat-channels.js');
+
+  function makeToggle() {
+    const attrs = new Map([['aria-expanded', 'false']]);
+    return {
+      isConnected: true,
+      dataset: {},
+      title: '',
+      closest() {
+        return null;
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+    };
+  }
+
+  async function flushMicrotasks() {
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve();
+    }
+  }
+
+  // 1. Open and close sync aria-expanded and aria-busy through overlayManager
+  {
+    const button = makeToggle();
+    const overlayManager = createHudOverlayManager({ doc: null });
+    let resolveLoad;
+    let popoverOpen = false;
+    let openCalls = 0;
+    let closeCalls = 0;
+    createChatMuteUiController({
+      chatAlertToggle: button,
+      chatChannels: createChatChannelStore(),
+      overlayManager,
+      t: (key) => t(key, null, 'en'),
+      getChatTabLabel: (id) => id,
+      getChatAlertsEnabled: () => true,
+      setChatAlertsEnabled: () => {},
+      persistMutes: () => {},
+      loadPopover: () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        }),
+    });
+
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    overlayManager.open('chat-alert-popover');
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(button.getAttribute('aria-busy'), 'true');
+    assert.equal(overlayManager.getOpenId(), 'chat-alert-popover');
+
+    resolveLoad([
+      null,
+      {
+        mountChatAlertPopover: () => ({ id: 'chat-alert-popover' }),
+        createChatAlertPopoverController: () => ({
+          isOpen: () => popoverOpen,
+          open: () => {
+            openCalls += 1;
+            popoverOpen = true;
+          },
+          close: () => {
+            closeCalls += 1;
+            popoverOpen = false;
+          },
+          sync: () => {},
+        }),
+      },
+    ]);
+    await flushMicrotasks();
+
+    assert.equal(openCalls, 1);
+    assert.equal(button.getAttribute('aria-busy'), null);
+    assert.equal(button.getAttribute('aria-controls'), 'chat-alert-popover');
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(overlayManager.getOpenId(), 'chat-alert-popover');
+
+    overlayManager.close('chat-alert-popover');
+    assert.equal(closeCalls, 1);
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(overlayManager.getOpenId(), null);
+  }
+
+  // 2. Closing while ensurePopover() is pending clears pendingOpen and keeps aria-expanded="false"
+  {
+    const button = makeToggle();
+    const overlayManager = createHudOverlayManager({ doc: null });
+    let resolveLoad;
+    let openCalls = 0;
+    createChatMuteUiController({
+      chatAlertToggle: button,
+      chatChannels: createChatChannelStore(),
+      overlayManager,
+      t: (key) => t(key, null, 'en'),
+      getChatTabLabel: (id) => id,
+      getChatAlertsEnabled: () => true,
+      setChatAlertsEnabled: () => {},
+      persistMutes: () => {},
+      loadPopover: () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        }),
+    });
+
+    overlayManager.open('chat-alert-popover');
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    overlayManager.close('chat-alert-popover');
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+
+    resolveLoad([
+      null,
+      {
+        mountChatAlertPopover: () => ({ id: 'chat-alert-popover' }),
+        createChatAlertPopoverController: () => ({
+          isOpen: () => false,
+          open: () => {
+            openCalls += 1;
+          },
+          close: () => {},
+          sync: () => {},
+        }),
+      },
+    ]);
+    await flushMicrotasks();
+
+    assert.equal(openCalls, 0);
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(overlayManager.getOpenId(), null);
+  }
+
+  // 3. Dynamic import rejection resets pendingOpen, aria-busy, and aria-expanded="false"
+  {
+    const button = makeToggle();
+    const overlayManager = createHudOverlayManager({ doc: null });
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      createChatMuteUiController({
+        chatAlertToggle: button,
+        chatChannels: createChatChannelStore(),
+        overlayManager,
+        t: (key) => t(key, null, 'en'),
+        getChatTabLabel: (id) => id,
+        getChatAlertsEnabled: () => true,
+        setChatAlertsEnabled: () => {},
+        persistMutes: () => {},
+        loadPopover: () => Promise.reject(new Error('chunk load failed')),
+      });
+
+      overlayManager.open('chat-alert-popover');
+      assert.equal(button.getAttribute('aria-expanded'), 'true');
+      await flushMicrotasks();
+
+      assert.equal(button.getAttribute('aria-expanded'), 'false');
+      assert.equal(button.getAttribute('aria-busy'), null);
+      assert.equal(overlayManager.getOpenId(), null);
+    } finally {
+      console.error = origError;
+    }
+  }
+
+  // 4. Null mount/controller fallback resets pendingOpen and aria-expanded="false"
+  {
+    const button = makeToggle();
+    const overlayManager = createHudOverlayManager({ doc: null });
+    createChatMuteUiController({
+      chatAlertToggle: button,
+      chatChannels: createChatChannelStore(),
+      overlayManager,
+      t: (key) => t(key, null, 'en'),
+      getChatTabLabel: (id) => id,
+      getChatAlertsEnabled: () => true,
+      setChatAlertsEnabled: () => {},
+      persistMutes: () => {},
+      loadPopover: () =>
+        Promise.resolve([
+          null,
+          {
+            mountChatAlertPopover: () => null,
+            createChatAlertPopoverController: ({ popover }) => (popover ? {} : null),
+          },
+        ]),
+    });
+
+    overlayManager.open('chat-alert-popover');
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    await flushMicrotasks();
+
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(overlayManager.getOpenId(), null);
+  }
+});
+
+test('chat-alert-popover links Room and Nearby switches to mention notes via aria-describedby only while visible', async () => {
+  const { CHAT_ALERT_POPOVER_HTML, createChatAlertPopoverController } = await import(
+    '../src/chat-alert-popover.js'
+  );
+
+  assert.match(
+    CHAT_ALERT_POPOVER_HTML,
+    /<span id="chat-alert-note-room" class="chat-alert-row-note"/,
+  );
+  assert.match(
+    CHAT_ALERT_POPOVER_HTML,
+    /<span id="chat-alert-note-nearby" class="chat-alert-row-note"/,
+  );
+
+  function makeEl(id = '') {
+    const attrs = new Map();
+    const classes = new Set();
+    return {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      dataset: {},
+      style: {},
+      classList: {
+        toggle(name, force) {
+          if (force) classes.add(name);
+          else classes.delete(name);
+        },
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+    };
+  }
+
+  const root = makeEl('chat-alert-popover');
+  const channels = new Map();
+  for (const id of ['room', 'nearby', 'dm']) {
+    channels.set(id, {
+      row: makeEl(),
+      label: makeEl(),
+      icon: makeEl(),
+      note: id === 'dm' ? null : makeEl(`chat-alert-note-${id}`),
+      toggle: makeEl(`chat-alert-switch-${id}`),
+    });
+  }
+  root.querySelector = (selector) => {
+    for (const [id, ch] of channels) {
+      if (selector === `[data-alert-row="${id}"]`) return ch.row;
+      if (selector === `[data-alert-row="${id}"] .chat-alert-row-label`) return ch.label;
+      if (selector === `[data-alert-row="${id}"] .chat-alert-row-muted-icon`) return ch.icon;
+      if (selector === `[data-alert-row="${id}"] .chat-alert-row-note`) return ch.note;
+      if (selector === `[data-alert-switch="${id}"]`) return ch.toggle;
+    }
+    return null;
+  };
+
+  const state = { enabled: true, room: false, nearby: false, dm: false, dmPartners: [] };
+  const ctrl = createChatAlertPopoverController({
+    popover: root,
+    t: (key) => t(key, null, 'en'),
+    getState: () => state,
+  });
+
+  const room = channels.get('room');
+  const nearby = channels.get('nearby');
+  const dm = channels.get('dm');
+
+  // Unmuted: notes hidden, no aria-describedby
+  assert.equal(room.note.hidden, true);
+  assert.equal(nearby.note.hidden, true);
+  assert.equal(room.toggle.getAttribute('aria-describedby'), null);
+  assert.equal(nearby.toggle.getAttribute('aria-describedby'), null);
+  assert.equal(dm.toggle.getAttribute('aria-describedby'), null);
+
+  // Room muted with global alerts on
+  state.room = true;
+  ctrl.sync();
+  assert.equal(room.note.hidden, false);
+  assert.equal(room.toggle.getAttribute('aria-describedby'), 'chat-alert-note-room');
+  assert.equal(nearby.note.hidden, true);
+  assert.equal(nearby.toggle.getAttribute('aria-describedby'), null);
+  assert.equal(dm.toggle.getAttribute('aria-describedby'), null);
+
+  // Nearby also muted with global alerts on
+  state.nearby = true;
+  ctrl.sync();
+  assert.equal(nearby.note.hidden, false);
+  assert.equal(nearby.toggle.getAttribute('aria-describedby'), 'chat-alert-note-nearby');
+
+  // Global alerts off hides notes and removes aria-describedby even though channels stay muted
+  state.enabled = false;
+  ctrl.sync();
+  assert.equal(room.note.hidden, true);
+  assert.equal(nearby.note.hidden, true);
+  assert.equal(room.toggle.getAttribute('aria-describedby'), null);
+  assert.equal(nearby.toggle.getAttribute('aria-describedby'), null);
+
+  // Global alerts back on restores notes and aria-describedby; unmuting Room clears Room only
+  state.enabled = true;
+  state.room = false;
+  ctrl.sync();
+  assert.equal(room.note.hidden, true);
+  assert.equal(room.toggle.getAttribute('aria-describedby'), null);
+  assert.equal(nearby.note.hidden, false);
+  assert.equal(nearby.toggle.getAttribute('aria-describedby'), 'chat-alert-note-nearby');
+
+  ctrl.destroy();
 });
 
 test('updateRaiseHandUI routes #raise-hand-btn and #photo-raise-hand through syncToggleButton with static EN and KO names', () => {
