@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
 import { applySharedCityPbrToMaterial } from './city-pbr.js';
 import { applyContactAoEdgeWearShader } from './contact-ao-edge-wear.js';
+import { wrapDistrictRuntimeWithOverlayEffect } from './district-overlay-effect-runtime.js';
 import { GRAPHICS_PRESETS, scaleParticleCount } from './graphics.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
@@ -1664,99 +1665,18 @@ export function buildWizardingVillageRuntime(
 ) {
   const village = buildWizardingVillageModules(scene, moduleDefs, { cellSize, ...options });
   const atmosphere = createWizardingAtmosphere(moduleDefs);
-  atmosphere.setScale(pointScale);
-  atmosphere.setDensity(particleDensity);
-  scene.add(atmosphere.group);
 
-  let hasLodCamera = false;
-  const cachedLodCamera = { x: 0, z: 0 };
-  let cachedCullDistance;
-  const atmosphereUpdateOpts = {
-    reducedMotion: false,
-    cameraPosition: null,
-    cullDistance: undefined,
-  };
-
-  function resolveOverlayCullDistance(graphicsSettings) {
-    if (typeof graphicsSettings === 'number' && Number.isFinite(graphicsSettings)) {
-      return graphicsSettings;
-    }
-    if (typeof graphicsSettings === 'string') {
-      return (GRAPHICS_PRESETS[graphicsSettings] ?? GRAPHICS_PRESETS.high).overlayCullDistance;
-    }
-    if (graphicsSettings && typeof graphicsSettings === 'object') {
-      if (Number.isFinite(graphicsSettings.overlayCullDistance)) {
-        return graphicsSettings.overlayCullDistance;
-      }
-      if (typeof graphicsSettings.preset === 'string') {
-        return (GRAPHICS_PRESETS[graphicsSettings.preset] ?? GRAPHICS_PRESETS.high)
-          .overlayCullDistance;
-      }
-    }
-    return undefined;
-  }
-
-  return {
-    ...village,
-    mount(defs) {
-      const count = village.mount(defs);
-      atmosphere.syncZones(defs);
-      return count;
+  return wrapDistrictRuntimeWithOverlayEffect({
+    scene,
+    runtime: village,
+    effect: atmosphere,
+    pointScale,
+    particleDensity,
+    methodNames: {
+      setScale: 'setAtmosphereScale',
+      setDensity: 'setAtmosphereDensity',
+      update: 'updateAtmosphere',
+      getStats: 'getAtmosphereStats',
     },
-    updateLod(cameraPosition, graphicsSettings, opts) {
-      if (
-        cameraPosition &&
-        Number.isFinite(cameraPosition.x) &&
-        Number.isFinite(cameraPosition.z)
-      ) {
-        cachedLodCamera.x = cameraPosition.x;
-        cachedLodCamera.z = cameraPosition.z;
-        hasLodCamera = true;
-      }
-      const nextCull = resolveOverlayCullDistance(graphicsSettings);
-      if (nextCull !== undefined) {
-        cachedCullDistance = nextCull;
-      }
-      return village.updateLod(cameraPosition, graphicsSettings, opts);
-    },
-    setAtmosphereScale(scale) {
-      atmosphere.setScale(scale);
-    },
-    setAtmosphereDensity(density) {
-      atmosphere.setDensity(density);
-    },
-    updateAtmosphere(elapsed, opts, cameraPosition, graphicsSettings) {
-      if (typeof opts === 'boolean' || opts == null) {
-        atmosphereUpdateOpts.reducedMotion = Boolean(opts);
-        atmosphereUpdateOpts.cameraPosition =
-          cameraPosition ?? (hasLodCamera ? cachedLodCamera : null);
-        const explicitCull = resolveOverlayCullDistance(graphicsSettings);
-        atmosphereUpdateOpts.cullDistance =
-          explicitCull !== undefined ? explicitCull : cachedCullDistance;
-        atmosphere.update(elapsed, atmosphereUpdateOpts);
-        return;
-      }
-      if (cameraPosition !== undefined || graphicsSettings !== undefined) {
-        atmosphereUpdateOpts.reducedMotion = Boolean(opts.reducedMotion);
-        atmosphereUpdateOpts.cameraPosition = opts.cameraPosition ?? cameraPosition ?? null;
-        const explicitCull =
-          opts.cullDistance !== undefined
-            ? opts.cullDistance
-            : resolveOverlayCullDistance(graphicsSettings);
-        atmosphereUpdateOpts.cullDistance =
-          explicitCull !== undefined ? explicitCull : cachedCullDistance;
-        atmosphere.update(elapsed, atmosphereUpdateOpts);
-        return;
-      }
-      atmosphere.update(elapsed, opts);
-    },
-    getAtmosphereStats() {
-      return atmosphere.getStats();
-    },
-    dispose() {
-      scene.remove(atmosphere.group);
-      atmosphere.dispose();
-      village.dispose();
-    },
-  };
+  });
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createInstanceCollector, parseHexColor } from './batched-mesh-utils.js';
 import { applySharedCityPbrToMaterial } from './city-pbr.js';
 import { applyContactAoEdgeWearShader } from './contact-ao-edge-wear.js';
+import { wrapDistrictRuntimeWithOverlayEffect } from './district-overlay-effect-runtime.js';
 import { createGothicHallCandles } from './gothic-hall-candles.js';
 import { GRAPHICS_PRESETS } from './graphics.js';
 import { createSpatialBatchedRuntime } from './spatial-batched-runtime.js';
@@ -2958,98 +2959,18 @@ export function buildGothicCastleRuntime(
     ...castleOptions,
   });
   const candles = createGothicHallCandles(moduleDefs);
-  candles.setScale(pointScale);
-  candles.setDensity(particleDensity);
-  scene.add(candles.group);
 
-  let hasLodCamera = false;
-  const cachedLodCamera = { x: 0, z: 0 };
-  let cachedCullDistance;
-  const candleUpdateOpts = {
-    reducedMotion: false,
-    cameraPosition: null,
-    cullDistance: undefined,
-  };
-
-  function resolveOverlayCullDistance(graphicsSettings) {
-    if (typeof graphicsSettings === 'number' && Number.isFinite(graphicsSettings)) {
-      return graphicsSettings;
-    }
-    if (typeof graphicsSettings === 'string') {
-      return (GRAPHICS_PRESETS[graphicsSettings] ?? GRAPHICS_PRESETS.high).overlayCullDistance;
-    }
-    if (graphicsSettings && typeof graphicsSettings === 'object') {
-      if (Number.isFinite(graphicsSettings.overlayCullDistance)) {
-        return graphicsSettings.overlayCullDistance;
-      }
-      if (typeof graphicsSettings.preset === 'string') {
-        return (GRAPHICS_PRESETS[graphicsSettings.preset] ?? GRAPHICS_PRESETS.high)
-          .overlayCullDistance;
-      }
-    }
-    return undefined;
-  }
-
-  return {
-    ...castle,
-    mount(defs) {
-      const count = castle.mount(defs);
-      candles.syncZones(defs);
-      return count;
+  return wrapDistrictRuntimeWithOverlayEffect({
+    scene,
+    runtime: castle,
+    effect: candles,
+    pointScale,
+    particleDensity,
+    methodNames: {
+      setScale: 'setCandleScale',
+      setDensity: 'setCandleDensity',
+      update: 'updateCandles',
+      getStats: 'getCandleStats',
     },
-    updateLod(cameraPosition, graphicsSettings, opts) {
-      if (
-        cameraPosition &&
-        Number.isFinite(cameraPosition.x) &&
-        Number.isFinite(cameraPosition.z)
-      ) {
-        cachedLodCamera.x = cameraPosition.x;
-        cachedLodCamera.z = cameraPosition.z;
-        hasLodCamera = true;
-      }
-      const nextCull = resolveOverlayCullDistance(graphicsSettings);
-      if (nextCull !== undefined) {
-        cachedCullDistance = nextCull;
-      }
-      return castle.updateLod(cameraPosition, graphicsSettings, opts);
-    },
-    setCandleScale(scale) {
-      candles.setScale(scale);
-    },
-    setCandleDensity(density) {
-      candles.setDensity(density);
-    },
-    updateCandles(elapsed, opts, cameraPosition, graphicsSettings) {
-      if (typeof opts === 'boolean' || opts == null) {
-        candleUpdateOpts.reducedMotion = Boolean(opts);
-        candleUpdateOpts.cameraPosition = cameraPosition ?? (hasLodCamera ? cachedLodCamera : null);
-        const explicitCull = resolveOverlayCullDistance(graphicsSettings);
-        candleUpdateOpts.cullDistance =
-          explicitCull !== undefined ? explicitCull : cachedCullDistance;
-        candles.update(elapsed, candleUpdateOpts);
-        return;
-      }
-      if (cameraPosition !== undefined || graphicsSettings !== undefined) {
-        candleUpdateOpts.reducedMotion = Boolean(opts.reducedMotion);
-        candleUpdateOpts.cameraPosition = opts.cameraPosition ?? cameraPosition ?? null;
-        const explicitCull =
-          opts.cullDistance !== undefined
-            ? opts.cullDistance
-            : resolveOverlayCullDistance(graphicsSettings);
-        candleUpdateOpts.cullDistance =
-          explicitCull !== undefined ? explicitCull : cachedCullDistance;
-        candles.update(elapsed, candleUpdateOpts);
-        return;
-      }
-      candles.update(elapsed, opts);
-    },
-    getCandleStats() {
-      return candles.getStats();
-    },
-    dispose() {
-      scene.remove(candles.group);
-      candles.dispose();
-      castle.dispose();
-    },
-  };
+  });
 }
