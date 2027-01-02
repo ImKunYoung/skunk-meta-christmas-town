@@ -236,6 +236,8 @@ const MEETING_SPOT_FLOOR_TOLERANCE = PRIVATE_ZONE_FLOOR_TOLERANCE;
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
+const TRANSIT_INTERVAL = 250;
+const TRANSIT_BURST = 4;
 const SPEAKING_INTERVAL = 120;
 const SPEAKING_BURST = 4;
 const VOICE_CAPTION_INTERVAL = 250;
@@ -5236,6 +5238,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         rateLimits: {
           move: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
           correction: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
+          transit: createTokenBucket(TRANSIT_BURST, TRANSIT_INTERVAL, now),
           speaking: createTokenBucket(SPEAKING_BURST, SPEAKING_INTERVAL, now),
           voiceCaption: createTokenBucket(VOICE_CAPTION_BURST, VOICE_CAPTION_INTERVAL, now),
           mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
@@ -5406,16 +5409,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
       broadcast({ type: 'join', player }, socket);
     }
 
-    function sendPosition(socket, player) {
+    function sendPosition(socket, peer) {
+      const { player } = peer;
       send(
         socket,
-        JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }),
+        JSON.stringify({
+          type: 'position',
+          x: player.x,
+          north: player.north,
+          floor: player.floor,
+          riding: Boolean(peer.riding),
+        }),
       );
     }
 
     function sendCorrection(socket, peer, now) {
       if (consumeToken(peer.rateLimits.correction, now)) {
-        sendPosition(socket, peer.player);
+        sendPosition(socket, peer);
       }
     }
 
@@ -5464,7 +5474,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
       syncMeetingScreenMembershipForPeer(socket, peer, { sendStartToViewer: true });
       if (syncPosition) {
-        sendPosition(socket, player);
+        sendPosition(socket, peer);
       }
       if (changed) {
         queueMove(socket, peer);
@@ -5742,7 +5752,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function move(socket, peer, { x, north, angle, sitting }) {
-      if (peer.riding) return;
+      if (peer.riding) {
+        sendCorrection(socket, peer, performance.now());
+        return;
+      }
       if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(angle)) return;
       const { player } = peer;
       const nextAngle = normalizeAngle(angle);
@@ -5858,7 +5871,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         );
         if (!slide) {
           takeToken(peer.rateLimits.correction);
-          sendPosition(socket, player);
+          sendPosition(socket, peer);
           return;
         }
         floor = slide.floor;
@@ -5879,15 +5892,45 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function handleTransit(socket, peer, msg) {
       const { player } = peer;
       const mode = msg.mode;
+      const transitSeq =
+        Number.isSafeInteger(msg.transitSeq) && msg.transitSeq >= 0 ? msg.transitSeq : null;
+      const transitSeqField = transitSeq !== null ? { transitSeq } : {};
+      const rejectTransit = (reason) => {
+        send(
+          socket,
+          JSON.stringify({
+            type: 'transit_rejected',
+            mode,
+            reason,
+            x: player.x,
+            north: player.north,
+            floor: player.floor,
+            riding: Boolean(peer.riding),
+            ...transitSeqField,
+          }),
+        );
+      };
 
       if (mode === 'board') {
-        if (peer.riding) return;
+        if (peer.riding) {
+          rejectTransit('already_riding');
+          return;
+        }
         const vehicle = getTransitVehicle(msg.vehicle);
-        if (!vehicle) return;
+        if (!vehicle) {
+          rejectTransit('invalid_vehicle');
+          return;
+        }
         const plat = findVehiclePlatform(vehicle, player.x, player.north, player.floor, 16, 4.5);
-        if (!plat) return;
+        if (!plat) {
+          rejectTransit('out_of_range');
+          return;
+        }
         const now = performance.now();
-        if (!consumeToken(peer.rateLimits.move, now)) return;
+        if (!consumeToken(peer.rateLimits.transit, now)) {
+          rejectTransit('rate_limited');
+          return;
+        }
         const wasSitting = player.sitting;
         if (peer.seat) {
           const exitPose = resolveStandUpPose(peer);
@@ -5944,7 +5987,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!hasToken(peer.rateLimits.correction, now)) return;
         if (!checkVehicleRoute(vehicle, x, north, floor)) {
           takeToken(peer.rateLimits.correction);
-          sendPosition(socket, player);
+          sendPosition(socket, peer);
           return;
         }
         takeToken(peer.rateLimits.move);
@@ -5976,7 +6019,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!destPlat || destPlat.id === originPlat.id) return;
         if (!canStand(destPlat.x, destPlat.north, destPlat.floor)) return;
         const now = performance.now();
-        if (!consumeToken(peer.rateLimits.move, now)) return;
+        if (!consumeToken(peer.rateLimits.transit, now)) return;
         peer.seat = null;
         peer.moveAt = now;
         peer.credit = MAX_CREDIT;
@@ -5997,9 +6040,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
       if (mode === 'disembark') {
-        if (!peer.riding) return;
+        if (!peer.riding) {
+          rejectTransit('not_riding');
+          return;
+        }
         const now = performance.now();
-        if (!consumeToken(peer.rateLimits.move, now)) return;
+        if (!consumeToken(peer.rateLimits.transit, now)) {
+          rejectTransit('rate_limited');
+          return;
+        }
         const { vehicle } = peer.riding;
         peer.riding = null;
         peer.moveAt = now;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import vm from 'node:vm';
 import * as THREE from 'three';
 import {
   allTransitPlatforms,
@@ -11,7 +12,7 @@ import {
   spots,
   transit,
 } from '../shared/navigation.js';
-import { isEnclosedLocation } from '../shared/navigation-shared.js';
+import { isEnclosedLocation, quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
@@ -43,6 +44,7 @@ import {
   getTrolleyTemplateParts,
 } from '../src/transit.js';
 import { decodeCiudadGlb } from './helpers/geometry-audit.js';
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
 function countGeometryTriangles(geom) {
@@ -3526,4 +3528,431 @@ test('all four cable boarding platforms clear every static district.json box and
   } finally {
     dispose();
   }
+});
+
+test('hud-session flushes dirty move before board, tracks transitSeq, and reconciles transit_rejected and position riding:false', () => {
+  const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const arrivalMatch = hudSrc.match(
+    /function completePlatformArrival\([\s\S]*?\n {2}\}\n\n {2}function disembarkRider\(dest\) \{[\s\S]*?\n {2}\}/,
+  );
+  const boardMatch = hudSrc.match(
+    /if\s*\(act\.type === 'board'\)\s*\{([\s\S]*?)\n {6}return;\n {4}\}/,
+  );
+  const positionTransitCasesMatch = hudSrc.match(
+    /case 'position': \{[\s\S]*?case 'transit_rejected': \{[\s\S]*?\n {8}\}\n {8}case 'teleport':/,
+  );
+  assert.ok(arrivalMatch, 'expected completePlatformArrival and disembarkRider in hud-session.js');
+  assert.ok(boardMatch, 'expected board interaction handler in hud-session.js');
+  assert.ok(
+    positionTransitCasesMatch,
+    'expected position and transit_rejected handlers in hud-session.js',
+  );
+
+  const packetCasesBody = positionTransitCasesMatch[0].replace(/\n {8}case 'teleport':$/, '');
+  const sent = [];
+  const ridingCalls = [];
+  let snapCount = 0;
+  let envelopeResets = 0;
+  let interactionChecks = 0;
+  let mapSyncs = 0;
+
+  const sandbox = {
+    WebSocket: { OPEN: 1 },
+    performance: { now: () => 2500 },
+    quantizeMoveCoord,
+    canStand: () => true,
+    cancelClickToMove: () => {},
+    wayfinding: { stopFollowing: () => {} },
+    restoreBenchSeatReturnPose: () => false,
+    moveEnvelope: {
+      reset: () => {
+        envelopeResets += 1;
+      },
+    },
+    world: {
+      setSitting: () => {},
+      setRiding: (val) => {
+        ridingCalls.push(val);
+      },
+      snapLocalVisuals: () => {
+        snapCount += 1;
+      },
+      celebrate: () => {},
+    },
+    districtMap: {
+      syncSelf: () => {
+        mapSyncs += 1;
+      },
+    },
+    playBell: () => {},
+    localizeTrolley: (v) => v.name ?? v.id,
+    localizeCableCar: (v) => v.name ?? v.id,
+    localizeStation: (s) => s.name ?? s.id,
+    t: (key) => key,
+    showToast: () => {},
+    updatePlace: () => {},
+    checkInteractions: () => {
+      interactionChecks += 1;
+    },
+    motion: { paused: false },
+    socket: {
+      readyState: 1,
+      send: (payload) => sent.push(JSON.parse(payload)),
+    },
+    self: { x: 15.6123, north: 0.0456, floor: 0, angle: 1.2345, sitting: false },
+    riding: null,
+    sitting: false,
+    activeBenchSeat: null,
+    seatSeq: 0,
+    transitSeq: 0,
+    dirty: true,
+    positionDirty: true,
+    lastMove: 2400,
+    manualSelectionId: 'old-sel',
+    manualSelectionOrigin: { x: 0, north: 0 },
+    lastRideMoveHintAt: 1000,
+  };
+
+  const harnessSrc = `
+    ${arrivalMatch[0]}
+    function activateBoard(act) {
+      if (act.type === 'board') {${boardMatch[1]}
+      return;
+      }
+    }
+    function handlePacket(packet) {
+      switch (packet.type) {
+        ${packetCasesBody}
+      }
+    }
+    ({
+      activateBoard,
+      disembarkRider,
+      handlePacket,
+      getState: () => ({
+        self: { ...self },
+        riding,
+        transitSeq,
+        dirty,
+        positionDirty,
+        lastMove,
+      }),
+    })
+  `;
+
+  const api = vm.runInNewContext(harnessSrc, sandbox);
+  const trolley = { id: 'trolley-red', name: 'Red Trolley' };
+
+  // 1. Boarding with dirty=true flushes quantized move BEFORE sending board with transitSeq: 1.
+  api.activateBoard({
+    type: 'board',
+    boardable: { kind: 'trolley', vehicle: trolley, station: { id: 'trolley:central' } },
+  });
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0], {
+    type: 'move',
+    x: quantizeMoveCoord(15.6123),
+    north: quantizeMoveCoord(0.0456),
+    angle: quantizeMoveCoord(1.2345),
+    sitting: false,
+  });
+  assert.deepEqual(sent[1], {
+    type: 'transit',
+    mode: 'board',
+    vehicle: 'trolley-red',
+    transitSeq: 1,
+  });
+  assert.equal(api.getState().dirty, false);
+  assert.equal(api.getState().transitSeq, 1);
+  assert.ok(api.getState().riding);
+  assert.deepEqual(ridingCalls, [true]);
+
+  // 2. Stale transit_rejected (seq 0) is ignored while riding remains active.
+  const snapsBeforeStale = snapCount;
+  api.handlePacket({
+    type: 'transit_rejected',
+    mode: 'board',
+    reason: 'out_of_range',
+    x: 16.4,
+    north: 0,
+    floor: 0,
+    riding: false,
+    transitSeq: 0,
+  });
+  assert.ok(api.getState().riding, 'stale transit_rejected must be ignored');
+  assert.equal(snapCount, snapsBeforeStale);
+
+  // 3. Matching transit_rejected clears riding, calls world.setRiding(false), snaps pose, and updates interactions.
+  const checksBeforeReject = interactionChecks;
+  const resetsBeforeReject = envelopeResets;
+  const syncsBeforeReject = mapSyncs;
+  api.handlePacket({
+    type: 'transit_rejected',
+    mode: 'board',
+    reason: 'out_of_range',
+    x: 16.4,
+    north: 0.25,
+    floor: 0,
+    riding: false,
+    transitSeq: 1,
+  });
+  assert.equal(api.getState().riding, null);
+  assert.deepEqual(ridingCalls, [true, false]);
+  assert.equal(api.getState().self.x, 16.4);
+  assert.equal(api.getState().self.north, 0.25);
+  assert.equal(api.getState().self.floor, 0);
+  assert.equal(snapCount, snapsBeforeStale + 1);
+  assert.equal(envelopeResets, resetsBeforeReject + 1);
+  assert.equal(interactionChecks, checksBeforeReject + 1);
+  assert.equal(mapSyncs, syncsBeforeReject + 1);
+
+  // 4. Re-board (transitSeq: 2), then disembarkRider sends disembark with transitSeq: 3.
+  api.activateBoard({
+    type: 'board',
+    boardable: { kind: 'trolley', vehicle: trolley, station: { id: 'trolley:central' } },
+  });
+  assert.equal(api.getState().transitSeq, 2);
+  api.disembarkRider({ id: 'trolley:central', name: 'Central', x: 0, north: 0, floor: 0 });
+  assert.equal(api.getState().riding, null);
+  assert.equal(api.getState().transitSeq, 3);
+  const disembarkPacket = sent[sent.length - 1];
+  assert.equal(disembarkPacket.type, 'transit');
+  assert.equal(disembarkPacket.mode, 'disembark');
+  assert.equal(disembarkPacket.transitSeq, 3);
+
+  // 5. Re-board (transitSeq: 4); position packet with riding: true keeps riding, while riding: false exits riding.
+  api.activateBoard({
+    type: 'board',
+    boardable: { kind: 'trolley', vehicle: trolley, station: { id: 'trolley:central' } },
+  });
+  assert.equal(api.getState().transitSeq, 4);
+  const ridingCallsBeforePos = ridingCalls.length;
+  api.handlePacket({ type: 'position', x: 1, north: 2, floor: 3, riding: true });
+  assert.ok(api.getState().riding, 'position with riding: true must preserve local riding state');
+  assert.equal(ridingCalls.length, ridingCallsBeforePos);
+
+  const checksBeforePosExit = interactionChecks;
+  api.handlePacket({ type: 'position', x: 4, north: 5, floor: 0, riding: false });
+  assert.equal(api.getState().riding, null);
+  assert.equal(api.getState().transitSeq, 5);
+  assert.equal(ridingCalls[ridingCalls.length - 1], false);
+  assert.equal(api.getState().self.x, 4);
+  assert.equal(api.getState().self.north, 5);
+  assert.equal(interactionChecks, checksBeforePosExit + 1);
+});
+
+test('room transit integration: flushed board succeeds, rejected board replies with transit_rejected, disembark ignores exhausted move bucket, and riding moves trigger corrections', async (t) => {
+  let fakeNow = 50_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
+
+  const trolley = getTransitVehicle('trolley-red');
+  const plat = trolley.platforms[0];
+  assert.ok(plat, 'expected trolley-red to have at least one platform');
+
+  // Flat standable plane around the platform so we can deterministically step 16.4m -> 15.6m.
+  const customCanStand = (_x, _north, floor) => Math.abs(floor - plat.floor) <= 0.1;
+  const customFloorAt = () => plat.floor;
+  const customMoveFloor = (_x0, _n0, _x1, _n1, f0) =>
+    Math.abs(f0 - plat.floor) <= 0.1 ? plat.floor : undefined;
+
+  const { origin } = await startRoomServer(t, {
+    moveFlushIntervalMs: 1,
+    teleportIntervalMs: 0,
+    canStand: customCanStand,
+    floorAt: customFloorAt,
+    moveFloor: customMoveFloor,
+  });
+
+  const observer = await joinRoomClient(t, origin, 'Observer');
+  const rider = await joinRoomClient(t, origin, 'Rider');
+  await observer.nextPacket('join');
+
+  // Teleport rider onto the trolley platform, then walk out to 16.4m (just outside 16m radius).
+  rider.send({ type: 'teleport', targetType: 'transit', platformId: plat.id });
+  const arrived = await rider.nextPacket('teleport');
+  assert.equal(arrived.platformId, plat.id);
+  await observer.nextPacket('move');
+
+  let curX = arrived.x;
+  const targetOutX = plat.x + 16.4;
+  while (Math.abs(targetOutX - curX) > 1e-6) {
+    advanceClock(200);
+    const delta = targetOutX - curX;
+    const step = Math.sign(delta) * Math.min(Math.abs(delta), 0.8);
+    curX += step;
+    rider.send({ type: 'move', x: curX, north: plat.north, angle: 0, sitting: false });
+    await observer.nextPacket('moves');
+  }
+
+  // 1. Out-of-range board at 16.4m returns explicit transit_rejected with transitSeq and authoritative pose.
+  rider.send({ type: 'transit', mode: 'board', vehicle: trolley.id, transitSeq: 1 });
+  const outOfRangeReject = await rider.nextPacket('transit_rejected');
+  assert.deepEqual(outOfRangeReject, {
+    type: 'transit_rejected',
+    mode: 'board',
+    reason: 'out_of_range',
+    x: curX,
+    north: plat.north,
+    floor: plat.floor,
+    riding: false,
+    transitSeq: 1,
+  });
+
+  // Invalid vehicle returns transit_rejected; omitting transitSeq preserves legacy payload without transitSeq.
+  rider.send({ type: 'transit', mode: 'board', vehicle: 'nonexistent-vehicle' });
+  const invalidVehicleReject = await rider.nextPacket('transit_rejected');
+  assert.equal(invalidVehicleReject.mode, 'board');
+  assert.equal(invalidVehicleReject.reason, 'invalid_vehicle');
+  assert.equal(invalidVehicleReject.riding, false);
+  assert.equal('transitSeq' in invalidVehicleReject, false);
+
+  // Disembark while not riding returns transit_rejected with reason 'not_riding'.
+  rider.send({
+    type: 'transit',
+    mode: 'disembark',
+    x: plat.x,
+    north: plat.north,
+    floor: plat.floor,
+    transitSeq: 2,
+  });
+  const notRidingReject = await rider.nextPacket('transit_rejected');
+  assert.equal(notRidingReject.mode, 'disembark');
+  assert.equal(notRidingReject.reason, 'not_riding');
+  assert.equal(notRidingReject.transitSeq, 2);
+
+  // 2. Flushed move from 16.4m -> 15.6m immediately followed by board succeeds cleanly with zero transit_rejected.
+  advanceClock(200);
+  const inRangeX = plat.x + 15.6;
+  rider.send({ type: 'move', x: inRangeX, north: plat.north, angle: 0, sitting: false });
+  rider.send({ type: 'transit', mode: 'board', vehicle: trolley.id, transitSeq: 3 });
+
+  // 3. Walking move while peer.riding is truthy triggers a rate-limited position correction (riding: true).
+  advanceClock(100);
+  rider.send({ type: 'move', x: inRangeX - 0.5, north: plat.north, angle: 0.2, sitting: false });
+  const ridingCorrection = await rider.nextPacket('position');
+  assert.deepEqual(ridingCorrection, {
+    type: 'position',
+    x: inRangeX,
+    north: plat.north,
+    floor: plat.floor,
+    riding: true,
+  });
+  assert.equal(
+    rider.inbox.filter((p) => p.type === 'transit_rejected').length,
+    0,
+    'flushed board at 15.6m must not emit transit_rejected',
+  );
+
+  // Exhaust correction burst with rapid walking moves while riding: bounded to burst of 3.
+  advanceClock(500);
+  for (let i = 0; i < 6; i++) {
+    rider.send({
+      type: 'move',
+      x: inRangeX - 0.2 * (i + 1),
+      north: plat.north,
+      angle: 0,
+      sitting: false,
+    });
+  }
+  const c1 = await rider.nextPacket('position');
+  const c2 = await rider.nextPacket('position');
+  const c3 = await rider.nextPacket('position');
+  assert.equal(c1.riding, true);
+  assert.equal(c2.riding, true);
+  assert.equal(c3.riding, true);
+  rider.send({ type: 'chat', text: 'correction-burst-barrier' });
+  await rider.nextPacket('chat');
+  assert.equal(
+    rider.inbox.filter((p) => p.type === 'position').length,
+    0,
+    'riding move corrections must be rate-limited by peer.rateLimits.correction',
+  );
+
+  // 4. Exhaust peer.rateLimits.move with rapid ride packets right before disembark: disembark still succeeds!
+  advanceClock(500);
+  const [rx0, rn0, rf0] = trolley.sampler.getPointAt(transit.trolley.stations[0].t);
+  for (let i = 0; i < 6; i++) {
+    rider.send({
+      type: 'transit',
+      mode: 'ride',
+      x: rx0,
+      north: rn0,
+      floor: rf0 + trolley.floorOffset,
+      angle: 0.1 * (i + 1),
+    });
+  }
+  // Immediately disembark in the same tick while peer.rateLimits.move is empty.
+  rider.send({
+    type: 'transit',
+    mode: 'disembark',
+    x: plat.x,
+    north: plat.north,
+    floor: plat.floor,
+    angle: 0,
+    transitSeq: 4,
+  });
+  let disembarkPos;
+  for (let i = 0; i < 10; i++) {
+    const pos = await rider.nextPacket('position');
+    if (pos.riding === false) {
+      disembarkPos = pos;
+      break;
+    }
+  }
+  assert.deepEqual(disembarkPos, {
+    type: 'position',
+    x: plat.x,
+    north: plat.north,
+    floor: plat.floor,
+    riding: false,
+  });
+
+  // Subsequent walking move broadcasts normally to observer after disembark.
+  observer.inbox.length = 0;
+  advanceClock(200);
+  const walkX = plat.x + 0.8;
+  rider.send({ type: 'move', x: walkX, north: plat.north, angle: 0.4, sitting: false });
+  let walkedEntry = null;
+  for (let i = 0; i < 10 && !walkedEntry; i++) {
+    const batch = await observer.nextPacket('moves');
+    walkedEntry = batch.moves.find(
+      (m) => m.id === rider.welcome.self.id && m.x === quantizeMoveCoord(walkX),
+    );
+  }
+  assert.ok(walkedEntry, 'walking move after disembark must broadcast to remote peers');
+
+  // 5. Exhausting peer.rateLimits.transit (burst 4) rejects the 5th board/disembark with rate_limited.
+  advanceClock(2000);
+  rider.inbox.length = 0;
+  // 4 rapid transitions consume all 4 transit tokens: board (1), disembark (2), board (3), disembark (4).
+  rider.send({ type: 'transit', mode: 'board', vehicle: trolley.id, transitSeq: 10 });
+  rider.send({
+    type: 'transit',
+    mode: 'disembark',
+    x: plat.x,
+    north: plat.north,
+    floor: plat.floor,
+    angle: 0,
+    transitSeq: 11,
+  });
+  rider.send({ type: 'transit', mode: 'board', vehicle: trolley.id, transitSeq: 12 });
+  rider.send({
+    type: 'transit',
+    mode: 'disembark',
+    x: plat.x,
+    north: plat.north,
+    floor: plat.floor,
+    angle: 0,
+    transitSeq: 13,
+  });
+  // 5th transition in the same tick is rejected with rate_limited.
+  rider.send({ type: 'transit', mode: 'board', vehicle: trolley.id, transitSeq: 14 });
+  const rateLimitedReject = await rider.nextPacket('transit_rejected');
+  assert.equal(rateLimitedReject.mode, 'board');
+  assert.equal(rateLimitedReject.reason, 'rate_limited');
+  assert.equal(rateLimitedReject.riding, false);
+  assert.equal(rateLimitedReject.transitSeq, 14);
 });
