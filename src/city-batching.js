@@ -28,6 +28,7 @@ import {
 } from './city-triplanar.js';
 import { applyFresnelRimToObject, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
 import { scaleParticleCount } from './graphics.js';
+import { classifyOrganicMaterial } from './organic-foliage-shader.js';
 
 export {
   applyCityTriplanarShader,
@@ -45,7 +46,9 @@ export {
 };
 
 export const applyCityRim = (city) =>
-  applyFresnelRimToObject(city, FRESNEL_RIM_PRESETS.architecture);
+  applyFresnelRimToObject(city, FRESNEL_RIM_PRESETS.architecture, {
+    shouldApply: (mat) => classifyOrganicMaterial(mat) === null,
+  });
 
 const SPATIAL_BATCH_CELL_SIZE = 140;
 const SPATIAL_BATCH_MAX_CELL_SPAN = 180;

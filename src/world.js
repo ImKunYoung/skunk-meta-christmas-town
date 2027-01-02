@@ -1760,6 +1760,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const sightingCamDir = new THREE.Vector3();
   let reducedMotionActive = false;
   let organicFoliageUniforms = null;
+  let syncOrganicFoliageQualityFn = null;
 
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.25, graphics.drawDistance);
   const raycaster = new THREE.Raycaster();
@@ -2137,6 +2138,7 @@ export function createWorld(canvas, names, initialGraphics) {
         anisotropy: effectiveAnisotropy,
         softwareRenderer,
       });
+      syncOrganicFoliageQualityFn?.(graphics.preset, { softwareRenderer });
       if (
         cityRoot &&
         !cityTriplanarApplied &&
@@ -2462,7 +2464,7 @@ export function createWorld(canvas, names, initialGraphics) {
             createMoodAtmosphereController,
           },
           { createCityPbrManager, disposeSharedCityPbrSets },
-          { applyOrganicFoliageShaders },
+          { applyOrganicFoliageShaders, syncOrganicFoliageQuality },
         ] = await Promise.all([
           promise,
           cityBatchingPromise,
@@ -2537,6 +2539,8 @@ export function createWorld(canvas, names, initialGraphics) {
         }
         freezeStaticMatrices(city);
         applyCityRim(city);
+        syncOrganicFoliageQualityFn = syncOrganicFoliageQuality;
+        syncOrganicFoliageQuality(graphics.preset, { softwareRenderer });
         organicFoliageUniforms = applyOrganicFoliageShaders(city);
         surfaceTextureTargets.add(city);
         applyObjectTextureFiltering(city, effectiveAnisotropy, effectiveMaxAnisotropy);
@@ -2744,6 +2748,7 @@ export function createWorld(canvas, names, initialGraphics) {
       cityPbr?.dispose();
       cityPbr = null;
       organicFoliageUniforms = null;
+      syncOrganicFoliageQualityFn = null;
       disposeSharedCityPbr?.();
       disposeSharedCityPbr = null;
       surfaceTextureTargets.clear();

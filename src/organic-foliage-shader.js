@@ -1,8 +1,82 @@
 import * as THREE from 'three';
+import { buildFresnelRimGlsl, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
+import { parseGraphicsPreset } from './graphics.js';
 import { detectSharedWorldPosVarying } from './shader-world-pos.js';
 
 export const ORGANIC_PETAL_CACHE_KEY = 'organic-petal-v1';
 export const ORGANIC_FOLIAGE_CACHE_KEY = 'organic-foliage-v1';
+
+export const ORGANIC_FOLIAGE_QUALITY = Object.freeze({
+  low: Object.freeze({
+    detailStrength: 0,
+    normalStrength: 0,
+    microFadeStart: 10.0,
+    microFadeEnd: 36.0,
+    macroFadeStart: 45.0,
+    macroFadeEnd: 160.0,
+  }),
+  medium: Object.freeze({
+    detailStrength: 0.8,
+    normalStrength: 0.24,
+    microFadeStart: 14.0,
+    microFadeEnd: 56.0,
+    macroFadeStart: 65.0,
+    macroFadeEnd: 240.0,
+  }),
+  high: Object.freeze({
+    detailStrength: 1.0,
+    normalStrength: 0.34,
+    microFadeStart: 18.0,
+    microFadeEnd: 78.0,
+    macroFadeStart: 85.0,
+    macroFadeEnd: 320.0,
+  }),
+});
+
+export const SHARED_ORGANIC_FOLIAGE_UNIFORMS = Object.freeze({
+  uOrganicDetailStrength: { value: ORGANIC_FOLIAGE_QUALITY.high.detailStrength },
+  uOrganicNormalStrength: { value: ORGANIC_FOLIAGE_QUALITY.high.normalStrength },
+  uOrganicMicroFade: {
+    value: new THREE.Vector2(
+      ORGANIC_FOLIAGE_QUALITY.high.microFadeStart,
+      ORGANIC_FOLIAGE_QUALITY.high.microFadeEnd,
+    ),
+  },
+  uOrganicMacroFade: {
+    value: new THREE.Vector2(
+      ORGANIC_FOLIAGE_QUALITY.high.macroFadeStart,
+      ORGANIC_FOLIAGE_QUALITY.high.macroFadeEnd,
+    ),
+  },
+});
+
+export function isOrganicFoliageDetailEnabled(preset = 'high', { softwareRenderer = false } = {}) {
+  if (softwareRenderer) return false;
+  const key = parseGraphicsPreset(preset);
+  const tier = ORGANIC_FOLIAGE_QUALITY[key] ?? ORGANIC_FOLIAGE_QUALITY.high;
+  return tier.detailStrength > 0.001 || tier.normalStrength > 0.001;
+}
+
+export function syncOrganicFoliageQuality(preset = 'high', { softwareRenderer = false } = {}) {
+  const key = parseGraphicsPreset(preset);
+  const tier = ORGANIC_FOLIAGE_QUALITY[key] ?? ORGANIC_FOLIAGE_QUALITY.high;
+  if (softwareRenderer) {
+    SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicDetailStrength.value = 0;
+    SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicNormalStrength.value = 0;
+  } else {
+    SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicDetailStrength.value = tier.detailStrength;
+    SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicNormalStrength.value = tier.normalStrength;
+  }
+  SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicMicroFade.value.set(
+    tier.microFadeStart,
+    tier.microFadeEnd,
+  );
+  SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicMacroFade.value.set(
+    tier.macroFadeStart,
+    tier.macroFadeEnd,
+  );
+  return tier;
+}
 
 const PETAL_MATERIAL_PATTERNS = [
   /^(?:Coco \| )?VCol_Emissive_Double_r(?:58|80)_m(?:0|100)$/,
@@ -10,12 +84,23 @@ const PETAL_MATERIAL_PATTERNS = [
   /^Coco \| petal[0-5]$/,
 ];
 
+const DEDICATED_FOLIAGE_PATTERNS = [/^Coco \| leaf$/];
+
 const FOLIAGE_MATERIAL_PATTERNS = [
   /^(?:Coco \| )?VCol_PBR_Front_r80_m(?:0|100)$/,
   /^Merged_PBR_Front_r(?:58|80)$/,
   /^(?:Coco \| )?VCol_PBR_Front_plaster_r84_m0$/,
-  /^Coco \| leaf$/,
+  ...DEDICATED_FOLIAGE_PATTERNS,
 ];
+
+function isDedicatedFoliageMaterial(material) {
+  const name = typeof material?.name === 'string' ? material.name : '';
+  if (!name) return false;
+  for (let i = 0; i < DEDICATED_FOLIAGE_PATTERNS.length; i++) {
+    if (DEDICATED_FOLIAGE_PATTERNS[i].test(name)) return true;
+  }
+  return false;
+}
 
 /**
  * Classifies a Three.js material as `'petal'`, `'foliage'`, or `null`.
@@ -35,6 +120,20 @@ export function classifyOrganicMaterial(material) {
   }
   return null;
 }
+
+function formatGlslFloat(value) {
+  return Number(value).toFixed(4);
+}
+
+const ARCH_RIM = FRESNEL_RIM_PRESETS.architecture;
+const ARCH_RIM_SNIPPET = buildFresnelRimGlsl(ARCH_RIM);
+const ARCH_LUMA_START = formatGlslFloat(ARCH_RIM.lumaFadeStart);
+const ARCH_LUMA_END = formatGlslFloat(ARCH_RIM.lumaFadeEnd);
+const ARCH_MAX_RADIANCE = formatGlslFloat(ARCH_RIM.maxRadiance);
+const ARCH_STRENGTH = formatGlslFloat(ARCH_RIM.strength);
+const ARCH_POWER = formatGlslFloat(ARCH_RIM.power);
+const [ARCH_OR_R, ARCH_OR_G, ARCH_OR_B] = ARCH_RIM.orchidColor.map(formatGlslFloat);
+const [ARCH_CY_R, ARCH_CY_G, ARCH_CY_B] = ARCH_RIM.cyanColor.map(formatGlslFloat);
 
 const ORGANIC_NOISE_GLSL = /* glsl */ `float orgHash3( vec3 p ) {
   p = fract( p * 0.1031 );
@@ -91,11 +190,7 @@ const PETAL_VERTEX_MAIN = /* glsl */ `#include <project_vertex>
   }
 }`;
 
-const FOLIAGE_VERTEX_PARS = /* glsl */ `#include <common>
-varying vec3 vOrganicWorldPos;`;
-
-const FOLIAGE_VERTEX_MAIN = /* glsl */ `#include <project_vertex>
-{
+const FOLIAGE_WORLD_POS_VERTEX_MAIN = /* glsl */ `{
   vec4 orgWorldPos4 = vec4( transformed, 1.0 );
   #ifdef USE_BATCHING
     orgWorldPos4 = batchingMatrix * orgWorldPos4;
@@ -107,25 +202,115 @@ const FOLIAGE_VERTEX_MAIN = /* glsl */ `#include <project_vertex>
   vOrganicWorldPos = orgWorldPos4.xyz;
 }`;
 
-function buildFragmentPars(worldPosVar, emitVarying) {
-  return /* glsl */ `#include <common>
-${emitVarying ? `varying vec3 ${worldPosVar};\n` : ''}${ORGANIC_NOISE_GLSL}`;
+const SHARED_FOLIAGE_MASK_VERTEX_MAIN = /* glsl */ `{
+  #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
+    vec3 orgVc = vColor.rgb;
+    float orgMaxC = max( orgVc.r, max( orgVc.g, orgVc.b ) );
+    float orgMinC = min( orgVc.r, min( orgVc.g, orgVc.b ) );
+    float orgChroma = orgMaxC - orgMinC;
+    float orgSat = orgChroma / max( orgMaxC, 1e-4 );
+    float orgHueGOverR = smoothstep( 0.04, 0.10, ( orgVc.g - orgVc.r ) / max( orgChroma, 1e-4 ) );
+    float orgHueGOverB = smoothstep( 0.15, 0.38, ( orgVc.g - orgVc.b ) / max( orgChroma, 1e-4 ) );
+    float orgChromaGate = smoothstep( 0.05, 0.11, orgChroma ) * smoothstep( 0.38, 0.62, orgSat );
+    vOrganicFoliageMask = orgHueGOverR * orgHueGOverB * orgChromaGate;
+  #else
+    vOrganicFoliageMask = 0.0;
+  #endif
+}`;
+
+function buildFoliageVertexPars(emitWorldPos, emitMask) {
+  const lines = ['#include <common>'];
+  if (emitWorldPos) lines.push('varying vec3 vOrganicWorldPos;');
+  if (emitMask) lines.push('varying float vOrganicFoliageMask;');
+  return lines.join('\n');
+}
+
+function buildFoliageVertexMain(emitWorldPos, emitMask) {
+  const parts = ['#include <project_vertex>'];
+  if (emitWorldPos) parts.push(FOLIAGE_WORLD_POS_VERTEX_MAIN);
+  if (emitMask) parts.push(SHARED_FOLIAGE_MASK_VERTEX_MAIN);
+  return parts.join('\n');
+}
+
+function buildFragmentPars(worldPosVar, emitWorldPos, emitMask) {
+  const lines = [
+    '#include <common>',
+    'uniform float uOrganicDetailStrength;',
+    'uniform float uOrganicNormalStrength;',
+    'uniform vec2 uOrganicMicroFade;',
+    'uniform vec2 uOrganicMacroFade;',
+  ];
+  if (emitWorldPos) lines.push(`varying vec3 ${worldPosVar};`);
+  if (emitMask) lines.push('varying float vOrganicFoliageMask;');
+  lines.push(ORGANIC_NOISE_GLSL);
+  return lines.join('\n');
 }
 
 function buildPetalColorFragment(worldPosVar) {
   return /* glsl */ `#include <color_fragment>
-float orgPetalMacro = orgValueNoise3( ${worldPosVar} * 1.35 );
-float orgPetalMicro = orgValueNoise3( ${worldPosVar} * 5.8 + vec3( 17.3, 9.1, 13.7 ) );
-float orgPetalMottle = orgPetalMacro * 0.65 + orgPetalMicro * 0.35;
-vec3 orgPetalTint = mix( vec3( 0.86, 0.78, 0.72 ), vec3( 1.14, 1.04, 0.88 ), orgPetalMottle );
-diffuseColor.rgb *= orgPetalTint;`;
+float orgPetalMottle = 0.5;
+float orgMicroFade = 0.0;
+float orgMicroHeight = 0.0;
+if ( uOrganicDetailStrength > 0.001 ) {
+  float orgCamDist = length( vViewPosition );
+  float orgMacroFade = 1.0 - smoothstep( uOrganicMacroFade.x, uOrganicMacroFade.y, orgCamDist );
+  if ( orgMacroFade > 0.001 ) {
+    float orgPetalMacro = orgValueNoise3( ${worldPosVar} * 1.35 );
+    float orgPetalRaw = orgPetalMacro;
+    orgMicroFade = 1.0 - smoothstep( uOrganicMicroFade.x, uOrganicMicroFade.y, orgCamDist );
+    if ( orgMicroFade > 0.001 ) {
+      float orgPetalMicro = orgValueNoise3( ${worldPosVar} * 5.8 + vec3( 17.3, 9.1, 13.7 ) );
+      orgPetalRaw = mix( orgPetalMacro, orgPetalMacro * 0.65 + orgPetalMicro * 0.35, orgMicroFade );
+      orgMicroHeight = orgPetalMicro * 0.7 + orgPetalMacro * 0.3;
+    }
+    orgPetalMottle = mix( 0.5, orgPetalRaw, orgMacroFade * uOrganicDetailStrength );
+    vec3 orgPetalTint = mix( vec3( 0.86, 0.78, 0.72 ), vec3( 1.14, 1.04, 0.88 ), orgPetalMottle );
+    diffuseColor.rgb *= orgPetalTint;
+  }
+}`;
 }
 
 const PETAL_ROUGHNESS_FRAGMENT = /* glsl */ `#include <roughnessmap_fragment>
-roughnessFactor = clamp( roughnessFactor + ( 0.5 - orgPetalMottle ) * 0.18, 0.32, 0.92 );`;
+if ( uOrganicDetailStrength > 0.001 ) {
+  roughnessFactor = clamp( roughnessFactor + ( 0.5 - orgPetalMottle ) * 0.18, 0.32, 0.92 );
+}`;
 
 const PETAL_EMISSIVE_FRAGMENT = /* glsl */ `#include <emissivemap_fragment>
-totalEmissiveRadiance *= mix( 0.90, 1.12, orgPetalMottle );`;
+if ( uOrganicDetailStrength > 0.001 ) {
+  totalEmissiveRadiance *= mix( 0.90, 1.12, orgPetalMottle );
+}`;
+
+function buildMicroNormalFragment(masked) {
+  const guard = masked
+    ? 'orgFoliageMask > 0.001 && uOrganicNormalStrength * orgMicroFade > 0.001'
+    : 'uOrganicNormalStrength * orgMicroFade > 0.001';
+  const weight = masked
+    ? 'uOrganicNormalStrength * orgMicroFade * orgFoliageMask * 0.45'
+    : 'uOrganicNormalStrength * orgMicroFade * 0.45';
+  return /* glsl */ `if ( ${guard} ) {
+  vec3 orgSurfPos = -vViewPosition;
+  vec3 orgDpdx = dFdx( orgSurfPos );
+  vec3 orgDpdy = dFdy( orgSurfPos );
+  float orgDhdx = dFdx( orgMicroHeight );
+  float orgDhdy = dFdy( orgMicroHeight );
+  vec3 orgR1 = cross( orgDpdy, normal );
+  vec3 orgR2 = cross( normal, orgDpdx );
+  float orgDet = dot( orgDpdx, orgR1 );
+  if ( abs( orgDet ) > 1e-8 ) {
+    vec3 orgGrad = ( orgDhdx * orgR1 + orgDhdy * orgR2 ) / orgDet;
+    float orgGradLen = length( orgGrad );
+    if ( orgGradLen > 1e-6 ) {
+      vec3 orgPerturb = orgGrad * min( 1.0, 2.0 / orgGradLen );
+      normal = normalize( normal - orgPerturb * ( ${weight} ) );
+    }
+  }
+}
+#include <clearcoat_normal_fragment_begin>`;
+}
+
+const PETAL_MICRO_NORMAL_FRAGMENT = buildMicroNormalFragment(false);
+const DEDICATED_FOLIAGE_MICRO_NORMAL_FRAGMENT = buildMicroNormalFragment(false);
+const SHARED_FOLIAGE_MICRO_NORMAL_FRAGMENT = buildMicroNormalFragment(true);
 
 const PETAL_TRANSLUCENCY_FRAGMENT = /* glsl */ `{
   vec3 orgN = normalize( normal );
@@ -133,43 +318,99 @@ const PETAL_TRANSLUCENCY_FRAGMENT = /* glsl */ `{
   float orgNdotV = clamp( abs( dot( orgN, orgV ) ), 0.0, 1.0 );
   float orgFresnel = pow( 1.0 - orgNdotV, 2.4 );
   vec3 orgTransTint = mix( vec3( 1.0, 0.42, 0.08 ), vec3( 1.0, 0.78, 0.22 ), orgPetalMottle );
-  outgoingLight += orgTransTint * ( orgFresnel * 0.28 );
+  float orgRimLuma = dot( max( outgoingLight, vec3( 0.0 ) ), vec3( 0.2126, 0.7152, 0.0722 ) );
+  float orgRimShadowMask = 1.0 - smoothstep( ${ARCH_LUMA_START}, ${ARCH_LUMA_END}, orgRimLuma );
+  vec3 orgRimRadiance = min( orgTransTint * ( orgFresnel * 0.28 * orgRimShadowMask ), vec3( ${ARCH_MAX_RADIANCE} ) );
+  outgoingLight += orgRimRadiance;
 }
 #include <opaque_fragment>`;
 
-function buildFoliageColorFragment(worldPosVar) {
+function buildDedicatedFoliageColorFragment(worldPosVar) {
   return /* glsl */ `#include <color_fragment>
-#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
-  vec3 orgFoliageSrc = vColor.rgb;
-#else
-  vec3 orgFoliageSrc = diffuseColor.rgb;
-#endif
-float orgGreenOverRed = smoothstep( 0.04, 0.11, orgFoliageSrc.g - orgFoliageSrc.r );
-float orgGreenOverBlue = smoothstep( 0.02, 0.06, orgFoliageSrc.g - orgFoliageSrc.b );
-float orgLowRed = 1.0 - smoothstep( 0.07, 0.11, orgFoliageSrc.r );
-float orgFoliageMask = orgGreenOverRed * orgGreenOverBlue * orgLowRed;
 float orgLeafMottle = 0.5;
-if ( orgFoliageMask > 0.001 ) {
-  float orgLeafMacro = orgValueNoise3( ${worldPosVar} * 0.95 );
-  float orgLeafMicro = orgValueNoise3( ${worldPosVar} * 3.6 + vec3( 11.7, 5.3, 19.1 ) );
-  orgLeafMottle = orgLeafMacro * 0.55 + orgLeafMicro * 0.45;
-  vec3 orgLeafTint = mix( vec3( 0.76, 0.84, 0.80 ), vec3( 1.12, 1.24, 1.06 ), orgLeafMottle );
-  diffuseColor.rgb *= mix( vec3( 1.0 ), orgLeafTint, orgFoliageMask );
+float orgMicroFade = 0.0;
+float orgMicroHeight = 0.0;
+if ( uOrganicDetailStrength > 0.001 ) {
+  float orgCamDist = length( vViewPosition );
+  float orgMacroFade = 1.0 - smoothstep( uOrganicMacroFade.x, uOrganicMacroFade.y, orgCamDist );
+  if ( orgMacroFade > 0.001 ) {
+    float orgLeafMacro = orgValueNoise3( ${worldPosVar} * 0.95 );
+    float orgLeafRaw = orgLeafMacro;
+    orgMicroFade = 1.0 - smoothstep( uOrganicMicroFade.x, uOrganicMicroFade.y, orgCamDist );
+    if ( orgMicroFade > 0.001 ) {
+      float orgLeafMicro = orgValueNoise3( ${worldPosVar} * 3.6 + vec3( 11.7, 5.3, 19.1 ) );
+      orgLeafRaw = mix( orgLeafMacro, orgLeafMacro * 0.55 + orgLeafMicro * 0.45, orgMicroFade );
+      orgMicroHeight = orgLeafMicro * 0.7 + orgLeafMacro * 0.3;
+    }
+    orgLeafMottle = mix( 0.5, orgLeafRaw, orgMacroFade * uOrganicDetailStrength );
+    vec3 orgLeafTint = mix( vec3( 0.76, 0.84, 0.80 ), vec3( 1.12, 1.24, 1.06 ), orgLeafMottle );
+    diffuseColor.rgb *= orgLeafTint;
+  }
 }`;
 }
 
-const FOLIAGE_ROUGHNESS_FRAGMENT = /* glsl */ `#include <roughnessmap_fragment>
-if ( orgFoliageMask > 0.001 ) {
+function buildSharedFoliageColorFragment(worldPosVar) {
+  return /* glsl */ `#include <color_fragment>
+float orgFoliageMask = clamp( vOrganicFoliageMask, 0.0, 1.0 );
+float orgLeafMottle = 0.5;
+float orgMicroFade = 0.0;
+float orgMicroHeight = 0.0;
+if ( orgFoliageMask > 0.001 && uOrganicDetailStrength > 0.001 ) {
+  float orgCamDist = length( vViewPosition );
+  float orgMacroFade = 1.0 - smoothstep( uOrganicMacroFade.x, uOrganicMacroFade.y, orgCamDist );
+  if ( orgMacroFade > 0.001 ) {
+    float orgLeafMacro = orgValueNoise3( ${worldPosVar} * 0.95 );
+    float orgLeafRaw = orgLeafMacro;
+    orgMicroFade = 1.0 - smoothstep( uOrganicMicroFade.x, uOrganicMicroFade.y, orgCamDist );
+    if ( orgMicroFade > 0.001 ) {
+      float orgLeafMicro = orgValueNoise3( ${worldPosVar} * 3.6 + vec3( 11.7, 5.3, 19.1 ) );
+      orgLeafRaw = mix( orgLeafMacro, orgLeafMacro * 0.55 + orgLeafMicro * 0.45, orgMicroFade );
+      orgMicroHeight = orgLeafMicro * 0.7 + orgLeafMacro * 0.3;
+    }
+    orgLeafMottle = mix( 0.5, orgLeafRaw, orgMacroFade * uOrganicDetailStrength );
+    vec3 orgLeafTint = mix( vec3( 0.76, 0.84, 0.80 ), vec3( 1.12, 1.24, 1.06 ), orgLeafMottle );
+    diffuseColor.rgb *= mix( vec3( 1.0 ), orgLeafTint, orgFoliageMask );
+  }
+}`;
+}
+
+const DEDICATED_FOLIAGE_ROUGHNESS_FRAGMENT = /* glsl */ `#include <roughnessmap_fragment>
+if ( uOrganicDetailStrength > 0.001 ) {
+  roughnessFactor = clamp( roughnessFactor + ( 0.5 - orgLeafMottle ) * 0.22, 0.35, 0.96 );
+}`;
+
+const SHARED_FOLIAGE_ROUGHNESS_FRAGMENT = /* glsl */ `#include <roughnessmap_fragment>
+if ( orgFoliageMask > 0.001 && uOrganicDetailStrength > 0.001 ) {
   roughnessFactor = clamp( roughnessFactor + ( 0.5 - orgLeafMottle ) * 0.22 * orgFoliageMask, 0.35, 0.96 );
 }`;
 
-const FOLIAGE_RIM_FRAGMENT = /* glsl */ `if ( orgFoliageMask > 0.001 ) {
+const DEDICATED_FOLIAGE_RIM_FRAGMENT = /* glsl */ `{
   vec3 orgN = normalize( normal );
   vec3 orgV = normalize( vViewPosition );
   float orgNdotV = clamp( dot( orgN, orgV ), 0.0, 1.0 );
   float orgFresnel = pow( 1.0 - orgNdotV, 2.8 );
   vec3 orgLeafRim = mix( vec3( 0.14, 0.52, 0.36 ), vec3( 0.34, 0.78, 0.46 ), orgLeafMottle );
-  outgoingLight += orgLeafRim * ( orgFresnel * 0.22 * orgFoliageMask );
+  float orgRimLuma = dot( max( outgoingLight, vec3( 0.0 ) ), vec3( 0.2126, 0.7152, 0.0722 ) );
+  float orgRimShadowMask = 1.0 - smoothstep( ${ARCH_LUMA_START}, ${ARCH_LUMA_END}, orgRimLuma );
+  vec3 orgRimRadiance = min( orgLeafRim * ( orgFresnel * 0.22 * orgRimShadowMask ), vec3( ${ARCH_MAX_RADIANCE} ) );
+  outgoingLight += orgRimRadiance;
+}
+#include <opaque_fragment>`;
+
+const SHARED_FOLIAGE_RIM_FRAGMENT = /* glsl */ `{
+  vec3 orgN = normalize( normal );
+  vec3 orgV = normalize( vViewPosition );
+  float orgNdotV = clamp( dot( orgN, orgV ), 0.0, 1.0 );
+  float orgRimLuma = dot( max( outgoingLight, vec3( 0.0 ) ), vec3( 0.2126, 0.7152, 0.0722 ) );
+  float orgRimShadowMask = 1.0 - smoothstep( ${ARCH_LUMA_START}, ${ARCH_LUMA_END}, orgRimLuma );
+  float orgArchTerm = pow( 1.0 - orgNdotV, ${ARCH_POWER} );
+  float orgArchMix = clamp( orgN.x * 0.40 + orgN.y * 0.25 + 0.50, 0.0, 1.0 );
+  vec3 orgArchTint = mix( vec3( ${ARCH_OR_R}, ${ARCH_OR_G}, ${ARCH_OR_B} ), vec3( ${ARCH_CY_R}, ${ARCH_CY_G}, ${ARCH_CY_B} ), orgArchMix );
+  vec3 orgArchRim = orgArchTint * ( orgArchTerm * ${ARCH_STRENGTH} );
+  vec3 orgLeafRim = mix( vec3( 0.14, 0.52, 0.36 ), vec3( 0.34, 0.78, 0.46 ), orgLeafMottle ) * ( pow( 1.0 - orgNdotV, 2.8 ) * 0.22 );
+  vec3 orgBlendedRim = mix( orgArchRim, orgLeafRim, orgFoliageMask );
+  vec3 orgRimRadiance = min( orgBlendedRim * orgRimShadowMask, vec3( ${ARCH_MAX_RADIANCE} ) );
+  outgoingLight += orgRimRadiance;
 }
 #include <opaque_fragment>`;
 
@@ -180,12 +421,30 @@ function safeReplace(source, anchor, replacement) {
   return source.replace(anchor, replacement);
 }
 
+function stripPriorArchRim(fragmentShader) {
+  if (typeof fragmentShader !== 'string') return fragmentShader;
+  if (fragmentShader.includes(`${ARCH_RIM_SNIPPET}\n`)) {
+    return fragmentShader.replace(`${ARCH_RIM_SNIPPET}\n`, '');
+  }
+  if (fragmentShader.includes(ARCH_RIM_SNIPPET)) {
+    return fragmentShader.replace(ARCH_RIM_SNIPPET, '');
+  }
+  return fragmentShader;
+}
+
 function patchOrganicMaterial(material, mode, uniforms) {
   if (material.userData?.organicFoliageShaderApplied) {
     return false;
   }
 
-  const cacheKey = mode === 'petal' ? ORGANIC_PETAL_CACHE_KEY : ORGANIC_FOLIAGE_CACHE_KEY;
+  const dedicatedLeaf = mode === 'foliage' && isDedicatedFoliageMaterial(material);
+  const sharedFoliage = mode === 'foliage' && !dedicatedLeaf;
+  const cacheKey =
+    mode === 'petal'
+      ? ORGANIC_PETAL_CACHE_KEY
+      : dedicatedLeaf
+        ? `${ORGANIC_FOLIAGE_CACHE_KEY}:leaf`
+        : `${ORGANIC_FOLIAGE_CACHE_KEY}:shared`;
   const prevBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey;
 
@@ -206,6 +465,12 @@ function patchOrganicMaterial(material, mode, uniforms) {
     if (shader.uniforms) {
       shader.uniforms.uOrganicTime = uniforms.uOrganicTime;
       shader.uniforms.uOrganicSway = uniforms.uOrganicSway;
+      shader.uniforms.uOrganicDetailStrength =
+        SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicDetailStrength;
+      shader.uniforms.uOrganicNormalStrength =
+        SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicNormalStrength;
+      shader.uniforms.uOrganicMicroFade = SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicMicroFade;
+      shader.uniforms.uOrganicMacroFade = SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicMacroFade;
     }
 
     if (mode === 'petal') {
@@ -222,10 +487,11 @@ function patchOrganicMaterial(material, mode, uniforms) {
         );
       }
       if (typeof shader.fragmentShader === 'string') {
+        shader.fragmentShader = stripPriorArchRim(shader.fragmentShader);
         shader.fragmentShader = safeReplace(
           shader.fragmentShader,
           '#include <common>',
-          buildFragmentPars('vOrganicWorldPos', true),
+          buildFragmentPars('vOrganicWorldPos', true, false),
         );
         shader.fragmentShader = safeReplace(
           shader.fragmentShader,
@@ -236,6 +502,11 @@ function patchOrganicMaterial(material, mode, uniforms) {
           shader.fragmentShader,
           '#include <roughnessmap_fragment>',
           PETAL_ROUGHNESS_FRAGMENT,
+        );
+        shader.fragmentShader = safeReplace(
+          shader.fragmentShader,
+          '#include <clearcoat_normal_fragment_begin>',
+          PETAL_MICRO_NORMAL_FRAGMENT,
         );
         shader.fragmentShader = safeReplace(
           shader.fragmentShader,
@@ -254,38 +525,49 @@ function patchOrganicMaterial(material, mode, uniforms) {
         shader.fragmentShader,
       );
       const worldPosVar = sharedWorldPos ?? 'vOrganicWorldPos';
-      if (!sharedWorldPos && typeof shader.vertexShader === 'string') {
+      const emitWorldPos = !sharedWorldPos;
+      if ((emitWorldPos || sharedFoliage) && typeof shader.vertexShader === 'string') {
         shader.vertexShader = safeReplace(
           shader.vertexShader,
           '#include <common>',
-          FOLIAGE_VERTEX_PARS,
+          buildFoliageVertexPars(emitWorldPos, sharedFoliage),
         );
         shader.vertexShader = safeReplace(
           shader.vertexShader,
           '#include <project_vertex>',
-          FOLIAGE_VERTEX_MAIN,
+          buildFoliageVertexMain(emitWorldPos, sharedFoliage),
         );
       }
       if (typeof shader.fragmentShader === 'string') {
+        shader.fragmentShader = stripPriorArchRim(shader.fragmentShader);
         shader.fragmentShader = safeReplace(
           shader.fragmentShader,
           '#include <common>',
-          buildFragmentPars(worldPosVar, !sharedWorldPos),
+          buildFragmentPars(worldPosVar, emitWorldPos, sharedFoliage),
         );
         shader.fragmentShader = safeReplace(
           shader.fragmentShader,
           '#include <color_fragment>',
-          buildFoliageColorFragment(worldPosVar),
+          sharedFoliage
+            ? buildSharedFoliageColorFragment(worldPosVar)
+            : buildDedicatedFoliageColorFragment(worldPosVar),
         );
         shader.fragmentShader = safeReplace(
           shader.fragmentShader,
           '#include <roughnessmap_fragment>',
-          FOLIAGE_ROUGHNESS_FRAGMENT,
+          sharedFoliage ? SHARED_FOLIAGE_ROUGHNESS_FRAGMENT : DEDICATED_FOLIAGE_ROUGHNESS_FRAGMENT,
+        );
+        shader.fragmentShader = safeReplace(
+          shader.fragmentShader,
+          '#include <clearcoat_normal_fragment_begin>',
+          sharedFoliage
+            ? SHARED_FOLIAGE_MICRO_NORMAL_FRAGMENT
+            : DEDICATED_FOLIAGE_MICRO_NORMAL_FRAGMENT,
         );
         shader.fragmentShader = safeReplace(
           shader.fragmentShader,
           '#include <opaque_fragment>',
-          FOLIAGE_RIM_FRAGMENT,
+          sharedFoliage ? SHARED_FOLIAGE_RIM_FRAGMENT : DEDICATED_FOLIAGE_RIM_FRAGMENT,
         );
       }
     }
@@ -295,15 +577,17 @@ function patchOrganicMaterial(material, mode, uniforms) {
     ...material.userData,
     organicFoliageShaderApplied: true,
     organicFoliageMode: mode,
+    organicFoliageVariant: mode === 'petal' ? 'petal' : dedicatedLeaf ? 'leaf' : 'shared',
     organicFoliageCacheKey: cacheKey,
   };
   return true;
 }
 
 /**
- * Attaches procedural organic shaders (world-space mottling, Fresnel backlit
- * translucency / rim lift, and reduced-motion-aware petal breeze sway) to
- * eligible marigold petal and cypress foliage MeshStandardMaterial instances.
+ * Attaches procedural organic shaders (world-space mottling, derivative
+ * micro-normals, coordinated Fresnel backlit translucency / rim lift, and
+ * reduced-motion-aware petal breeze sway) to eligible marigold petal and
+ * cypress foliage MeshStandardMaterial instances.
  * Intended to run AFTER `optimizeInstancingAsync` and BEFORE `renderer.compile`.
  */
 export function applyOrganicFoliageShaders(root, existingUniforms = null) {
@@ -315,10 +599,18 @@ export function applyOrganicFoliageShaders(root, existingUniforms = null) {
   let petalCount = 0;
   let foliageCount = 0;
 
+  const sharedUniformFields = {
+    uOrganicDetailStrength: SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicDetailStrength,
+    uOrganicNormalStrength: SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicNormalStrength,
+    uOrganicMicroFade: SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicMicroFade,
+    uOrganicMacroFade: SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicMacroFade,
+  };
+
   if (!root || typeof root.traverse !== 'function') {
     return {
       uOrganicTime: uniforms.uOrganicTime,
       uOrganicSway: uniforms.uOrganicSway,
+      ...sharedUniformFields,
       petalCount: 0,
       foliageCount: 0,
       patchedCount: 0,
@@ -351,6 +643,7 @@ export function applyOrganicFoliageShaders(root, existingUniforms = null) {
   return {
     uOrganicTime: uniforms.uOrganicTime,
     uOrganicSway: uniforms.uOrganicSway,
+    ...sharedUniformFields,
     petalCount,
     foliageCount,
     patchedCount: petalCount + foliageCount,

@@ -23,6 +23,7 @@ import {
 import district from '../shared/district.json' with { type: 'json' };
 import {
   applyAltitudeFogToCity,
+  applyCityRim,
   CITY_TRIPLANAR_CACHE_KEY,
   CITY_TRIPLANAR_MIN_ROUGHNESS,
   CITY_TRIPLANAR_QUALITY,
@@ -54,8 +55,12 @@ import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import {
   applyOrganicFoliageShaders,
   classifyOrganicMaterial,
+  isOrganicFoliageDetailEnabled,
   ORGANIC_FOLIAGE_CACHE_KEY,
+  ORGANIC_FOLIAGE_QUALITY,
   ORGANIC_PETAL_CACHE_KEY,
+  SHARED_ORGANIC_FOLIAGE_UNIFORMS,
+  syncOrganicFoliageQuality,
 } from '../src/organic-foliage-shader.js';
 import { freezeStaticMatrices } from '../src/world.js';
 import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
@@ -4857,7 +4862,8 @@ test('optimizeInstancingAsync yields LUT baking and shares world-position varyin
   pbr.dispose();
 });
 
-test('applyOrganicFoliageShaders patches petal and foliage materials, preserves emissiveVColor radiance, assigns unique cache keys, keeps BatchedMesh counts unchanged, and supports reduced motion', async () => {
+test('applyCityRim and applyOrganicFoliageShaders coordinate single rims, quality gating, distance fades, micro-normals, and vertex-stage foliage masking on ciudad.glb', async () => {
+  syncOrganicFoliageQuality('high', { softwareRenderer: false });
   const { city } = reconstructCiudadScene();
   const pbr = createCityPbrManager();
   await pbr.applyToScene(city);
@@ -4878,14 +4884,16 @@ test('applyOrganicFoliageShaders patches petal and foliage materials, preserves 
   };
 
   const beforeBatches = countBatches(city);
+  const rimPatchedCount = applyCityRim(city);
   const handle = applyOrganicFoliageShaders(city);
   const afterBatches = countBatches(city);
 
   assert.deepEqual(
     afterBatches,
     beforeBatches,
-    'applyOrganicFoliageShaders must not alter BatchedMesh counts, instance counts, or bounding spheres',
+    'applyCityRim + applyOrganicFoliageShaders must not alter BatchedMesh counts, instance counts, or bounding spheres',
   );
+  assert.ok(rimPatchedCount > 0, 'expected non-organic city materials to receive architecture rim');
   assert.ok(
     handle.petalCount >= 1,
     `expected >= 1 petal material patched, got ${handle.petalCount}`,
@@ -4896,6 +4904,16 @@ test('applyOrganicFoliageShaders patches petal and foliage materials, preserves 
   );
   assert.equal(handle.uOrganicTime.value, 0);
   assert.equal(handle.uOrganicSway.value, 1);
+  assert.equal(
+    handle.uOrganicDetailStrength,
+    SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicDetailStrength,
+  );
+  assert.equal(
+    handle.uOrganicNormalStrength,
+    SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicNormalStrength,
+  );
+  assert.equal(handle.uOrganicMicroFade, SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicMicroFade);
+  assert.equal(handle.uOrganicMacroFade, SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicMacroFade);
 
   const makeMockShader = () => ({
     uniforms: {},
@@ -4927,7 +4945,8 @@ test('applyOrganicFoliageShaders patches petal and foliage materials, preserves 
   const petalKeys = new Set();
   const foliageKeys = new Set();
   let checkedPetal = 0;
-  let checkedFoliage = 0;
+  let checkedDedicatedLeaf = 0;
+  let checkedSharedPlaster = 0;
   let checkedUntouched = 0;
 
   city.traverse((obj) => {
@@ -4946,12 +4965,33 @@ test('applyOrganicFoliageShaders patches petal and foliage materials, preserves 
         key.includes('city-batch-emissive-vcolor'),
         `petal material "${mat.name}" must chain city-batch-emissive-vcolor cache key, got "${key}"`,
       );
+      assert.equal(
+        mat.userData?.fresnelRimApplied,
+        undefined,
+        `petal material "${mat.name}" must not stack applyCityRim`,
+      );
       petalKeys.add(key);
 
       const shader = makeMockShader();
       mat.onBeforeCompile(shader, null);
       assert.equal(shader.uniforms.uOrganicTime, handle.uOrganicTime);
       assert.equal(shader.uniforms.uOrganicSway, handle.uOrganicSway);
+      assert.equal(
+        shader.uniforms.uOrganicDetailStrength,
+        SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicDetailStrength,
+      );
+      assert.equal(
+        shader.uniforms.uOrganicNormalStrength,
+        SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicNormalStrength,
+      );
+      assert.equal(
+        shader.uniforms.uOrganicMicroFade,
+        SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicMicroFade,
+      );
+      assert.equal(
+        shader.uniforms.uOrganicMacroFade,
+        SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicMacroFade,
+      );
       assert.ok(
         shader.fragmentShader.includes('totalEmissiveRadiance *= vColor.rgb * vColor.a;'),
         `petal material "${mat.name}" must preserve emissiveVColor radiance`,
@@ -4965,8 +5005,34 @@ test('applyOrganicFoliageShaders patches petal and foliage materials, preserves 
         `petal material "${mat.name}" must clamp uOrganicSway for reduced motion`,
       );
       assert.ok(
-        shader.fragmentShader.includes('orgPetalMottle'),
-        `petal material "${mat.name}" must inject world-space petal mottling`,
+        shader.fragmentShader.includes('if ( uOrganicDetailStrength > 0.001 )') &&
+          shader.fragmentShader.includes('length( vViewPosition )') &&
+          shader.fragmentShader.includes('uOrganicMacroFade') &&
+          shader.fragmentShader.includes('uOrganicMicroFade'),
+        `petal material "${mat.name}" must gate 3D noise by uOrganicDetailStrength and camera distance fades`,
+      );
+      const clearcoatIdx = shader.fragmentShader.indexOf(
+        '#include <clearcoat_normal_fragment_begin>',
+      );
+      const microNormalIdx = shader.fragmentShader.indexOf('dFdx( orgMicroHeight )');
+      assert.ok(
+        microNormalIdx !== -1 && microNormalIdx < clearcoatIdx,
+        `petal material "${mat.name}" must perturb normal with derivative micro-normals before #include <clearcoat_normal_fragment_begin>`,
+      );
+      assert.equal(
+        (shader.fragmentShader.match(/outgoingLight \+=/g) ?? []).length,
+        1,
+        `petal material "${mat.name}" must perform exactly one Fresnel rim addition`,
+      );
+      assert.equal(
+        shader.fragmentShader.includes('cocoRimRadiance'),
+        false,
+        `petal material "${mat.name}" must not include architecture cocoRimRadiance`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('smoothstep( 0.1600, 0.9500, orgRimLuma )') &&
+          shader.fragmentShader.includes('vec3( 0.4400 )'),
+        `petal material "${mat.name}" must apply architecture-matched luma fade and maxRadiance clamp`,
       );
 
       // Simulate webglcontextrestored recompilation: uniform references must stay live.
@@ -4974,25 +5040,107 @@ test('applyOrganicFoliageShaders patches petal and foliage materials, preserves 
       mat.onBeforeCompile(recompiled, null);
       assert.equal(recompiled.uniforms.uOrganicTime, handle.uOrganicTime);
       assert.equal(recompiled.uniforms.uOrganicSway, handle.uOrganicSway);
+      assert.equal(
+        recompiled.uniforms.uOrganicDetailStrength,
+        SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicDetailStrength,
+      );
+      assert.equal(
+        recompiled.uniforms.uOrganicNormalStrength,
+        SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicNormalStrength,
+      );
     } else if (mode === 'foliage') {
-      checkedFoliage++;
       const key = mat.customProgramCacheKey();
       assert.ok(
         key.includes(ORGANIC_FOLIAGE_CACHE_KEY),
         `foliage material "${mat.name}" must include ${ORGANIC_FOLIAGE_CACHE_KEY}, got "${key}"`,
+      );
+      assert.equal(
+        mat.userData?.fresnelRimApplied,
+        undefined,
+        `foliage material "${mat.name}" must not stack applyCityRim`,
       );
       foliageKeys.add(key);
 
       const shader = makeMockShader();
       mat.onBeforeCompile(shader, null);
       assert.ok(
-        shader.fragmentShader.includes('orgFoliageMask'),
-        `foliage material "${mat.name}" must gate mottling and rim lift with green-dominant mask`,
-      );
-      assert.ok(
         !shader.vertexShader.includes('orgWaveX'),
         `foliage material "${mat.name}" must not apply petal vertex sway`,
       );
+      assert.equal(
+        (shader.fragmentShader.match(/outgoingLight \+=/g) ?? []).length,
+        1,
+        `foliage material "${mat.name}" must perform exactly one Fresnel rim addition`,
+      );
+      assert.equal(
+        shader.fragmentShader.includes('cocoRimRadiance'),
+        false,
+        `foliage material "${mat.name}" must not stack standalone cocoRimRadiance`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('smoothstep( 0.1600, 0.9500, orgRimLuma )') &&
+          shader.fragmentShader.includes('vec3( 0.4400 )'),
+        `foliage material "${mat.name}" must apply luma fade and maxRadiance clamp`,
+      );
+      const clearcoatIdx = shader.fragmentShader.indexOf(
+        '#include <clearcoat_normal_fragment_begin>',
+      );
+      const microNormalIdx = shader.fragmentShader.indexOf('dFdx( orgMicroHeight )');
+      assert.ok(
+        microNormalIdx !== -1 && microNormalIdx < clearcoatIdx,
+        `foliage material "${mat.name}" must perturb normal with derivative micro-normals before #include <clearcoat_normal_fragment_begin>`,
+      );
+
+      if (mat.name === 'Coco | leaf') {
+        checkedDedicatedLeaf++;
+        assert.ok(key.includes(`${ORGANIC_FOLIAGE_CACHE_KEY}:leaf`));
+        assert.equal(
+          shader.vertexShader.includes('vOrganicFoliageMask'),
+          false,
+          'dedicated Coco | leaf must not emit vertex foliage mask',
+        );
+      } else {
+        checkedSharedPlaster++;
+        assert.ok(key.includes(`${ORGANIC_FOLIAGE_CACHE_KEY}:shared`));
+        assert.ok(
+          shader.vertexShader.includes('varying float vOrganicFoliageMask;') &&
+            shader.vertexShader.includes('orgChroma') &&
+            shader.vertexShader.includes('orgSat'),
+          `shared plaster "${mat.name}" must compute vOrganicFoliageMask in vertex shader using chroma/hue separation`,
+        );
+        assert.ok(
+          shader.fragmentShader.includes('varying float vOrganicFoliageMask;') &&
+            shader.fragmentShader.includes(
+              'float orgFoliageMask = clamp( vOrganicFoliageMask, 0.0, 1.0 );',
+            ),
+          `shared plaster "${mat.name}" must read vOrganicFoliageMask in fragment shader`,
+        );
+        assert.equal(
+          shader.fragmentShader.includes('orgGreenOverRed'),
+          false,
+          `shared plaster "${mat.name}" must not run per-fragment RGB mask smoothsteps`,
+        );
+        assert.ok(
+          shader.fragmentShader.includes(
+            'if ( orgFoliageMask > 0.001 && uOrganicDetailStrength > 0.001 )',
+          ) &&
+            shader.fragmentShader.includes(
+              'if ( orgFoliageMask > 0.001 && uOrganicNormalStrength * orgMicroFade > 0.001 )',
+            ),
+          `shared plaster "${mat.name}" must skip noise and micro-normal math when orgFoliageMask <= 0.001`,
+        );
+        assert.ok(
+          shader.fragmentShader.includes('mix( orgArchRim, orgLeafRim, orgFoliageMask )'),
+          `shared plaster "${mat.name}" must blend architecture and foliage rims inside a single opaque_fragment block`,
+        );
+        if (mat.userData?.pbrWorldSpaceShaderApplied) {
+          assert.equal(
+            (shader.vertexShader.match(/batchingMatrix \*/g) ?? []).length,
+            1,
+            `PBR shared plaster "${mat.name}" must reuse vCocoWorldPos without duplicating batchingMatrix transforms`,
+          );
+        }
+      }
     } else {
       checkedUntouched++;
       assert.equal(
@@ -5000,11 +5148,21 @@ test('applyOrganicFoliageShaders patches petal and foliage materials, preserves 
         undefined,
         `non-organic material "${mat.name}" must remain unpatched`,
       );
+      if (mat.isMeshStandardMaterial && !mat.transparent) {
+        assert.equal(
+          mat.userData?.fresnelRimApplied,
+          true,
+          `non-organic opaque material "${mat.name}" must still receive applyCityRim`,
+        );
+      }
     }
   });
 
   assert.ok(checkedPetal >= 1, 'expected at least 1 petal material verified on ciudad.glb');
-  assert.ok(checkedFoliage >= 1, 'expected at least 1 foliage material verified on ciudad.glb');
+  assert.ok(
+    checkedDedicatedLeaf + checkedSharedPlaster >= 1 && checkedSharedPlaster >= 1,
+    'expected shared plaster Coco | VCol_PBR_Front_plaster_r84_m0 verified on ciudad.glb',
+  );
   assert.ok(checkedUntouched >= 5, 'expected non-organic city materials to stay untouched');
   for (const key of petalKeys) {
     assert.ok(
@@ -5012,6 +5170,30 @@ test('applyOrganicFoliageShaders patches petal and foliage materials, preserves 
       `petal cache key "${key}" must be distinct from foliage cache keys`,
     );
   }
+
+  // Quality tiers, softwareRenderer gating, and live uniform updates without recompilation.
+  assert.equal(isOrganicFoliageDetailEnabled('low'), false);
+  assert.equal(isOrganicFoliageDetailEnabled('medium'), true);
+  assert.equal(isOrganicFoliageDetailEnabled('high'), true);
+  assert.equal(isOrganicFoliageDetailEnabled('high', { softwareRenderer: true }), false);
+
+  syncOrganicFoliageQuality('low');
+  assert.equal(handle.uOrganicDetailStrength.value, 0);
+  assert.equal(handle.uOrganicNormalStrength.value, 0);
+  assert.equal(handle.uOrganicMicroFade.value.x, ORGANIC_FOLIAGE_QUALITY.low.microFadeStart);
+  assert.equal(handle.uOrganicMacroFade.value.y, ORGANIC_FOLIAGE_QUALITY.low.macroFadeEnd);
+
+  syncOrganicFoliageQuality('medium');
+  assert.equal(handle.uOrganicDetailStrength.value, ORGANIC_FOLIAGE_QUALITY.medium.detailStrength);
+  assert.equal(handle.uOrganicNormalStrength.value, ORGANIC_FOLIAGE_QUALITY.medium.normalStrength);
+
+  syncOrganicFoliageQuality('high', { softwareRenderer: true });
+  assert.equal(handle.uOrganicDetailStrength.value, 0);
+  assert.equal(handle.uOrganicNormalStrength.value, 0);
+
+  syncOrganicFoliageQuality('high', { softwareRenderer: false });
+  assert.equal(handle.uOrganicDetailStrength.value, ORGANIC_FOLIAGE_QUALITY.high.detailStrength);
+  assert.equal(handle.uOrganicNormalStrength.value, ORGANIC_FOLIAGE_QUALITY.high.normalStrength);
 
   // Idempotency: calling applyOrganicFoliageShaders twice must not double-patch.
   const secondPass = applyOrganicFoliageShaders(city, handle);
@@ -5030,7 +5212,7 @@ test('applyOrganicFoliageShaders patches petal and foliage materials, preserves 
   pbr.dispose();
 });
 
-test('applyOrganicFoliageShaders handles legacy VCol/Merged material names and guards missing shader chunks', () => {
+test('applyOrganicFoliageShaders handles dedicated Coco | leaf, legacy VCol/Merged material names, vertex mask classification, prior rim stripping, and world.js quality wiring', () => {
   const root = new THREE.Group();
   const geo = new THREE.BoxGeometry(1, 1, 1);
 
@@ -5044,6 +5226,11 @@ test('applyOrganicFoliageShaders handles legacy VCol/Merged material names and g
     name: 'Merged_Emissive_Double_r80',
     emissive: 0xffffff,
     side: THREE.DoubleSide,
+  });
+  const dedicatedLeaf = new THREE.MeshStandardMaterial({
+    name: 'Coco | leaf',
+    color: 0x1f6850,
+    roughness: 0.58,
   });
   const foliageVCol = new THREE.MeshStandardMaterial({
     name: 'Coco | VCol_PBR_Front_r80_m100',
@@ -5059,15 +5246,88 @@ test('applyOrganicFoliageShaders handles legacy VCol/Merged material names and g
     side: THREE.DoubleSide,
   });
 
-  for (const mat of [petalVCol, petalMerged, foliageVCol, foliageMerged, alebrijeAccent]) {
+  for (const mat of [
+    petalVCol,
+    petalMerged,
+    dedicatedLeaf,
+    foliageVCol,
+    foliageMerged,
+    alebrijeAccent,
+  ]) {
     root.add(new THREE.Mesh(geo, mat));
   }
 
+  // Even if applyFresnelRimToObject was called directly beforehand, organic shader must not stack rims.
+  applyFresnelRimToObject(root, FRESNEL_RIM_PRESETS.architecture);
   const handle = applyOrganicFoliageShaders(root);
   assert.equal(handle.petalCount, 2);
-  assert.equal(handle.foliageCount, 2);
+  assert.equal(handle.foliageCount, 3);
   assert.equal(alebrijeAccent.userData?.organicFoliageShaderApplied, undefined);
   assert.notEqual(petalVCol.customProgramCacheKey(), foliageVCol.customProgramCacheKey());
+  assert.notEqual(dedicatedLeaf.customProgramCacheKey(), foliageVCol.customProgramCacheKey());
+  assert.ok(dedicatedLeaf.customProgramCacheKey().includes(`${ORGANIC_FOLIAGE_CACHE_KEY}:leaf`));
+  assert.ok(foliageVCol.customProgramCacheKey().includes(`${ORGANIC_FOLIAGE_CACHE_KEY}:shared`));
+
+  for (const mat of [petalVCol, dedicatedLeaf, foliageVCol]) {
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    mat.onBeforeCompile(shader, null);
+    assert.equal(
+      (shader.fragmentShader.match(/outgoingLight \+=/g) ?? []).length,
+      1,
+      `${mat.name} must have exactly one Fresnel rim addition even when applyFresnelRimToObject ran first`,
+    );
+    assert.equal(
+      shader.fragmentShader.includes('cocoRimRadiance'),
+      false,
+      `${mat.name} must strip prior standalone architecture rim before injecting coordinated rim`,
+    );
+    if (mat === dedicatedLeaf) {
+      assert.equal(
+        shader.vertexShader.includes('vOrganicFoliageMask'),
+        false,
+        'dedicated Coco | leaf must not emit vertex foliage mask',
+      );
+      assert.ok(
+        shader.fragmentShader.includes('smoothstep( 0.1600, 0.9500, orgRimLuma )') &&
+          shader.fragmentShader.includes('vec3( 0.4400 )') &&
+          shader.fragmentShader.includes('dFdx( orgMicroHeight )'),
+        'dedicated Coco | leaf must apply luma-faded clamped green rim and derivative micro-normals',
+      );
+    }
+  }
+
+  // Verify vertex-stage chroma/hue mask formula accepts warm sunlit foliage (r >= 0.11) and rejects dark/desaturated plaster.
+  const smoothstep = (e0, e1, x) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const evalVertexFoliageMask = (r, g, b) => {
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const chroma = maxC - minC;
+    const sat = chroma / Math.max(maxC, 1e-4);
+    const hueGOverR = smoothstep(0.04, 0.1, (g - r) / Math.max(chroma, 1e-4));
+    const hueGOverB = smoothstep(0.15, 0.38, (g - b) / Math.max(chroma, 1e-4));
+    const chromaGate = smoothstep(0.05, 0.11, chroma) * smoothstep(0.38, 0.62, sat);
+    return hueGOverR * hueGOverB * chromaGate;
+  };
+  assert.ok(evalVertexFoliageMask(0.014, 0.138, 0.08) > 0.99, 'cypress leaf must pass mask');
+  assert.ok(
+    evalVertexFoliageMask(0.14, 0.34, 0.1) > 0.99,
+    'warm sunlit foliage with r >= 0.11 must pass mask',
+  );
+  assert.equal(evalVertexFoliageMask(0.012, 0.016, 0.013), 0, 'dark plaster must be rejected');
+  assert.equal(
+    evalVertexFoliageMask(0.098, 0.133, 0.112),
+    0,
+    'desaturated green stucco must be rejected',
+  );
+  assert.equal(evalVertexFoliageMask(0.014, 0.254, 0.27), 0, 'teal plaster must be rejected');
+  assert.equal(evalVertexFoliageMask(1.0, 0.515, 0.175), 0, 'warm stucco plaster must be rejected');
 
   // Guard against missing shader chunks without throwing.
   const emptyShader = {
@@ -5078,8 +5338,13 @@ test('applyOrganicFoliageShaders handles legacy VCol/Merged material names and g
   assert.doesNotThrow(() => petalVCol.onBeforeCompile(emptyShader, null));
   assert.doesNotThrow(() => foliageVCol.onBeforeCompile(emptyShader, null));
   assert.equal(emptyShader.uniforms.uOrganicSway, handle.uOrganicSway);
+  assert.equal(
+    emptyShader.uniforms.uOrganicDetailStrength,
+    SHARED_ORGANIC_FOLIAGE_UNIFORMS.uOrganicDetailStrength,
+  );
 
-  // Verify src/world.js wires applyOrganicFoliageShaders after optimizeInstancingAsync and drives uniforms in frame().
+  // Verify src/world.js wires applyOrganicFoliageShaders after optimizeInstancingAsync,
+  // syncs organic foliage quality on init and in setGraphicsQuality, and drives uniforms in frame().
   const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
   const optimizeIdx = worldSrc.indexOf('await optimizeInstancingAsync(city');
   const organicIdx = worldSrc.indexOf('applyOrganicFoliageShaders(city)', optimizeIdx);
@@ -5090,13 +5355,33 @@ test('applyOrganicFoliageShaders handles legacy VCol/Merged material names and g
     'applyOrganicFoliageShaders(city) must run after optimizeInstancingAsync and before renderer.compile',
   );
   assert.ok(
+    worldSrc.includes('syncOrganicFoliageQuality(graphics.preset, { softwareRenderer });'),
+    'src/world.js must initialize organic foliage quality from graphics.preset and softwareRenderer',
+  );
+  const setQualityIdx = worldSrc.indexOf('setGraphicsQuality(next = {})');
+  const setQualitySyncIdx = worldSrc.indexOf(
+    'syncOrganicFoliageQualityFn?.(graphics.preset, { softwareRenderer });',
+    setQualityIdx,
+  );
+  assert.ok(
+    setQualityIdx !== -1 && setQualitySyncIdx !== -1,
+    'src/world.js setGraphicsQuality must sync organic foliage quality live',
+  );
+  assert.ok(
     worldSrc.includes('organicFoliageUniforms.uOrganicTime.value = ambientTime;') &&
       worldSrc.includes('organicFoliageUniforms.uOrganicSway.value = reducedMotionActive ? 0 : 1;'),
     'src/world.js frame() must drive uOrganicTime and uOrganicSway from ambientTime and reducedMotionActive',
   );
 
   geo.dispose();
-  for (const mat of [petalVCol, petalMerged, foliageVCol, foliageMerged, alebrijeAccent]) {
+  for (const mat of [
+    petalVCol,
+    petalMerged,
+    dedicatedLeaf,
+    foliageVCol,
+    foliageMerged,
+    alebrijeAccent,
+  ]) {
     mat.dispose();
   }
 });
