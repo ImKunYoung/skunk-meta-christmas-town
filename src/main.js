@@ -530,6 +530,7 @@ function applyLocale() {
   arrivalMediaCheck?.applyLocale?.();
   updateLocaleButtons();
   entryStatus.textContent = t(entryStatusKey, entryStatusVars);
+  arrivalKnockController?.refreshLocale?.();
   syncRetryLoadLabel();
   if (entryDiagStatus && entryDiagStatusKey && !entryDiagStatus.hidden) {
     entryDiagStatus.textContent = t(entryDiagStatusKey);
@@ -1469,6 +1470,7 @@ const ensureArrivalKnock = createSingleFlightLoader(() =>
     arrivalKnockController = createArrivalKnockController({
       entryButton,
       entryStatus,
+      entryProgressMeta,
       knockCancelButton,
       visitorNameInput: visitorName,
       roomPasscodeField,

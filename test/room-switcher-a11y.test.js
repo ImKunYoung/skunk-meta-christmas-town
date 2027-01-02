@@ -709,3 +709,51 @@ test('HUD_ROOM_KNOCK_PROMPT_HTML pairs #hud-room-knock-passcode-label with #hud-
     'coarse-pointer touch target rule must include #hud-room-knock-cancel',
   );
 });
+
+test('#hud-room-pending-knocks-list carries aria-labelledby and .hud-room-knock-note wraps cleanly without ellipsis clipping', () => {
+  const listTagMatch = hudRoomSwitcherSrc.match(
+    /<ul\b[^>]*id="hud-room-pending-knocks-list"[^>]*>/,
+  );
+  assert.ok(listTagMatch, 'expected #hud-room-pending-knocks-list in src/hud-room-switcher.js');
+  assert.match(
+    listTagMatch[0],
+    /\baria-labelledby="hud-room-pending-knocks-label"/,
+    '#hud-room-pending-knocks-list must reference #hud-room-pending-knocks-label via aria-labelledby',
+  );
+
+  const rowBlock = hudRoomSwitcherCss.match(/\.hud-room-knock-row\s*\{[^}]*\}/);
+  assert.ok(rowBlock, 'expected .hud-room-knock-row rule in src/hud-room-switcher.css');
+  assert.match(rowBlock[0], /flex-wrap:\s*wrap/, '.hud-room-knock-row must allow wrapping');
+  assert.match(
+    rowBlock[0],
+    /align-items:\s*flex-start/,
+    '.hud-room-knock-row must align wrapped items to flex-start',
+  );
+
+  const noteBlock = hudRoomSwitcherCss.match(/\.hud-room-knock-note\s*\{[^}]*\}/);
+  assert.ok(noteBlock, 'expected .hud-room-knock-note rule in src/hud-room-switcher.css');
+  assert.match(noteBlock[0], /white-space:\s*normal/, '.hud-room-knock-note must wrap lines');
+  assert.match(
+    noteBlock[0],
+    /overflow-wrap:\s*anywhere/,
+    '.hud-room-knock-note must break long unspaced tokens cleanly',
+  );
+  assert.doesNotMatch(
+    noteBlock[0],
+    /white-space:\s*nowrap/,
+    '.hud-room-knock-note must not clip with nowrap',
+  );
+  assert.doesNotMatch(
+    noteBlock[0],
+    /text-overflow:\s*ellipsis/,
+    '.hud-room-knock-note must not truncate with ellipsis',
+  );
+
+  const actionsBlock = hudRoomSwitcherCss.match(/\.hud-room-knock-row-actions\s*\{[^}]*\}/);
+  assert.ok(actionsBlock, 'expected .hud-room-knock-row-actions rule in src/hud-room-switcher.css');
+  assert.match(
+    actionsBlock[0],
+    /margin-left:\s*auto/,
+    '.hud-room-knock-row-actions must right-align when wrapped on narrow viewports',
+  );
+});
