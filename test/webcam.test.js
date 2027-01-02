@@ -3638,3 +3638,164 @@ test('Settings popover #webcam-hide-incoming-video persists state and stays in s
 
   unsubscribe();
 });
+
+test('remote webcam tile pin button interpolates speaker name across creation, toggle, rename, locale switch, and blank fallback', () => {
+  const doc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+  const strip = createMockElement('div');
+  const peers = new Map([
+    [
+      'peer-1',
+      {
+        id: 'peer-1',
+        name: 'Elena',
+        x: 2,
+        north: 0,
+        floor: 0,
+        camera: true,
+        mic: true,
+        speaking: false,
+      },
+    ],
+    [
+      'peer-2',
+      {
+        id: 'peer-2',
+        name: '  Miguel  ',
+        x: 4,
+        north: 0,
+        floor: 0,
+        camera: true,
+        mic: false,
+        speaking: false,
+      },
+    ],
+    [
+      'peer-blank',
+      {
+        id: 'peer-blank',
+        name: '   ',
+        x: 6,
+        north: 0,
+        floor: 0,
+        camera: true,
+        mic: false,
+        speaking: false,
+      },
+    ],
+  ]);
+  const remoteStreams = new Map([
+    ['peer-1', createFakeStream()],
+    ['peer-2', createFakeStream()],
+    ['peer-blank', createFakeStream()],
+  ]);
+
+  let locale = 'en';
+  const t = (key, params) => {
+    const dict = locale === 'ko' ? MESSAGES_KO_WEBCAM : MESSAGES_EN_WEBCAM;
+    let text = dict[key] ?? key;
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        text = text.replaceAll(`{${k}}`, String(v));
+      }
+    }
+    return text;
+  };
+
+  const hud = createWebcamBubblesHudController({
+    strip,
+    doc,
+    getSelf: () => ({ id: 'self', name: 'Alma', x: 0, north: 0, floor: 0, camera: false }),
+    others: peers,
+    getWebcam: () => ({
+      enabled: false,
+      localStream: null,
+      mirrored: true,
+      getRemoteStreams: () => remoteStreams,
+    }),
+    t,
+  });
+
+  // 1. Tile creation: each remote tile pin button gets a distinct named label
+  hud.sync();
+  const findPinBtn = (peerId) => {
+    const tile = strip.children.find((c) => c.dataset.peerId === peerId);
+    assert.ok(tile, `expected remote tile for ${peerId}`);
+    const btn = tile.children.find((c) => c.classList.contains('webcam-bubble-pin'));
+    assert.ok(btn, `expected pin button for ${peerId}`);
+    return btn;
+  };
+
+  const peer1Pin = findPinBtn('peer-1');
+  const peer2Pin = findPinBtn('peer-2');
+  const blankPin = findPinBtn('peer-blank');
+
+  assert.equal(peer1Pin.getAttribute('aria-label'), 'Pin Elena');
+  assert.equal(peer1Pin.title, 'Pin Elena');
+  assert.equal(peer1Pin.getAttribute('aria-pressed'), 'false');
+
+  assert.equal(peer2Pin.getAttribute('aria-label'), 'Pin Miguel');
+  assert.equal(peer2Pin.title, 'Pin Miguel');
+
+  assert.equal(blankPin.getAttribute('aria-label'), 'Pin speaker');
+  assert.equal(blankPin.title, 'Pin speaker');
+  assert.equal(blankPin.getAttribute('aria-label').trim(), blankPin.getAttribute('aria-label'));
+
+  // 2. Cache deduplication: unchanged sync ticks must not rewrite aria-label
+  let ariaLabelWrites = 0;
+  const origSetAttribute = peer1Pin.setAttribute;
+  peer1Pin.setAttribute = (name, value) => {
+    if (name === 'aria-label') ariaLabelWrites += 1;
+    origSetAttribute(name, value);
+  };
+  hud.sync();
+  hud.sync();
+  assert.equal(ariaLabelWrites, 0, 'unchanged tiles must not rewrite pin aria-label on sync');
+
+  // 3. Pin toggle updates aria-label, title, and aria-pressed
+  peer1Pin.dispatch('click');
+  assert.equal(peer1Pin.getAttribute('aria-pressed'), 'true');
+  assert.equal(peer1Pin.getAttribute('aria-label'), 'Unpin Elena');
+  assert.equal(peer1Pin.title, 'Unpin Elena');
+  assert.equal(peer2Pin.getAttribute('aria-label'), 'Pin Miguel');
+  assert.equal(ariaLabelWrites, 1);
+
+  // 4. Peer rename updates pinned and unpinned labels on sync
+  peers.get('peer-1').name = 'Sofia';
+  peers.get('peer-2').name = 'Diego';
+  hud.sync();
+  assert.equal(peer1Pin.getAttribute('aria-label'), 'Unpin Sofia');
+  assert.equal(peer1Pin.title, 'Unpin Sofia');
+  assert.equal(peer2Pin.getAttribute('aria-label'), 'Pin Diego');
+  assert.equal(peer2Pin.title, 'Pin Diego');
+
+  // 5. Locale switch to Korean updates all pin/unpin and fallback labels
+  locale = 'ko';
+  hud.sync();
+  assert.equal(peer1Pin.getAttribute('aria-label'), 'Sofia 고정 해제');
+  assert.equal(peer1Pin.title, 'Sofia 고정 해제');
+  assert.equal(peer2Pin.getAttribute('aria-label'), 'Diego 고정');
+  assert.equal(peer2Pin.title, 'Diego 고정');
+  assert.equal(blankPin.getAttribute('aria-label'), '발언자 고정');
+  assert.equal(blankPin.title, '발언자 고정');
+
+  // 6. Unpinning in Korean and pinning a missing-name peer uses Korean fallback
+  peer1Pin.dispatch('click');
+  assert.equal(peer1Pin.getAttribute('aria-pressed'), 'false');
+  assert.equal(peer1Pin.getAttribute('aria-label'), 'Sofia 고정');
+  assert.equal(peer1Pin.title, 'Sofia 고정');
+
+  peers.get('peer-blank').name = undefined;
+  blankPin.dispatch('click');
+  assert.equal(blankPin.getAttribute('aria-pressed'), 'true');
+  assert.equal(blankPin.getAttribute('aria-label'), '발언자 고정 해제');
+  assert.equal(blankPin.title, '발언자 고정 해제');
+
+  // 7. Switching back to English with pinned blank-name peer uses English fallback
+  locale = 'en';
+  hud.sync();
+  assert.equal(blankPin.getAttribute('aria-label'), 'Unpin speaker');
+  assert.equal(blankPin.title, 'Unpin speaker');
+});
