@@ -3,6 +3,15 @@ import { SHARED_CITY_TRIPLANAR_UNIFORMS } from './city-triplanar.js';
 import { detectSharedWorldPosVarying, SHARED_WORLD_POS_VARYINGS } from './shader-world-pos.js';
 
 export const CONTACT_AO_EDGE_WEAR_CACHE_KEY = 'coco-contact-ao-wear-v1';
+export const CONTACT_AO_BASE_BAND_METERS = 0.65;
+export const CONTACT_AO_UP_ALIGN_MIN = 0.85;
+export const CONTACT_AO_UP_ALIGN_MAX = 0.96;
+export const CONTACT_AO_ELEVATED_MIN_ATTEN = 0.25;
+
+function formatGlslFloat(value) {
+  const str = String(value);
+  return str.includes('.') || str.includes('e') || str.includes('E') ? str : `${str}.0`;
+}
 
 // 28 canonical city terrace elevations (in meters) derived from shared/district.json
 // and src/gothic-castle-modules.js spanning the lower canals (-3.6 m), main plazas
@@ -72,7 +81,12 @@ function hasSharedTriWorldNormal(vertexShader, fragmentShader) {
   return vertexShader.includes(decl) && fragmentShader.includes(decl);
 }
 
-function buildVertexMain({ needWorldPosVarying, useObjectBase, usePrimitiveEdges }) {
+function buildVertexMain({
+  needWorldPosVarying,
+  useObjectBase,
+  usePrimitiveEdges,
+  baseLocalY = -0.5,
+}) {
   const lines = ['#include <project_vertex>'];
   if (needWorldPosVarying) {
     lines.push(/* glsl */ `vec4 cocoCawWorldPos4 = vec4( transformed, 1.0 );
@@ -100,7 +114,11 @@ vec3 cocoCawScale = vec3(
 );`);
   }
   if (useObjectBase) {
-    lines.push('vContactBaseHeight = ( position.y + 0.5 ) * cocoCawScale.y;');
+    const baseOffsetExpr =
+      baseLocalY === -0.5 ? 'position.y + 0.5' : `position.y - ( ${formatGlslFloat(baseLocalY)} )`;
+    lines.push(/* glsl */ `float cocoCawUpLen = max( cocoCawScale.y, 1e-5 );
+vContactUpAlign = abs( cocoCawBasis[1].y ) / cocoCawUpLen;
+vContactBaseHeight = ( ${baseOffsetExpr} ) * cocoCawScale.y;`);
   }
   if (usePrimitiveEdges) {
     lines.push('vContactLocalPos = position;');
@@ -136,6 +154,7 @@ function buildFragmentPars({
   }
   if (useObjectBase) {
     lines.push('varying float vContactBaseHeight;');
+    lines.push('varying float vContactUpAlign;');
   }
   if (usePrimitiveEdges) {
     lines.push('varying vec3 vContactLocalPos;');
@@ -249,9 +268,18 @@ if ( uEdgeWearStrength > 0.001 ) {
 }
 
 function buildContactAoFragment(worldPosExpr, useObjectBase) {
+  const baseBand = formatGlslFloat(CONTACT_AO_BASE_BAND_METERS);
+  const upMin = formatGlslFloat(CONTACT_AO_UP_ALIGN_MIN);
+  const upMax = formatGlslFloat(CONTACT_AO_UP_ALIGN_MAX);
+  const elevMinAtten = formatGlslFloat(CONTACT_AO_ELEVATED_MIN_ATTEN);
   const groundExpr = useObjectBase
     ? /* glsl */ `float cocoCawTerraceProx = computeContactTerraceProximity( ${worldPosExpr}.y ) * cocoCawWallMask;
-  float cocoCawLocalBase = ( 1.0 - smoothstep( 0.0, 0.85, max( vContactBaseHeight, 0.0 ) ) ) * step( -0.05, vContactBaseHeight ) * cocoCawWallMask;
+  float cocoCawBaseHeight = max( vContactBaseHeight, 0.0 );
+  float cocoCawUpGate = smoothstep( ${upMin}, ${upMax}, vContactUpAlign );
+  float cocoCawBaseWorldY = ${worldPosExpr}.y - cocoCawBaseHeight;
+  float cocoCawBaseTerraceProx = computeContactTerraceProximity( cocoCawBaseWorldY );
+  float cocoCawElevAtten = mix( ${elevMinAtten}, 1.0, cocoCawBaseTerraceProx );
+  float cocoCawLocalBase = ( 1.0 - smoothstep( 0.0, ${baseBand}, cocoCawBaseHeight ) ) * cocoCawUpGate * cocoCawElevAtten * cocoCawWallMask;
   float cocoCawGroundProx = max( cocoCawTerraceProx, cocoCawLocalBase * 0.88 );
   float cocoCawOccl = clamp( cocoCawGroundProx * 0.24 + cocoCawUnder * 0.14, 0.0, 0.32 );`
     : /* glsl */ `float cocoCawTerraceProx = computeContactTerraceProximity( ${worldPosExpr}.y ) * cocoCawWallMask;
@@ -290,6 +318,7 @@ export function applyContactAoEdgeWearShader(
   {
     mode = 'world-terrace',
     primitiveEdges = false,
+    baseLocalY = -0.5,
     noiseLut = null,
     uniforms = null,
     allowAccentEmissive = false,
@@ -304,8 +333,10 @@ export function applyContactAoEdgeWearShader(
 
   const useObjectBase = mode === 'object-base';
   const usePrimitiveEdges = Boolean(primitiveEdges);
+  const resolvedBaseLocalY = Number.isFinite(baseLocalY) ? baseLocalY : -0.5;
   const modeToken = useObjectBase ? 'object-base' : 'world-terrace';
-  const cacheToken = `${CONTACT_AO_EDGE_WEAR_CACHE_KEY}:${modeToken}${usePrimitiveEdges ? ':prim' : ''}`;
+  const baseToken = useObjectBase && resolvedBaseLocalY !== -0.5 ? `:by${resolvedBaseLocalY}` : '';
+  const cacheToken = `${CONTACT_AO_EDGE_WEAR_CACHE_KEY}:${modeToken}${baseToken}${usePrimitiveEdges ? ':prim' : ''}`;
   const resolvedUniforms = uniforms ?? SHARED_CITY_TRIPLANAR_UNIFORMS;
   const prevBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey;
@@ -356,6 +387,7 @@ export function applyContactAoEdgeWearShader(
       }
       if (useObjectBase) {
         vertexParsLines.push('varying float vContactBaseHeight;');
+        vertexParsLines.push('varying float vContactUpAlign;');
       }
       if (usePrimitiveEdges) {
         vertexParsLines.push('varying vec3 vContactLocalPos;');
@@ -371,7 +403,12 @@ export function applyContactAoEdgeWearShader(
       if (needWorldPosVarying || useObjectBase || usePrimitiveEdges) {
         shader.vertexShader = shader.vertexShader.replace(
           '#include <project_vertex>',
-          buildVertexMain({ needWorldPosVarying, useObjectBase, usePrimitiveEdges }),
+          buildVertexMain({
+            needWorldPosVarying,
+            useObjectBase,
+            usePrimitiveEdges,
+            baseLocalY: resolvedBaseLocalY,
+          }),
         );
       }
     }
