@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   CHAT_IMAGE_MAX_BYTES,
@@ -405,15 +406,30 @@ test('document downloads include Content-Disposition: attachment, enforce DM/Nea
 
 test('chat-images controller stages non-image files without broken thumbnails, renders download cards, and downloads with session token', async () => {
   const byId = new Map();
+  let doc = null;
   const makeEl = (tag, id = '') => {
     const attrs = new Map();
     const listeners = new Map();
+    let isDisabled = false;
     const el = {
       tagName: tag.toUpperCase(),
       id,
       className: '',
       hidden: false,
-      disabled: false,
+      get disabled() {
+        return isDisabled;
+      },
+      set disabled(val) {
+        isDisabled = Boolean(val);
+        if (isDisabled && doc && doc.activeElement === el) {
+          doc.activeElement = doc.body;
+        }
+      },
+      focus() {
+        if (!isDisabled && doc) {
+          doc.activeElement = el;
+        }
+      },
       value: '',
       textContent: '',
       title: '',
@@ -486,8 +502,9 @@ test('chat-images controller stages non-image files without broken thumbnails, r
   makeEl('input', 'chat-staged-alt');
   const body = makeEl('body');
   const createdLinks = [];
-  const doc = {
+  doc = {
     body,
+    activeElement: body,
     getElementById: (id) => byId.get(id) ?? null,
     createElement: (tag) => {
       const el = makeEl(tag);
@@ -514,11 +531,20 @@ test('chat-images controller stages non-image files without broken thumbnails, r
 
   const statusMessages = [];
   const fetchCalls = [];
+  let sessionToken = 'tok-doc';
+  const pendingDownloadResolvers = [];
+  let nextDownloadResult = () => ({
+    ok: true,
+    async blob() {
+      return new Blob(['%PDF-1.7\n'], { type: 'application/pdf' });
+    },
+  });
+  let deferDownloadFetch = false;
   try {
     const controller = createChatImageController({
       hud,
       getActiveRoomId: () => 'main',
-      getSessionToken: () => 'tok-doc',
+      getSessionToken: () => sessionToken,
       showChatStatus: (msg) => statusMessages.push(msg),
       clearChatStatus: () => {},
       t: (key, params = {}) => {
@@ -554,12 +580,12 @@ test('chat-images controller stages non-image files without broken thumbnails, r
             },
           };
         }
-        return {
-          ok: true,
-          async blob() {
-            return new Blob(['%PDF-1.7\n'], { type: 'application/pdf' });
-          },
-        };
+        if (deferDownloadFetch) {
+          return new Promise((resolve) => {
+            pendingDownloadResolvers.push(() => resolve(nextDownloadResult()));
+          });
+        }
+        return nextDownloadResult();
       },
     });
 
@@ -626,14 +652,89 @@ test('chat-images controller stages non-image files without broken thumbnails, r
     assert.equal(li.querySelectorAll('chat-file-size')[0].textContent, '248 KB');
 
     const dlBtn = li.querySelectorAll('chat-file-download')[0];
+    const dlLabel = li.querySelectorAll('chat-file-download-label')[0];
     assert.equal(dlBtn.getAttribute('aria-label'), 'Download Q4-Meeting-Agenda.pdf (248 KB)');
+
+    // Focus download button and verify aria-disabled + aria-busy preserve focus during fetch
+    dlBtn.focus();
+    assert.equal(doc.activeElement, dlBtn);
+    deferDownloadFetch = true;
     dlBtn.dispatch('click');
+    assert.equal(doc.activeElement, dlBtn, 'focus must stay on download button during fetch');
+    assert.equal(dlBtn.disabled, false, 'native disabled must not be set during in-flight fetch');
+    assert.equal(dlBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(dlBtn.getAttribute('aria-busy'), 'true');
+    assert.equal(dlBtn.dataset.downloading, 'true');
+    assert.equal(dlLabel.textContent, 'Downloading…');
+    assert.equal(fetchCalls.length, 2);
+
+    // Duplicate click while fetch is in flight must be ignored
+    dlBtn.dispatch('click');
+    assert.equal(fetchCalls.length, 2, 'duplicate click during pending fetch must be ignored');
+    assert.equal(doc.activeElement, dlBtn);
+
+    // Complete successful fetch and verify ARIA attributes clear while focus stays on dlBtn
+    pendingDownloadResolvers.shift()();
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(fetchCalls[1].url, '/api/rooms/main/chat-assets/pdf-1');
     assert.equal(fetchCalls[1].opts.headers['X-Coco-Session-Token'], 'tok-doc');
     assert.equal(createdLinks.length, 1);
     assert.equal(createdLinks[0].download, 'Q4-Meeting-Agenda.pdf');
     assert.equal(createdLinks[0].clicked, true);
+    assert.equal(doc.activeElement, dlBtn, 'focus must stay on download button after success');
+    assert.equal(dlBtn.disabled, false);
+    assert.equal(dlBtn.getAttribute('aria-disabled'), null);
+    assert.equal(dlBtn.getAttribute('aria-busy'), null);
+    assert.equal(dlBtn.dataset.downloading, undefined);
+    assert.equal(dlLabel.textContent, 'Download');
+
+    // Failed fetch clears ARIA attributes, keeps focus on dlBtn, and allows retry
+    nextDownloadResult = () => ({ ok: false, status: 500 });
+    dlBtn.dispatch('click');
+    assert.equal(doc.activeElement, dlBtn);
+    assert.equal(dlBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(dlBtn.getAttribute('aria-busy'), 'true');
+    assert.equal(dlBtn.dataset.downloading, 'true');
+    assert.equal(fetchCalls.length, 3);
+    dlBtn.dispatch('click');
+    assert.equal(fetchCalls.length, 3, 'duplicate click during failing fetch must be ignored');
+    pendingDownloadResolvers.shift()();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(doc.activeElement, dlBtn, 'focus must stay on download button after error');
+    assert.equal(dlBtn.disabled, false);
+    assert.equal(dlBtn.getAttribute('aria-disabled'), null);
+    assert.equal(dlBtn.getAttribute('aria-busy'), null);
+    assert.equal(dlBtn.dataset.downloading, undefined);
+    assert.equal(dlLabel.textContent, 'Download');
+
+    // Missing session token leaves dlBtn focused and ready for retry
+    sessionToken = '';
+    dlBtn.dispatch('click');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(fetchCalls.length, 3);
+    assert.equal(doc.activeElement, dlBtn);
+    assert.equal(dlBtn.disabled, false);
+    assert.equal(dlBtn.getAttribute('aria-disabled'), null);
+    assert.equal(dlBtn.getAttribute('aria-busy'), null);
+    assert.equal(dlBtn.dataset.downloading, undefined);
+
+    // Retry after error and restored token succeeds with focus preserved
+    sessionToken = 'tok-doc';
+    deferDownloadFetch = false;
+    nextDownloadResult = () => ({
+      ok: true,
+      async blob() {
+        return new Blob(['%PDF-1.7\n'], { type: 'application/pdf' });
+      },
+    });
+    dlBtn.dispatch('click');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(fetchCalls.length, 4);
+    assert.equal(createdLinks.length, 2);
+    assert.equal(doc.activeElement, dlBtn);
+    assert.equal(dlBtn.getAttribute('aria-disabled'), null);
+    assert.equal(dlBtn.getAttribute('aria-busy'), null);
+    assert.equal(dlBtn.dataset.downloading, undefined);
 
     // Regression: image attachment still renders thumbnail button, not file card
     const imgLi = makeEl('li');
@@ -678,4 +779,15 @@ test('chat-images controller stages non-image files without broken thumbnails, r
     assert.equal(typeof MESSAGES_KO_HUD[key], 'string', `missing KO key ${key}`);
     assert.match(MESSAGES_KO_HUD[key], /[\uac00-\ud7a3]/, `KO key ${key} must contain Hangul`);
   }
+
+  // Verify chat-images.css styles aria-disabled in-flight state without suppressing focus-visible
+  const chatImagesCss = readFileSync(new URL('../src/chat-images.css', import.meta.url), 'utf8');
+  assert.match(
+    chatImagesCss,
+    /\.chat-file-download:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\),\s*\.chat-file-download:focus-visible/,
+  );
+  assert.match(
+    chatImagesCss,
+    /\.chat-file-download:disabled,\s*\.chat-file-download\[aria-disabled="true"\]\s*\{/,
+  );
 });
