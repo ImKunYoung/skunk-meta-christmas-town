@@ -2862,7 +2862,7 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
       sys.talk(npc, npc.x, npc.north + 2.0);
       assert.ok(npc.talkTimer > 0 && npc.waveTimer > 0);
 
-      // Phase A: waveTimer > 0 during talkTimer -> wave on empty arm, accordion braces with left arm, maracas suppresses arm wave
+      // Phase A: waveTimer > 0 during talkTimer -> wave on empty arm, accordion braces with left arm, violin/maracas suppress arm wave
       const tWave = 0.25;
       sys.update(tWave, 0.05, camera, 1280, 720);
       const waveLeft = extractSlotTransform(npc, 3, leftArmPos).euler;
@@ -2870,8 +2870,8 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
       const expectedIdleRx = Math.sin(tWave * 2.2 + npc.stride) * 0.08;
       if (prop === 'violin') {
         assert.ok(
-          waveLeft.x > 1.9 && Math.abs(waveLeft.z - -0.12) < 1e-3,
-          `talking violin left arm must wave while waveTimer > 0, got rx=${waveLeft.x} rz=${waveLeft.z}`,
+          Math.abs(waveLeft.x - expectedIdleRx) < 1e-3 && Math.abs(waveLeft.z - -0.12) < 1e-3,
+          `talking violin left arm (resting near parked violin) must stay relaxed during wave, got rx=${waveLeft.x} rz=${waveLeft.z}`,
         );
         assert.ok(
           Math.abs(waveRight.x - expectedIdleRx) < 1e-3 && Math.abs(waveRight.z - 0.12) < 1e-3,
@@ -6475,19 +6475,17 @@ test('all 95 prop-carrying and accordion NPCs route waves to empty left arm, hol
     const armRPropNames = new Set(['lantern', 'coffee', 'marigold', 'clipboard', 'briefcase']);
 
     // 1. Verify arm occupancy classification across all district NPCs
-    const expectedRightOnly = district.npcs.filter(
-      (n) => armRPropNames.has(n.prop) || n.prop === 'violin',
-    ).length;
-    const rightOnlyCarriers = agents.filter(
-      (a) => armRPropNames.has(a.def.prop) || a.def.prop === 'violin',
-    );
+    const expectedRightOnly = district.npcs.filter((n) => armRPropNames.has(n.prop)).length;
+    const rightOnlyCarriers = agents.filter((a) => armRPropNames.has(a.def.prop));
+    const violinists = agents.filter((a) => a.def.prop === 'violin');
     const maracasPlayers = agents.filter((a) => a.def.prop === 'maracas');
     const accordionPlayers = agents.filter((a) => a.def.prop === 'accordion');
     assert.equal(
       rightOnlyCarriers.length,
       expectedRightOnly,
-      `expected ${expectedRightOnly} right-only prop carriers + violinists`,
+      `expected ${expectedRightOnly} right-only prop carriers`,
     );
+    assert.equal(violinists.length, 8, 'expected 8 violinists');
     assert.equal(maracasPlayers.length, 3, 'expected 3 maracas players');
     assert.equal(accordionPlayers.length, 5, 'expected 5 accordionists');
 
@@ -6495,6 +6493,11 @@ test('all 95 prop-carrying and accordion NPCs route waves to empty left arm, hol
       assert.equal(a.hasArmRProp, true, `${a.id} must classify hasArmRProp=true`);
       assert.equal(a.hasArmLProp, false, `${a.id} must classify hasArmLProp=false`);
       assert.equal(a.waveSide, -1, `${a.id} must route waves to left arm (-1)`);
+    }
+    for (const a of violinists) {
+      assert.equal(a.hasArmRProp, true, `${a.id} must classify hasArmRProp=true`);
+      assert.equal(a.hasArmLProp, false, `${a.id} must classify hasArmLProp=false`);
+      assert.equal(a.waveSide, 0, `${a.id} must suppress overhead arm waving (0)`);
     }
     for (const a of maracasPlayers) {
       assert.equal(a.hasArmRProp, true, `${a.id} must classify hasArmRProp=true`);
@@ -6519,7 +6522,7 @@ test('all 95 prop-carrying and accordion NPCs route waves to empty left arm, hol
       return camera;
     };
 
-    // 2. All 87 right-hand prop carriers wave SLOT_ARM_L and keep SLOT_ARM_R out of overhead wave arc
+    // 2. All right-hand prop carriers (excluding violinists) wave SLOT_ARM_L and keep SLOT_ARM_R out of overhead wave arc
     for (const npc of rightOnlyCarriers) {
       npc.dwellTimer = 0;
       npc.greetTimer = 0;
@@ -6541,6 +6544,106 @@ test('all 95 prop-carrying and accordion NPCs route waves to empty left arm, hol
       );
       npc.talkTimer = 0;
       npc.waveTimer = 0;
+    }
+
+    // 2b. All 8 violinists keep both arms lowered near the parked violin and apply waveNod head-nod greeting during dialogue
+    const violinRestPos = new THREE.Vector3(-0.26, 0.8, -0.08);
+    const leftHandOffset = new THREE.Vector3(-0.02, -0.5, 0);
+    for (const npc of violinists) {
+      npc.dwellTimer = 0;
+      npc.greetTimer = 0;
+      npc.greetCooldown = 20;
+      npc.reactTimer = 0;
+      npc.yieldTimer = 0;
+      npc.headPitch = 0;
+      sys.talk(npc, npc.x, npc.north + 2.0);
+      const camera = focusCamera(npc);
+
+      // Normal motion (dt > 0) with waveTimer > 0
+      const tWave = 0.35;
+      const dtWave = 0.05;
+      sys.update(tWave, dtWave, camera, 1280, 720);
+      const leftSlot = extractSlotTransform(npc, 3, leftArmPos);
+      const rightSlot = extractSlotTransform(npc, 4, rightArmPos);
+      const parkedViolin = extractSlotTransform(npc, 5, violinRestPos);
+      const expectedIdleRx = Math.sin(tWave * 2.2 + npc.stride) * 0.08;
+      assert.ok(
+        Math.abs(leftSlot.euler.x - expectedIdleRx) < 1e-3 &&
+          Math.abs(leftSlot.euler.z - -0.12) < 1e-3,
+        `talking violinist ${npc.id} left arm must stay at relaxed idle sway during waveTimer > 0, got rx=${leftSlot.euler.x} rz=${leftSlot.euler.z}`,
+      );
+      assert.ok(
+        Math.abs(rightSlot.euler.x - expectedIdleRx) < 1e-3 &&
+          Math.abs(rightSlot.euler.z - 0.12) < 1e-3,
+        `talking violinist ${npc.id} right arm must stay at relaxed idle sway during waveTimer > 0, got rx=${rightSlot.euler.x} rz=${rightSlot.euler.z}`,
+      );
+      const leftArmMat = new THREE.Matrix4()
+        .makeRotationFromEuler(leftSlot.euler)
+        .setPosition(leftSlot.pos);
+      const leftHandPos = leftHandOffset.clone().applyMatrix4(leftArmMat);
+      const handToViolinDist = leftHandPos.distanceTo(parkedViolin.pos);
+      assert.ok(
+        handToViolinDist < 0.2,
+        `talking violinist ${npc.id} left hand must stay near parked violin (<0.20m), got ${handToViolinDist.toFixed(3)}m`,
+      );
+      const expectedWaveNod = Math.sin(tWave * 7.0 + npc.stride) * 0.12 + 0.08;
+      const expectedTargetPitch = Math.max(
+        -0.35,
+        Math.min(0.55, Math.sin(tWave * 5.2 + npc.stride + 0.4) * 0.11 + 0.06 + expectedWaveNod),
+      );
+      const expectedHeadPitch = expectedTargetPitch * Math.min(1, dtWave * 10);
+      assert.ok(
+        Math.abs(npc.headPitch - expectedHeadPitch) < 1e-3,
+        `talking violinist ${npc.id} must apply waveNod head-nod under normal motion, expected ${expectedHeadPitch.toFixed(4)} got ${npc.headPitch.toFixed(4)}`,
+      );
+
+      // Reduced Motion (dt = 0, interactDt = 0.05) with waveTimer > 0
+      npc.headPitch = 0;
+      sys.talk(npc, npc.x, npc.north + 2.0);
+      for (let f = 0; f < 25; f++) {
+        sys.update(1.0, 0, camera, 1280, 720, null, 0.05);
+      }
+      const rmLeftSlot = extractSlotTransform(npc, 3, leftArmPos);
+      const rmRightSlot = extractSlotTransform(npc, 4, rightArmPos);
+      const rmViolin = extractSlotTransform(npc, 5, violinRestPos);
+      assert.ok(
+        Math.abs(rmLeftSlot.euler.x) < 0.2 && Math.abs(rmRightSlot.euler.x) < 0.2,
+        `talking violinist ${npc.id} must keep both arms lowered under Reduced Motion, got L=${rmLeftSlot.euler.x} R=${rmRightSlot.euler.x}`,
+      );
+      const rmLeftArmMat = new THREE.Matrix4()
+        .makeRotationFromEuler(rmLeftSlot.euler)
+        .setPosition(rmLeftSlot.pos);
+      const rmHandDist = leftHandOffset.clone().applyMatrix4(rmLeftArmMat).distanceTo(rmViolin.pos);
+      assert.ok(
+        rmHandDist < 0.2,
+        `talking violinist ${npc.id} left hand must stay near parked violin under Reduced Motion (<0.20m), got ${rmHandDist.toFixed(3)}m`,
+      );
+      assert.ok(
+        Math.abs(npc.headPitch - 0.2) < 0.02,
+        `talking violinist ${npc.id} must apply steady 0.20 rad head-nod under Reduced Motion (0.06 talk + 0.14 waveNod), got ${npc.headPitch.toFixed(3)}`,
+      );
+
+      // After waveTimer expires while talkTimer > 0 -> arms remain relaxed; once talkTimer = 0 -> playing pose resumes
+      npc.waveTimer = 0;
+      const tPostWave = 0.6;
+      sys.update(tPostWave, 0.05, camera, 1280, 720);
+      const postWaveLeft = extractSlotTransform(npc, 3, leftArmPos).euler;
+      const postWaveRight = extractSlotTransform(npc, 4, rightArmPos).euler;
+      const expectedPostIdleRx = Math.sin(tPostWave * 2.2 + npc.stride) * 0.08;
+      assert.ok(
+        Math.abs(postWaveLeft.x - expectedPostIdleRx) < 1e-3 &&
+          Math.abs(postWaveRight.x - expectedPostIdleRx) < 1e-3,
+        `talking violinist ${npc.id} arms must stay in relaxed idle sway after waveTimer expires, got L=${postWaveLeft.x} R=${postWaveRight.x}`,
+      );
+
+      npc.talkTimer = 0;
+      sys.update(0.7, 0.05, camera, 1280, 720);
+      const resumedLeft = extractSlotTransform(npc, 3, leftArmPos).euler;
+      const resumedRight = extractSlotTransform(npc, 4, rightArmPos).euler;
+      assert.ok(
+        resumedLeft.x > 1.5 && resumedRight.x > 1.4,
+        `violinist ${npc.id} must return to playing pose once talkTimer reaches 0, got L=${resumedLeft.x} R=${resumedRight.x}`,
+      );
     }
 
     // 3. All 3 maracas players keep both arms lowered during dialogue and apply a head-nod greeting
