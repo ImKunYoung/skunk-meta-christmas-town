@@ -17,6 +17,16 @@ export const DEFAULT_PHOTOMETRIC_BUDGETS = Object.freeze({
 
 export const DEFAULT_UI_ROI_COLOR_DRIFT_BUDGET = 0.08; // < 8% mean RGB channel drift
 
+export const DEFAULT_PHOTOMETRIC_DRIFT_BUDGETS = Object.freeze({
+  maxMeanLuminanceDelta: 12,
+  maxP50LuminanceDelta: 12,
+  maxTop20LuminanceDelta: 12,
+  maxCrushedBlackRateDelta: 0.005,
+  maxClippedHighlightRateDelta: 0.005,
+  maxBloomSkyDriftDelta: 0.03,
+  maxUiRoiColorDriftDelta: 0.03,
+});
+
 export const DEFAULT_FRAME_INTEGRITY_THRESHOLDS = Object.freeze({
   minLuminanceSpread: 4, // p95 - p5 must be >= 4 (0-255 scale) to reject uniform/blank frames
   maxCrushedBlackRate: 0.98, // reject near-total black frames while tolerating dark night scenes
@@ -693,6 +703,87 @@ export function diffMetricReports(currentReport, baselineReport) {
     uiRoiColorDrift,
     missingInBaseline,
     missingInCurrent,
+  };
+}
+
+export function evaluatePhotometricDrift(diff, budgets = DEFAULT_PHOTOMETRIC_DRIFT_BUDGETS) {
+  const resolved = { ...DEFAULT_PHOTOMETRIC_DRIFT_BUDGETS, ...budgets };
+  const violations = [];
+
+  for (const [viewName, delta] of Object.entries(diff?.views ?? {})) {
+    if (Math.abs(delta.meanLuminance) > resolved.maxMeanLuminanceDelta) {
+      violations.push({
+        view: viewName,
+        metric: 'meanLuminanceDelta',
+        actual: delta.meanLuminance,
+        limit: resolved.maxMeanLuminanceDelta,
+        message: `${viewName}: mean luminance drift ${formatSigned(delta.meanLuminance, 2)} exceeds +/-${resolved.maxMeanLuminanceDelta}`,
+      });
+    }
+    if (Math.abs(delta.p50) > resolved.maxP50LuminanceDelta) {
+      violations.push({
+        view: viewName,
+        metric: 'p50LuminanceDelta',
+        actual: delta.p50,
+        limit: resolved.maxP50LuminanceDelta,
+        message: `${viewName}: median (p50) luminance drift ${formatSigned(delta.p50, 2)} exceeds +/-${resolved.maxP50LuminanceDelta}`,
+      });
+    }
+    if (Math.abs(delta.top20MeanLuminance) > resolved.maxTop20LuminanceDelta) {
+      violations.push({
+        view: viewName,
+        metric: 'top20MeanLuminanceDelta',
+        actual: delta.top20MeanLuminance,
+        limit: resolved.maxTop20LuminanceDelta,
+        message: `${viewName}: top-20% sky luminance drift ${formatSigned(delta.top20MeanLuminance, 2)} exceeds +/-${resolved.maxTop20LuminanceDelta}`,
+      });
+    }
+    if (delta.crushedBlackRate > resolved.maxCrushedBlackRateDelta) {
+      violations.push({
+        view: viewName,
+        metric: 'crushedBlackRateDelta',
+        actual: delta.crushedBlackRate,
+        limit: resolved.maxCrushedBlackRateDelta,
+        message: `${viewName}: crushed black rate regression ${formatSigned(delta.crushedBlackRate * 100, 2, 'pp')} exceeds +${(resolved.maxCrushedBlackRateDelta * 100).toFixed(2)}pp`,
+      });
+    }
+    if (delta.clippedHighlightRate > resolved.maxClippedHighlightRateDelta) {
+      violations.push({
+        view: viewName,
+        metric: 'clippedHighlightRateDelta',
+        actual: delta.clippedHighlightRate,
+        limit: resolved.maxClippedHighlightRateDelta,
+        message: `${viewName}: clipped highlight rate regression ${formatSigned(delta.clippedHighlightRate * 100, 2, 'pp')} exceeds +${(resolved.maxClippedHighlightRateDelta * 100).toFixed(2)}pp`,
+      });
+    }
+  }
+
+  if (diff?.bloomSkyDrift && diff.bloomSkyDrift.deltaAbsRatio > resolved.maxBloomSkyDriftDelta) {
+    violations.push({
+      view: 'bloom-sky-drift',
+      metric: 'bloomSkyDriftDelta',
+      actual: diff.bloomSkyDrift.deltaAbsRatio,
+      limit: resolved.maxBloomSkyDriftDelta,
+      message: `bloom sky drift regression ${formatSigned(diff.bloomSkyDrift.deltaAbsRatio * 100, 2, 'pp')} exceeds +${(resolved.maxBloomSkyDriftDelta * 100).toFixed(2)}pp`,
+    });
+  }
+
+  if (
+    diff?.uiRoiColorDrift &&
+    diff.uiRoiColorDrift.deltaMeanChannelDrift > resolved.maxUiRoiColorDriftDelta
+  ) {
+    violations.push({
+      view: 'ui-roi-color-drift',
+      metric: 'uiRoiColorDriftDelta',
+      actual: diff.uiRoiColorDrift.deltaMeanChannelDrift,
+      limit: resolved.maxUiRoiColorDriftDelta,
+      message: `3D UI ROI color drift regression ${formatSigned(diff.uiRoiColorDrift.deltaMeanChannelDrift * 100, 2, 'pp')} exceeds +${(resolved.maxUiRoiColorDriftDelta * 100).toFixed(2)}pp`,
+    });
+  }
+
+  return {
+    passed: violations.length === 0,
+    violations,
   };
 }
 

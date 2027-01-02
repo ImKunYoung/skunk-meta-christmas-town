@@ -296,6 +296,29 @@ test('diffAndWriteBaselinePng formats diff summaries, writes diff PNGs, and back
     assert.equal(changedNoFile.meanAbsoluteError, 1.25);
     assert.equal(changedNoFile.diffFile, null);
 
+    // Missing baseline returns missingBaseline: true when allowMissingBaseline is enabled
+    const missingSummary = await diffAndWriteBaselinePng({
+      name: 'brand-new-view',
+      currentBytes: changedPng,
+      baselineDir: workDir,
+      diffDir: null,
+      channelTolerance: 2,
+      allowMissingBaseline: true,
+    });
+    assert.equal(missingSummary.missingBaseline, true);
+    assert.equal(missingSummary.changedRatio, 0);
+    assert.equal(missingSummary.diffFile, null);
+    await assert.rejects(
+      () =>
+        diffAndWriteBaselinePng({
+          name: 'brand-new-view',
+          currentBytes: changedPng,
+          baselineDir: workDir,
+          diffDir: null,
+        }),
+      { code: 'ENOENT' },
+    );
+
     // compareAuditDirectories uses diffAndWriteBaselinePng and writes diff PNGs
     await Promise.all([
       mkdir(beforeDir, { recursive: true }),

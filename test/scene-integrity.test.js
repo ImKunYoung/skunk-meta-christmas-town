@@ -22,6 +22,7 @@ import {
   VISUAL_AUDIT_CATEGORIES,
   VISUAL_AUDIT_EXPANSION_DISTRICTS,
   VISUAL_AUDIT_MANIFEST,
+  VISUAL_AUDIT_REQUIRED_CABLE_RAMPS,
   validateVisualAuditManifest,
 } from './helpers/visual-audit-manifest.js';
 
@@ -1101,7 +1102,24 @@ test('visual-audit manifest covers all 6 scene categories with >= 2 distinct sta
       validation.expansionDistrictCounts[expansion.id] >= 1,
       `expected at least 1 multi-angle viewpoint in expansion district "${expansion.id}"`,
     );
+    assert.ok(
+      validation.expansionDistrictNpcCounts[expansion.id] >= 1,
+      `expected at least 1 multi-angle NPC viewpoint in expansion district "${expansion.id}"`,
+    );
   }
+  assert.ok(
+    validation.aqueductViewpointCount >= 1,
+    `expected at least 1 canyon aqueduct multi-angle viewpoint, got ${validation.aqueductViewpointCount}`,
+  );
+  assert.equal(
+    validation.cableRampCount,
+    VISUAL_AUDIT_REQUIRED_CABLE_RAMPS.length,
+    `expected all ${VISUAL_AUDIT_REQUIRED_CABLE_RAMPS.length} remote cable-car boarding ramps to be covered`,
+  );
+  assert.ok(
+    validation.upperTierNpcViewpointCount >= 1,
+    `expected at least 1 upper-tier NPC viewpoint (floor >= 5), got ${validation.upperTierNpcViewpointCount}`,
+  );
   const gothicAngles = VISUAL_AUDIT_MANIFEST.filter(
     (vp) => vp.district === 'gothic-castle',
   ).flatMap((vp) => vp.angles);
@@ -1157,6 +1175,26 @@ test('visual-audit manifest covers all 6 scene categories with >= 2 distinct sta
   assert.ok(
     badValidation.errors.some((e) =>
       e.includes('Missing required expansion district "wizarding-village"'),
+    ),
+  );
+  assert.ok(
+    badValidation.errors.some((e) =>
+      e.includes('Missing required canyon aqueduct viewpoint coverage'),
+    ),
+  );
+  assert.ok(
+    badValidation.errors.some((e) =>
+      e.includes('Missing required cable-car boarding ramp viewpoint "crown-hub-east-ramp"'),
+    ),
+  );
+  assert.ok(
+    badValidation.errors.some((e) =>
+      e.includes('Missing required upper-tier NPC viewpoint (floor >= 5)'),
+    ),
+  );
+  assert.ok(
+    badValidation.errors.some((e) =>
+      e.includes('Missing required expansion district NPC viewpoint "gothic-castle"'),
     ),
   );
 

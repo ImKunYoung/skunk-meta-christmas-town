@@ -35,6 +35,14 @@ export const VISUAL_AUDIT_EXPANSION_DISTRICTS = Object.freeze([
   }),
 ]);
 
+export const VISUAL_AUDIT_REQUIRED_CABLE_RAMPS = Object.freeze([
+  'crown-hub-east-ramp',
+  'mirador-estrellas-ramp',
+  'sala-mirador-ramp',
+]);
+
+export const VISUAL_AUDIT_UPPER_TIER_MIN_FLOOR = 5;
+
 const MIN_ANGLES_PER_VIEWPOINT = 2;
 const MIN_POSITION_SEPARATION_M = 0.5;
 const MIN_YAW_SEPARATION_RAD = 0.25;
@@ -363,6 +371,204 @@ export const VISUAL_AUDIT_MANIFEST = Object.freeze(
         },
       ],
     },
+    {
+      id: 'canyon-aqueducts-south',
+      category: 'bridges',
+      coverage: 'canyon-aqueduct',
+      label: 'Marigold Crossing & Flanking Canyon Aqueduct Piers',
+      angles: [
+        {
+          id: 'marigold-west-piers',
+          label:
+            'Lower City west walkway looking SSE at Marigold Crossing aqueduct piers and flanking canyon arches',
+          x: -20,
+          north: 34,
+          floor: -3.6,
+          yaw: 2.45,
+        },
+        {
+          id: 'marigold-east-piers',
+          label: 'Lower City east walkway looking SSW at Marigold Crossing aqueduct piers',
+          x: 20,
+          north: 34,
+          floor: -3.6,
+          yaw: -2.45,
+        },
+      ],
+    },
+    {
+      id: 'canyon-aqueducts-central',
+      category: 'bridges',
+      coverage: 'canyon-aqueduct',
+      label: 'Belfry Walk, Lantern Quarter & Crown Overlook Canyon Aqueducts',
+      angles: [
+        {
+          id: 'belfry-east-arches',
+          label:
+            'Lower City east corridor looking west at Belfry Walk and Lookout canyon aqueduct piers',
+          x: 59,
+          north: 98,
+          floor: -3.6,
+          yaw: -1.5708,
+        },
+        {
+          id: 'crown-north-arches',
+          label:
+            'Lower City north corridor looking south at Crown Overlook and Lantern Quarter canyon aqueduct arches',
+          x: 0,
+          north: 190,
+          floor: -3.6,
+          yaw: Math.PI,
+        },
+      ],
+    },
+    {
+      id: 'crown-hub-east-ramp',
+      category: 'stairs',
+      coverage: 'cable-car-ramp',
+      label: 'Crown Hub East-Line Cable Car Boarding Ramp',
+      angles: [
+        {
+          id: 'ramp-toe-west',
+          label: 'Crown Overlook deck looking west up the Crown Hub East-line boarding ramp',
+          x: -5.5,
+          north: 155,
+          floor: 8.1,
+          yaw: -1.8539,
+        },
+        {
+          id: 'ramp-oblique-sw',
+          label:
+            'Crown Overlook oblique view across the East-line ramp treads, guardrails, and landing',
+          x: -8.5,
+          north: 157.5,
+          floor: 8.1,
+          yaw: -2.594,
+        },
+      ],
+    },
+    {
+      id: 'mirador-estrellas-ramp',
+      category: 'stairs',
+      coverage: 'cable-car-ramp',
+      label: 'Mirador de las Estrellas Cable Car Boarding Ramp',
+      angles: [
+        {
+          id: 'ramp-toe-west',
+          label:
+            'Mirador de las Estrellas summit plaza looking west up the cable-car boarding ramp',
+          x: 10.5,
+          north: 466.55,
+          floor: 18.9,
+          yaw: -1.5708,
+        },
+        {
+          id: 'ramp-oblique-sw',
+          label:
+            'Mirador de las Estrellas oblique framing of the summit boarding ramp, guardrails, and landing',
+          x: 6.5,
+          north: 472,
+          floor: 18.9,
+          yaw: -2.4514,
+        },
+      ],
+    },
+    {
+      id: 'sala-mirador-ramp',
+      category: 'stairs',
+      coverage: 'cable-car-ramp',
+      label: 'Sala Mirador Cable Car Boarding Ramp',
+      angles: [
+        {
+          id: 'ramp-toe-west',
+          label: 'Mirador del Consejo deck looking west up the Sala Mirador boarding ramp',
+          x: 176.5,
+          north: 182,
+          floor: 8.1,
+          yaw: -1.5708,
+        },
+        {
+          id: 'ramp-oblique-sw',
+          label:
+            'Mirador del Consejo oblique framing of the Sala Mirador boarding ramp and portal gantry',
+          x: 173,
+          north: 188,
+          floor: 8.1,
+          yaw: -2.7468,
+        },
+      ],
+    },
+    {
+      id: 'upper-tier-crown-npcs',
+      category: 'npcs',
+      label: 'Upper-Tier Crown Overlook Musician NPC (floor >= 5)',
+      angles: [
+        {
+          id: 'crown-south',
+          label: 'Crown Overlook south approach framing stationary musician Don Alejandro',
+          x: 4.5,
+          north: 153,
+          floor: 8.1,
+          yaw: 0,
+        },
+        {
+          id: 'crown-west',
+          label: 'Crown Overlook west flank framing Don Alejandro from an oblique angle',
+          x: -1.5,
+          north: 158,
+          floor: 8.1,
+          yaw: 1.5708,
+        },
+      ],
+    },
+    {
+      id: 'gothic-castle-npcs',
+      category: 'npcs',
+      district: 'gothic-castle',
+      label: 'Gothic Castle Candlelit Hall Keeper NPC',
+      angles: [
+        {
+          id: 'hall-keeper-south',
+          label: 'Candlelit Hall nave framing stationary Veladora Beatriz and nameplate',
+          x: 0,
+          north: 588,
+          floor: 18.9,
+          yaw: 0,
+        },
+        {
+          id: 'hall-keeper-oblique',
+          label: 'Candlelit Hall west aisle framing Veladora Beatriz obliquely',
+          x: -3.5,
+          north: 590,
+          floor: 18.9,
+          yaw: 0.7188,
+        },
+      ],
+    },
+    {
+      id: 'wizarding-village-npcs',
+      category: 'npcs',
+      district: 'wizarding-village',
+      label: 'Wizarding Village Starry Cauldron Square NPCs',
+      angles: [
+        {
+          id: 'square-troubadour-east',
+          label: 'Starry Cauldron Square east approach framing stationary Trovador Aurelio',
+          x: -286,
+          north: 228,
+          floor: 8.1,
+          yaw: -1.5708,
+        },
+        {
+          id: 'square-troubadour-north',
+          label: 'Starry Cauldron Square north flank framing Trovador Aurelio and plaza NPCs',
+          x: -292,
+          north: 234,
+          floor: 8.1,
+          yaw: Math.PI,
+        },
+      ],
+    },
   ].map(freezeViewpoint),
 );
 
@@ -413,6 +619,8 @@ export function validateVisualAuditManifest(
     canStand,
     requiredCategories = VISUAL_AUDIT_CATEGORIES,
     requiredExpansionDistricts = VISUAL_AUDIT_EXPANSION_DISTRICTS,
+    requiredCableRamps = VISUAL_AUDIT_REQUIRED_CABLE_RAMPS,
+    upperTierMinFloor = VISUAL_AUDIT_UPPER_TIER_MIN_FLOOR,
   } = {},
 ) {
   const errors = [];
@@ -420,6 +628,12 @@ export function validateVisualAuditManifest(
   const expansionDistrictCounts = Object.fromEntries(
     requiredExpansionDistricts.map((district) => [district.id, 0]),
   );
+  const expansionDistrictNpcCounts = Object.fromEntries(
+    requiredExpansionDistricts.map((district) => [district.id, 0]),
+  );
+  const cableRampIdsCovered = new Set();
+  let aqueductViewpointCount = 0;
+  let upperTierNpcViewpointCount = 0;
   const seenViewpoints = new Set();
   const seenAngleKeys = new Set();
   let angleCount = 0;
@@ -431,6 +645,10 @@ export function validateVisualAuditManifest(
       errors,
       categoryCounts,
       expansionDistrictCounts,
+      expansionDistrictNpcCounts,
+      aqueductViewpointCount,
+      cableRampCount: 0,
+      upperTierNpcViewpointCount,
       viewpointCount: 0,
       angleCount: 0,
     };
@@ -523,12 +741,35 @@ export function validateVisualAuditManifest(
       }
     }
 
+    if (vp.coverage === 'canyon-aqueduct' && validAngles.length >= MIN_ANGLES_PER_VIEWPOINT) {
+      aqueductViewpointCount += 1;
+    }
+
+    if (
+      vp.coverage === 'cable-car-ramp' &&
+      validAngles.length >= MIN_ANGLES_PER_VIEWPOINT &&
+      requiredCableRamps.includes(vp.id)
+    ) {
+      cableRampIdsCovered.add(vp.id);
+    }
+
+    if (
+      vp.category === 'npcs' &&
+      validAngles.filter((angle) => angle.floor >= upperTierMinFloor).length >=
+        MIN_ANGLES_PER_VIEWPOINT
+    ) {
+      upperTierNpcViewpointCount += 1;
+    }
+
     for (const district of requiredExpansionDistricts) {
       const inDistrictCount = validAngles.filter((angle) =>
         isAngleInDistrict(angle, district),
       ).length;
       if (inDistrictCount >= MIN_ANGLES_PER_VIEWPOINT) {
         expansionDistrictCounts[district.id] += 1;
+        if (vp.category === 'npcs') {
+          expansionDistrictNpcCounts[district.id] += 1;
+        }
       }
     }
   }
@@ -543,6 +784,23 @@ export function validateVisualAuditManifest(
     if ((expansionDistrictCounts[district.id] ?? 0) === 0) {
       errors.push(`Missing required expansion district "${district.id}"`);
     }
+    if ((expansionDistrictNpcCounts[district.id] ?? 0) === 0) {
+      errors.push(`Missing required expansion district NPC viewpoint "${district.id}"`);
+    }
+  }
+
+  if (aqueductViewpointCount === 0) {
+    errors.push('Missing required canyon aqueduct viewpoint coverage');
+  }
+
+  for (const rampId of requiredCableRamps) {
+    if (!cableRampIdsCovered.has(rampId)) {
+      errors.push(`Missing required cable-car boarding ramp viewpoint "${rampId}"`);
+    }
+  }
+
+  if (upperTierNpcViewpointCount === 0) {
+    errors.push(`Missing required upper-tier NPC viewpoint (floor >= ${upperTierMinFloor})`);
   }
 
   return {
@@ -550,6 +808,10 @@ export function validateVisualAuditManifest(
     errors,
     categoryCounts,
     expansionDistrictCounts,
+    expansionDistrictNpcCounts,
+    aqueductViewpointCount,
+    cableRampCount: cableRampIdsCovered.size,
+    upperTierNpcViewpointCount,
     viewpointCount: manifest.length,
     angleCount,
   };

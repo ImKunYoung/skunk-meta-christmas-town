@@ -176,6 +176,7 @@ export async function runVisualAudit(options = {}) {
                 baselineDir,
                 diffDir,
                 channelTolerance,
+                allowMissingBaseline: true,
               })
             : null;
 
@@ -195,7 +196,9 @@ export async function runVisualAudit(options = {}) {
           };
           const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
           const diffNote = diffSummary
-            ? ` [diff ${(diffSummary.changedRatio * 100).toFixed(2)}%]`
+            ? diffSummary.missingBaseline
+              ? ' [no baseline]'
+              : ` [diff ${(diffSummary.changedRatio * 100).toFixed(2)}%]`
             : '';
           const frameNote = frame.valid ? '' : ` [FRAME INVALID: ${frame.reasons.join('; ')}]`;
           console.log(`  captured ${angle.name} (${elapsed}s)${diffNote}${frameNote}`);
