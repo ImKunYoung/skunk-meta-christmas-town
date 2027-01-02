@@ -312,7 +312,8 @@
 }
 .hud-room-knock-row {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   padding: 7px 9px;
@@ -358,15 +359,15 @@
   font-size: 0.68rem;
   line-height: 1.3;
   color: var(--dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .hud-room-knock-row-actions {
   display: flex;
   align-items: center;
   gap: 5px;
   flex: none;
+  margin-left: auto;
 }
 .hud-room-knock-admit-btn {
   flex: none;

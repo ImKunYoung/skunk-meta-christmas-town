@@ -365,7 +365,7 @@ export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-p
         </div>
         <div id="hud-room-pending-knocks-section" class="hud-room-pending-knocks-section" hidden>
           <div id="hud-room-pending-knocks-label" class="room-list-label eyebrow"></div>
-          <ul id="hud-room-pending-knocks-list" class="hud-room-pending-knocks-list" hidden></ul>
+          <ul id="hud-room-pending-knocks-list" class="hud-room-pending-knocks-list" aria-labelledby="hud-room-pending-knocks-label" hidden></ul>
           <p id="hud-room-pending-knocks-empty" class="hud-room-note" data-i18n="knock.pendingEmpty" hidden>No visitors waiting right now.</p>
         </div>
         <form id="hud-room-host-passcode-form" class="room-custom-group" novalidate>
@@ -1488,6 +1488,10 @@ export function createHudRoomSwitcherController({
     }
     const doc = getDoc();
     if (pendingKnocksListEl && doc?.createElement) {
+      pendingKnocksListEl.setAttribute?.(
+        'aria-labelledby',
+        pendingKnocksLabelEl?.id || 'hud-room-pending-knocks-label',
+      );
       const focusState = captureFocusedKnockAction();
       pendingKnocksListEl.textContent = '';
       for (const entry of entries) {

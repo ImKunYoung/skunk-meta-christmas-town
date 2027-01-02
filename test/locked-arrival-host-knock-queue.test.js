@@ -102,7 +102,7 @@ test('knock-session forwards knock_pending with expiresAt and stays pending unti
   assert.equal(socket.closed, true);
 });
 
-test('arrival-knock renders a 1-second expiry countdown in EN and KO and clears timer on cancel', () => {
+test('arrival-knock renders 1-second countdown in non-live #entry-progress-meta without spamming #entry-status, announces 10s milestone once, and clears on cancel', () => {
   const prevLocale = 'en';
   setLocale('en');
   let currentNow = 10_000;
@@ -112,14 +112,22 @@ test('arrival-knock renders a 1-second expiry countdown in EN and KO and clears 
   const doc = { activeElement: null };
   const entryButton = createMockEl('button', 'entry-btn', doc);
   const entryStatus = createMockEl('p', 'entry-status', doc);
+  const entryProgressMeta = createMockEl('span', 'entry-progress-meta', doc);
+  entryProgressMeta.hidden = true;
   const knockCancelButton = createMockEl('button', 'knock-cancel-btn', doc);
   knockCancelButton.hidden = true;
   const statusHistory = [];
-  const announcer = { announcePolite: () => {} };
+  const announcements = [];
+  const announcer = {
+    announcePolite: (msg) => {
+      announcements.push(msg);
+    },
+  };
 
   const ctrl = createArrivalKnockController({
     entryButton,
     entryStatus,
+    entryProgressMeta,
     knockCancelButton,
     announcer,
     formatRoomName: (id) => `Room ${id}`,
@@ -147,7 +155,9 @@ test('arrival-knock renders a 1-second expiry countdown in EN and KO and clears 
   ctrl.start({ roomId: 'team-fiesta', name: 'Marisol' });
   assert.equal(knockCancelButton.hidden, false);
   assert.equal(entryButton.disabled, true);
-  assert.equal(statusHistory.at(-1).key, 'knock.waitingStatus');
+  assert.equal(statusHistory.length, 1);
+  assert.equal(statusHistory[0].key, 'knock.waitingStatus');
+  assert.equal(announcements.length, 1);
 
   socket.emit('open');
   socket.emit('message', {
@@ -158,26 +168,83 @@ test('arrival-knock renders a 1-second expiry countdown in EN and KO and clears 
       expiresAt: 10_000 + 42_000,
     }),
   });
-  assert.equal(statusHistory.at(-1).key, 'knock.waitingCountdownStatus');
-  assert.equal(statusHistory.at(-1).vars.seconds, 42);
-  assert.match(statusHistory.at(-1).text, /42s left/);
+  assert.equal(statusHistory.length, 1, '#entry-status must stay quiet on knock_pending');
+  assert.equal(entryProgressMeta.hidden, false);
+  assert.equal(entryProgressMeta.textContent, '42s left');
+  assert.equal(announcements.length, 1);
   assert.equal(intervals.size, 1);
 
   currentNow += 1000;
   for (const fn of intervals.values()) fn();
-  assert.equal(statusHistory.at(-1).vars.seconds, 41);
+  assert.equal(statusHistory.length, 1, '#entry-status must not update on 1-second tick');
+  assert.equal(entryProgressMeta.textContent, '41s left');
+  assert.equal(announcements.length, 1);
 
   setLocale('ko');
+  ctrl.refreshLocale();
+  assert.equal(entryProgressMeta.textContent, '41초 남음');
+  assert.equal(announcements.length, 1, 'locale refresh must not re-announce');
+
   currentNow += 1000;
   for (const fn of intervals.values()) fn();
-  assert.equal(statusHistory.at(-1).vars.seconds, 40);
-  assert.match(statusHistory.at(-1).text, /40초 남음/);
+  assert.equal(statusHistory.length, 1);
+  assert.equal(entryProgressMeta.textContent, '40초 남음');
+
+  setLocale('en');
+  currentNow = 10_000 + 32_000; // 10s remaining
+  for (const fn of intervals.values()) fn();
+  assert.equal(statusHistory.length, 1);
+  assert.equal(entryProgressMeta.textContent, '10s left');
+  assert.equal(announcements.length, 2, 'low-time milestone should announce once at <= 10s');
+  assert.match(announcements[1], /10s left/);
+
+  currentNow += 1000; // 9s remaining
+  for (const fn of intervals.values()) fn();
+  assert.equal(statusHistory.length, 1);
+  assert.equal(entryProgressMeta.textContent, '9s left');
+  assert.equal(announcements.length, 2, 'low-time milestone must not repeat on subsequent ticks');
 
   ctrl.cancel({ sendCancel: true, showCancelledStatus: true });
   assert.equal(intervals.size, 0);
+  assert.equal(entryProgressMeta.hidden, true);
+  assert.equal(entryProgressMeta.textContent, '');
   assert.equal(knockCancelButton.hidden, true);
   assert.equal(entryButton.disabled, false);
   setLocale(prevLocale);
+});
+
+test('arrival-knock clearCountdown preserves #entry-progress-meta while world assets are still downloading', () => {
+  setLocale('en');
+  const socket = createMockSocket();
+  const doc = { activeElement: null };
+  const entryButton = createMockEl('button', 'entry-btn', doc);
+  const entryStatus = createMockEl('p', 'entry-status', doc);
+  const entryProgressMeta = createMockEl('span', 'entry-progress-meta', doc);
+  entryProgressMeta.textContent = '45% · 1.0 / 2.2 MB';
+  entryProgressMeta.hidden = false;
+  const knockCancelButton = createMockEl('button', 'knock-cancel-btn', doc);
+  knockCancelButton.hidden = true;
+
+  const ctrl = createArrivalKnockController({
+    entryButton,
+    entryStatus,
+    entryProgressMeta,
+    knockCancelButton,
+    announcer: { announcePolite: () => {} },
+    formatRoomName: (id) => `Room ${id}`,
+    setEntryStatus: () => {},
+    isWorldLoaded: () => false,
+    fetchRoomOccupancy: () => {},
+    createKnockSessionFn: () =>
+      createKnockSession({
+        openSocket: () => socket,
+        closeSocket: (s) => s.close(),
+      }),
+  });
+
+  ctrl.cancel({ sendCancel: false, showCancelledStatus: false });
+  assert.equal(entryProgressMeta.hidden, false);
+  assert.equal(entryProgressMeta.textContent, '45% · 1.0 / 2.2 MB');
 });
 
 test('host knock queue supports 10 concurrent knocks, persists past toast dismissal, updates bell badge, and restores focus', () => {
@@ -315,6 +382,10 @@ test('host knock queue supports 10 concurrent knocks, persists past toast dismis
   assert.equal(knockBadgeCountEl.textContent, '10');
   assert.equal(knockBadgeSrEl.textContent, '10 visitors knocking');
   assert.equal(pendingKnocksLabelEl.textContent, 'Pending knocks (10)');
+  assert.equal(
+    pendingKnocksListEl.getAttribute('aria-labelledby'),
+    'hud-room-pending-knocks-label',
+  );
   assert.equal(pendingKnocksListEl.childNodes.length, 10);
   assert.equal(pendingKnocksEmptyEl.hidden, true);
 
@@ -385,6 +456,8 @@ test('main.js, hud-session.js, and hud-shell.js wire room_locked arrival recover
   assert.match(mainSrc, /let lockedRoomOverrideId = null;/);
   assert.match(mainSrc, /function handleArrivalRoomLocked\(\)/);
   assert.match(mainSrc, /onRoomLockedLanding: handleArrivalRoomLocked/);
+  assert.match(mainSrc, /entryProgressMeta,\s*\n\s*knockCancelButton/);
+  assert.match(mainSrc, /arrivalKnockController\?\.refreshLocale\?\.\(\)/);
   assert.match(hudShellSrc, /id="hud-room-knock-badge"/);
   assert.match(hudShellSrc, /id="hud-room-knock-count"/);
   assert.match(hudShellSrc, /id="hud-room-knock-sr"/);

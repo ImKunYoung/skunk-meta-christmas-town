@@ -14,9 +14,12 @@ const KNOCK_ERROR_KEYS = {
   invalid_name: 'status.invalidName',
 };
 
+const LOW_TIME_MILESTONE_SECONDS = 10;
+
 export function createArrivalKnockController({
   entryButton,
   entryStatus,
+  entryProgressMeta = null,
   knockCancelButton,
   visitorNameInput = null,
   roomPasscodeField,
@@ -38,6 +41,8 @@ export function createArrivalKnockController({
   let countdownTimer = null;
   let activeExpiresAt = null;
   let activeRoomLabel = '';
+  let lowTimeAnnounced = false;
+  let countdownMetaActive = false;
 
   function clearCountdown() {
     if (countdownTimer !== null) {
@@ -46,15 +51,38 @@ export function createArrivalKnockController({
     }
     activeExpiresAt = null;
     activeRoomLabel = '';
+    lowTimeAnnounced = false;
+    if (countdownMetaActive && entryProgressMeta && isWorldLoaded()) {
+      entryProgressMeta.textContent = '';
+      entryProgressMeta.hidden = true;
+    }
+    countdownMetaActive = false;
   }
 
-  function renderCountdownStatus() {
+  function renderCountdown({ announce = true } = {}) {
     if (!Number.isFinite(activeExpiresAt) || !activeRoomLabel) return;
     const remainingSeconds = Math.max(0, Math.ceil((activeExpiresAt - now()) / 1000));
-    setEntryStatus('knock.waitingCountdownStatus', {
-      room: activeRoomLabel,
-      seconds: remainingSeconds,
-    });
+    if (entryProgressMeta) {
+      entryProgressMeta.textContent = t('knock.waitingCountdownMeta', {
+        seconds: remainingSeconds,
+      });
+      entryProgressMeta.hidden = false;
+      countdownMetaActive = true;
+    }
+    if (
+      announce &&
+      !lowTimeAnnounced &&
+      remainingSeconds > 0 &&
+      remainingSeconds <= LOW_TIME_MILESTONE_SECONDS
+    ) {
+      lowTimeAnnounced = true;
+      announcer?.announcePolite?.(
+        t('knock.waitingCountdownStatus', {
+          room: activeRoomLabel,
+          seconds: remainingSeconds,
+        }),
+      );
+    }
     if (remainingSeconds <= 0 && countdownTimer !== null) {
       clearIntervalFn(countdownTimer);
       countdownTimer = null;
@@ -66,9 +94,15 @@ export function createArrivalKnockController({
     if (!Number.isFinite(expiresAt)) return;
     activeRoomLabel = roomLabel;
     activeExpiresAt = expiresAt;
-    renderCountdownStatus();
+    renderCountdown();
     if (Math.ceil((expiresAt - now()) / 1000) > 0) {
-      countdownTimer = setIntervalFn(renderCountdownStatus, 1000);
+      countdownTimer = setIntervalFn(renderCountdown, 1000);
+    }
+  }
+
+  function refreshLocale() {
+    if (Number.isFinite(activeExpiresAt)) {
+      renderCountdown({ announce: false });
     }
   }
 
@@ -180,6 +214,7 @@ export function createArrivalKnockController({
   return {
     start,
     cancel,
+    refreshLocale,
     isPending: () => knockSession.isPending(),
   };
 }
