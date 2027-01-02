@@ -80,7 +80,7 @@ export function applyFresnelRimShader(material, preset = FRESNEL_RIM_PRESETS.arc
   if (!material?.isMeshStandardMaterial || material.transparent) {
     return material;
   }
-  if (material.userData?.fresnelRimApplied) {
+  if (material.userData?.fresnelRimApplied || material.userData?.organicFoliageShaderApplied) {
     return material;
   }
 
@@ -122,14 +122,20 @@ export function applyFresnelRimShader(material, preset = FRESNEL_RIM_PRESETS.arc
  * on a scene subtree (intended to run AFTER optimizeInstancingAsync so static
  * batching material classification is not disrupted).
  */
-export function applyFresnelRimToObject(root, preset = FRESNEL_RIM_PRESETS.architecture) {
+export function applyFresnelRimToObject(
+  root,
+  preset = FRESNEL_RIM_PRESETS.architecture,
+  options = {},
+) {
   if (!root || typeof root.traverse !== 'function') return 0;
+  const shouldApply = typeof options?.shouldApply === 'function' ? options.shouldApply : null;
   const visited = new Set();
   let patched = 0;
 
   const visitMaterial = (mat) => {
     if (!mat || visited.has(mat)) return;
     visited.add(mat);
+    if (shouldApply && !shouldApply(mat)) return;
     const alreadyApplied = Boolean(mat.userData?.fresnelRimApplied);
     applyFresnelRimShader(mat, preset);
     if (!alreadyApplied && mat.userData?.fresnelRimApplied) {
