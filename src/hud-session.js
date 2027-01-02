@@ -7800,7 +7800,7 @@ export function createHudSession(bridge) {
 
   function clearPresenceMicPrompt() {
     autoMutedByAfk = false;
-    dismissToastByKey(PRESENCE_MIC_PROMPT_TOAST_KEY, { restoreFocus: false });
+    dismissToastByKey(PRESENCE_MIC_PROMPT_TOAST_KEY);
   }
 
   function showPresenceMicPrompt(kind) {

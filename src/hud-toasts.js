@@ -102,11 +102,38 @@ export function createHudToastController({
   let interactiveQueue = [];
   let toastReturnFocus = null;
   let interactivePaused = false;
+  let interactiveHovered = false;
+  let interactiveFocused = false;
+
+  interactiveToast?.addEventListener?.('mouseenter', () => {
+    interactiveHovered = true;
+    syncInteractiveTimerPause();
+  });
+
+  interactiveToast?.addEventListener?.('mouseleave', () => {
+    interactiveHovered = false;
+    syncInteractiveTimerPause();
+  });
 
   interactiveToast?.addEventListener?.('focusin', (event) => {
     if (isTrackableToastReturnFocus?.(event.relatedTarget)) {
       toastReturnFocus = event.relatedTarget;
     }
+    interactiveFocused = true;
+    syncInteractiveTimerPause();
+  });
+
+  interactiveToast?.addEventListener?.('focusout', (event) => {
+    const nextTarget = event?.relatedTarget ?? null;
+    if (
+      nextTarget &&
+      typeof interactiveToast?.contains === 'function' &&
+      interactiveToast.contains(nextTarget)
+    ) {
+      return;
+    }
+    interactiveFocused = false;
+    syncInteractiveTimerPause();
   });
 
   function hasActiveInteractive() {
@@ -224,8 +251,83 @@ export function createHudToastController({
     }
   }
 
+  function isEntryTimed(entry) {
+    return Boolean(entry && entry.durationMs > 0 && !entry.keepOpen && entry.remainingMs != null);
+  }
+
   function isInteractiveExpired(entry) {
-    return entry?.expiresAt != null && entry.expiresAt <= nowFn();
+    if (!entry || entry.keepOpen) return false;
+    return entry.expiresAt != null && entry.expiresAt <= nowFn();
+  }
+
+  function snapshotEntryRemainingMs(entry) {
+    if (!entry || entry.remainingMs == null) return null;
+    if (entry.timerStartedAt !== null) {
+      const elapsed = Math.max(0, nowFn() - entry.timerStartedAt);
+      entry.remainingMs = Math.max(1, entry.remainingMs - elapsed);
+      entry.timerStartedAt = null;
+    }
+    return entry.remainingMs;
+  }
+
+  function pauseActiveInteractiveTimer() {
+    if (!activeInteractive || !isEntryTimed(activeInteractive)) return;
+    clearInteractiveTimer();
+    snapshotEntryRemainingMs(activeInteractive);
+    activeInteractive.expiresAt = null;
+    interactiveToast?.setAttribute?.('data-timer-paused', 'true');
+  }
+
+  function syncInteractiveTimerPause() {
+    if (!interactiveToast || !activeInteractive || interactivePaused) return;
+    if (!isEntryTimed(activeInteractive)) {
+      interactiveToast.removeAttribute?.('data-timer-paused');
+      return;
+    }
+    if (interactiveHovered || interactiveFocused) {
+      pauseActiveInteractiveTimer();
+    } else {
+      interactiveToast.removeAttribute?.('data-timer-paused');
+      if (interactiveTimer === undefined) {
+        scheduleInteractiveExpiry(activeInteractive);
+      }
+    }
+  }
+
+  function removeProgressElement() {
+    const existing = interactiveToast?.querySelector?.('.event-toast-progress');
+    if (!existing) return;
+    if (typeof existing.remove === 'function') {
+      existing.remove();
+    } else if (existing.parentElement && Array.isArray(existing.parentElement.children)) {
+      const idx = existing.parentElement.children.indexOf(existing);
+      if (idx >= 0) existing.parentElement.children.splice(idx, 1);
+      existing.parentElement = null;
+    }
+  }
+
+  function createProgressElement(entry) {
+    const ms = Math.max(1, entry.remainingMs ?? entry.durationMs);
+    const progress = doc.createElement('div');
+    progress.className = 'event-toast-progress';
+    progress.setAttribute('aria-hidden', 'true');
+    const bar = doc.createElement('div');
+    bar.className = 'event-toast-progress-bar';
+    bar.style?.setProperty?.('--toast-progress-start', String(Math.min(1, ms / entry.durationMs)));
+    bar.style?.setProperty?.('--toast-duration-ms', `${ms}ms`);
+    progress.append(bar);
+    return progress;
+  }
+
+  function syncKeepOpenButton(keepOpenBtn, entry) {
+    if (!keepOpenBtn || !entry) return;
+    const kept = Boolean(entry.keepOpen);
+    keepOpenBtn.setAttribute('aria-pressed', String(kept));
+    keepOpenBtn.textContent = t(kept ? 'toast.keptOpen' : 'toast.keepOpen');
+    keepOpenBtn.setAttribute(
+      'aria-label',
+      t(kept ? 'toast.keptOpenAria' : 'toast.keepOpenAria', { title: entry.titleText }),
+    );
   }
 
   function advanceInteractive(opts) {
@@ -238,15 +340,29 @@ export function createHudToastController({
 
   function scheduleInteractiveExpiry(entry) {
     clearInteractiveTimer();
-    if (entry?.expiresAt == null) return;
-    const ms = entry.expiresAt - nowFn();
+    if (!isEntryTimed(entry)) {
+      interactiveToast?.removeAttribute?.('data-timer-paused');
+      return;
+    }
+    if (interactiveHovered || interactiveFocused) {
+      pauseActiveInteractiveTimer();
+      return;
+    }
+    const ms = entry.remainingMs;
     if (ms <= 0) {
       dismissInteractive({ notifyDismiss: false });
       return;
     }
+    entry.timerStartedAt = nowFn();
+    entry.expiresAt = entry.timerStartedAt + ms;
+    interactiveToast?.removeAttribute?.('data-timer-paused');
     interactiveTimer = setTimeoutFn(() => {
       interactiveTimer = undefined;
-      if (activeInteractive === entry) dismissInteractive({ notifyDismiss: false });
+      if (activeInteractive === entry) {
+        entry.timerStartedAt = null;
+        entry.remainingMs = 0;
+        dismissInteractive({ notifyDismiss: false });
+      }
     }, ms);
     interactiveTimer?.unref?.();
   }
@@ -267,6 +383,8 @@ export function createHudToastController({
       focusedActionIndex = existingActionBtns.indexOf(doc.activeElement);
       if (focusedActionIndex < 0) focusedActionIndex = 0;
     }
+    const wasKeepOpenFocused =
+      preserveFocus && doc.activeElement?.classList?.contains?.('event-toast-keep-open');
     const wasDismissFocused =
       preserveFocus && doc.activeElement?.classList?.contains?.('event-toast-dismiss');
 
@@ -418,6 +536,34 @@ export function createHudToastController({
       renderedActionBtns.push(actionBtn);
     }
 
+    let keepOpenBtn = null;
+    if (entry.durationMs > 0) {
+      keepOpenBtn = doc.createElement('button');
+      keepOpenBtn.type = 'button';
+      keepOpenBtn.className = 'event-toast-keep-open';
+      syncKeepOpenButton(keepOpenBtn, entry);
+      keepOpenBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (activeInteractive !== entry) return;
+        if (!entry.keepOpen) {
+          snapshotEntryRemainingMs(entry);
+          entry.keepOpen = true;
+          entry.expiresAt = null;
+          clearInteractiveTimer();
+          interactiveToast.removeAttribute?.('data-timer-paused');
+          removeProgressElement();
+          syncKeepOpenButton(keepOpenBtn, entry);
+        } else {
+          entry.keepOpen = false;
+          if (!(entry.remainingMs > 0)) entry.remainingMs = entry.durationMs;
+          syncKeepOpenButton(keepOpenBtn, entry);
+          removeProgressElement();
+          interactiveToast.append(createProgressElement(entry));
+          syncInteractiveTimerPause();
+        }
+      });
+    }
+
     const dismissBtn = doc.createElement('button');
     dismissBtn.type = 'button';
     dismissBtn.className = 'event-toast-dismiss';
@@ -428,22 +574,10 @@ export function createHudToastController({
       dismissInteractive();
     });
 
-    actions.append(...renderedActionBtns, dismissBtn);
+    actions.append(...renderedActionBtns, ...(keepOpenBtn ? [keepOpenBtn] : []), dismissBtn);
     const nodes = declineRow ? [copy, actions, declineRow] : [copy, actions];
-    if (entry.expiresAt != null && entry.durationMs > 0) {
-      const ms = Math.max(1, entry.expiresAt - nowFn());
-      const progress = doc.createElement('div');
-      progress.className = 'event-toast-progress';
-      progress.setAttribute('aria-hidden', 'true');
-      const bar = doc.createElement('div');
-      bar.className = 'event-toast-progress-bar';
-      bar.style?.setProperty?.(
-        '--toast-progress-start',
-        String(Math.min(1, ms / entry.durationMs)),
-      );
-      bar.style?.setProperty?.('--toast-duration-ms', `${ms}ms`);
-      progress.append(bar);
-      nodes.push(progress);
+    if (isEntryTimed(entry)) {
+      nodes.push(createProgressElement(entry));
     }
     interactiveToast.append(...nodes);
     interactiveToast.hidden = false;
@@ -454,6 +588,8 @@ export function createHudToastController({
       const targetBtn =
         renderedActionBtns[Math.min(focusedActionIndex, renderedActionBtns.length - 1)];
       targetBtn.focus?.({ preventScroll: true });
+    } else if (wasKeepOpenFocused && keepOpenBtn) {
+      keepOpenBtn.focus?.({ preventScroll: true });
     } else if (wasDismissFocused) {
       dismissBtn.focus?.({ preventScroll: true });
     }
@@ -461,11 +597,14 @@ export function createHudToastController({
 
   function hideInteractiveElement() {
     clearInteractiveTimer();
+    interactiveHovered = false;
+    interactiveFocused = false;
     if (!interactiveToast) return;
     interactiveToast.hidden = true;
     interactiveToast.classList.remove('has-action');
     interactiveToast.removeAttribute('role');
     interactiveToast.removeAttribute('aria-label');
+    interactiveToast.removeAttribute?.('data-timer-paused');
     interactiveToast.replaceChildren();
   }
 
@@ -483,6 +622,9 @@ export function createHudToastController({
     while (interactiveQueue.length > 0) {
       const next = interactiveQueue.shift();
       if (isInteractiveExpired(next)) continue;
+      if (next.expiresAt != null && !next.keepOpen) {
+        next.remainingMs = Math.max(1, next.expiresAt - nowFn());
+      }
       activeInteractive = next;
       renderActiveInteractive();
       announceEntry(activeInteractive, { interactive: true });
@@ -570,6 +712,9 @@ export function createHudToastController({
       activeInteractive = null;
     }
     if (activeInteractive) {
+      if (activeInteractive.expiresAt != null && !activeInteractive.keepOpen) {
+        activeInteractive.remainingMs = Math.max(1, activeInteractive.expiresAt - nowFn());
+      }
       renderActiveInteractive();
       announceEntry(activeInteractive, { interactive: true });
     } else if (interactiveQueue.length > 0) {
@@ -608,6 +753,10 @@ export function createHudToastController({
   function refreshInteractiveLocale() {
     if (!hasActiveInteractive()) return;
     interactiveToast.setAttribute('aria-label', t('toast.regionAria'));
+    const keepOpenBtn = interactiveToast.querySelector('.event-toast-keep-open');
+    if (keepOpenBtn) {
+      syncKeepOpenButton(keepOpenBtn, activeInteractive);
+    }
     const dismissBtn = interactiveToast.querySelector('.event-toast-dismiss');
     if (dismissBtn) {
       dismissBtn.textContent = t('toast.dismiss');
@@ -656,7 +805,10 @@ export function createHudToastController({
         actions: normalizedActions,
         onDismiss: typeof onDismiss === 'function' ? onDismiss : null,
         durationMs: interactiveDurationMs,
+        remainingMs: interactiveDurationMs,
         expiresAt: interactiveDurationMs !== null ? nowFn() + interactiveDurationMs : null,
+        timerStartedAt: null,
+        keepOpen: false,
         announce,
         scope: normalizedScope,
         key: normalizedKey,

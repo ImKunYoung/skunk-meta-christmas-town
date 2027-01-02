@@ -319,6 +319,7 @@ export default function createFollowInviteController(input) {
       return;
     }
     if (packet.type === 'follow_invite_response_expired') {
+      if (packet.action === 'decline') return;
       showToast(t('followInvite.expiredTitle'), t('followInvite.expiredDetail'));
     }
   }

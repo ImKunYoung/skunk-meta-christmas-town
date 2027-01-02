@@ -1958,3 +1958,117 @@ test('ensureActiveBeforeUnmute records local activity before unmuting the microp
     'ensureActiveBeforeUnmute() should call markLocalActivity() so unmute clicks reset AFK state and idle timer',
   );
 });
+
+test('Away-join unmute aria-label satisfies WCAG 2.5.3 Label in Name in EN and KO, and clearPresenceMicPrompt restores focus only when focused inside #interactive-toast', async () => {
+  const { restoreFocusBeforeHide } = await import('../src/focus.js');
+  const { createSimpleMockElement } = await import('./helpers/simple-mock-dom.js');
+
+  for (const locale of ['en', 'ko']) {
+    const visible = t('presence.awayJoinUnmuteAction', null, locale);
+    const aria = t('presence.awayJoinUnmuteAria', null, locale);
+    assert.ok(
+      aria.toLowerCase().includes(visible.toLowerCase()),
+      `${locale} presence.awayJoinUnmuteAria ("${aria}") must contain visible label ("${visible}") (WCAG 2.5.3)`,
+    );
+  }
+
+  // Verify clearPresenceMicPrompt in src/hud-session.js does not pass { restoreFocus: false }
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const clearFnMatch = hudSessionSrc.match(
+    /function clearPresenceMicPrompt\(\)\s*\{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(clearFnMatch, 'expected clearPresenceMicPrompt() in src/hud-session.js');
+  assert.match(clearFnMatch[1], /dismissToastByKey\(PRESENCE_MIC_PROMPT_TOAST_KEY\)/);
+  assert.doesNotMatch(clearFnMatch[1], /restoreFocus:\s*false/);
+
+  // Exercise focus restoration behavior on programmatic dismissByKey
+  const makeFocusable = (tag, id = '') => {
+    const el = createSimpleMockElement(tag);
+    el.id = id;
+    el.isConnected = true;
+    el.disabled = false;
+    el.inert = false;
+    el.focus = () => {
+      doc.activeElement = el;
+    };
+    return el;
+  };
+  const statusToast = makeFocusable('div', 'event-toast');
+  statusToast.hidden = true;
+  const interactiveToast = makeFocusable('div', 'interactive-toast');
+  interactiveToast.hidden = true;
+  const micBtn = makeFocusable('button', 'mic-btn');
+  const otherBtn = makeFocusable('button', 'other-btn');
+  const worldCanvas = makeFocusable('canvas', 'world');
+  const doc = {
+    body: { tagName: 'BODY' },
+    documentElement: { tagName: 'HTML' },
+    activeElement: micBtn,
+    createElement: (tag) => makeFocusable(tag),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text ?? '') }),
+    contains: (node) =>
+      [statusToast, interactiveToast, micBtn, otherBtn, worldCanvas].some((root) =>
+        root.contains(node),
+      ),
+  };
+
+  const toasts = createHudToastController({
+    statusToast,
+    interactiveToast,
+    doc,
+    t,
+    announcer: createAnnouncer({ politeEl: createMiniElement('div') }),
+    segmentText: (text) => [{ text: String(text ?? '') }],
+    buildLangNodes: (segments) => segments.map((s) => s.text),
+    createVoiceIcon: () => createSimpleMockElement('span'),
+    restoreFocusBeforeHide,
+    isTrackableToastReturnFocus: (el) => el === micBtn || el === otherBtn,
+    focusWorld: () => worldCanvas.focus(),
+  });
+
+  // 1. When focus is inside #interactive-toast, programmatic dismissByKey restores focus to prior trigger
+  micBtn.focus();
+  toasts.showToast(
+    t('presence.awayJoinMicTitle', null, 'en'),
+    t('presence.awayJoinMicDetail', null, 'en'),
+    {
+      actionLabel: t('presence.awayJoinUnmuteAction', null, 'en'),
+      actionAriaLabel: t('presence.awayJoinUnmuteAria', null, 'en'),
+      onAction: () => {},
+      key: PRESENCE_MIC_PROMPT_TOAST_KEY,
+      scope: 'session',
+    },
+  );
+  const actionBtn = interactiveToast.querySelector('.event-toast-action');
+  assert.ok(actionBtn);
+  actionBtn.focus();
+  assert.equal(doc.activeElement, actionBtn);
+
+  assert.equal(toasts.dismissByKey(PRESENCE_MIC_PROMPT_TOAST_KEY), true);
+  assert.equal(
+    doc.activeElement,
+    micBtn,
+    'clearing presence mic prompt while focused must restore focus to prior trigger',
+  );
+
+  // 2. When focus is outside #interactive-toast, programmatic dismissByKey does NOT steal focus
+  otherBtn.focus();
+  toasts.showToast(
+    t('presence.awayJoinMicTitle', null, 'en'),
+    t('presence.awayJoinMicDetail', null, 'en'),
+    {
+      actionLabel: t('presence.awayJoinUnmuteAction', null, 'en'),
+      actionAriaLabel: t('presence.awayJoinUnmuteAria', null, 'en'),
+      onAction: () => {},
+      key: PRESENCE_MIC_PROMPT_TOAST_KEY,
+      scope: 'session',
+    },
+  );
+  assert.equal(doc.activeElement, otherBtn);
+  assert.equal(toasts.dismissByKey(PRESENCE_MIC_PROMPT_TOAST_KEY), true);
+  assert.equal(
+    doc.activeElement,
+    otherBtn,
+    'clearing presence mic prompt while focus is elsewhere must not steal focus',
+  );
+});

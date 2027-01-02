@@ -106,7 +106,7 @@ export const MESSAGES_KO_HUD = {
   'presence.awayJoinMicDetail':
     '현재 자리 비움 상태이므로 입장 시 마이크가 꺼진 채 유지되었습니다.',
   'presence.awayJoinUnmuteAction': '활동 중으로 전환 및 음소거 해제',
-  'presence.awayJoinUnmuteAria': '상태를 활동 중으로 전환하고 마이크 음소거 해제',
+  'presence.awayJoinUnmuteAria': '활동 중으로 전환 및 음소거 해제 — 마이크 켜기',
   'hud.desktopAlerts': '데스크톱 알림',
   'hud.desktopAlertsOnTitle': '데스크톱 알림 켜짐',
   'hud.desktopAlertsOffTitle': '데스크톱 알림 꺼짐',

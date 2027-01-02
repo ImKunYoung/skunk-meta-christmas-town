@@ -265,7 +265,8 @@ const RING_GLOBAL_COOLDOWN_MS = 5_000;
 const RING_TARGET_COOLDOWN_MS = 15_000;
 const FOLLOW_INVITE_GLOBAL_COOLDOWN_MS = 5_000;
 const FOLLOW_INVITE_TARGET_COOLDOWN_MS = 15_000;
-const FOLLOW_INVITE_RESPONSE_TTL_MS = 60_000;
+const FOLLOW_INVITE_TOAST_TTL_MS = 60_000;
+const FOLLOW_INVITE_RESPONSE_TTL_MS = 600_000;
 const GATHER_ALL_COOLDOWN_MS = 30_000;
 const MAX_RING_TARGET_TRACKED = 64;
 const TYPING_INTERVAL = 400;
@@ -1131,6 +1132,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     options.followInviteTargetCooldownMs ?? FOLLOW_INVITE_TARGET_COOLDOWN_MS;
   const followInviteResponseTtlMs =
     options.followInviteResponseTtlMs ?? FOLLOW_INVITE_RESPONSE_TTL_MS;
+  const followInviteToastTtlMs = Math.min(FOLLOW_INVITE_TOAST_TTL_MS, followInviteResponseTtlMs);
   const gatherAllCooldownMs = Math.max(0, options.gatherAllCooldownMs ?? GATHER_ALL_COOLDOWN_MS);
   const moveFlushIntervalMs = options.moveFlushIntervalMs ?? MOVE_INTERVAL;
   const passcodeUpdateIntervalMs = options.passcodeUpdateIntervalMs ?? PASSCODE_UPDATE_INTERVAL;
@@ -6601,7 +6603,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           }
         }
       },
-      extraDeliverFields: { ttlMs: followInviteResponseTtlMs },
+      extraDeliverFields: { ttlMs: followInviteToastTtlMs },
       extraSentFields: { cooldownMs: followInviteTargetCooldownMs },
     };
 
