@@ -21,7 +21,11 @@ import {
   findNearestSpot,
   stripInviteParams,
 } from '../shared/invite.js';
-import { HOLD_PITCH_SPEED, HOLD_YAW_SPEED } from '../shared/movement-constants.js';
+import {
+  HOLD_PITCH_SPEED,
+  HOLD_YAW_SPEED,
+  MOVE_SEND_INTERVAL_MS,
+} from '../shared/movement-constants.js';
 import {
   alebrijes,
   benches,
@@ -13580,7 +13584,11 @@ export function createHudSession(bridge) {
     } else if (sitting) {
       moveEnvelope.reset();
     }
-    if (dirty && time - lastMove >= 55 && socket?.readyState === WebSocket.OPEN) {
+    if (
+      dirty &&
+      time - lastMove >= MOVE_SEND_INTERVAL_MS &&
+      socket?.readyState === WebSocket.OPEN
+    ) {
       const { x, north, angle } = self;
       socket.send(
         JSON.stringify({

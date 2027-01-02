@@ -8,6 +8,12 @@ import { PerspectiveCamera, Scene } from 'three';
 import { WebSocket } from 'ws';
 import { CHAT_REACTION_EMOJIS } from '../shared/chat-reactions.js';
 import {
+  CREDIT_SPEED_MARGIN,
+  MAX_CREDIT,
+  MAX_FRAME_STEP_SECONDS,
+  MOVE_SEND_INTERVAL_MS,
+} from '../shared/movement-constants.js';
+import {
   allTransitPlatforms,
   canStand,
   floorAt,
@@ -6809,7 +6815,7 @@ test('server slide-chord fallback accepts tight corner turns, deducts real path 
 
   // Corner target around the box at (spawnX + 0.30, spawnN + 0.78):
   // Straight chord (~0.836m) clips the box corner, while the corner path around
-  // (spawnX, spawnN + 0.78) -> (spawnX + 0.30, spawnN + 0.78) is 1.08m (<= MAX_CREDIT 1.15m).
+  // (spawnX, spawnN + 0.78) -> (spawnX + 0.30, spawnN + 0.78) is ~1.08m (<= MAX_CREDIT).
   const cornerX = quantizeMoveCoord(spawnX + 0.3);
   const cornerN = quantizeMoveCoord(spawnN + 0.78);
   assert.equal(
@@ -6819,7 +6825,7 @@ test('server slide-chord fallback accepts tight corner turns, deducts real path 
   );
   assert.equal(nav.canStand(cornerX, cornerN, spawnFloor), true, 'corner target must be standable');
 
-  fakeNow += 55;
+  fakeNow += MOVE_SEND_INTERVAL_MS;
   actor.send({ type: 'move', x: cornerX, north: cornerN, angle: 0.4 });
   const moved = await takeMove(observer, actor.welcome.self.id);
   assert.ok(Math.abs(moved.x - cornerX) < 1e-6);
@@ -6830,10 +6836,15 @@ test('server slide-chord fallback accepts tight corner turns, deducts real path 
     'valid corner-rounding slide within MAX_CREDIT must be accepted',
   );
 
-  // Immediately after spending ~1.08m of MAX_CREDIT (1.15m) on the real corner path,
-  // a 0.20m follow-up move at the same timestamp must fail credit check (proving real path length
-  // was deducted, not just the 0.836m straight chord which would have left 0.314m credit).
-  const overCreditX = quantizeMoveCoord(cornerX + 0.2);
+  // Immediately after spending ~1.08m of MAX_CREDIT on the real corner path,
+  // a follow-up move between (MAX_CREDIT - 1.08m) and (MAX_CREDIT - 0.836m) at the same timestamp
+  // must fail credit check (proving real path length was deducted, not just the ~0.836m straight chord).
+  const overCreditStep = MAX_CREDIT - 0.95;
+  assert.ok(
+    overCreditStep > MAX_CREDIT - 1.08 && overCreditStep < MAX_CREDIT - 0.836,
+    'follow-up step must distinguish real path deduction (~1.08m) from straight chord (~0.836m)',
+  );
+  const overCreditX = quantizeMoveCoord(cornerX + overCreditStep);
   fallbackCalls = 0;
   actor.inbox.length = 0;
   actor.send({ type: 'move', x: overCreditX, north: cornerN, angle: 0.4 });
@@ -6847,7 +6858,7 @@ test('server slide-chord fallback accepts tight corner turns, deducts real path 
 
   // Refill credit and test anti-cheat rejections:
   // 1. Direct move attempting to clip through the solid box to a standable point on the far side
-  //    (straight distance 1.10m <= MAX_CREDIT 1.15m, but no connected path within credit)
+  //    (straight distance 1.10m <= MAX_CREDIT, but no connected path within credit)
   fakeNow += 500;
   const midWallX = quantizeMoveCoord(spawnX + 0.9);
   const midWallN = quantizeMoveCoord(spawnN + 0.78);
@@ -6858,7 +6869,7 @@ test('server slide-chord fallback accepts tight corner turns, deducts real path 
   actor.inbox.length = 0;
   const farSideN = quantizeMoveCoord(spawnN - 0.32);
   assert.ok(
-    Math.hypot(0, farSideN - midWallN) <= 1.15,
+    Math.hypot(0, farSideN - midWallN) <= MAX_CREDIT,
     'straight clip distance across box is within MAX_CREDIT',
   );
   assert.equal(nav.canStand(midWallX, farSideN, spawnFloor), true, 'far side of box is standable');
@@ -6900,4 +6911,160 @@ test('server slide-chord fallback accepts tight corner turns, deducts real path 
   actor.send({ type: 'chat', text: 'dup-check-barrier' });
   await observer.nextPacket('chat');
   assert.equal(fallbackCalls, 0, 'duplicate poses must not invoke fallback slide validation');
+});
+
+test('derived server movement credit accepts steady runs and 176ms-210ms frame hitches at 30Hz/60Hz/120Hz while rejecting teleports and sustained speed hacks', async (t) => {
+  let fakeNow = 200_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const [spawnX, spawnN] = spawns[0];
+  const spawnFloor = floorAt(spawnX, spawnN, 0) ?? 0;
+
+  // Wide unobstructed plaza around spawn[0] so straight-line runs exercise pure credit enforcement.
+  const openNav = createNavigation({
+    walks: [['OpenRunway', spawnX - 100, spawnX + 100, spawnN - 100, spawnN + 100, spawnFloor]],
+    quads: [],
+    boxes: [],
+    obbs: [],
+  });
+
+  const { origin } = await startRoomServer(t, {
+    moveFlushIntervalMs: 5,
+    moveFloor: openNav.moveFloor,
+    floorAt: openNav.floorAt,
+    canStand: openNav.canStand,
+    resolveSlidingStep: openNav.resolveSlidingStep,
+  });
+
+  const observer = await joinRoomClient(t, origin, 'HitchObserver');
+
+  for (const hz of [30, 60, 120]) {
+    const frameMs = 1000 / hz;
+    // Test steady running (0ms hitch) plus hitches at 176ms, 180ms, 210ms, and a 300ms stall clamped to MAX_FRAME_STEP_SECONDS.
+    for (const hitchMs of [0, 176, 180, 210, 300]) {
+      const runner = await joinRoomClient(t, origin, `Runner-${hz}-${hitchMs}`);
+      await observer.nextPacket('join');
+      runner.inbox.length = 0;
+
+      let { x, north, floor } = runner.welcome.self;
+      let lastSentX = quantizeMoveCoord(x);
+      let lastSentN = quantizeMoveCoord(north);
+      const angle = 0;
+      let simTime = fakeNow;
+      let lastMove = simTime;
+      let sent = 0;
+      let hitchInjected = false;
+      let hitchedPacketDistance = 0;
+
+      const totalFrames = Math.round(hz * 1.2);
+      for (let frame = 0; frame < totalFrames; frame++) {
+        // Trigger the hitch right before a MOVE_SEND_INTERVAL_MS batch boundary so unsent displacement is maximized.
+        const sinceLastSend = simTime - lastMove;
+        const nearBatchBoundary =
+          hitchMs > 0 &&
+          !hitchInjected &&
+          sent >= 4 &&
+          sinceLastSend + frameMs >= MOVE_SEND_INTERVAL_MS;
+        const rawDeltaMs = nearBatchBoundary ? hitchMs : frameMs;
+        if (nearBatchBoundary) {
+          hitchInjected = true;
+        }
+
+        simTime += rawDeltaMs;
+        fakeNow = simTime;
+        const dt = Math.min(rawDeltaMs / 1000, MAX_FRAME_STEP_SECONDS);
+        const step = openNav.resolveSlidingStep(x, north, floor, angle, RUN_SPEED * dt);
+        assert.ok(step, `expected unobstructed step at ${hz}Hz hitch=${hitchMs}ms frame=${frame}`);
+        x = step.x;
+        north = step.north;
+        floor = step.floor;
+
+        if (simTime - lastMove >= MOVE_SEND_INTERVAL_MS) {
+          const qx = quantizeMoveCoord(x);
+          const qn = quantizeMoveCoord(north);
+          if (nearBatchBoundary) {
+            hitchedPacketDistance = Math.hypot(qx - lastSentX, qn - lastSentN);
+          }
+          runner.send({ type: 'move', x: qx, north: qn, angle: quantizeMoveCoord(angle) });
+          const received = await takeMove(observer, runner.welcome.self.id);
+          assert.ok(Math.abs(received.x - qx) < 1e-6);
+          assert.ok(Math.abs(received.north - qn) < 1e-6);
+          lastSentX = qx;
+          lastSentN = qn;
+          lastMove = simTime;
+          sent += 1;
+        }
+      }
+
+      assert.ok(sent >= 10, `expected >=10 packets at ${hz}Hz hitch=${hitchMs}ms, got ${sent}`);
+      if (hitchMs > 0) {
+        assert.equal(hitchInjected, true, `expected hitch=${hitchMs}ms to be injected at ${hz}Hz`);
+        assert.ok(
+          hitchedPacketDistance <= MAX_CREDIT,
+          `hitched packet distance ${hitchedPacketDistance} must fit within MAX_CREDIT ${MAX_CREDIT}`,
+        );
+      }
+      if (hitchMs >= 210) {
+        assert.ok(
+          hitchedPacketDistance > 1.15,
+          `expected ${hz}Hz ${hitchMs}ms hitch packet (${hitchedPacketDistance.toFixed(4)}m) to exceed old 1.15m cap`,
+        );
+      }
+      assert.equal(
+        runner.inbox.filter((m) => m.type === 'position').length,
+        0,
+        `${hz}Hz run with ${hitchMs}ms hitch must trigger zero server position corrections`,
+      );
+      await runner.close();
+      await observer.nextPacket('leave');
+    }
+  }
+
+  // Anti-cheat regression checks:
+  // 1. Single-packet teleport exceeding MAX_CREDIT is rejected immediately.
+  const cheater = await joinRoomClient(t, origin, 'SpeedCheater');
+  await observer.nextPacket('join');
+  cheater.inbox.length = 0;
+  const startX = cheater.welcome.self.x;
+  const startN = cheater.welcome.self.north;
+
+  fakeNow += 500;
+  cheater.send({
+    type: 'move',
+    x: quantizeMoveCoord(startX),
+    north: quantizeMoveCoord(startN + MAX_CREDIT + 0.05),
+    angle: 0,
+  });
+  const teleportCorrection = await cheater.nextPacket('position');
+  assert.ok(Math.abs(teleportCorrection.north - startN) < 1e-6);
+
+  // 2. Sustained speed hack faster than RUN_SPEED + CREDIT_SPEED_MARGIN drains credit and triggers correction.
+  // Each 100ms step of 0.84m is well below MAX_CREDIT (1.431m) individually, so the first two steps
+  // succeed while draining net 0.30m/step (0.84m - 0.54m refill) until the third step exhausts credit.
+  fakeNow += 500;
+  cheater.inbox.length = 0;
+  let cheatN = startN;
+  const stepMs = 100;
+  const hackStepDist = ((RUN_SPEED + CREDIT_SPEED_MARGIN + 3.0) * stepMs) / 1000;
+  assert.ok(hackStepDist < MAX_CREDIT, 'single speed-hack step must be below MAX_CREDIT');
+  for (let i = 0; i < 2; i++) {
+    fakeNow += stepMs;
+    const nextN = quantizeMoveCoord(cheatN + hackStepDist);
+    cheater.send({ type: 'move', x: quantizeMoveCoord(startX), north: nextN, angle: 0 });
+    const received = await takeMove(observer, cheater.welcome.self.id);
+    assert.ok(Math.abs(received.north - nextN) < 1e-6);
+    cheatN = nextN;
+  }
+  fakeNow += stepMs;
+  cheater.send({
+    type: 'move',
+    x: quantizeMoveCoord(startX),
+    north: quantizeMoveCoord(cheatN + hackStepDist),
+    angle: 0,
+  });
+  const speedHackCorrection = await cheater.nextPacket('position');
+  assert.ok(
+    Math.abs(speedHackCorrection.north - cheatN) < 1e-6,
+    'sustained speed-hack packets above RUN_SPEED + CREDIT_SPEED_MARGIN must trigger a position correction',
+  );
 });

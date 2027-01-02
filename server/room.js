@@ -84,6 +84,7 @@ import {
   validateTextSlideDeck,
 } from '../shared/meeting.js';
 import {
+  CREDIT_SPEED_MARGIN,
   FLOOR_EPSILON,
   MAX_CREDIT,
   SIT_MOVE_TOLERANCE,
@@ -6176,7 +6177,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!hasToken(peer.rateLimits.move, now)) return;
       peer.credit = Math.min(
         MAX_CREDIT,
-        peer.credit + ((now - peer.moveAt) * (RUN_SPEED + 0.3)) / 1000,
+        peer.credit + ((now - peer.moveAt) * (RUN_SPEED + CREDIT_SPEED_MARGIN)) / 1000,
       );
       peer.moveAt = now;
       if (distance > peer.credit) {
