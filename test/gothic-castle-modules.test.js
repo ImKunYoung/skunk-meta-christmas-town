@@ -3077,10 +3077,12 @@ test('buildGothicCastleRuntime with explicit cellSize: 48 converges within GOTHI
 
     // Every coarsened chunk must share the same coarsening level prefix (no stranded c2/c3 sparse chunks).
     const levelPrefixes = new Set(
-      runtime.group.children.map((child) => {
-        const match = /^Gothic_(c\d+)_/.exec(child.name);
-        return match ? match[1] : 'level0';
-      }),
+      runtime.group.children
+        .filter((child) => child.isBatchedMesh)
+        .map((child) => {
+          const match = /^Gothic_(c\d+)_/.exec(child.name);
+          return match ? match[1] : 'level0';
+        }),
     );
     assert.equal(
       levelPrefixes.size,

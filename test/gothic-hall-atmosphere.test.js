@@ -19,10 +19,16 @@ import {
   THEME_KEYS,
 } from '../src/audio.js';
 import {
+  applyAltitudeFogToCity,
   createMoodAtmosphereController,
   FOG_DENSITY,
   resolveMoodFogTarget,
 } from '../src/city-batching.js';
+import {
+  getDirectDitheringEnabled,
+  getDirectDitherMaterialCount,
+  setDirectDitheringEnabled,
+} from '../src/direct-dithering.js';
 import {
   buildGothicCastleModules,
   buildGothicCastleRuntime,
@@ -166,6 +172,8 @@ test('deriveGothicHallZones includes candlelit-hall and enclosed corridors while
 });
 
 test('createGothicHallCandles uses 1 body + 1 flame InstancedMesh per hall zone with tight frustum-culled bounds', () => {
+  const prevDither = getDirectDitheringEnabled();
+  const ditherCountBefore = getDirectDitherMaterialCount();
   const candles = createGothicHallCandles([
     {
       id: 'hall-north',
@@ -193,64 +201,173 @@ test('createGothicHallCandles uses 1 body + 1 flame InstancedMesh per hall zone 
     },
   ]);
 
-  assert.equal(candles.zones.length, 2);
-  const instancedMeshes = [];
-  const pointClouds = [];
-  candles.group.traverse((obj) => {
-    if (obj.isInstancedMesh) instancedMeshes.push(obj);
-    if (obj.isPoints) pointClouds.push(obj);
-  });
+  try {
+    assert.equal(candles.zones.length, 2);
+    const instancedMeshes = [];
+    const pointClouds = [];
+    candles.group.traverse((obj) => {
+      if (obj.isInstancedMesh) instancedMeshes.push(obj);
+      if (obj.isPoints) pointClouds.push(obj);
+    });
 
-  // Strictly 1 body + 1 flame InstancedMesh per hall zone, plus 1 ember Points per zone
-  assert.equal(instancedMeshes.length, 4);
-  assert.equal(pointClouds.length, 2);
+    // Strictly 1 body + 1 flame InstancedMesh per hall zone, plus 1 ember Points per zone
+    assert.equal(instancedMeshes.length, 4);
+    assert.equal(pointClouds.length, 2);
 
-  for (const mesh of instancedMeshes) {
-    assert.equal(mesh.frustumCulled, true, `${mesh.name} must keep frustumCulled = true`);
-    assert.equal(mesh.castShadow, false, `${mesh.name} must not cast real-time shadows`);
-    assert.equal(mesh.receiveShadow, false, `${mesh.name} must not receive shadows`);
-    assert.ok(mesh.boundingSphere, `${mesh.name} must have a tight boundingSphere`);
-    assert.ok(
-      mesh.boundingSphere.radius > 1 && mesh.boundingSphere.radius < 20,
-      `${mesh.name} boundingSphere radius should be tight around hall bounds, got ${mesh.boundingSphere.radius}`,
+    for (const mesh of instancedMeshes) {
+      assert.equal(mesh.frustumCulled, true, `${mesh.name} must keep frustumCulled = true`);
+      assert.equal(mesh.castShadow, false, `${mesh.name} must not cast real-time shadows`);
+      assert.equal(mesh.receiveShadow, false, `${mesh.name} must not receive shadows`);
+      assert.ok(mesh.boundingSphere, `${mesh.name} must have a tight boundingSphere`);
+      assert.ok(
+        mesh.boundingSphere.radius > 1 && mesh.boundingSphere.radius < 20,
+        `${mesh.name} boundingSphere radius should be tight around hall bounds, got ${mesh.boundingSphere.radius}`,
+      );
+    }
+    for (const pts of pointClouds) {
+      assert.equal(pts.frustumCulled, true, `${pts.name} must keep frustumCulled = true`);
+      assert.ok(pts.geometry.boundingSphere, `${pts.name} must have a tight boundingSphere`);
+    }
+
+    // Candle materials enable tone mapping, atmospheric fog, direct dithering, and altitude fog
+    const [northZone, eastZone] = candles.zones;
+    const bodyMaterial = northZone.bodyMesh.material;
+    const flameMaterial = northZone.flameMesh.material;
+    const emberMaterial = northZone.emberPoints.material;
+
+    assert.equal(bodyMaterial.toneMapped, true, 'bodyMaterial must keep toneMapped === true');
+    assert.equal(flameMaterial.toneMapped, true, 'flameMaterial must enable toneMapped === true');
+    assert.equal(
+      bodyMaterial.userData?.atmosphericFogApplied,
+      true,
+      'bodyMaterial must apply atmospheric fog shader',
     );
+    assert.equal(
+      flameMaterial.userData?.atmosphericFogApplied,
+      true,
+      'flameMaterial must apply atmospheric fog shader',
+    );
+    assert.equal(
+      flameMaterial.userData?.altitudeFogEmissive,
+      true,
+      'flameMaterial must mark altitudeFogEmissive === true',
+    );
+    assert.equal(
+      getDirectDitherMaterialCount(),
+      ditherCountBefore + 2,
+      'bodyMaterial and flameMaterial must register with direct dithering',
+    );
+
+    setDirectDitheringEnabled(true);
+    assert.equal(bodyMaterial.dithering, true, 'bodyMaterial must enable dithering when bloom off');
+    assert.equal(
+      flameMaterial.dithering,
+      true,
+      'flameMaterial must enable dithering when bloom off',
+    );
+    setDirectDitheringEnabled(false);
+    assert.equal(
+      bodyMaterial.dithering,
+      false,
+      'bodyMaterial must disable dithering when bloom on',
+    );
+    assert.equal(
+      flameMaterial.dithering,
+      false,
+      'flameMaterial must disable dithering when bloom on',
+    );
+
+    const sharedAltitudeUniform = { value: 0.75 };
+    const fogPatch = applyAltitudeFogToCity(candles.group, sharedAltitudeUniform);
+    assert.equal(fogPatch.materialsPatched, 2, 'applyAltitudeFogToCity must patch body and flame');
+    assert.equal(
+      fogPatch.emissivePatched,
+      2,
+      'both candle materials must be classified as emissive for altitude fog',
+    );
+    for (const [label, mat, shaderLibKey] of [
+      ['bodyMaterial', bodyMaterial, 'standard'],
+      ['flameMaterial', flameMaterial, 'basic'],
+    ]) {
+      assert.equal(
+        mat.userData?.altitudeFogShaderApplied,
+        true,
+        `${label} must have altitudeFogShaderApplied === true`,
+      );
+      const shader = {
+        uniforms: {},
+        vertexShader: THREE.ShaderLib[shaderLibKey].vertexShader,
+        fragmentShader: THREE.ShaderLib[shaderLibKey].fragmentShader,
+      };
+      mat.onBeforeCompile(shader, null);
+      assert.equal(
+        shader.uniforms.uAltitudeFogStrength,
+        sharedAltitudeUniform,
+        `${label} must bind shared altitudeFogStrengthUniform`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('atmosFogColor'),
+        `${label} fragment shader must include atmospheric fog`,
+      );
+      assert.ok(
+        shader.fragmentShader.includes('uAltitudeFogStrength') &&
+          shader.fragmentShader.includes('cocoDensityScale'),
+        `${label} fragment shader must fold altitude fog into atmospheric fog`,
+      );
+    }
+    assert.equal(emberMaterial.userData?.atmosphericFogApplied, undefined);
+    assert.equal(emberMaterial.userData?.altitudeFogShaderApplied, undefined);
+
+    // Camera inside hall-north looking north sees hall-north and culls hall-far-east
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.25, 400);
+    camera.position.set(0, 11.6, -90);
+    camera.lookAt(0, 13.5, -100);
+    camera.updateMatrixWorld(true);
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+    candles.group.updateMatrixWorld(true);
+
+    assert.equal(frustum.intersectsObject(northZone.bodyMesh), true);
+    assert.equal(frustum.intersectsObject(northZone.flameMesh), true);
+    assert.equal(frustum.intersectsObject(northZone.emberPoints), true);
+    assert.equal(frustum.intersectsObject(eastZone.bodyMesh), false);
+    assert.equal(frustum.intersectsObject(eastZone.flameMesh), false);
+    assert.equal(frustum.intersectsObject(eastZone.emberPoints), false);
+
+    // Stepping outside the hall and turning south (away from both halls) culls all hall candle meshes
+    camera.position.set(0, 11.6, -70);
+    camera.lookAt(0, 11.6, -40);
+    camera.updateMatrixWorld(true);
+    frustum.setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+    assert.equal(frustum.intersectsObject(northZone.bodyMesh), false);
+    assert.equal(frustum.intersectsObject(northZone.flameMesh), false);
+    assert.equal(frustum.intersectsObject(northZone.emberPoints), false);
+
+    candles.dispose();
+    assert.equal(candles.zones.length, 0);
+    assert.equal(
+      getDirectDitherMaterialCount(),
+      ditherCountBefore,
+      'dispose must unregister both candle materials from direct dithering',
+    );
+    setDirectDitheringEnabled(true);
+    assert.equal(
+      bodyMaterial.dithering,
+      false,
+      'disposed bodyMaterial must not be mutated by later direct-dithering toggles',
+    );
+    assert.equal(
+      flameMaterial.dithering,
+      false,
+      'disposed flameMaterial must not be mutated by later direct-dithering toggles',
+    );
+  } finally {
+    candles.dispose();
+    setDirectDitheringEnabled(prevDither);
   }
-  for (const pts of pointClouds) {
-    assert.equal(pts.frustumCulled, true, `${pts.name} must keep frustumCulled = true`);
-    assert.ok(pts.geometry.boundingSphere, `${pts.name} must have a tight boundingSphere`);
-  }
-
-  // Camera inside hall-north looking north sees hall-north and culls hall-far-east
-  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.25, 400);
-  camera.position.set(0, 11.6, -90);
-  camera.lookAt(0, 13.5, -100);
-  camera.updateMatrixWorld(true);
-  const frustum = new THREE.Frustum().setFromProjectionMatrix(
-    new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-  );
-  candles.group.updateMatrixWorld(true);
-
-  const [northZone, eastZone] = candles.zones;
-  assert.equal(frustum.intersectsObject(northZone.bodyMesh), true);
-  assert.equal(frustum.intersectsObject(northZone.flameMesh), true);
-  assert.equal(frustum.intersectsObject(northZone.emberPoints), true);
-  assert.equal(frustum.intersectsObject(eastZone.bodyMesh), false);
-  assert.equal(frustum.intersectsObject(eastZone.flameMesh), false);
-  assert.equal(frustum.intersectsObject(eastZone.emberPoints), false);
-
-  // Stepping outside the hall and turning south (away from both halls) culls all hall candle meshes
-  camera.position.set(0, 11.6, -70);
-  camera.lookAt(0, 11.6, -40);
-  camera.updateMatrixWorld(true);
-  frustum.setFromProjectionMatrix(
-    new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-  );
-  assert.equal(frustum.intersectsObject(northZone.bodyMesh), false);
-  assert.equal(frustum.intersectsObject(northZone.flameMesh), false);
-  assert.equal(frustum.intersectsObject(northZone.emberPoints), false);
-
-  candles.dispose();
-  assert.equal(candles.zones.length, 0);
 });
 
 test('createGothicHallCandles scales with particleDensity and halts motion under reducedMotion', () => {
@@ -1005,8 +1122,9 @@ test('buildGothicCastleRuntime gates distant candle updates using cached updateL
   const scene = new THREE.Scene();
   const runtime = buildGothicCastleRuntime(scene, district.gothicModules);
   try {
-    const candleGroup = scene.children.find((c) => c.name === 'GothicHallCandles');
-    assert.ok(candleGroup, 'expected GothicHallCandles group in scene');
+    const candleGroup = runtime.group.children.find((c) => c.name === 'GothicHallCandles');
+    assert.ok(candleGroup, 'expected GothicHallCandles group mounted under runtime.group');
+    assert.equal(candleGroup.parent, runtime.group);
     const bodyMeshes = candleGroup.children.filter(
       (c) => c.isInstancedMesh && c.name.startsWith('gothic-hall-candles-body:'),
     );

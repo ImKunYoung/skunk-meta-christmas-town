@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
+import { unregisterDirectDitherMaterial } from './direct-dithering.js';
 import { GRAPHICS_PRESETS, scaleParticleCount } from './graphics.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 
@@ -156,22 +158,26 @@ export function createGothicHallCandles(initialZones = []) {
   group.name = 'GothicHallCandles';
 
   const bodyGeometry = new THREE.CylinderGeometry(0.055, 0.068, GOTHIC_CANDLE_BODY_HEIGHT, 6, 1);
-  const bodyMaterial = new THREE.MeshStandardMaterial({
-    color: 0xf6ebd4,
-    emissive: 0xff9a3c,
-    emissiveIntensity: 0.28,
-    roughness: 0.78,
-    metalness: 0.02,
-    fog: true,
-  });
+  const bodyMaterial = applyAtmosphericFogShader(
+    new THREE.MeshStandardMaterial({
+      color: 0xf6ebd4,
+      emissive: 0xff9a3c,
+      emissiveIntensity: 0.28,
+      roughness: 0.78,
+      metalness: 0.02,
+      fog: true,
+    }),
+  );
 
   const flameGeometry = new THREE.ConeGeometry(0.042, GOTHIC_CANDLE_FLAME_HEIGHT, 5, 1);
-  const flameColor = new THREE.Color().setRGB(2.6, 1.55, 0.48);
+  const flameColor = new THREE.Color().setRGB(2.25, 1.64, 0.62);
   const flameMaterial = new THREE.MeshBasicMaterial({
     color: flameColor,
-    toneMapped: false,
+    toneMapped: true,
     fog: true,
   });
+  flameMaterial.userData = { ...flameMaterial.userData, altitudeFogEmissive: true };
+  applyAtmosphericFogShader(flameMaterial);
 
   const emberMaterial = createParticleShaderMaterial({
     size: 0.19,
@@ -619,6 +625,8 @@ export function createGothicHallCandles(initialZones = []) {
       disposed = true;
       clearZones();
       group.parent?.remove(group);
+      unregisterDirectDitherMaterial(bodyMaterial);
+      unregisterDirectDitherMaterial(flameMaterial);
       bodyGeometry.dispose();
       bodyMaterial.dispose();
       flameGeometry.dispose();
