@@ -762,6 +762,245 @@ test('wizarding storefronts clear street curbs and square parapets with open squ
   }
 });
 
+function pointInConvexPoly2D(px, pn, poly) {
+  let sign = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const cross = (b[0] - a[0]) * (pn - a[1]) - (b[1] - a[1]) * (px - a[0]);
+    if (Math.abs(cross) < 1e-9) continue;
+    const s = cross > 0 ? 1 : -1;
+    if (sign === 0) sign = s;
+    else if (sign !== s) return false;
+  }
+  return true;
+}
+
+test('wizarding storefront aprons bridge all 11 thresholds, east junction closes without blocking street, and square corner lanterns block movement', () => {
+  const streetDef = district.wizardingModules.find((m) => m.id === 'wizarding-high-street');
+  const squareDef = district.wizardingModules.find((m) => m.id === 'wizarding-village-square');
+  const storefronts = district.wizardingModules.filter((m) => m.kind === 'crooked-storefront');
+  assert.ok(streetDef && squareDef, 'expected wizarding-high-street and wizarding-village-square');
+  assert.equal(storefronts.length, 11, 'expected 11 crooked-storefront modules');
+
+  // Collect 2D ground-slab footprints from street roadbed segments and square plaza slab
+  const groundSlabPolys = [];
+  const halfStreetW = streetDef.width * 0.5;
+  const curbT = streetDef.curbThickness ?? WIZARDING_CLEARANCE.CURB_THICKNESS;
+  const pts = streetDef.points;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const dx = p1[0] - p0[0];
+    const dn = p1[1] - p0[1];
+    const segLen = Math.hypot(dx, dn);
+    const segYaw = Math.atan2(-dx / segLen, dn / segLen);
+    const midX = (p0[0] + p1[0]) * 0.5;
+    const midN = (p0[1] + p1[1]) * 0.5;
+    groundSlabPolys.push(
+      obbCorners2D(midX, midN, segYaw, halfStreetW + curbT, (segLen + 0.65) * 0.5),
+    );
+  }
+  const sqHalfW = squareDef.width * 0.5;
+  const sqHalfD = squareDef.depth * 0.5;
+  const wallT = squareDef.parapetThickness ?? WIZARDING_CLEARANCE.PARAPET_THICKNESS;
+  const parapetH = squareDef.parapetHeight ?? WIZARDING_CLEARANCE.PARAPET_HEIGHT;
+  groundSlabPolys.push(
+    obbCorners2D(
+      squareDef.x,
+      squareDef.north,
+      squareDef.yaw ?? 0,
+      sqHalfW + wallT + 0.01,
+      sqHalfD + wallT + 0.01,
+    ),
+  );
+
+  // 1. All 11 storefronts emit front cobblestone aprons at [floor - 0.446, floor - 0.006]
+  //    and continuously bridge from plinth to street/plaza slab across the full storefront width.
+  for (const shop of storefronts) {
+    const instances = inspectSingleWizardingModuleInstances(shop);
+    const frontLn = shop.depth * 0.5;
+    const cosY = Math.cos(shop.yaw);
+    const sinY = Math.sin(shop.yaw);
+
+    const apronInst = instances.find(
+      (inst) =>
+        inst.matKind === 'stone' &&
+        Math.abs(inst.box.max.y - (shop.floor - 0.006)) < 0.002 &&
+        Math.abs(inst.box.min.y - (shop.floor - 0.446)) < 0.002,
+    );
+    assert.ok(
+      apronInst,
+      `${shop.id}: expected front cobblestone apron with Y in [floor-0.446, floor-0.006]`,
+    );
+
+    const plinthPoly = obbCorners2D(
+      shop.x,
+      shop.north,
+      shop.yaw,
+      (shop.width + 0.24) * 0.5,
+      (shop.depth + 0.24) * 0.5,
+    );
+    const apronCenterLn = frontLn + 0.44;
+    const apronPoly = obbCorners2D(
+      shop.x - apronCenterLn * sinY,
+      shop.north + apronCenterLn * cosY,
+      shop.yaw,
+      (shop.width + 0.16) * 0.5,
+      0.4,
+    );
+    const shopSlabs = [plinthPoly, apronPoly, ...groundSlabPolys];
+
+    for (const lxFrac of [-0.48, -0.25, 0, 0.25, 0.48]) {
+      const lx = lxFrac * shop.width;
+      for (let offset = 0; offset <= 0.85; offset += 0.05) {
+        const ln = frontLn + offset;
+        const wx = shop.x + lx * cosY - ln * sinY;
+        const wn = shop.north + lx * sinY + ln * cosY;
+        const covered = shopSlabs.some((poly) => pointInConvexPoly2D(wx, wn, poly));
+        assert.ok(
+          covered,
+          `${shop.id}: uncovered threshold void at lx=${lx.toFixed(2)}, offset=${offset.toFixed(2)}m (world ${wx.toFixed(2)}, ${wn.toFixed(2)})`,
+        );
+      }
+    }
+  }
+
+  // 2. East junction is tightened to 6.8 m, east parapets meet both outer street curbs,
+  //    parapet bases drop 0.03 m into the plaza slab, and the 6.2 m street lane remains open.
+  assert.equal(
+    squareDef.eastOpening,
+    6.8,
+    `expected wizarding-village-square.eastOpening === 6.8, got ${squareDef.eastOpening}`,
+  );
+  const lastIdx = pts.length - 2;
+  const lp0 = pts[lastIdx];
+  const lp1 = pts[lastIdx + 1];
+  const ldx = lp1[0] - lp0[0];
+  const ldn = lp1[1] - lp0[1];
+  const lSegLen = Math.hypot(ldx, ldn);
+  const lYaw = Math.atan2(-ldx / lSegLen, ldn / lSegLen);
+  const lMidX = (lp0[0] + lp1[0]) * 0.5;
+  const lMidN = (lp0[1] + lp1[1]) * 0.5;
+  const lCos = Math.cos(lYaw);
+  const lSin = Math.sin(lYaw);
+  const curbOffset = halfStreetW + curbT * 0.5;
+  const lastStreetCurbs = [-1, 1].map((side) =>
+    obbCorners2D(
+      lMidX + side * curbOffset * lCos,
+      lMidN + side * curbOffset * lSin,
+      lYaw,
+      curbT * 0.5,
+      (lSegLen + 0.28) * 0.5,
+    ),
+  );
+  const eastHalfOpen = squareDef.eastOpening * 0.5;
+  const eastParapetPolys = [
+    [-sqHalfD, -eastHalfOpen],
+    [eastHalfOpen, sqHalfD],
+  ].map(([a, b]) =>
+    obbCorners2D(
+      squareDef.x + sqHalfW + wallT * 0.5,
+      squareDef.north + (a + b) * 0.5,
+      0,
+      wallT * 0.5,
+      (b - a) * 0.5,
+    ),
+  );
+  for (const eastParapet of eastParapetPolys) {
+    const meetsCurb = lastStreetCurbs.some((curb) => satSeparation2D(eastParapet, curb) < 0);
+    assert.ok(meetsCurb, 'expected each east square parapet to meet its adjacent street curb');
+  }
+
+  // Verify the full 6.2 m walkable street lane stays passable across the east junction
+  for (const dn of [-2.5, -1.25, 0, 1.25, 2.5]) {
+    assert.equal(
+      canStand(squareDef.x + sqHalfW + 0.2, squareDef.north + dn, squareDef.floor),
+      true,
+      `expected walkable east junction lane at north=${(squareDef.north + dn).toFixed(2)}`,
+    );
+  }
+
+  // Verify buildVillageSquare lowers all stone parapet bases by 0.03 m while keeping top at floor + parapetH
+  const squareInstances = inspectSingleWizardingModuleInstances(squareDef);
+  const stoneParapets = squareInstances.filter(
+    (inst) =>
+      inst.matKind === 'stone' &&
+      Math.abs(inst.box.max.y - (squareDef.floor + parapetH)) < 0.002 &&
+      Math.abs(inst.box.min.y - (squareDef.floor - 0.03)) < 0.002,
+  );
+  assert.equal(
+    stoneParapets.length,
+    8,
+    `expected 8 split square stone parapet segments with base at floor-0.03 and top at floor+${parapetH}, got ${stoneParapets.length}`,
+  );
+
+  // 3. All 4 square corner lantern posts emit r=0.24 circle colliders and block movement
+  const squareDerived = deriveWizardingColliders([squareDef]);
+  const cornerCoords = [];
+  for (const sx of [-1, 1]) {
+    for (const sn of [-1, 1]) {
+      cornerCoords.push([
+        squareDef.x + sx * (sqHalfW - 0.8),
+        squareDef.north + sn * (sqHalfD - 0.8),
+        sx,
+        sn,
+      ]);
+    }
+  }
+  for (const [lx, ln, sx, sn] of cornerCoords) {
+    const matchedCircle = squareDerived.circles.find(
+      ([cx, cn, r, bottom, top]) =>
+        Math.abs(cx - lx) < 1e-4 &&
+        Math.abs(cn - ln) < 1e-4 &&
+        Math.abs(r - 0.24) < 1e-4 &&
+        Math.abs(bottom - squareDef.floor) < 1e-4 &&
+        Math.abs(top - (squareDef.floor + 4.2)) < 1e-4,
+    );
+    assert.ok(
+      matchedCircle,
+      `expected r=0.24 corner lantern collider at (${lx.toFixed(2)}, ${ln.toFixed(2)})`,
+    );
+    assert.equal(
+      canStand(lx, ln, squareDef.floor),
+      false,
+      `expected canStand === false at corner lantern (${lx.toFixed(2)}, ${ln.toFixed(2)})`,
+    );
+    const approachX = lx - sx * 1.2;
+    const approachN = ln - sn * 1.2;
+    assert.equal(
+      canStand(approachX, approachN, squareDef.floor),
+      true,
+      `expected standable approach point (${approachX.toFixed(2)}, ${approachN.toFixed(2)})`,
+    );
+    assert.equal(
+      moveFloor(approachX, approachN, lx, ln, squareDef.floor),
+      undefined,
+      `expected moveFloor === undefined walking into corner lantern (${lx.toFixed(2)}, ${ln.toFixed(2)})`,
+    );
+  }
+
+  // Verify Wizarding Village NPC patrol routes keep >= 8.09 m clearance from corner lanterns
+  const wizardingNpcs = (district.npcs ?? []).filter(
+    (npc) =>
+      Array.isArray(npc.path) && npc.path.some(([px, pn]) => px <= -215 && pn >= 210 && pn <= 255),
+  );
+  assert.ok(wizardingNpcs.length >= 4, `expected >= 4 wizarding NPCs, got ${wizardingNpcs.length}`);
+  for (const npc of wizardingNpcs) {
+    for (let i = 0; i < npc.path.length; i++) {
+      const a = npc.path[i];
+      const b = npc.path[(i + 1) % npc.path.length];
+      for (const [lx, ln] of cornerCoords) {
+        const dist = pointToSegmentDist2D(lx, ln, a[0], a[1], b[0], b[1]);
+        assert.ok(
+          dist >= 8.09,
+          `expected NPC ${npc.id} patrol route >= 8.09m from corner lantern (${lx}, ${ln}), got ${dist.toFixed(3)}m`,
+        );
+      }
+    }
+  }
+});
+
 function inspectSingleWizardingModuleBounds(def) {
   const scene = new THREE.Scene();
   const built = buildWizardingVillageModules(scene, [def]);

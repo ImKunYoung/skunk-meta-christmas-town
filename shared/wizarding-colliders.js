@@ -9,6 +9,7 @@ import {
   pushLocalWalkSurface,
   pushSplitPerimeterWall,
   regionNameFor,
+  toWorldXN,
 } from './district-collider-primitives.js';
 
 export const WIZARDING_CLEARANCE = Object.freeze({
@@ -363,6 +364,14 @@ function deriveVillageSquare(def, out) {
   const monumentRadius = finiteOr(def.monumentRadius, 1.5);
   if (monumentRadius > 0) {
     out.circles.push([x, north, monumentRadius, floor, floor + 4.8]);
+  }
+
+  // Corner wrought-iron lantern posts framing the square (matching buildVillageSquare & deriveLanternPost).
+  for (const sx of [-1, 1]) {
+    for (const sn of [-1, 1]) {
+      const [lx, ln] = toWorldXN(x, north, cosY, sinY, sx * (halfW - 0.8), sn * (halfD - 0.8));
+      out.circles.push([lx, ln, 0.24, floor, floor + 4.2]);
+    }
   }
 }
 
