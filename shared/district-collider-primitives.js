@@ -113,15 +113,21 @@ export function pushSplitPerimeterWall(
   bottom,
   top,
   cornerMargin = 0.4,
+  openingOffset = 0,
 ) {
+  const offset = finiteOr(openingOffset, 0);
   const halfOpen = opening > 0 ? Math.min(spanHalf - cornerMargin, opening * 0.5) : 0;
-  const segments =
-    halfOpen > 0
-      ? [
-          [-spanHalf, -halfOpen],
-          [halfOpen, spanHalf],
-        ]
-      : [[-spanHalf, spanHalf]];
+  let segments;
+  if (halfOpen > 0) {
+    const openStart = Math.max(-spanHalf, Math.min(spanHalf, offset - halfOpen));
+    const openEnd = Math.max(-spanHalf, Math.min(spanHalf, offset + halfOpen));
+    segments = [
+      [-spanHalf, openStart],
+      [openEnd, spanHalf],
+    ];
+  } else {
+    segments = [[-spanHalf, spanHalf]];
+  }
 
   for (const [a, b] of segments) {
     const segHalf = (b - a) * 0.5;

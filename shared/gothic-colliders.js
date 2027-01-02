@@ -153,6 +153,8 @@ function deriveConicalTurret(def, out) {
     const innerHalf = Math.max(1.0, wallOffset - wallT * 0.5);
     const parapetHalfSpan = wallOffset + wallT * 0.5;
     const entrySide = def.entrySide ?? 'south';
+    const entryWidth = Math.max(0, finiteOr(def.entryWidth, 0));
+    const entryOffset = finiteOr(def.entryOffset, 0);
 
     pushTowerDeckAndParapets(
       out,
@@ -170,6 +172,45 @@ function deriveConicalTurret(def, out) {
       deckFloor,
       parapetH,
     );
+
+    if (entryWidth > 0) {
+      const parapetTop = deckFloor + parapetH;
+      if (entrySide === 'north' || entrySide === 'south') {
+        pushSplitPerimeterWall(
+          out,
+          x,
+          north,
+          cosY,
+          sinY,
+          'x',
+          entrySide === 'north' ? wallOffset : -wallOffset,
+          parapetHalfSpan,
+          entryWidth,
+          wallT,
+          deckFloor,
+          parapetTop,
+          0.4,
+          entryOffset,
+        );
+      } else if (entrySide === 'east' || entrySide === 'west') {
+        pushSplitPerimeterWall(
+          out,
+          x,
+          north,
+          cosY,
+          sinY,
+          'n',
+          entrySide === 'east' ? wallOffset : -wallOffset,
+          parapetHalfSpan,
+          entryWidth,
+          wallT,
+          deckFloor,
+          parapetTop,
+          0.4,
+          entryOffset,
+        );
+      }
+    }
 
     // Four iron canopy corner posts matching buildConicalTurret visual posts.
     const postCoord = radius * 0.86 * 0.7;
@@ -1054,11 +1095,24 @@ function deriveGothicStaircase(def, out) {
   const [dx, dy] = toWorldXN(x, north, cosY, sinY, -halfW, halfRun);
   out.quads.push([region, ax, ay, bx, by, qcx, qcy, dx, dy, floor, topFloor]);
 
+  const bottomRailSides = new Set(
+    Array.isArray(def.bottomLandingRailSides) ? def.bottomLandingRailSides : [],
+  );
+  const hasBottomLeftRail = bottomRailSides.has('left');
+  const hasBottomRightRail = bottomRailSides.has('right');
+  const hasBottomBackRail = bottomRailSides.has('back');
+
   // Optional bottom and top flat landings aligned to the staircase ends.
-  // The bottom landing has no side balustrades and spans the full slab width
-  // (halfW + railThickness) so adjacent rampart walkways meet it without a seam.
+  // Unrailed bottom-landing edges span the full slab width (halfW + railThickness)
+  // so adjacent rampart walkways meet them without a seam; railed edges are trimmed
+  // inward by railThickness to match their perimeter balustrades.
+  const bottomHalfW = halfW + railThickness;
   if (bottomLandingDepth > 0) {
-    const bottomHalfW = halfW + railThickness;
+    const walkLx0 = hasBottomLeftRail ? -halfW : -bottomHalfW;
+    const walkLx1 = hasBottomRightRail ? halfW : bottomHalfW;
+    const walkLn0 = hasBottomBackRail
+      ? Math.min(-halfRun, -halfRun - bottomLandingDepth + railThickness)
+      : -halfRun - bottomLandingDepth;
     pushLocalWalkSurface(
       out.walks,
       out.quads,
@@ -1067,9 +1121,9 @@ function deriveGothicStaircase(def, out) {
       north,
       cosY,
       sinY,
-      -bottomHalfW,
-      bottomHalfW,
-      -halfRun - bottomLandingDepth,
+      walkLx0,
+      walkLx1,
+      walkLn0,
       -halfRun,
       floor,
     );
@@ -1091,7 +1145,8 @@ function deriveGothicStaircase(def, out) {
     );
   }
 
-  // Solid stone balustrades along both left and right sides of the stair flight and top landing.
+  // Solid stone balustrades along both left and right sides of the stair flight, top landing,
+  // and any opt-in railed outer edges of the bottom landing.
   const railOffset = halfW + railThickness * 0.5;
   const minH = Math.min(floor, topFloor);
   const maxH = Math.max(floor, topFloor) + railHeight;
@@ -1110,6 +1165,25 @@ function deriveGothicStaircase(def, out) {
       minH,
       maxH,
     );
+    if (
+      bottomLandingDepth > 0 &&
+      ((side === -1 && hasBottomLeftRail) || (side === 1 && hasBottomRightRail))
+    ) {
+      pushLocalBox(
+        out.boxes,
+        out.obbs,
+        x,
+        north,
+        cosY,
+        sinY,
+        side * railOffset,
+        -halfRun - bottomLandingDepth * 0.5,
+        railThickness * 0.5,
+        bottomLandingDepth * 0.5,
+        floor,
+        floor + railHeight,
+      );
+    }
     if (topLandingDepth > 0) {
       pushLocalBox(
         out.boxes,
@@ -1126,6 +1200,22 @@ function deriveGothicStaircase(def, out) {
         topFloor + railHeight,
       );
     }
+  }
+  if (bottomLandingDepth > 0 && hasBottomBackRail) {
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      0,
+      -halfRun - bottomLandingDepth + railThickness * 0.5,
+      bottomHalfW,
+      railThickness * 0.5,
+      floor,
+      floor + railHeight,
+    );
   }
 }
 

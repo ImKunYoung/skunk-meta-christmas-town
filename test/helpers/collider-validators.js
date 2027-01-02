@@ -14,6 +14,7 @@ const OVERLAY_COLLIDER_KIND_SET = new Set(OVERLAY_COLLIDER_KINDS);
 
 const OVERLAY_DISCOVERY_TYPES = new Set(['spot', 'transit', 'structural']);
 const STRUCTURAL_OVERLAY_KINDS = new Set(['station-stair', 'terrace-bridge']);
+const BOTTOM_LANDING_RAIL_SIDES = new Set(['left', 'right', 'back']);
 
 export function validateGothicModule(def) {
   const errors = [];
@@ -66,6 +67,13 @@ export function validateGothicModule(def) {
         `gothic module "${id}" width (${def.width}) must be >= ${GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH}m`,
       );
     }
+  } else if (def.kind === 'conical-turret') {
+    if (def.entryWidth !== undefined && (!Number.isFinite(def.entryWidth) || def.entryWidth < 0)) {
+      errors.push(`gothic module "${id}" entryWidth must be a non-negative finite number`);
+    }
+    if (def.entryOffset !== undefined && !Number.isFinite(def.entryOffset)) {
+      errors.push(`gothic module "${id}" has non-finite entryOffset`);
+    }
   } else if (def.kind === 'gothic-staircase') {
     if (def.width !== undefined && def.width < GOTHIC_CLEARANCE.MIN_STAIR_WIDTH) {
       errors.push(
@@ -78,6 +86,17 @@ export function validateGothicModule(def) {
       errors.push(
         `gothic module "${id}" stair slope (${(Math.abs(rise) / run).toFixed(2)}) exceeds max ${GOTHIC_CLEARANCE.MAX_STAIR_SLOPE}`,
       );
+    }
+    if (def.bottomLandingRailSides !== undefined) {
+      if (!Array.isArray(def.bottomLandingRailSides)) {
+        errors.push(`gothic module "${id}" bottomLandingRailSides must be an array`);
+      } else {
+        for (const side of def.bottomLandingRailSides) {
+          if (!BOTTOM_LANDING_RAIL_SIDES.has(side)) {
+            errors.push(`gothic module "${id}" has invalid bottomLandingRailSides entry "${side}"`);
+          }
+        }
+      }
     }
   } else if (def.kind === 'clock-astronomy-tower') {
     if (def.upperDeckHeight !== undefined) {

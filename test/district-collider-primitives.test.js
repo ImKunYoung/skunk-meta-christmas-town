@@ -153,3 +153,48 @@ test('pushSplitPerimeterWall respects explicit 0.4 and 0.5 corner margins on bot
   assert.deepEqual(outClosed.boxes, [[-6, 6, 3.75, 4.25, 0, 2]]);
   assert.deepEqual(outClosed.obbs, []);
 });
+
+test('pushSplitPerimeterWall shifts and clamps opening interval using optional openingOffset', () => {
+  // Off-center opening along 'n' axis (matching turret entry alignment: spanHalf=3.252, opening=2, offset=0.4).
+  const outOffset = { boxes: [], obbs: [] };
+  pushSplitPerimeterWall(
+    outOffset,
+    -18.8,
+    547,
+    1,
+    0,
+    'n',
+    3.072,
+    3.252,
+    2,
+    0.36,
+    32.9,
+    34.0,
+    0.4,
+    0.4,
+  );
+  assert.equal(outOffset.boxes.length, 2);
+  assert.equal(outOffset.obbs.length, 0);
+  // South flank: [547 - 3.252, 547 - 0.6] = [543.748, 546.4]
+  assert.ok(Math.abs(outOffset.boxes[0][2] - (547 - 3.252)) < 1e-6);
+  assert.ok(Math.abs(outOffset.boxes[0][3] - 546.4) < 1e-6);
+  // North flank: [547 + 1.4, 547 + 3.252] = [548.4, 550.252]
+  assert.ok(Math.abs(outOffset.boxes[1][2] - 548.4) < 1e-6);
+  assert.ok(Math.abs(outOffset.boxes[1][3] - (547 + 3.252)) < 1e-6);
+
+  // Large positive offset clamps openingEnd at +spanHalf, leaving only the negative flank.
+  const outClamped = { boxes: [], obbs: [] };
+  pushSplitPerimeterWall(outClamped, 0, 0, 1, 0, 'x', 2, 4, 2, 0.4, 0, 1.1, 0.4, 3.5);
+  assert.equal(outClamped.boxes.length, 1);
+  assert.ok(Math.abs(outClamped.boxes[0][0] - -4) < 1e-9);
+  assert.ok(Math.abs(outClamped.boxes[0][1] - 2.5) < 1e-9);
+
+  // Negative offset shifts opening toward -spanHalf.
+  const outNeg = { boxes: [], obbs: [] };
+  pushSplitPerimeterWall(outNeg, 0, 0, 1, 0, 'x', 2, 5, 2, 0.4, 0, 1.1, 0.4, -1.5);
+  assert.equal(outNeg.boxes.length, 2);
+  assert.ok(Math.abs(outNeg.boxes[0][0] - -5) < 1e-9);
+  assert.ok(Math.abs(outNeg.boxes[0][1] - -2.5) < 1e-9);
+  assert.ok(Math.abs(outNeg.boxes[1][0] - -0.5) < 1e-9);
+  assert.ok(Math.abs(outNeg.boxes[1][1] - 5) < 1e-9);
+});
