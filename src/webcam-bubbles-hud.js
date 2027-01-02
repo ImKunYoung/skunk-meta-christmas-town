@@ -506,6 +506,16 @@ export function createWebcamBubblesHudController({
     };
   }
 
+  function formatPinLabel(isPinned, peerName) {
+    let resolvedName = String(peerName ?? '').trim();
+    if (!resolvedName) {
+      const fallbackLabel = t('webcam.speakerFallback');
+      resolvedName =
+        fallbackLabel && fallbackLabel !== 'webcam.speakerFallback' ? fallbackLabel : 'speaker';
+    }
+    return t(isPinned ? 'webcam.unpinSpeaker' : 'webcam.pinSpeaker', { name: resolvedName });
+  }
+
   function createRemoteTile(peer) {
     const wrapper = doc.createElement('div');
     wrapper.className = 'webcam-bubble webcam-bubble-remote';
@@ -550,7 +560,7 @@ export function createWebcamBubblesHudController({
     const pinBtn = doc.createElement('button');
     pinBtn.type = 'button';
     pinBtn.className = 'webcam-bubble-action webcam-bubble-pin';
-    const pinLabel = t('webcam.pinSpeaker');
+    const pinLabel = formatPinLabel(false, peerName);
     pinBtn.setAttribute('aria-label', pinLabel);
     pinBtn.title = pinLabel;
     pinBtn.setAttribute('aria-pressed', 'false');
@@ -1023,7 +1033,7 @@ export function createWebcamBubblesHudController({
           tile.pinBtn.setAttribute('aria-pressed', pinnedStr);
           cache.pinPressed = pinnedStr;
         }
-        const pinLabel = isPinned ? t('webcam.unpinSpeaker') : t('webcam.pinSpeaker');
+        const pinLabel = formatPinLabel(isPinned, peerName);
         if (cache.pinLabel !== pinLabel) {
           tile.pinBtn.setAttribute('aria-label', pinLabel);
           tile.pinBtn.title = pinLabel;
