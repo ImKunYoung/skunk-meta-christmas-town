@@ -1400,6 +1400,7 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
     const treadThick = Math.max(0.16, risePerFlight / stepsPerFlight + 0.06);
     const slopeLen = Math.hypot(flightRun, risePerFlight);
     const pitch = Math.atan2(risePerFlight, flightRun);
+    const flightStanchionCount = Math.max(3, Math.min(10, Math.round(flightRun / 1.1)));
     const cornerBounds = [
       [-innerHalf, -atriumHalf, atriumHalf, innerHalf],
       [atriumHalf, innerHalf, atriumHalf, innerHalf],
@@ -1461,6 +1462,37 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
         order: 'YXZ',
       });
 
+      // Wrought-iron stanchions connecting sloped stone balustrade to iron handrail.
+      for (let s = 0; s < flightStanchionCount; s++) {
+        const t = (s + 0.5) / flightStanchionCount;
+        const along = -atriumHalf + t * flightRun;
+        const stairY = y0 + t * (y1 - y0);
+        let sxL = 0;
+        let snL = 0;
+        if (wallIdx === 0) {
+          sxL = -innerRailOffset;
+          snL = along;
+        } else if (wallIdx === 1) {
+          sxL = along;
+          snL = innerRailOffset;
+        } else if (wallIdx === 2) {
+          sxL = innerRailOffset;
+          snL = -along;
+        } else {
+          sxL = -along;
+          snL = -innerRailOffset;
+        }
+        const [stx, stz] = toWorldXZ(sxL, snL);
+        collector.pushBox(
+          [stx, stairY + parapetH * 0.75, stz],
+          [0.07, parapetH * 0.5, 0.07],
+          ironMat,
+          {
+            rotation: [0, stairYaw, 0],
+          },
+        );
+      }
+
       // Solid stone spandrel wall beneath Flight 0 so the lower deck underside stays sealed.
       if (i === 0) {
         const spandrelH = Math.max(0.4, risePerFlight * 0.5);
@@ -1521,6 +1553,20 @@ function buildClockAstronomyTower(def, { geometries, materials }) {
           rotation: [0, yaw, 0],
         },
       );
+      const spanLen = Math.max(w, d);
+      const guardStanchionCount = Math.max(2, Math.min(10, Math.round(spanLen / 1.1)));
+      for (let s = 0; s < guardStanchionCount; s++) {
+        const offset = -spanLen * 0.5 + ((s + 0.5) / guardStanchionCount) * spanLen;
+        const [stx, stz] = w > d ? toWorldXZ(lx + offset, ln) : toWorldXZ(lx, ln + offset);
+        collector.pushBox(
+          [stx, upperDeckFloor + parapetH * 0.75, stz],
+          [0.07, parapetH * 0.5, 0.07],
+          ironMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
+      }
     };
     if (lastWall === 0) {
       pushUpperDeckSlab(-atriumHalf, innerHalf, -innerHalf, innerHalf);

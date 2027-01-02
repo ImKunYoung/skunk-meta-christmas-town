@@ -222,16 +222,18 @@ export async function createAuditContext(
         typeof document.addEventListener === 'function' &&
         typeof MutationObserver === 'function'
       ) {
-        const hideSoloBanner = () => {
-          const banner = document.getElementById('solo-welcome-banner');
-          if (banner && !banner.hidden) {
-            banner.hidden = true;
+        const hideTransientOverlays = () => {
+          for (const id of ['solo-welcome-banner', 'event-toast', 'interactive-toast']) {
+            const el = document.getElementById(id);
+            if (el && !el.hidden) {
+              el.hidden = true;
+            }
           }
         };
         const attachObserver = () => {
-          hideSoloBanner();
+          hideTransientOverlays();
           if (!document.body) return;
-          const observer = new MutationObserver(hideSoloBanner);
+          const observer = new MutationObserver(hideTransientOverlays);
           observer.observe(document.body, {
             childList: true,
             subtree: true,
