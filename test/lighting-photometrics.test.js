@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import * as THREE from 'three';
-import { regionAt } from '../shared/navigation.js';
+import { canStand, floorAt, regionAt } from '../shared/navigation.js';
 import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import {
   applyMoodAtmosphereValues,
@@ -550,9 +550,36 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
     assert.ok(names.includes(existingName), `missing baseline view ${existingName}`);
   }
 
-  // Only the 6 original primary views trigger full-page navigations.
+  // The 6 original primary views + 2 Gothic Castle primary views trigger full-page navigations.
   const primaryViews = LIGHTING_VIEWS.filter((view) => !view.pairedFrom);
-  assert.equal(primaryViews.length, 6);
+  assert.equal(primaryViews.length, 8);
+
+  const gothicExterior = LIGHTING_VIEWS.find(
+    (view) => view.name === 'landmark-gothic-castle-courtyard',
+  );
+  const gothicInterior = LIGHTING_VIEWS.find(
+    (view) => view.name === 'corridor-gothic-candlelit-hall',
+  );
+  assert.ok(gothicExterior, 'missing Gothic Castle exterior lighting view');
+  assert.equal(gothicExterior.category, 'landmark');
+  assert.equal(gothicExterior.checkSkyBanding, true);
+  assert.ok(gothicInterior, 'missing Gothic Castle interior lighting view');
+  assert.equal(gothicInterior.category, 'corridor');
+  assert.equal(gothicInterior.checkSkyBanding, false);
+
+  for (const view of [gothicExterior, gothicInterior]) {
+    const params = new URLSearchParams(view.query);
+    const x = Number(params.get('x'));
+    const north = Number(params.get('z'));
+    const floor = Number(params.get('floor'));
+    const resolvedFloor = floorAt(x, north, floor);
+    assert.ok(
+      resolvedFloor !== undefined &&
+        Math.abs(resolvedFloor - floor) <= 0.25 &&
+        canStand(x, north, resolvedFloor),
+      `Gothic lighting view "${view.name}" (${view.query}) is not standable`,
+    );
+  }
 
   const uiOn = LIGHTING_VIEWS.find((view) => view.name === 'landmark-plaza-ui-bloom-on');
   const uiOff = LIGHTING_VIEWS.find((view) => view.name === 'landmark-plaza-ui-bloom-off');
