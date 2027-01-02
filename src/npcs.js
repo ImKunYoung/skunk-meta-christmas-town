@@ -2249,10 +2249,16 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   }
 
   function nearbyNpcs(x, north, floor, maxDist = 4.2) {
+    if (!Number.isFinite(x + north + floor)) return [];
+    const originRegionName = regionAt(x, north, floor)?.[0] ?? '';
+    regionLookupScratch.regionName = originRegionName;
+    const originEnclosed = isEnclosedLocation(regionLookupScratch);
     const found = [];
     for (const a of agents) {
+      if (abs(floor - a.floor) > 2.2) continue;
+      if (!enclosuresMatch(originEnclosed, originRegionName, a.enclosed, a.regionName)) continue;
       const d = hypot(x - a.x, north - a.north);
-      if (d <= maxDist && abs(floor - a.floor) <= 2.2) {
+      if (d <= maxDist) {
         found.push(a);
       }
     }
