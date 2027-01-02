@@ -1652,8 +1652,9 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// The server rejects any single move beyond its accumulated credit (MAX_CREDIT 1.15 units,
-// refilled at RUN_SPEED + 0.3 per second). Allowing up to 0.21 s per frame keeps movement
+// The server rejects any single move beyond its accumulated credit (MAX_CREDIT, derived from
+// MOVE_SEND_INTERVAL_MS + MAX_FRAME_STEP_SECONDS at RUN_SPEED + CREDIT_SPEED_MARGIN per second).
+// Clamping slow frames to MAX_FRAME_STEP_SECONDS keeps a batched send plus a hitched frame
 // within that budget while still advancing at full speed when frames are slow.
 let previous;
 function tick(time) {

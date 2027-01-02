@@ -319,7 +319,7 @@ test('computeJoystickSpeed and moveStick map travel <= 0.15 to 0, smooth low spe
   assert.equal(controller.getStick(), undefined);
 });
 
-test('hud-session wires scalar speed envelope into walk, clearInput, sitting, boarding, and click-to-move with 55ms throttle', () => {
+test('hud-session wires scalar speed envelope into walk, clearInput, sitting, boarding, and click-to-move with MOVE_SEND_INTERVAL_MS throttle', () => {
   const src = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   assert.match(src, /createScalarSpeedEnvelope\(\{\s*maxSpeed:\s*RUN_SPEED\s*\}\)/);
 
@@ -332,7 +332,7 @@ test('hud-session wires scalar speed envelope into walk, clearInput, sitting, bo
   assert.match(walkMatch[0], /moveEnvelope\.step\(/);
   assert.match(walkMatch[0], /reducedMotion:\s*motion\.paused/);
   assert.match(walkMatch[0], /navInput\.pendingWalk = null;\s*moveEnvelope\.reset\(\)/);
-  assert.match(walkMatch[0], /time - lastMove >= 55/);
+  assert.match(walkMatch[0], /time - lastMove >= MOVE_SEND_INTERVAL_MS/);
   assert.match(walkMatch[0], /envelope\.distance/);
   assert.doesNotMatch(walkMatch[0], /\bdt \* speed\b/);
   assert.doesNotMatch(walkMatch[0], /\bdt \* envelope\.speed\b/);

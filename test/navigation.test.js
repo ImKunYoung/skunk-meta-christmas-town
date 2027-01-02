@@ -3,6 +3,11 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import district from '../shared/district.json' with { type: 'json' };
 import {
+  MAX_CREDIT,
+  MAX_FRAME_STEP_SECONDS,
+  MOVE_SEND_INTERVAL_MS,
+} from '../shared/movement-constants.js';
+import {
   allTransitPlatforms,
   canStand,
   clipCameraSegment,
@@ -2518,23 +2523,28 @@ test('resolveSlidingStep sub-steps large distances, caps sub-step count, clamps 
     }
   }
 
-  // 3. Single 0.21s frame step at RUN_SPEED stays within server MAX_CREDIT (1.15m) and passes moveFloor
+  // 3. Single clamped frame step (plus a full outbound batch) at RUN_SPEED stays within derived MAX_CREDIT and passes moveFloor
   {
     const nav = createNavigation(district);
     const [sx, sn] = spawns[0];
     const sf = nav.floorAt(sx, sn, 0);
-    const frameDist = 0.21 * RUN_SPEED;
+    const frameDist = MAX_FRAME_STEP_SECONDS * RUN_SPEED;
     const res = nav.resolveSlidingStep(sx, sn, sf, 0, frameDist);
-    assert.ok(res, '0.21s run step from spawn 0 must succeed');
+    assert.ok(res, 'clamped frame run step from spawn 0 must succeed');
     const displacement = Math.hypot(res.x - sx, res.north - sn);
     assert.ok(
-      displacement <= 1.15,
-      `displacement ${displacement} must stay within MAX_CREDIT 1.15`,
+      displacement <= MAX_CREDIT,
+      `displacement ${displacement} must stay within MAX_CREDIT ${MAX_CREDIT}`,
+    );
+    const worstCaseBatchedRun = (MOVE_SEND_INTERVAL_MS / 1000 + MAX_FRAME_STEP_SECONDS) * RUN_SPEED;
+    assert.ok(
+      worstCaseBatchedRun < MAX_CREDIT,
+      `batched + clamped run distance ${worstCaseBatchedRun} must stay strictly below MAX_CREDIT ${MAX_CREDIT}`,
     );
     assert.notEqual(
       nav.moveFloor(sx, sn, res.x, res.north, sf),
       undefined,
-      'server moveFloor validation must accept the resolved 0.21s step',
+      'server moveFloor validation must accept the resolved clamped frame step',
     );
   }
 

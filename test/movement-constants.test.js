@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as movementConstants from '../shared/movement-constants.js';
 import {
+  CREDIT_SPEED_MARGIN,
   EYE_HEIGHT,
   FLOOR_EPSILON,
   FLOOR_SMOOTH_EPSILON,
@@ -12,6 +13,7 @@ import {
   HOLD_YAW_SPEED,
   MAX_CREDIT,
   MAX_FRAME_STEP_SECONDS,
+  MOVE_SEND_INTERVAL_MS,
   PLAYER_HEIGHT,
   PLAYER_RADIUS,
   RUN_SPEED,
@@ -142,9 +144,19 @@ test('shared/movement-constants.js exports match existing physics values and nav
   assert.equal(SUPPORT_RANGE, 0.28);
   assert.equal(FLOOR_EPSILON, 1e-6);
   assert.equal(MAX_FRAME_STEP_SECONDS, 0.21);
+  assert.equal(MOVE_SEND_INTERVAL_MS, 55);
   assert.equal(HOLD_YAW_SPEED, 1.65);
   assert.equal(HOLD_PITCH_SPEED, 1.2);
-  assert.equal(MAX_CREDIT, 1.15);
+  assert.equal(CREDIT_SPEED_MARGIN, 0.3);
+  const expectedMaxCredit =
+    (MOVE_SEND_INTERVAL_MS / 1000 + MAX_FRAME_STEP_SECONDS) * (RUN_SPEED + CREDIT_SPEED_MARGIN);
+  const worstCaseBatchedRunDistance =
+    (MOVE_SEND_INTERVAL_MS / 1000 + MAX_FRAME_STEP_SECONDS) * RUN_SPEED;
+  assert.equal(MAX_CREDIT, expectedMaxCredit);
+  assert.ok(
+    MAX_CREDIT > worstCaseBatchedRunDistance,
+    `MAX_CREDIT (${MAX_CREDIT}) must strictly exceed worst-case batched run distance (${worstCaseBatchedRunDistance})`,
+  );
   assert.equal(SIT_MOVE_TOLERANCE, 0.05);
   assert.equal(EYE_HEIGHT, 1.64);
   assert.equal(SIT_EYE_HEIGHT, 1.12);
@@ -278,7 +290,11 @@ test('client and server modules import centralized movement constants and world.
   assert.match(navClientSrc, /export\s*\{\s*RUN_SPEED,\s*WALK_SPEED\s*\}/);
   assert.match(mainSrc, /from\s+'\.\.\/shared\/movement-constants\.js'/);
   assert.match(hudSrc, /from\s+'\.\.\/shared\/movement-constants\.js'/);
+  assert.match(hudSrc, /time - lastMove >= MOVE_SEND_INTERVAL_MS/);
+  assert.doesNotMatch(hudSrc, /time - lastMove >= 55\b/);
   assert.match(roomSrc, /from\s+'\.\.\/shared\/movement-constants\.js'/);
+  assert.match(roomSrc, /RUN_SPEED \+ CREDIT_SPEED_MARGIN/);
+  assert.doesNotMatch(roomSrc, /RUN_SPEED \+ 0\.3\b/);
   assert.match(worldSrc, /from\s+'\.\.\/shared\/movement-constants\.js'/);
 
   // Camera clearance in third-person must use smoothed visualFloor with physical floor guard.
