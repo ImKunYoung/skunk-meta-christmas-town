@@ -917,6 +917,7 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
         const px = alongX ? coord : cx + side * girderHalfW;
         const pz = alongX ? cz + side * girderHalfW : -coord;
         collector.push(postGeo, ironMat, [px, pierCenterY, pz], { scale: [0.28, pierH, 0.28] });
+        farCollector.push(postGeo, ironMat, [px, pierCenterY, pz], { scale: [0.28, pierH, 0.28] });
       }
       if (alongX) {
         collector.push(barZGeo, ironMat, [coord, floor - 0.72, cz], {
@@ -933,8 +934,10 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
     for (const coord of [spanStart, spanEnd]) {
       if (alongX) {
         collector.pushBox([coord, floor - 1.18, cz], [0.9, 1.25, crossSpan + 0.24], ironMat);
+        farCollector.pushBox([coord, floor - 1.18, cz], [0.9, 1.25, crossSpan + 0.24], ironMat);
       } else {
         collector.pushBox([cx, floor - 1.18, -coord], [crossSpan + 0.24, 1.25, 0.9], ironMat);
+        farCollector.pushBox([cx, floor - 1.18, -coord], [crossSpan + 0.24, 1.25, 0.9], ironMat);
       }
     }
 
@@ -946,8 +949,14 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
         const coord = spanStart + t * Math.max(0.1, spanEnd - spanStart);
         if (alongX) {
           collector.pushBox([coord, floor - 1.175, cz], [0.28, 1.25, crossSpan + 0.08], ironMat);
+          farCollector.pushBox([coord, floor - 1.175, cz], [0.28, 1.25, crossSpan + 0.08], ironMat);
         } else {
           collector.pushBox([cx, floor - 1.175, -coord], [crossSpan + 0.08, 1.25, 0.28], ironMat);
+          farCollector.pushBox(
+            [cx, floor - 1.175, -coord],
+            [crossSpan + 0.08, 1.25, 0.28],
+            ironMat,
+          );
         }
       }
     }
