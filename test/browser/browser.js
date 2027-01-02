@@ -2954,17 +2954,53 @@ async function districtTour({ includeExtras = true } = {}) {
   );
 
   await a.page.bringToFront();
-  // Enter the Arrival Gate event radius (north 36.5+) and confirm its toast appears with a lang tag
-  // before walking on, since the toast auto-hides after 4.8 s of wall time.
-  await runTo(a.page, 'ArrowUp', 'cy', 37);
-  await a.page.waitForFunction(
-    () => {
+  // Observe #event-toast before entering the Arrival Gate event radius (north 36.5+) so slow
+  // software-rendered frames cannot miss the toast before its 4.8 s wall-clock auto-hide.
+  await a.page.evaluate(() => {
+    window.__arrivalGateToastSeen = false;
+    const check = () => {
+      const cy = Number(document.querySelector('#map-marker')?.getAttribute('cy'));
       const toast = document.querySelector('#event-toast');
-      return toast && !toast.hidden && toast.querySelector('span[lang="es"], span[lang="ko"]');
-    },
-    null,
-    { timeout },
-  );
+      if (
+        cy >= 36.5 &&
+        toast &&
+        !toast.hidden &&
+        toast.querySelector('span[lang="es"], span[lang="ko"]')
+      ) {
+        window.__arrivalGateToastSeen = true;
+        observer.disconnect();
+      }
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['hidden', 'cy'],
+    });
+    window.__arrivalGateToastObserver = observer;
+    check();
+  });
+  await runTo(a.page, 'ArrowUp', 'cy', 37);
+  try {
+    await a.page.waitForFunction(
+      () => {
+        if (window.__arrivalGateToastSeen) return true;
+        const toast = document.querySelector('#event-toast');
+        return Boolean(
+          toast && !toast.hidden && toast.querySelector('span[lang="es"], span[lang="ko"]'),
+        );
+      },
+      null,
+      { timeout, polling: 100 },
+    );
+  } finally {
+    await a.page.evaluate(() => {
+      window.__arrivalGateToastObserver?.disconnect();
+      delete window.__arrivalGateToastObserver;
+      delete window.__arrivalGateToastSeen;
+    });
+  }
   const viaductMetrics = await shot(a.page, '09-viaduct-approach', {
     expectedLocation: /^(Marigold Bridge|Arrival Gate)$/,
   });
