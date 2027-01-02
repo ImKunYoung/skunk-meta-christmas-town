@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as joinPath, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { launchBrowser, startCityServer } from '../helpers/browser.js';
+import { captureFailureScreenshots, launchBrowser, startCityServer } from '../helpers/browser.js';
 import { validateRenderedFrame } from '../helpers/photometrics.js';
 import {
   createAuditContext,
@@ -166,6 +166,74 @@ export function selectCloseupViews(
   return selected;
 }
 
+export async function captureCloseupView(
+  page,
+  view,
+  {
+    origin,
+    roomParam = null,
+    waitForAssets = false,
+    outDir,
+    baselineDir = null,
+    diffDir = null,
+    channelTolerance = 2,
+    timeout = TIMEOUT_MS,
+    visitorName = 'Inspector',
+    settleMs = SETTLE_MS,
+    settleFrames = SETTLE_FRAMES,
+  } = {},
+) {
+  const startedAt = Date.now();
+  try {
+    await navigateAndJoinAuditView(page, {
+      origin,
+      query: view.query,
+      roomParam,
+      waitForAssets,
+      timeout,
+      visitorName,
+      settleMs,
+      settleFrames,
+    });
+
+    const fileName = `${view.name}.png`;
+    const filePath = joinPath(outDir, fileName);
+    const pngBytes = await page.screenshot({ type: 'png', animations: 'disabled' });
+    await writeFile(filePath, pngBytes);
+    const frame = validateRenderedFrame(pngBytes);
+
+    const diffSummary = baselineDir
+      ? await diffAndWriteBaselinePng({
+          name: view.name,
+          currentBytes: pngBytes,
+          baselineDir,
+          diffDir,
+          channelTolerance,
+        })
+      : null;
+
+    const entry = {
+      file: fileName,
+      category: view.category,
+      query: view.query,
+      bytes: pngBytes.length,
+      frame,
+      diff: diffSummary,
+    };
+    const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+    const diffNote = diffSummary ? ` [diff ${(diffSummary.changedRatio * 100).toFixed(2)}%]` : '';
+    const frameNote = frame.valid ? '' : ` [FRAME INVALID: ${frame.reasons.join('; ')}]`;
+    console.log(`  captured ${view.name} (${elapsed}s)${diffNote}${frameNote}`);
+    return entry;
+  } catch (err) {
+    await captureFailureScreenshots([page], {
+      name: `geometry-closeups-failure-${view.name}`,
+      evidenceDir: outDir,
+    });
+    throw err;
+  }
+}
+
 export async function runGeometryCloseups(options = {}) {
   const outDir = options.outDir ?? (await mkdtemp(joinPath(tmpdir(), 'coco-geometry-closeups-')));
   const baselineDir = options.baselineDir ?? null;
@@ -205,49 +273,16 @@ export async function runGeometryCloseups(options = {}) {
       let isFirst = true;
       for (const view of batch) {
         setActiveLabel(view.name);
-        const startedAt = Date.now();
-        await navigateAndJoinAuditView(page, {
+        unorderedCaptures[view.name] = await captureCloseupView(page, view, {
           origin: server.origin,
-          query: view.query,
           roomParam,
           waitForAssets: isFirst,
-          timeout: TIMEOUT_MS,
-          visitorName: 'Inspector',
-          settleMs: SETTLE_MS,
-          settleFrames: SETTLE_FRAMES,
+          outDir,
+          baselineDir,
+          diffDir,
+          channelTolerance,
         });
         isFirst = false;
-
-        const fileName = `${view.name}.png`;
-        const filePath = joinPath(outDir, fileName);
-        const pngBytes = await page.screenshot({ type: 'png', animations: 'disabled' });
-        await writeFile(filePath, pngBytes);
-        const frame = validateRenderedFrame(pngBytes);
-
-        const diffSummary = baselineDir
-          ? await diffAndWriteBaselinePng({
-              name: view.name,
-              currentBytes: pngBytes,
-              baselineDir,
-              diffDir,
-              channelTolerance,
-            })
-          : null;
-
-        unorderedCaptures[view.name] = {
-          file: fileName,
-          category: view.category,
-          query: view.query,
-          bytes: pngBytes.length,
-          frame,
-          diff: diffSummary,
-        };
-        const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
-        const diffNote = diffSummary
-          ? ` [diff ${(diffSummary.changedRatio * 100).toFixed(2)}%]`
-          : '';
-        const frameNote = frame.valid ? '' : ` [FRAME INVALID: ${frame.reasons.join('; ')}]`;
-        console.log(`  captured ${view.name} (${elapsed}s)${diffNote}${frameNote}`);
       }
     } finally {
       await context.close();
