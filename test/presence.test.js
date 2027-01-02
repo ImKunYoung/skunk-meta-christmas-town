@@ -1946,3 +1946,15 @@ test('server rejects mic: true when peer is AFK or Away, broadcasts mic: false, 
   const relayed = await listener.nextBinary(1000);
   assert.ok(relayed.length > VOICE_SAMPLES);
 });
+
+test('ensureActiveBeforeUnmute records local activity before unmuting the microphone', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = source.match(/function ensureActiveBeforeUnmute\(\)\s*\{([\s\S]*?)\n\s*\}/);
+  assert.ok(fnMatch, 'expected ensureActiveBeforeUnmute() definition in src/hud-session.js');
+  assert.match(
+    fnMatch[1],
+    /\bmarkLocalActivity\s*\(\s*\)/,
+    'ensureActiveBeforeUnmute() should call markLocalActivity() so unmute clicks reset AFK state and idle timer',
+  );
+});
