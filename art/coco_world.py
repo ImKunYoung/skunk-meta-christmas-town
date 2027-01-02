@@ -3006,15 +3006,27 @@ def populate_npcs_and_path_events(layout):
          [(0.0, 594.0, 18.9)], 18.9, 0.0, 'lantern'),
         ('npc-gothic-clock-astronomer', 'Relojero Agustín', '시계 천문탑 학자', '#5c8cff', 'tophat', 'lantern',
          [(0.0, 625.0, 29.7)], 29.7, 0.0, 'crystal'),
-        # West Wizarding Village Seed Cast (4 residents; 1 solo guitarist)
+        # West Wizarding Village Cast (10 residents; 1 cauldron plaza ensemble)
         ('npc-wizarding-portal-guide', 'Portero Lorenzo', '마법 골목 관문 안내원', '#a55eea', 'tophat', 'lantern',
          [(-216.9, 221.0, 8.1)], 8.1, 0.0, 'lantern'),
         ('npc-wizarding-alley-merchant', 'Botánica Marisol', '마법 골목 상점 주인', '#00b894', 'crown', 'marigold',
-         [(-218.8, 221.0, 8.1), (-227.5, 221.3, 8.1), (-237.5, 222.5, 8.1), (-247.5, 224.5, 8.1), (-257.5, 227.0, 8.1), (-267.5, 229.4, 8.1), (-277.0, 231.2, 8.1), (-286.0, 232.0, 8.1), (-277.0, 231.2, 8.1), (-267.5, 229.4, 8.1), (-257.5, 227.0, 8.1), (-247.5, 224.5, 8.1), (-237.5, 222.5, 8.1), (-227.5, 221.3, 8.1)], 8.1, 1.15, 'market'),
+         [(-218.8, 221.0, 8.1), (-227.5, 221.3, 8.1), (-237.5, 222.5, 8.1), (-247.5, 224.5, 8.1), (-257.5, 227.0, 8.1), (-267.5, 229.4, 8.1), (-277.0, 231.2, 8.1), (-288.5, 232.0, 8.1), (-277.0, 231.2, 8.1), (-267.5, 229.4, 8.1), (-257.5, 227.0, 8.1), (-247.5, 224.5, 8.1), (-237.5, 222.5, 8.1), (-227.5, 221.3, 8.1)], 8.1, 1.15, 'market'),
         ('npc-wizarding-plaza-guitar', 'Trovador Aurelio', '별빛 가마솥 광장 기타리스트', '#e67e22', 'sombrero', 'guitar',
          [(-292.0, 228.0, 8.1)], 8.1, 0.0, 'guitar'),
         ('npc-wizarding-plaza-brewer', 'Alquimista Jimena', '별빛 가마솥 광장 차 제조사', '#00cec9', 'fedora', 'coffee',
          [(-304.0, 226.0, 8.1), (-304.0, 238.0, 8.1), (-292.0, 238.0, 8.1), (-292.0, 230.5, 8.1), (-292.0, 238.0, 8.1), (-304.0, 238.0, 8.1)], 8.1, 1.1, 'coffee'),
+        ('npc-wizarding-plaza-violin', 'Violinista Paloma', '별빛 가마솥 광장 바이올리니스트', '#9b59b6', 'crown', 'violin',
+         [(-293.0, 239.5, 8.1)], 8.1, 0.0, 'violin'),
+        ('npc-wizarding-alley-chandler', 'Cerera Isabela', '마법 골목 양초 공방 주인', '#f39c12', 'fedora', 'lantern',
+         [(-246.0, 222.5, 8.1)], 8.1, 0.0, 'lantern'),
+        ('npc-wizarding-alley-herbalist', 'Herbolario Tomás', '마법 골목 약초 상점 주인', '#1abc9c', 'tophat', 'marigold',
+         [(-248.0, 226.5, 8.1)], 8.1, 0.0, 'market'),
+        ('npc-wizarding-square-west-keeper', 'Librera Sofía', '서쪽 마법 서점 지킴이', '#8e44ad', 'crown', 'lantern',
+         [(-308.0, 232.0, 8.1)], 8.1, 0.0, 'lantern'),
+        ('npc-wizarding-square-north-keeper', 'Alfarero Mateo', '북쪽 골동품 상점 주인', '#e74c3c', 'tophat', 'coffee',
+         [(-296.5, 241.5, 8.1)], 8.1, 0.0, 'market'),
+        ('npc-wizarding-square-courier', 'Mensajera Camila', '별빛 가마솥 광장 전령', '#3498db', 'cap', 'briefcase',
+         [(-298.0, 223.0, 8.1), (-294.0, 225.5, 8.1), (-290.0, 232.0, 8.1), (-294.0, 225.5, 8.1)], 8.1, 1.1, 'market'),
     ]
 
     seated_npc_bench_slots = {
@@ -3044,12 +3056,28 @@ def populate_npcs_and_path_events(layout):
         'npc-casa-panteon-hearth': ('casa-panteon-hearth-bench', 1),
     }
 
+    stationary_npc_facing_yaw = {
+        'npc-gothic-hall-keeper': 3.1416,
+        'npc-gothic-clock-astronomer': 3.1416,
+        'npc-wizarding-portal-guide': -1.5708,
+        'npc-wizarding-plaza-guitar': 0.9828,
+        'npc-wizarding-plaza-violin': 2.5536,
+        'npc-wizarding-alley-chandler': 0.245,
+        'npc-wizarding-alley-herbalist': -2.8966,
+        'npc-wizarding-square-west-keeper': -1.5708,
+        'npc-wizarding-square-north-keeper': 3.1416,
+    }
+
     for rec in npc_defs:
         seat_info = seated_npc_bench_slots.get(rec[0])
+        facing_yaw = stationary_npc_facing_yaw.get(rec[0])
+        kwargs = {}
         if seat_info is not None:
-            layout.add_npc(*rec, seat_bench_id=seat_info[0], seat_slot_index=seat_info[1])
-        else:
-            layout.add_npc(*rec)
+            kwargs['seat_bench_id'] = seat_info[0]
+            kwargs['seat_slot_index'] = seat_info[1]
+        if facing_yaw is not None:
+            kwargs['facing_yaw'] = facing_yaw
+        layout.add_npc(*rec, **kwargs)
 
     # Zero-GLB Micro-Expansion Spots: Plazas & Flagship Casas (PR #576)
     expansion_spot_defs = [

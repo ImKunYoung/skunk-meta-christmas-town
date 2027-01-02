@@ -382,6 +382,24 @@ export const NPC_KO = {
   'npc-wizarding-plaza-brewer': {
     role: '별빛 가마솥 광장 차 제조사',
   },
+  'npc-wizarding-plaza-violin': {
+    role: '별빛 가마솥 광장 바이올리니스트',
+  },
+  'npc-wizarding-alley-chandler': {
+    role: '마법 골목 양초 공방 주인',
+  },
+  'npc-wizarding-alley-herbalist': {
+    role: '마법 골목 약초 상점 주인',
+  },
+  'npc-wizarding-square-west-keeper': {
+    role: '서쪽 마법 서점 지킴이',
+  },
+  'npc-wizarding-square-north-keeper': {
+    role: '북쪽 골동품 상점 주인',
+  },
+  'npc-wizarding-square-courier': {
+    role: '별빛 가마솥 광장 전령',
+  },
 };
 
 export const EVENT_KO_TITLE = {

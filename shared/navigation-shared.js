@@ -141,6 +141,7 @@ export function expandDistrictNpcs(npcsData, npcsBinary = null) {
       if (e[7] != null) o.sound = str(e[7]);
       if (e[8] != null) o.seatBenchId = e[8];
       if (e[9] != null) o.seatSlotIndex = e[9];
+      if (typeof e[10] === 'number' && Number.isFinite(e[10])) o.facingYaw = e[10];
       return o;
     });
   }

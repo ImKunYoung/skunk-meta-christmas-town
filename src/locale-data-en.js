@@ -382,6 +382,24 @@ export const NPC_EN = {
   'npc-wizarding-plaza-brewer': {
     role: 'Starlight Cauldron Tea Brewer',
   },
+  'npc-wizarding-plaza-violin': {
+    role: 'Starlight Cauldron Violinist',
+  },
+  'npc-wizarding-alley-chandler': {
+    role: 'Enchanted Alley Candlemaker',
+  },
+  'npc-wizarding-alley-herbalist': {
+    role: 'Enchanted Alley Herbalist',
+  },
+  'npc-wizarding-square-west-keeper': {
+    role: 'West Spellbook Shopkeeper',
+  },
+  'npc-wizarding-square-north-keeper': {
+    role: 'North Curio Shopkeeper',
+  },
+  'npc-wizarding-square-courier': {
+    role: 'Starlight Cauldron Square Courier',
+  },
 };
 
 export const EVENT_EN = {

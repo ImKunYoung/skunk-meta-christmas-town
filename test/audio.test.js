@@ -3863,7 +3863,7 @@ function buildClusteredEnsembleAgents() {
 
 test('Plaza of Memories and Fiesta Plaza ensembles are all audible simultaneously at their centroids while solo NPCs outside 4.5m stay silent', () => {
   const clusters = buildClusteredEnsembleAgents();
-  assert.equal(clusters.length, 5, 'expected 5 clustered ensembles in shared/navigation.js');
+  assert.equal(clusters.length, 6, 'expected 6 clustered ensembles in shared/navigation.js');
 
   const plazaCluster = clusters.find((c) => c.members.some((m) => m.id === 'npc-mariachi-1'));
   const fiestaCluster = clusters.find((c) => c.members.some((m) => m.id === 'npc-fiesta-star'));
@@ -3959,9 +3959,9 @@ test('Plaza of Memories and Fiesta Plaza ensembles are all audible simultaneousl
   });
 });
 
-test('all 5 clustered ensembles trigger co-located members on identical beat timestamps with 0.00s drift over 8+ steps', () => {
+test('all 6 clustered ensembles trigger co-located members on identical beat timestamps with 0.00s drift over 8+ steps', () => {
   const clusters = buildClusteredEnsembleAgents();
-  assert.equal(clusters.length, 5);
+  assert.equal(clusters.length, 6);
 
   const { withMockWindow } = createMockAudioEnv();
   withMockWindow((env) => {

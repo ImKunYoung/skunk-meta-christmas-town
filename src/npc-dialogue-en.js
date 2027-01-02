@@ -2008,4 +2008,106 @@ export const NPC_DIALOGUE_EN = {
         'Look up past the lantern posts—a dragonfly Alebrije is scattering amber sparks over the square!',
     },
   },
+  'npc-wizarding-plaza-violin': {
+    lines: [
+      '♪ Aurelio sets the guitar pulse beside the cauldron, and my violin weaves starlight harmonies right on top!',
+      'Stand near the crystal cauldron monument and hear how our duet echoes off the crooked square storefronts.',
+      'Whenever twilight deepens over the western cliffs, we tune up for a fresh waltz around the glowing embers.',
+    ],
+    context: {
+      repeat:
+        'Back for an encore at Plaza del Caldero Estelar? Our cauldron duet has a lively new refrain ready!',
+      district:
+        'Plaza del Caldero Estelar rings with acoustic guitar and violin melodies beneath the floating candles.',
+      discovered:
+        'You have heard music across the entire city—now savor our intimate twilight ensemble at the western edge!',
+      alebrije:
+        'Watch the crystal glow above us—a dragonfly Alebrije is swooping in rhythm with my bow!',
+    },
+  },
+  'npc-wizarding-alley-chandler': {
+    lines: [
+      'Welcome to my candle workshop on Callejón del Encanto! Every taper here is dipped with beeswax and marigold oil.',
+      'Those warm amber windows up and down the crooked street? Half of them burn my slow-melting starlight candles.',
+      'Pause by the doorway when Botánica Marisol passes—we love trading lantern wicks for fresh spice bundles.',
+    ],
+    context: {
+      repeat:
+        'Drawn back by the beeswax glow on Callejón del Encanto? I just lit a fresh row of amber lanterns!',
+      district:
+        'Callejón del Encanto glows all night thanks to the crooked candle shops and brass street lamps.',
+      discovered:
+        'A seasoned explorer deserves a bright lantern—carry this warm candle glow down to the cauldron square!',
+      alebrije:
+        'Look above the crooked gables—a dragonfly Alebrije is chasing the candlelight down the lane!',
+    },
+  },
+  'npc-wizarding-alley-herbalist': {
+    lines: [
+      'Step close to the awning—dried marigold petals, star anise, and cliffside sage scent this whole stretch of the alley!',
+      'I keep small glass vials of moonlight tea leaves ready for travelers strolling between the gateway and the square.',
+      'Follow the crooked cobbles west from here and the cauldron plaza musicians will greet you in just a few steps.',
+    ],
+    context: {
+      repeat:
+        'Returning to my herb stall along Callejón del Encanto? A fresh bundle of cinnamon bark just arrived!',
+      district:
+        'Our mid-alley storefronts anchor Callejón del Encanto between Portal del Callejón Mágico and the square.',
+      discovered:
+        'You have wandered far across Coco Town—let these fragrant village herbs refresh your journey!',
+      alebrije:
+        'Glance up past the timbered eaves—a glowing dragonfly Alebrije just drifted over my marigold baskets!',
+    },
+  },
+  'npc-wizarding-square-west-keeper': {
+    lines: [
+      'Welcome to the western bookshop of Plaza del Caldero Estelar! Our shelves hold star charts, songbooks, and village lore.',
+      'From this western threshold you get the clearest view straight across the crystal cauldron toward Callejón del Encanto.',
+      'Browse the glowing front display anytime—travelers love reading here while the plaza duet plays across the cobbles.',
+    ],
+    context: {
+      repeat:
+        'Back at the western bookshop? I set aside a newly bound constellation atlas right by the lantern!',
+      district:
+        'This tall western storefront frames Plaza del Caldero Estelar right at the edge of the village square.',
+      discovered:
+        'With all the landmarks you have charted, you could author a whole travelogue for our front shelf!',
+      alebrije:
+        'Look across the cauldron monument—a dragonfly Alebrije is gliding straight past our upper gable!',
+    },
+  },
+  'npc-wizarding-square-north-keeper': {
+    lines: [
+      'Good evening from the northern curio shop! Brass astrolabes, painted lanterns, and whistling teapots fill our windows.',
+      'Look south from this storefront and you can watch the cauldron crystals shimmer beside the evening musicians.',
+      'Camila the square courier stops by every lap to deliver fresh parcels from the alley shops.',
+    ],
+    context: {
+      repeat:
+        'Checking the north curio window again? I just polished a vintage brass compass from the clock tower!',
+      district:
+        'The northern crooked storefront watches over Plaza del Caldero Estelar and its glowing cauldron plaza.',
+      discovered:
+        'A true collector of memories! Few travelers explore every corner all the way to our northern square shop.',
+      alebrije:
+        'Look right above the north roofline—a dragonfly Alebrije is banking over the glowing square!',
+    },
+  },
+  'npc-wizarding-square-courier': {
+    lines: [
+      'Making my evening rounds around Plaza del Caldero Estelar—west bookshop, north curios, south apothecary, and back!',
+      'I carry fresh parchment scrolls and spiced tea parcels between the three square storefronts and the alley entrance.',
+      'Wave to the musicians as we pass the east arch—their guitar and violin duet keeps my footsteps brisk!',
+    ],
+    context: {
+      repeat:
+        'Crossing paths again on the square loop? Every storefront around the cauldron has a fresh parcel tonight!',
+      district:
+        'My perimeter route links all three crooked storefronts of Plaza del Caldero Estelar with Callejón del Encanto.',
+      discovered:
+        'You travel almost as fast as a village courier—have you visited every storefront around the cauldron yet?',
+      alebrije:
+        'Look overhead along my route—a dragonfly Alebrije is racing me from the south shop to the west gable!',
+    },
+  },
 };
