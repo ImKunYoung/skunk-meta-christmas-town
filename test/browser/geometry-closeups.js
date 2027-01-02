@@ -71,6 +71,27 @@ export const CLOSEUP_VIEWS = Object.freeze([
     query: '?x=0&z=584&floor=18.9&yaw=0',
   }),
   Object.freeze({
+    name: 'gothic-castle-clock-belfry',
+    category: 'gothic-castle',
+    query: '?x=0&z=622&floor=45&yaw=3.1416',
+  }),
+  Object.freeze({
+    name: 'gothic-castle-sw-turret-deck',
+    category: 'gothic-castle',
+    query: '?x=-18.8&z=547&floor=32.9&yaw=0.5',
+  }),
+  Object.freeze({
+    name: 'gothic-castle-nw-turret-rampart',
+    category: 'gothic-castle',
+    query: '?x=-18.8&z=613.38&floor=35.4&yaw=1.5708',
+  }),
+  Object.freeze({
+    name: 'gothic-castle-far-lod-skyline',
+    category: 'gothic-castle',
+    farLod: true,
+    query: '?x=-120.5&z=350&floor=25.16&yaw=0.47',
+  }),
+  Object.freeze({
     name: 'wizarding-village-high-street',
     category: 'wizarding-village',
     query: '?x=-252&z=225.5&floor=8.1&yaw=-1.35',

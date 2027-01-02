@@ -121,6 +121,20 @@ export const LIGHTING_VIEWS = Object.freeze([
     bloom: true,
     checkSkyBanding: false,
   }),
+  Object.freeze({
+    name: 'landmark-gothic-castle-courtyard',
+    category: 'landmark',
+    query: '?x=0&z=556&floor=18.9&yaw=0',
+    bloom: true,
+    checkSkyBanding: true,
+  }),
+  Object.freeze({
+    name: 'corridor-gothic-candlelit-hall',
+    category: 'corridor',
+    query: '?x=0&z=584&floor=18.9&yaw=0',
+    bloom: true,
+    checkSkyBanding: false,
+  }),
 ]);
 
 export function parseCliArgs(argv = process.argv.slice(2)) {

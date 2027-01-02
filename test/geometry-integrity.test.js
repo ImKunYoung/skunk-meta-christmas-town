@@ -31,6 +31,7 @@ import {
 } from './helpers/geometry-audit.js';
 import { diffPngBuffers, encodePngRgba } from './helpers/image-diff.js';
 import { decodePng } from './helpers/photometrics.js';
+import { VISUAL_AUDIT_EXPANSION_DISTRICTS } from './helpers/visual-audit-manifest.js';
 
 const rootDir = new URL('../', import.meta.url);
 
@@ -671,23 +672,35 @@ test('close-up harness covers multi-angle standable viewpoints for ramps, benche
     );
   }
 
-  const gothicXs = district.gothicModules.map((m) => m.x).filter(Number.isFinite);
-  const gothicNorths = district.gothicModules.map((m) => m.north).filter(Number.isFinite);
+  const gothicDistrict = VISUAL_AUDIT_EXPANSION_DISTRICTS.find((d) => d.id === 'gothic-castle');
+  assert.ok(gothicDistrict, 'expected gothic-castle entry in VISUAL_AUDIT_EXPANSION_DISTRICTS');
   const wizardingXs = district.wizardingModules.map((m) => m.x).filter(Number.isFinite);
   const wizardingNorths = district.wizardingModules.map((m) => m.north).filter(Number.isFinite);
 
+  let upperGothicCloseups = 0;
+  let farLodGothicCloseups = 0;
   for (const view of CLOSEUP_VIEWS) {
     const params = new URLSearchParams(view.query);
     const x = Number(params.get('x'));
     const north = Number(params.get('z'));
+    const floor = Number(params.get('floor'));
     if (view.category === 'gothic-castle') {
-      assert.ok(
-        x >= Math.min(...gothicXs) &&
-          x <= Math.max(...gothicXs) &&
-          north >= Math.min(...gothicNorths) &&
-          north <= Math.max(...gothicNorths),
-        `gothic-castle close-up "${view.name}" (${x}, ${north}) outside gothicModules bounds`,
-      );
+      if (view.farLod) {
+        farLodGothicCloseups += 1;
+        assert.ok(
+          north < gothicDistrict.minNorth,
+          `gothic-castle far-LOD close-up "${view.name}" (${x}, ${north}) should be south of the castle footprint`,
+        );
+      } else {
+        assert.ok(
+          x >= gothicDistrict.minX &&
+            x <= gothicDistrict.maxX &&
+            north >= gothicDistrict.minNorth &&
+            north <= gothicDistrict.maxNorth,
+          `gothic-castle close-up "${view.name}" (${x}, ${north}) outside gothic-castle district bounds`,
+        );
+        if (floor > 23.7) upperGothicCloseups += 1;
+      }
     }
     if (view.category === 'wizarding-village') {
       assert.ok(
@@ -699,6 +712,14 @@ test('close-up harness covers multi-angle standable viewpoints for ramps, benche
       );
     }
   }
+  assert.ok(
+    upperGothicCloseups >= 3,
+    `expected >= 3 upper gothic-castle close-ups above 23.7 m, got ${upperGothicCloseups}`,
+  );
+  assert.ok(
+    farLodGothicCloseups >= 1,
+    `expected >= 1 far-LOD gothic-castle close-up, got ${farLodGothicCloseups}`,
+  );
 
   const parsed = parseCloseupCliArgs(
     ['--out', '/tmp/out', '--baseline', '/tmp/base', '--max-diff-ratio', '0.02', '--no-assert'],
