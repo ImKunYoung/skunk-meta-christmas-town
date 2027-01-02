@@ -5,9 +5,12 @@ import {
   MEETING_WHITEBOARD_ASSETS_MAX_PEER_BYTES,
   MEETING_WHITEBOARD_ASSETS_MAX_ROOM_BYTES,
   MEETING_WHITEBOARD_ASSETS_MAX_SPOT_BYTES,
+  MEETING_WHITEBOARD_COLORS,
   MEETING_WHITEBOARD_IMAGE_ALT_MAX_LENGTH,
   MEETING_WHITEBOARD_IMAGE_MAX_BYTES,
   MEETING_WHITEBOARD_ITEM_TYPES,
+  MEETING_WHITEBOARD_MAX_HISTORY,
+  MEETING_WHITEBOARD_MAX_ITEMS,
   normalizeMeetingWhiteboardImageAlt,
   parseMeetingWhiteboardAssetUrl,
   validateMeetingWhiteboardItem,
@@ -1248,4 +1251,467 @@ test('selected whiteboard image supports keyboard and toolbar resizing, presente
     stopPropagation() {},
   });
   assert.equal(sentActions.length, 8);
+});
+
+test('post-limit strokes and non-image edits trigger zero reclamation scans while evicted image history still reclaims', async (t) => {
+  const { server, origin } = await startRoomServer(t, {
+    meetingWhiteboardBurst: 500,
+    meetingWhiteboardIntervalMs: 1,
+    deckUploadIpRateBurst: 20,
+  });
+
+  const alice = await joinRoomClient(t, origin, 'Alice', { roomId: 'gate-strokes' });
+  const aliceToken = alice.welcome.resumeToken;
+  await teleportToSpot(alice, CONSEJO.id);
+
+  // Upload and attach an image so meetingWhiteboardAssets.size > 0
+  const upRes = await uploadWhiteboardImageHttp(
+    origin,
+    'gate-strokes',
+    CONSEJO.id,
+    aliceToken,
+    'anchor.png',
+    'image/png',
+    VALID_PNG_BYTES,
+  );
+  assert.equal(upRes.status, 201);
+  const { asset } = await upRes.json();
+
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_add',
+    item: {
+      type: 'image',
+      x: 0.2,
+      y: 0.2,
+      w: 0.3,
+      h: 0.25,
+      assetUrl: asset.assetUrl,
+      naturalWidth: asset.naturalWidth,
+      naturalHeight: asset.naturalHeight,
+    },
+  });
+  const addedImg = await alice.nextPacket(
+    (m) => m.type === 'meeting_whiteboard' && m.action === 'item_add',
+  );
+  // Internal cached assetId must not leak to serialized WS payloads
+  assert.equal('assetId' in addedImg.item, false);
+
+  // Delete the image so it is only referenced by Alice's undo stack
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_delete',
+    itemId: addedImg.item.id,
+  });
+  await alice.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'item_delete');
+
+  // Push 48 strokes (undo length reaches 50: [item_add(img), item_delete(img), 48 strokes])
+  for (let i = 0; i < MEETING_WHITEBOARD_MAX_HISTORY - 2; i += 1) {
+    alice.send({
+      type: 'meeting_whiteboard',
+      spotId: CONSEJO.id,
+      action: 'stroke',
+      stroke: {
+        tool: 'pen',
+        color: MEETING_WHITEBOARD_COLORS[0],
+        width: 3,
+        points: [
+          [0.1, 0.1],
+          [0.2, 0.2],
+        ],
+      },
+    });
+    await alice.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'stroke');
+  }
+  assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), VALID_PNG_BYTES.length);
+
+  // Next 2 strokes evict the 2 image entries from undo -> triggers reclamation and frees the asset
+  for (let i = 0; i < 2; i += 1) {
+    alice.send({
+      type: 'meeting_whiteboard',
+      spotId: CONSEJO.id,
+      action: 'stroke',
+      stroke: {
+        tool: 'pen',
+        color: MEETING_WHITEBOARD_COLORS[0],
+        width: 3,
+        points: [
+          [0.1, 0.1],
+          [0.25, 0.25],
+        ],
+      },
+    });
+    await alice.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'stroke');
+  }
+  assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), 0);
+
+  // Re-upload a live image on the board so meetingWhiteboardAssets.size > 0 again
+  const upRes2 = await uploadWhiteboardImageHttp(
+    origin,
+    'gate-strokes',
+    CONSEJO.id,
+    aliceToken,
+    'live.png',
+    'image/png',
+    VALID_PNG_BYTES,
+  );
+  assert.equal(upRes2.status, 201);
+  const { asset: asset2 } = await upRes2.json();
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_add',
+    item: {
+      type: 'image',
+      x: 0.3,
+      y: 0.3,
+      w: 0.3,
+      h: 0.25,
+      assetUrl: asset2.assetUrl,
+      naturalWidth: asset2.naturalWidth,
+      naturalHeight: asset2.naturalHeight,
+    },
+  });
+  await alice.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'item_add');
+
+  // Record stats once undo is full of non-image strokes at the front
+  const before = server.getMeetingWhiteboardAssetReclaimStats();
+
+  // 15 post-limit strokes evict only stroke entries -> zero reclaim calls and zero scans
+  for (let i = 0; i < 15; i += 1) {
+    alice.send({
+      type: 'meeting_whiteboard',
+      spotId: CONSEJO.id,
+      action: 'stroke',
+      stroke: {
+        tool: 'pen',
+        color: MEETING_WHITEBOARD_COLORS[0],
+        width: 3,
+        points: [
+          [0.1, 0.1],
+          [0.3, 0.3],
+        ],
+      },
+    });
+    await alice.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'stroke');
+  }
+
+  // Undo a stroke (moves non-image stroke to redo), then add & update a sticky (evicts non-image redo + trims non-image undo)
+  alice.send({ type: 'meeting_whiteboard', spotId: CONSEJO.id, action: 'undo' });
+  await alice.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'undo');
+
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_add',
+    item: { type: 'sticky', x: 0.5, y: 0.5, w: 0.2, h: 0.2, text: 'Note' },
+  });
+  const stickyAdded = await alice.nextPacket(
+    (m) => m.type === 'meeting_whiteboard' && m.action === 'item_add',
+  );
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_update',
+    itemId: stickyAdded.item.id,
+    patch: { text: 'Updated note' },
+  });
+  await alice.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'item_update');
+
+  const after = server.getMeetingWhiteboardAssetReclaimStats();
+  assert.equal(after.reclaimCallCount, before.reclaimCallCount);
+  assert.equal(after.scanCount, before.scanCount);
+  assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), VALID_PNG_BYTES.length);
+});
+
+test('item_add trims past MEETING_WHITEBOARD_MAX_ITEMS with zero scans for stickies and at most one coalesced scan for evicted images', async (t) => {
+  const { server, origin } = await startRoomServer(t, {
+    meetingWhiteboardBurst: 1000,
+    meetingWhiteboardIntervalMs: 1,
+    deckUploadIpRateBurst: 20,
+  });
+
+  const alice = await joinRoomClient(t, origin, 'Alice', { roomId: 'item-cap-coalesce' });
+  const bob = await joinRoomClient(t, origin, 'Bob', { roomId: 'item-cap-coalesce' });
+  const aliceToken = alice.welcome.resumeToken;
+  await teleportToSpot(alice, CONSEJO.id);
+  await teleportToSpot(bob, CONSEJO.id);
+
+  // Upload an image and place it as item #1 on page-1 (by Bob, so Alice's undo stack doesn't hold it yet)
+  const upRes = await uploadWhiteboardImageHttp(
+    origin,
+    'item-cap-coalesce',
+    CONSEJO.id,
+    aliceToken,
+    'evict-me.png',
+    'image/png',
+    VALID_PNG_BYTES,
+  );
+  assert.equal(upRes.status, 201);
+  const { asset } = await upRes.json();
+
+  // Alice adds the image as item #1 (also enters Alice's undo stack at index 0)
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_add',
+    item: {
+      type: 'image',
+      x: 0.1,
+      y: 0.1,
+      w: 0.2,
+      h: 0.2,
+      assetUrl: asset.assetUrl,
+      naturalWidth: 1,
+      naturalHeight: 1,
+    },
+  });
+  await alice.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'item_add');
+
+  // Bob fills items #2..#201 (200 stickies) so Alice's undo stack still only has [image]
+  for (let i = 0; i < MEETING_WHITEBOARD_MAX_ITEMS - MEETING_WHITEBOARD_MAX_HISTORY; i += 1) {
+    bob.send({
+      type: 'meeting_whiteboard',
+      spotId: CONSEJO.id,
+      action: 'item_add',
+      item: { type: 'sticky', x: 0.2, y: 0.2, w: 0.1, h: 0.1, text: `b${i}` },
+    });
+    await bob.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'item_add');
+  }
+
+  // Alice fills the remaining 49 items (#202..#250) -> page now has 250 items and Alice's undo has 50 entries with the image at index 0 of BOTH
+  for (let i = 0; i < MEETING_WHITEBOARD_MAX_HISTORY - 1; i += 1) {
+    const label = `a${i}`;
+    alice.send({
+      type: 'meeting_whiteboard',
+      spotId: CONSEJO.id,
+      action: 'item_add',
+      item: { type: 'sticky', x: 0.3, y: 0.3, w: 0.1, h: 0.1, text: label },
+    });
+    await alice.nextPacket(
+      (m) => m.type === 'meeting_whiteboard' && m.action === 'item_add' && m.item?.text === label,
+    );
+  }
+  assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), VALID_PNG_BYTES.length);
+
+  // Alice's next sticky trims BOTH the image at page.items[0] AND the image at alice.undo[0] -> coalesced into 1 scan
+  const beforeCoalesced = server.getMeetingWhiteboardAssetReclaimStats();
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_add',
+    item: { type: 'sticky', x: 0.4, y: 0.4, w: 0.1, h: 0.1, text: 'trigger-coalesce' },
+  });
+  await alice.nextPacket(
+    (m) =>
+      m.type === 'meeting_whiteboard' &&
+      m.action === 'item_add' &&
+      m.item?.text === 'trigger-coalesce',
+  );
+  const afterCoalesced = server.getMeetingWhiteboardAssetReclaimStats();
+  assert.equal(afterCoalesced.scanCount - beforeCoalesced.scanCount, 1);
+  assert.equal(afterCoalesced.reclaimCallCount - beforeCoalesced.reclaimCallCount, 1);
+  assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), 0);
+
+  // Upload another image so meetingWhiteboardAssets.size > 0, then trim non-image items on page-1 -> 0 scans
+  const upRes2 = await uploadWhiteboardImageHttp(
+    origin,
+    'item-cap-coalesce',
+    CONSEJO.id,
+    aliceToken,
+    'keep-me.png',
+    'image/png',
+    VALID_PNG_BYTES,
+  );
+  assert.equal(upRes2.status, 201);
+
+  const beforeStickyTrim = server.getMeetingWhiteboardAssetReclaimStats();
+  for (let i = 0; i < 5; i += 1) {
+    const label = `trim-sticky-${i}`;
+    alice.send({
+      type: 'meeting_whiteboard',
+      spotId: CONSEJO.id,
+      action: 'item_add',
+      item: { type: 'sticky', x: 0.5, y: 0.5, w: 0.1, h: 0.1, text: label },
+    });
+    await alice.nextPacket(
+      (m) => m.type === 'meeting_whiteboard' && m.action === 'item_add' && m.item?.text === label,
+    );
+  }
+  const afterStickyTrim = server.getMeetingWhiteboardAssetReclaimStats();
+  assert.equal(afterStickyTrim.scanCount, beforeStickyTrim.scanCount);
+  assert.equal(afterStickyTrim.reclaimCallCount, beforeStickyTrim.reclaimCallCount);
+});
+
+test('near-quota uploads execute at most one room scan across all fallback stages and preserve shared history references', async (t) => {
+  const { server, origin } = await startRoomServer(t, {
+    whiteboardImageMaxBytes: 1024,
+    whiteboardAssetsMaxPeerBytes: 600,
+    whiteboardAssetsMaxSpotBytes: 1200,
+    whiteboardAssetsMaxRoomBytes: 2400,
+    deckUploadIpRateBurst: 40,
+  });
+
+  const alice = await joinRoomClient(t, origin, 'Alice', { roomId: 'single-scan-quota' });
+  const bob = await joinRoomClient(t, origin, 'Bob', { roomId: 'single-scan-quota' });
+  const carol = await joinRoomClient(t, origin, 'Carol', { roomId: 'single-scan-quota' });
+  const aliceToken = alice.welcome.resumeToken;
+  const carolToken = carol.welcome.resumeToken;
+  await teleportToSpot(alice, CONSEJO.id);
+  await teleportToSpot(bob, CONSEJO.id);
+  await teleportToSpot(carol, CONSEJO.id);
+
+  const padded500 = Buffer.concat([VALID_PNG_BYTES, Buffer.alloc(500 - VALID_PNG_BYTES.length, 0)]);
+  const up1 = await uploadWhiteboardImageHttp(
+    origin,
+    'single-scan-quota',
+    CONSEJO.id,
+    aliceToken,
+    'first.png',
+    'image/png',
+    padded500,
+  );
+  assert.equal(up1.status, 201);
+  const { asset: asset1 } = await up1.json();
+
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_add',
+    item: {
+      type: 'image',
+      x: 0.2,
+      y: 0.2,
+      w: 0.3,
+      h: 0.25,
+      assetUrl: asset1.assetUrl,
+      naturalWidth: 1,
+      naturalHeight: 1,
+    },
+  });
+  const added1 = await alice.nextPacket(
+    (m) => m.type === 'meeting_whiteboard' && m.action === 'item_add',
+  );
+
+  // 1. Near-quota upload hitting full 6-stage escalation to 507 -> exactly 1 room scan
+  const beforeFull = server.getMeetingWhiteboardAssetReclaimStats();
+  const fullRes = await uploadWhiteboardImageHttp(
+    origin,
+    'single-scan-quota',
+    CONSEJO.id,
+    aliceToken,
+    'overflow.png',
+    'image/png',
+    padded500,
+  );
+  assert.equal(fullRes.status, 507);
+  assert.equal((await fullRes.json()).error, 'whiteboard_storage_full');
+  const afterFull = server.getMeetingWhiteboardAssetReclaimStats();
+  assert.equal(afterFull.scanCount - beforeFull.scanCount, 1);
+
+  // 2. Bob edits image1 (adding a reference in Bob's undo stack), then Alice deletes image1.
+  //    Alice's replacement upload prunes Alice's history, but Bob's undo stack still references image1,
+  //    so image1 must NOT be reclaimed when only Alice's per-peer quota is exceeded (spot cap is 1200).
+  bob.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_update',
+    itemId: added1.item.id,
+    patch: { alt: 'Bob edit' },
+  });
+  const bobUpdated = await alice.nextPacket(
+    (m) => m.type === 'meeting_whiteboard' && m.action === 'item_update',
+  );
+  assert.equal('assetId' in bobUpdated.item, false);
+
+  alice.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_delete',
+    itemId: added1.item.id,
+  });
+  await alice.nextPacket((m) => m.type === 'meeting_whiteboard' && m.action === 'item_delete');
+
+  const beforeShared = server.getMeetingWhiteboardAssetReclaimStats();
+  const sharedRes = await uploadWhiteboardImageHttp(
+    origin,
+    'single-scan-quota',
+    CONSEJO.id,
+    aliceToken,
+    'blocked-by-bob-history.png',
+    'image/png',
+    padded500,
+  );
+  assert.equal(sharedRes.status, 507);
+  const afterShared = server.getMeetingWhiteboardAssetReclaimStats();
+  assert.equal(afterShared.scanCount - beforeShared.scanCount, 1);
+  assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), padded500.length);
+
+  // 3. Once Bob disconnects (clearing Bob's history), image1 is reclaimed.
+  //    Carol uploads, attaches, deletes, and uploads a replacement -> prunes Carol's deleted image history
+  //    and reclaims asset2 in a SINGLE room scan.
+  bob.ws.close();
+  await delay(50);
+  assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), 0);
+
+  const up2 = await uploadWhiteboardImageHttp(
+    origin,
+    'single-scan-quota',
+    CONSEJO.id,
+    carolToken,
+    'solo.png',
+    'image/png',
+    padded500,
+  );
+  assert.equal(up2.status, 201);
+  const { asset: asset2 } = await up2.json();
+  carol.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_add',
+    item: {
+      type: 'image',
+      x: 0.2,
+      y: 0.2,
+      w: 0.3,
+      h: 0.25,
+      assetUrl: asset2.assetUrl,
+      naturalWidth: 1,
+      naturalHeight: 1,
+    },
+  });
+  const added2 = await carol.nextPacket(
+    (m) =>
+      m.type === 'meeting_whiteboard' &&
+      m.action === 'item_add' &&
+      m.item?.assetUrl === asset2.assetUrl,
+  );
+  carol.send({
+    type: 'meeting_whiteboard',
+    spotId: CONSEJO.id,
+    action: 'item_delete',
+    itemId: added2.item.id,
+  });
+  await carol.nextPacket(
+    (m) =>
+      m.type === 'meeting_whiteboard' && m.action === 'item_delete' && m.itemId === added2.item.id,
+  );
+
+  // Replacement upload prunes Carol's deleted image history and reclaims asset2 in a SINGLE room scan
+  const beforePrune = server.getMeetingWhiteboardAssetReclaimStats();
+  const up3 = await uploadWhiteboardImageHttp(
+    origin,
+    'single-scan-quota',
+    CONSEJO.id,
+    carolToken,
+    'replacement.png',
+    'image/png',
+    padded500,
+  );
+  assert.equal(up3.status, 201);
+  const afterPrune = server.getMeetingWhiteboardAssetReclaimStats();
+  assert.equal(afterPrune.scanCount - beforePrune.scanCount, 1);
+  assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), padded500.length);
 });

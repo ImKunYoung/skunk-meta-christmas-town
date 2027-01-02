@@ -976,6 +976,30 @@ function serializeMeetingWhiteboardItem(item) {
   };
 }
 
+function getWhiteboardItemAssetId(item) {
+  if (item?.type !== 'image') return null;
+  if (typeof item.assetId === 'string' && item.assetId) return item.assetId;
+  if (typeof item.assetUrl !== 'string') return null;
+  const parsed = parseMeetingWhiteboardAssetUrl(item.assetUrl);
+  return parsed?.assetId ?? null;
+}
+
+function cloneServerWhiteboardItem(item) {
+  const cloned = serializeMeetingWhiteboardItem(item);
+  if (cloned.type === 'image') {
+    const assetId = getWhiteboardItemAssetId(item);
+    if (assetId) cloned.assetId = assetId;
+  }
+  return cloned;
+}
+
+function historyEntryReferencesImage(entry) {
+  if (!entry) return false;
+  return (
+    entry.item?.type === 'image' || entry.before?.type === 'image' || entry.after?.type === 'image'
+  );
+}
+
 function stringifyMeetingWhiteboardStroke(stroke) {
   return JSON.stringify({
     id: stroke.id,
@@ -2275,6 +2299,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
     );
     const meetingWhiteboardAssets = new Map();
     let meetingWhiteboardAssetTotalBytes = 0;
+    let whiteboardAssetScanCount = 0;
+    let whiteboardAssetReclaimCount = 0;
     const WHITEBOARD_UNATTACHED_ASSET_TTL_MS = 60_000;
     const meetingPointers = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
     const meetingScreens = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, []]));
@@ -2827,37 +2853,67 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return entry;
     }
 
-    function pushWhiteboardUserHistory(spotId, peerId, pageId, entry) {
+    function pushWhiteboardUserHistory(
+      spotId,
+      peerId,
+      pageId,
+      entry,
+      { evictedImage = false } = {},
+    ) {
       const history = getWhiteboardUserHistory(spotId, peerId, pageId);
-      const hadRedo = history.redo.length > 0;
+      let shouldReclaim = evictedImage;
+      if (!shouldReclaim && history.redo.length > 0) {
+        for (let i = 0; i < history.redo.length; i += 1) {
+          if (historyEntryReferencesImage(history.redo[i])) {
+            shouldReclaim = true;
+            break;
+          }
+        }
+      }
       history.undo.push(entry);
-      let trimmedUndo = false;
       if (history.undo.length > MEETING_WHITEBOARD_MAX_HISTORY) {
-        history.undo.splice(0, history.undo.length - MEETING_WHITEBOARD_MAX_HISTORY);
-        trimmedUndo = true;
+        const trimCount = history.undo.length - MEETING_WHITEBOARD_MAX_HISTORY;
+        if (!shouldReclaim) {
+          for (let i = 0; i < trimCount; i += 1) {
+            if (historyEntryReferencesImage(history.undo[i])) {
+              shouldReclaim = true;
+              break;
+            }
+          }
+        }
+        history.undo.splice(0, trimCount);
       }
       history.redo.length = 0;
-      if (hadRedo || trimmedUndo) {
+      if (shouldReclaim) {
         reclaimUnreferencedWhiteboardAssets();
       }
       return history;
     }
 
-    function collectReferencedWhiteboardAssetIds() {
-      const referenced = new Set();
-      const addItemAsset = (item) => {
-        if (item?.type !== 'image' || typeof item.assetUrl !== 'string') return;
-        const parsed = parseMeetingWhiteboardAssetUrl(item.assetUrl);
-        if (parsed?.assetId) referenced.add(parsed.assetId);
+    function scanWhiteboardAssetReferences() {
+      whiteboardAssetScanCount += 1;
+      const activeBySpot = new Map();
+      const activeAssetIds = new Set();
+      const historyRefCounts = new Map();
+      const addHistoryItem = (item) => {
+        const assetId = getWhiteboardItemAssetId(item);
+        if (!assetId) return;
+        historyRefCounts.set(assetId, (historyRefCounts.get(assetId) ?? 0) + 1);
       };
       for (const spot of MEETING_SPOTS) {
+        const spotActive = new Set();
+        activeBySpot.set(spot.id, spotActive);
         const board = meetingWhiteboards[spot.id];
         if (board) {
           const pages = Array.isArray(board.pages) ? board.pages : [board];
           for (const page of pages) {
             if (!Array.isArray(page?.items)) continue;
             for (const item of page.items) {
-              addItemAsset(item);
+              const assetId = getWhiteboardItemAssetId(item);
+              if (assetId) {
+                spotActive.add(assetId);
+                activeAssetIds.add(assetId);
+              }
             }
           }
         }
@@ -2868,32 +2924,36 @@ export function attachRoom(http, publicOrigin, options = {}) {
               for (const stack of [pageHistory.undo, pageHistory.redo]) {
                 if (!Array.isArray(stack)) continue;
                 for (const entry of stack) {
-                  addItemAsset(entry?.item);
-                  addItemAsset(entry?.before);
-                  addItemAsset(entry?.after);
+                  addHistoryItem(entry?.item);
+                  addHistoryItem(entry?.before);
+                  addHistoryItem(entry?.after);
                 }
               }
             }
           }
         }
       }
-      return referenced;
+      return { activeBySpot, activeAssetIds, historyRefCounts };
     }
 
-    function getWhiteboardAssetBytesBySpot(spotId) {
-      let sum = 0;
-      for (const asset of meetingWhiteboardAssets.values()) {
-        if (asset.spotId === spotId) sum += asset.bytes;
-      }
-      return sum;
+    function isAssetReferencedInSnapshot(snapshot, assetId) {
+      return (
+        snapshot.activeAssetIds.has(assetId) || (snapshot.historyRefCounts.get(assetId) ?? 0) > 0
+      );
     }
 
-    function getWhiteboardAssetBytesByPeer(uploaderId) {
-      let sum = 0;
-      for (const asset of meetingWhiteboardAssets.values()) {
-        if (asset.uploaderId === uploaderId) sum += asset.bytes;
+    function decrementSnapshotHistoryRefs(snapshot, entry) {
+      if (!snapshot || !entry) return;
+      for (const candidate of [entry.item, entry.before, entry.after]) {
+        const assetId = getWhiteboardItemAssetId(candidate);
+        if (!assetId) continue;
+        const current = snapshot.historyRefCounts.get(assetId) ?? 0;
+        if (current <= 1) {
+          snapshot.historyRefCounts.delete(assetId);
+        } else {
+          snapshot.historyRefCounts.set(assetId, current - 1);
+        }
       }
-      return sum;
     }
 
     function collectActivePageWhiteboardAssetIds(spotId) {
@@ -2904,9 +2964,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       for (const page of pages) {
         if (!Array.isArray(page?.items)) continue;
         for (const item of page.items) {
-          if (item?.type !== 'image' || typeof item.assetUrl !== 'string') continue;
-          const parsed = parseMeetingWhiteboardAssetUrl(item.assetUrl);
-          if (parsed?.assetId) active.add(parsed.assetId);
+          const assetId = getWhiteboardItemAssetId(item);
+          if (assetId) active.add(assetId);
         }
       }
       return active;
@@ -2914,16 +2973,21 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function entryReferencesInactiveImageAsset(entry, activeAssetIds) {
       for (const candidate of [entry?.item, entry?.before, entry?.after]) {
-        if (candidate?.type !== 'image' || typeof candidate.assetUrl !== 'string') continue;
-        const parsed = parseMeetingWhiteboardAssetUrl(candidate.assetUrl);
-        if (parsed?.assetId && !activeAssetIds.has(parsed.assetId)) {
+        const assetId = getWhiteboardItemAssetId(candidate);
+        if (assetId && !activeAssetIds.has(assetId)) {
           return true;
         }
       }
       return false;
     }
 
-    function pruneDeletedImageHistoryForScope({ spotId = null, uploaderId = null } = {}) {
+    function pruneDeletedImageHistoryForScope({
+      spotId = null,
+      uploaderId = null,
+      snapshot = null,
+      nowMs = Date.now(),
+      onDelete = null,
+    } = {}) {
       const spotIds = spotId ? [spotId] : MEETING_SPOTS.map((spot) => spot.id);
       let prunedAny = false;
       for (const sid of spotIds) {
@@ -2936,7 +3000,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
               : []
             : [...spotHistory.values()];
         if (peerMaps.length === 0) continue;
-        const activeAssetIds = collectActivePageWhiteboardAssetIds(sid);
+        const activeAssetIds = snapshot
+          ? (snapshot.activeBySpot.get(sid) ?? new Set())
+          : collectActivePageWhiteboardAssetIds(sid);
         for (const peerMap of peerMaps) {
           for (const pageHistory of peerMap.values()) {
             for (const stack of [pageHistory.undo, pageHistory.redo]) {
@@ -2945,6 +3011,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
               for (let i = 0; i < stack.length; i += 1) {
                 if (entryReferencesInactiveImageAsset(stack[i], activeAssetIds)) {
                   prunedAny = true;
+                  if (snapshot) decrementSnapshotHistoryRefs(snapshot, stack[i]);
                   continue;
                 }
                 stack[writeIdx] = stack[i];
@@ -2956,7 +3023,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (prunedAny) {
-        reclaimUnreferencedWhiteboardAssets();
+        reclaimUnreferencedWhiteboardAssets({ snapshot, nowMs, onDelete });
       }
       return prunedAny;
     }
@@ -2965,12 +3032,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
       reclaimUnattached = false,
       spotId = null,
       uploaderId = null,
+      snapshot = null,
+      nowMs = Date.now(),
+      onDelete = null,
     } = {}) {
+      whiteboardAssetReclaimCount += 1;
       if (meetingWhiteboardAssets.size === 0) return;
-      const referenced = collectReferencedWhiteboardAssetIds();
-      const nowMs = Date.now();
+      const refs = snapshot ?? scanWhiteboardAssetReferences();
       for (const [assetId, asset] of meetingWhiteboardAssets) {
-        if (referenced.has(assetId)) continue;
+        if (isAssetReferencedInSnapshot(refs, assetId)) continue;
         const expiredUnattached =
           !asset.attached && nowMs - asset.createdAt >= WHITEBOARD_UNATTACHED_ASSET_TTL_MS;
         const matchesUnattachedScope =
@@ -2983,15 +3053,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
             0,
             meetingWhiteboardAssetTotalBytes - asset.bytes,
           );
+          if (onDelete) onDelete(asset);
         }
       }
     }
 
     function entryReferencesWhiteboardAssetId(entry, targetAssetId) {
       for (const candidate of [entry?.item, entry?.before, entry?.after]) {
-        if (candidate?.type !== 'image' || typeof candidate.assetUrl !== 'string') continue;
-        const parsed = parseMeetingWhiteboardAssetUrl(candidate.assetUrl);
-        if (parsed?.assetId === targetAssetId) {
+        const assetId = getWhiteboardItemAssetId(candidate);
+        if (assetId === targetAssetId) {
           return true;
         }
       }
@@ -3036,9 +3106,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           for (const page of pages) {
             if (!Array.isArray(page?.items) || page.items.length === 0) continue;
             const nextItems = page.items.filter((item) => {
-              if (item?.type !== 'image' || typeof item.assetUrl !== 'string') return true;
-              const parsed = parseMeetingWhiteboardAssetUrl(item.assetUrl);
-              return parsed?.assetId !== assetId;
+              const itemAssetId = getWhiteboardItemAssetId(item);
+              return itemAssetId !== assetId;
             });
             if (nextItems.length !== page.items.length) {
               page.items = nextItems;
@@ -7278,41 +7347,75 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
 
       const peerId = peer.player.id;
-      const exceedsPeerQuota = () =>
-        getWhiteboardAssetBytesByPeer(peerId) + buffer.length > whiteboardAssetsMaxPeerBytes;
-      const exceedsSpotQuota = () =>
-        getWhiteboardAssetBytesBySpot(spot.id) + buffer.length > whiteboardAssetsMaxSpotBytes;
+      const uploadBytes = buffer.length;
+      let peerBytes = 0;
+      let spotBytes = 0;
+      for (const asset of meetingWhiteboardAssets.values()) {
+        if (asset.uploaderId === peerId) peerBytes += asset.bytes;
+        if (asset.spotId === spot.id) spotBytes += asset.bytes;
+      }
+      const onAssetDeleted = (asset) => {
+        if (asset.uploaderId === peerId) peerBytes = Math.max(0, peerBytes - asset.bytes);
+        if (asset.spotId === spot.id) spotBytes = Math.max(0, spotBytes - asset.bytes);
+      };
+      const exceedsPeerQuota = () => peerBytes + uploadBytes > whiteboardAssetsMaxPeerBytes;
+      const exceedsSpotQuota = () => spotBytes + uploadBytes > whiteboardAssetsMaxSpotBytes;
       const exceedsRoomQuota = () =>
-        meetingWhiteboardAssetTotalBytes + buffer.length > whiteboardAssetsMaxRoomBytes;
+        meetingWhiteboardAssetTotalBytes + uploadBytes > whiteboardAssetsMaxRoomBytes;
       const exceedsAnyQuota = () => exceedsPeerQuota() || exceedsSpotQuota() || exceedsRoomQuota();
 
-      if (exceedsAnyQuota()) {
-        reclaimUnreferencedWhiteboardAssets();
-      }
-      if (exceedsAnyQuota()) {
+      if (exceedsAnyQuota() && meetingWhiteboardAssets.size > 0) {
+        const snapshot = scanWhiteboardAssetReferences();
+        const quotaNowMs = Date.now();
         reclaimUnreferencedWhiteboardAssets({
-          reclaimUnattached: true,
-          spotId: spot.id,
-          uploaderId: peerId,
+          snapshot,
+          nowMs: quotaNowMs,
+          onDelete: onAssetDeleted,
         });
-      }
-      if (exceedsPeerQuota()) {
-        reclaimUnreferencedWhiteboardAssets({
-          reclaimUnattached: true,
-          uploaderId: peerId,
-        });
-      }
-      if (exceedsSpotQuota() || exceedsRoomQuota()) {
-        reclaimUnreferencedWhiteboardAssets({
-          reclaimUnattached: true,
-          spotId: spot.id,
-        });
-      }
-      if (exceedsPeerQuota()) {
-        pruneDeletedImageHistoryForScope({ uploaderId: peerId });
-      }
-      if (exceedsSpotQuota()) {
-        pruneDeletedImageHistoryForScope({ spotId: spot.id });
+        if (exceedsAnyQuota()) {
+          reclaimUnreferencedWhiteboardAssets({
+            reclaimUnattached: true,
+            spotId: spot.id,
+            uploaderId: peerId,
+            snapshot,
+            nowMs: quotaNowMs,
+            onDelete: onAssetDeleted,
+          });
+        }
+        if (exceedsPeerQuota()) {
+          reclaimUnreferencedWhiteboardAssets({
+            reclaimUnattached: true,
+            uploaderId: peerId,
+            snapshot,
+            nowMs: quotaNowMs,
+            onDelete: onAssetDeleted,
+          });
+        }
+        if (exceedsSpotQuota() || exceedsRoomQuota()) {
+          reclaimUnreferencedWhiteboardAssets({
+            reclaimUnattached: true,
+            spotId: spot.id,
+            snapshot,
+            nowMs: quotaNowMs,
+            onDelete: onAssetDeleted,
+          });
+        }
+        if (exceedsPeerQuota()) {
+          pruneDeletedImageHistoryForScope({
+            uploaderId: peerId,
+            snapshot,
+            nowMs: quotaNowMs,
+            onDelete: onAssetDeleted,
+          });
+        }
+        if (exceedsSpotQuota()) {
+          pruneDeletedImageHistoryForScope({
+            spotId: spot.id,
+            snapshot,
+            nowMs: quotaNowMs,
+            onDelete: onAssetDeleted,
+          });
+        }
       }
       if (exceedsAnyQuota()) {
         return { status: 507, error: 'whiteboard_storage_full' };
@@ -7381,6 +7484,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function getMeetingWhiteboardAssetTotalBytes() {
       return meetingWhiteboardAssetTotalBytes;
+    }
+
+    function getMeetingWhiteboardAssetReclaimStats() {
+      return {
+        scanCount: whiteboardAssetScanCount,
+        reclaimCallCount: whiteboardAssetReclaimCount,
+      };
     }
 
     function authorizeChatAssetUpload(sessionToken) {
@@ -8167,21 +8277,35 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const item = {
           id: randomUUID(),
           ...validated.item,
+          ...(imageAssetRecord ? { assetId: imageAssetRecord.assetId } : {}),
           authorId: peer.player.id,
           authorName: peer.player.name,
           createdAt: nowMs,
           updatedAt: nowMs,
         };
         targetPage.items.push(item);
+        let evictedImage = false;
         if (targetPage.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
-          targetPage.items.splice(0, targetPage.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
-          reclaimUnreferencedWhiteboardAssets();
+          const trimCount = targetPage.items.length - MEETING_WHITEBOARD_MAX_ITEMS;
+          for (let i = 0; i < trimCount; i += 1) {
+            if (targetPage.items[i]?.type === 'image') {
+              evictedImage = true;
+              break;
+            }
+          }
+          targetPage.items.splice(0, trimCount);
         }
         syncBoardActiveRefs();
-        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, pageId, {
-          kind: 'item_add',
-          item: serializeMeetingWhiteboardItem(item),
-        });
+        const history = pushWhiteboardUserHistory(
+          spot.id,
+          peer.player.id,
+          pageId,
+          {
+            kind: 'item_add',
+            item: cloneServerWhiteboardItem(item),
+          },
+          { evictedImage },
+        );
         board.revision += 1;
         board.updatedById = peer.player.id;
         board.updatedByName = peer.player.name;
@@ -8226,7 +8350,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         const nowMs = Date.now();
-        const before = serializeMeetingWhiteboardItem(existing);
+        const before = cloneServerWhiteboardItem(existing);
         const updated = {
           ...existing,
           ...validated.item,
@@ -8234,7 +8358,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         };
         targetPage.items[idx] = updated;
         syncBoardActiveRefs();
-        const after = serializeMeetingWhiteboardItem(updated);
+        const afterSerialized = serializeMeetingWhiteboardItem(updated);
+        const after = cloneServerWhiteboardItem(updated);
         const history = pushWhiteboardUserHistory(spot.id, peer.player.id, pageId, {
           kind: 'item_update',
           itemId: existing.id,
@@ -8252,7 +8377,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           peer,
           {
             pageId,
-            item: after,
+            item: afterSerialized,
             actorCanUndo: history.undo.length > 0,
             actorCanRedo: history.redo.length > 0,
           },
@@ -8284,7 +8409,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         const nowMs = Date.now();
-        const removed = serializeMeetingWhiteboardItem(existing);
+        const removed = cloneServerWhiteboardItem(existing);
         targetPage.items.splice(idx, 1);
         syncBoardActiveRefs();
         const history = pushWhiteboardUserHistory(spot.id, peer.player.id, pageId, {
@@ -8352,10 +8477,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
             }
             if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
             history.undo.pop();
-            const restored = serializeMeetingWhiteboardItem(entry.before);
+            const restored = cloneServerWhiteboardItem(entry.before);
             targetPage.items[idx] = restored;
             consumedEntry = entry;
-            appliedPayload = { item: restored, undoKind: 'item_update' };
+            appliedPayload = {
+              item: serializeMeetingWhiteboardItem(restored),
+              undoKind: 'item_update',
+            };
             break;
           }
           if (entry.kind === 'item_delete') {
@@ -8365,7 +8493,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             }
             if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
             history.undo.pop();
-            const restored = serializeMeetingWhiteboardItem(entry.item);
+            const restored = cloneServerWhiteboardItem(entry.item);
             const insertAt = Math.min(
               targetPage.items.length,
               Math.max(0, entry.index ?? targetPage.items.length),
@@ -8375,7 +8503,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
               targetPage.items.splice(0, targetPage.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
             }
             consumedEntry = entry;
-            appliedPayload = { item: restored, undoKind: 'item_delete' };
+            appliedPayload = {
+              item: serializeMeetingWhiteboardItem(restored),
+              undoKind: 'item_delete',
+            };
             break;
           }
           history.undo.pop();
@@ -8442,13 +8573,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
             }
             if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
             history.redo.pop();
-            const restored = serializeMeetingWhiteboardItem(entry.item);
+            const restored = cloneServerWhiteboardItem(entry.item);
             targetPage.items.push(restored);
             if (targetPage.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
               targetPage.items.splice(0, targetPage.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
             }
             consumedEntry = entry;
-            appliedPayload = { item: restored, redoKind: 'item_add' };
+            appliedPayload = {
+              item: serializeMeetingWhiteboardItem(restored),
+              redoKind: 'item_add',
+            };
             break;
           }
           if (entry.kind === 'item_update') {
@@ -8459,10 +8593,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
             }
             if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
             history.redo.pop();
-            const restored = serializeMeetingWhiteboardItem(entry.after);
+            const restored = cloneServerWhiteboardItem(entry.after);
             targetPage.items[idx] = restored;
             consumedEntry = entry;
-            appliedPayload = { item: restored, redoKind: 'item_update' };
+            appliedPayload = {
+              item: serializeMeetingWhiteboardItem(restored),
+              redoKind: 'item_update',
+            };
             break;
           }
           if (entry.kind === 'item_delete') {
@@ -11123,6 +11260,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       uploadMeetingWhiteboardAsset,
       getMeetingWhiteboardAsset,
       getMeetingWhiteboardAssetTotalBytes,
+      getMeetingWhiteboardAssetReclaimStats,
       authorizeChatAssetUpload,
       uploadChatAsset,
       getChatAsset,
@@ -11874,6 +12012,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return total;
   }
 
+  function getMeetingWhiteboardAssetReclaimStats() {
+    let scanCount = 0;
+    let reclaimCallCount = 0;
+    for (const roomInstance of rooms.values()) {
+      const stats = roomInstance.getMeetingWhiteboardAssetReclaimStats();
+      scanCount += stats.scanCount;
+      reclaimCallCount += stats.reclaimCallCount;
+    }
+    return { scanCount, reclaimCallCount };
+  }
+
   function authorizeChatAssetUpload({ roomId, sessionToken }) {
     if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
       return { status: 401, error: 'unauthorized' };
@@ -11915,6 +12064,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     uploadMeetingWhiteboardAsset,
     getMeetingWhiteboardAsset,
     getMeetingWhiteboardAssetMemoryBytes,
+    getMeetingWhiteboardAssetReclaimStats,
     authorizeChatAssetUpload,
     uploadChatAsset,
     getChatAsset,
