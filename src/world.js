@@ -125,6 +125,22 @@ export function stepDisplayFloor(
   return Math.abs(targetFloor - next) <= epsilon ? targetFloor : next;
 }
 
+export function getThirdPersonMinCameraY(
+  visualFloor,
+  floor,
+  clearance = CAMERA_MIN_FLOOR_CLEARANCE,
+) {
+  const safeClearance = Number.isFinite(clearance)
+    ? Math.max(0, clearance)
+    : CAMERA_MIN_FLOOR_CLEARANCE;
+  const hasVisual = Number.isFinite(visualFloor);
+  const hasFloor = Number.isFinite(floor);
+  if (hasVisual && hasFloor) return Math.max(visualFloor + safeClearance, floor);
+  if (hasVisual) return visualFloor + safeClearance;
+  if (hasFloor) return floor + safeClearance;
+  return Number.NaN;
+}
+
 function mergePresenceState(prev, next) {
   if (!next || typeof next !== 'object') return prev;
   const merged = prev ? { ...prev } : {};
@@ -2949,7 +2965,8 @@ export function createWorld(canvas, names, initialGraphics) {
 
           const rawX = x + dirX * targetDist;
           const rawNorth = north + dirNorth * targetDist;
-          const rawY = Math.max(floor + CAMERA_MIN_FLOOR_CLEARANCE, pivotY + dirY * targetDist);
+          const minCamY = getThirdPersonMinCameraY(visualFloor, floor, CAMERA_MIN_FLOOR_CLEARANCE);
+          const rawY = Math.max(minCamY, pivotY + dirY * targetDist);
 
           const clearT = clipCameraSegment(
             x,
@@ -2971,7 +2988,7 @@ export function createWorld(canvas, names, initialGraphics) {
           const camX = x + (rawX - x) * frac;
           const camNorth = north + (rawNorth - north) * frac;
           const camY = Math.max(
-            floor + CAMERA_MIN_FLOOR_CLEARANCE,
+            getThirdPersonMinCameraY(visualFloor, floor, CAMERA_MIN_FLOOR_CLEARANCE),
             pivotY + (rawY - pivotY) * frac,
           );
 
