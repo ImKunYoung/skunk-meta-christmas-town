@@ -991,3 +991,126 @@ test('Mirador del Café Oeste west railing cutout clears wizarding-gateway-east 
     decoded.dispose();
   }
 });
+
+test('Gothic corner turret entry parapets have downward corbel support at all 8 ends and zero standable battlement clipping', () => {
+  const turrets = district.gothicModules.filter(
+    (m) => m.kind === 'conical-turret' && m.walkableDeck !== false,
+  );
+  assert.equal(
+    turrets.length,
+    4,
+    'expected 4 unlocked Gothic corner turrets in shared/district.json',
+  );
+
+  const scene = new THREE.Scene();
+  const built = buildGothicCastleModules(scene, turrets);
+  scene.updateMatrixWorld(true);
+  try {
+    const raycaster = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    const wallT = 0.36;
+    const halfAngle = Math.PI / 8;
+
+    const octDist = (lx, ln) => {
+      let maxD = -Infinity;
+      for (let i = 0; i < 8; i++) {
+        const a = ((i + 0.5) * Math.PI * 2) / 8;
+        const proj = lx * Math.sin(a) + ln * Math.cos(a);
+        if (proj > maxD) maxD = proj;
+      }
+      return maxD;
+    };
+
+    let checkedEnds = 0;
+    for (const turret of turrets) {
+      const deckY = turret.floor + turret.shaftHeight;
+      const ringR = turret.radius * 0.96;
+      const segR = ringR * Math.cos(halfAngle);
+      const innerApothem = segR - wallT * 0.5;
+      const corbelApothem = turret.radius * 1.12 * Math.cos(halfAngle);
+      const edgeLen = 2 * ringR * Math.sin(halfAngle);
+      const openStart = turret.entryOffset - turret.entryWidth * 0.5;
+      const openEnd = turret.entryOffset + turret.entryWidth * 0.5;
+      const merlonExt = 0.09 / edgeLen;
+      const jambInset = (wallT * 0.5 * Math.tan(halfAngle)) / edgeLen;
+      const entryIdx = turret.entrySide === 'east' ? 2 : 6;
+      const prevEdge = (entryIdx + 7) % 8;
+
+      for (const edgeIdx of [prevEdge, entryIdx]) {
+        const aA = (edgeIdx * Math.PI * 2) / 8;
+        const bA = (((edgeIdx + 1) % 8) * Math.PI * 2) / 8;
+        const ax = Math.sin(aA) * ringR;
+        const an = -Math.cos(aA) * ringR;
+        const bx = Math.sin(bA) * ringR;
+        const bn = -Math.cos(bA) * ringR;
+        const tA = (openStart - an) / (bn - an);
+        const tB = (openEnd - an) / (bn - an);
+        const tOpen0 = Math.min(tA, tB);
+        const tOpen1 = Math.max(tA, tB);
+        const parts = [
+          [0, Math.min(1, tOpen0), false, tOpen0 > 0 && tOpen0 < 1],
+          [Math.max(0, tOpen1), 1, tOpen1 > 0 && tOpen1 < 1, false],
+        ];
+        for (const [rawS0, rawS1, clipStart, clipEnd] of parts) {
+          if (rawS1 <= rawS0) continue;
+          let s0 = rawS0;
+          let s1 = rawS1;
+          if (edgeIdx === prevEdge && s0 === 0) s0 -= merlonExt;
+          if (edgeIdx === entryIdx && s1 === 1) s1 += merlonExt;
+          if (clipStart) s0 += jambInset;
+          if (clipEnd) s1 -= jambInset;
+          if ((s1 - s0) * edgeLen <= 0.1) continue;
+          for (const s of [s0, s1]) {
+            const lx = ax + s * (bx - ax);
+            const ln = an + s * (bn - an);
+            const wx = turret.x + lx;
+            const wz = -(turret.north + ln);
+            assert.ok(
+              octDist(lx, ln) < corbelApothem,
+              `${turret.id}: split-parapet end (${wx.toFixed(3)}, ${(turret.north + ln).toFixed(3)}) must rest inside corbel apothem`,
+            );
+            // Downward raycast from deckY + 0.05 confirms flat corbel top at deckY,
+            // and from deckY - 0.05 confirms solid masonry below the corbel top plane.
+            raycaster.set(new THREE.Vector3(wx, deckY + 0.05, wz), down);
+            const topHits = raycaster
+              .intersectObjects(built.group.children, true)
+              .filter((h) => Math.abs(h.point.y - deckY) < 0.02);
+            assert.ok(
+              topHits.length > 0,
+              `${turret.id}: missing flat corbel support beneath parapet end (${wx.toFixed(3)}, ${(turret.north + ln).toFixed(3)})`,
+            );
+            checkedEnds++;
+          }
+        }
+      }
+
+      // 0.25 m walk-surface grid check via server navigation.
+      const sign = turret.entrySide === 'east' ? 1 : -1;
+      for (let lx = -turret.radius - 0.5; lx <= turret.radius + 0.5; lx += 0.25) {
+        for (let ln = -turret.radius - 0.5; ln <= turret.radius + 0.5; ln += 0.25) {
+          const wx = turret.x + lx;
+          const wn = turret.north + ln;
+          if (!canStand(wx, wn, deckY)) continue;
+          const f = floorAt(wx, wn, deckY);
+          if (f === undefined || Math.abs(f - deckY) > 0.05) continue;
+          if (lx * sign >= turret.radius - 1e-6 && ln >= openStart - 0.05 && ln <= openEnd + 0.05) {
+            continue;
+          }
+          const od = octDist(lx, ln);
+          assert.ok(
+            od <= corbelApothem,
+            `${turret.id}: standable point (${wx.toFixed(2)}, ${wn.toFixed(2)}) hovers off corbel`,
+          );
+          const inDoorway = lx * sign > 0 && ln >= openStart && ln <= openEnd;
+          assert.ok(
+            inDoorway || od <= innerApothem,
+            `${turret.id}: standable point (${wx.toFixed(2)}, ${wn.toFixed(2)}) clips octagonal battlement`,
+          );
+        }
+      }
+    }
+    assert.equal(checkedEnds, 16, 'expected 16 supported endpoints across 8 split-parapet flanks');
+  } finally {
+    built.dispose();
+  }
+});

@@ -407,42 +407,26 @@ function buildConicalTurret(def, { geometries, materials }) {
 
   const entryWidth = Math.max(0, finiteOr(def.entryWidth, 0));
   const entryOffset = finiteOr(def.entryOffset, 0);
-  if (def.walkableDeck !== false && entryWidth > 0) {
+  if (def.walkableDeck !== false && entryWidth > 0 && entryAngle !== null) {
     const wallT = GOTHIC_CLEARANCE.PARAPET_THICKNESS;
-    const parapetHalfSpan = ringR + wallT * 0.5;
-    if (entrySide === 'north' || entrySide === 'south') {
-      pushVisualSplitParapet(
-        collector,
-        toWorldXZ,
-        yaw,
-        'x',
-        entrySide === 'north' ? ringR : -ringR,
-        parapetHalfSpan,
-        entryWidth,
-        wallT,
-        deckFloor,
-        parapetH,
-        stoneMat,
-        slateMat,
-        entryOffset,
-      );
-    } else if (entrySide === 'east' || entrySide === 'west') {
-      pushVisualSplitParapet(
-        collector,
-        toWorldXZ,
-        yaw,
-        'n',
-        entrySide === 'east' ? ringR : -ringR,
-        parapetHalfSpan,
-        entryWidth,
-        wallT,
-        deckFloor,
-        parapetH,
-        stoneMat,
-        slateMat,
-        entryOffset,
-      );
-    }
+    const entryIdx =
+      entrySide === 'south' ? 0 : entrySide === 'east' ? 2 : entrySide === 'north' ? 4 : 6;
+    const axis = entrySide === 'north' || entrySide === 'south' ? 'x' : 'n';
+    pushOctagonalEntryParapets(
+      collector,
+      toWorldXZ,
+      yaw,
+      entryIdx,
+      axis,
+      ringR,
+      entryWidth,
+      entryOffset,
+      wallT,
+      deckFloor,
+      parapetH,
+      stoneMat,
+      slateMat,
+    );
   }
 
   // Elevated conical dark-slate roof canopy supported by slender iron corner posts when walkable.
@@ -2435,6 +2419,78 @@ function buildArchedViaduct(def, { geometries, materials }) {
     out.farInstances = far.instances;
   }
   return out;
+}
+
+function pushOctagonalEntryParapets(
+  collector,
+  toWorldXZ,
+  yaw,
+  entryIdx,
+  axis,
+  ringR,
+  opening,
+  openingOffset,
+  wallT,
+  floor,
+  parapetH,
+  stoneMat,
+  slateMat,
+) {
+  const merlonCount = 8;
+  const halfAngle = Math.PI / merlonCount;
+  const edgeLen = 2 * ringR * Math.sin(halfAngle);
+  const openStart = openingOffset - opening * 0.5;
+  const openEnd = openingOffset + opening * 0.5;
+  const merlonExt = 0.09 / edgeLen;
+  const jambInset = (wallT * 0.5 * Math.tan(halfAngle)) / edgeLen;
+  const prevEdge = (entryIdx + merlonCount - 1) % merlonCount;
+
+  const copingH = 0.14;
+  const wallH = Math.max(0.1, parapetH - copingH * 0.5);
+  const copingY = floor + wallH + copingH * 0.5;
+
+  for (const edgeIdx of [prevEdge, entryIdx]) {
+    const aAngle = (edgeIdx * Math.PI * 2) / merlonCount;
+    const bAngle = (((edgeIdx + 1) % merlonCount) * Math.PI * 2) / merlonCount;
+    const ax = Math.sin(aAngle) * ringR;
+    const an = -Math.cos(aAngle) * ringR;
+    const bx = Math.sin(bAngle) * ringR;
+    const bn = -Math.cos(bAngle) * ringR;
+    const uA = axis === 'x' ? ax : an;
+    const uB = axis === 'x' ? bx : bn;
+    const tA = (openStart - uA) / (uB - uA);
+    const tB = (openEnd - uA) / (uB - uA);
+    const tOpen0 = Math.min(tA, tB);
+    const tOpen1 = Math.max(tA, tB);
+
+    const parts = [
+      [0, Math.min(1, tOpen0), false, tOpen0 > 0 && tOpen0 < 1],
+      [Math.max(0, tOpen1), 1, tOpen1 > 0 && tOpen1 < 1, false],
+    ];
+    const segA = yaw + ((edgeIdx + 0.5) * Math.PI * 2) / merlonCount;
+
+    for (const [rawS0, rawS1, clipStart, clipEnd] of parts) {
+      if (rawS1 <= rawS0) continue;
+      let s0 = rawS0;
+      let s1 = rawS1;
+      if (edgeIdx === prevEdge && s0 === 0) s0 -= merlonExt;
+      if (edgeIdx === entryIdx && s1 === 1) s1 += merlonExt;
+      if (clipStart) s0 += jambInset;
+      if (clipEnd) s1 -= jambInset;
+      const segLen = (s1 - s0) * edgeLen;
+      if (segLen <= 0.1) continue;
+      const sMid = (s0 + s1) * 0.5;
+      const midLx = ax + sMid * (bx - ax);
+      const midLn = an + sMid * (bn - an);
+      const [wx, wz] = toWorldXZ(midLx, midLn);
+      collector.pushBox([wx, floor + wallH * 0.5, wz], [segLen, wallH, wallT], stoneMat, {
+        rotation: [0, segA, 0],
+      });
+      collector.pushBox([wx, copingY, wz], [segLen, copingH, wallT + 0.08], slateMat, {
+        rotation: [0, segA, 0],
+      });
+    }
+  }
 }
 
 function pushVisualSplitParapet(
