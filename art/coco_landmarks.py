@@ -14,6 +14,7 @@ from coco_geom import (
     SWITCH_WIDTH,
     UPPER_LAMPS,
     UPPER_STALLS,
+    _add_market_stall_parts,
     aqueduct,
     arch,
     build_fountain,
@@ -331,28 +332,7 @@ def market_stall(mesh, x, y, z, cloth):
     if mesh.inst_col is not None and mesh.archetypes is not None and cloth in mesh.archetypes.market_stalls:
         mesh.spawn(mesh.archetypes.market_stalls[cloth], 'ms', (x, y, z))
         return
-    mesh.box(x, y, z + 0.40, 2.32, 1.29, 0.80, 'slate')
-    mesh.box(x, y, z + 0.82, 2.56, 1.56, 0.115, 'sand')
-    mesh.box(x, y - 0.67, z + 0.39, 2.10, 0.09, 0.55, cloth)
-    for s in (-1, 1):
-        for a in (-1, 1):
-            px, py = x + s * 1.16, y + a * 0.68
-            mesh.box(px, py, z + 1.14, 0.10, 0.10, 2.28, 'bronze')
-            column_plinth(mesh, px, py, z, 0.10, 0.10, shade='basalt', trim='bronze', height=0.22)
-    for i in range(8):
-        a = x + (i - 4) * 0.36
-        b = a + 0.365
-        for side in (-1, 1):
-            low = y - 0.95 if side < 0 else y
-            high = y if side < 0 else y + 0.95
-            f = z + 2.14 if side < 0 else z + 2.46
-            r = z + 2.46 if side < 0 else z + 2.14
-            lower = [(a, low, f), (b, low, f), (b, high, r), (a, high, r)]
-            mesh.prism(lower, [(u, v, h + 0.065) for u, v, h in lower], cloth if i % 2 else 'ivory')
-    for i, xx in enumerate((x - 0.74, x, x + 0.74)):
-        mesh.drum(xx, y - 0.12, z + 0.92, 0.33, 0.245, 0.12, 'bronze', 8, 0.85)
-        mesh.gem(xx, y - 0.12, z + 1.07, 0.22, 0.18, 0.14, ('petal3', 'mint', 'coral')[i], 6, 3)
-    lantern(mesh, x + 0.86, y - 0.62, z + 1.75, 'peach', 0.52)
+    _add_market_stall_parts(mesh, x, y, z, cloth)
 
 
 def lantern_balcony(mesh, inst_col, archetypes, s):

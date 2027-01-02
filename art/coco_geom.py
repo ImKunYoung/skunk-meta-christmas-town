@@ -1750,6 +1750,8 @@ def build_gazebo_bench_datablock(materials):
         m.box(sx, 0.05, 0.54, 0.50, 0.62, 0.07, 'gold')
         m.gem(sx, 0.05, 0.68, 0.24, 0.24, 0.18, 'petal3', 6, 3)
         m.box(sx, 0.12, 1.48, 0.09, 0.09, 2.2, 'iron')
+        sign = 1 if sx > 0 else -1
+        m.box(sign * 1.16, 0.12, 2.406, 0.24, 0.04, 0.04, 'iron')
         lantern(m, sx * 0.82, 0.12, 2.12, 'amber', 0.54)
     # Overhead glowing marigold trellis arch
     arch(m, frame(0.0, 0.12, 0.0), 0.0, 2.28, 1.24, 0.85, 0.11, 0.24, 'bronze', segs=10)
@@ -2000,6 +2002,7 @@ def _add_market_stall_parts(mesh, x, y, z, cloth):
         mesh.drum(xx, y - 0.12, z + 0.92, 0.33, 0.245, 0.12, 'bronze', 8, 0.85)
         mesh.gem(xx, y - 0.12, z + 1.07, 0.22, 0.18, 0.14, ('petal3', 'mint', 'coral')[i], 6, 3)
     _add_lantern_parts(mesh, x + 0.86, y - 0.62, z + 1.75, 'peach', 0.52)
+    mesh.box(x + 0.86, y - 0.62, z + 2.155, 0.036, 0.036, 0.25, 'iron')
 
 
 def build_market_stall_datablock(materials, cloth):
@@ -2185,8 +2188,11 @@ def build_enterable_house_archetype(materials, spec):
         m.box(w * 0.12, d * 0.12, h + 0.80, w * 0.54, d * 0.52, 1.02, spec['penthouse'])
         m.box(w * 0.12, d * 0.12, h + 1.38, w * 0.60, d * 0.58, 0.14, roof)
         m.box(w * 0.12, d * 0.12 - d * 0.33, h + 1.39, w * 0.62, 0.08, 0.09, 'neon-gold')
-    # Warm exterior porch lantern beside entrance
-    lantern(m, door_w / 2 + 0.36, -d / 2 - 0.22, 2.15, 'amber', 0.65)
+    # Warm exterior porch lantern beside entrance with wrought-iron wall bracket
+    lx = door_w / 2 + 0.36
+    m.box(lx, -d / 2 - 0.015, 2.44, 0.09, 0.07, 0.24, 'iron')
+    m.box(lx, -d / 2 - 0.11, 2.42, 0.05, 0.24, 0.036, 'iron')
+    lantern(m, lx, -d / 2 - 0.22, 2.15, 'amber', 0.65)
     return m.to_datablock(materials)
 
 
