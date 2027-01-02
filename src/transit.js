@@ -1650,10 +1650,12 @@ export function createTransitSystem(scene) {
         cc.carriageMesh.matrixWorld.copy(cc.carriageMesh.matrix);
       }
       if (uChanged || swayTime !== cc.lastPoseSwayTime) {
+        const edgeT = THREE.MathUtils.clamp(Math.min(cc.u, 1 - cc.u) / 0.08, 0, 1);
+        const swayScale = edgeT * edgeT * (3 - 2 * edgeT);
         cc.mesh.rotation.set(
-          Math.sin(swayTime * 1.4 + cc.phase) * 0.025,
+          Math.sin(swayTime * 1.4 + cc.phase) * 0.025 * swayScale,
           cc.yaw,
-          Math.cos(swayTime * 1.15 + cc.phase) * 0.032,
+          Math.cos(swayTime * 1.15 + cc.phase) * 0.032 * swayScale,
         );
         cc.mesh.updateMatrix();
         cc.mesh.matrixWorld.copy(cc.mesh.matrix);
