@@ -188,6 +188,7 @@ export function createVoice(
   let mode = 'toggle';
   let transmitting = false;
   let pttActive = false;
+  let ptmActive = false;
   let capture;
   let testCapture;
   let testTimer;
@@ -814,6 +815,7 @@ export function createVoice(
     const attempt = capture;
     capture = undefined;
     pttActive = false;
+    ptmActive = false;
     const wasTransmitting = transmitting;
     setTransmitting(false);
     resetMutedSpeech();
@@ -829,6 +831,7 @@ export function createVoice(
       return;
     }
     pttActive = false;
+    ptmActive = false;
     setTransmitting(false);
     showMic('off', message, messageKey);
   }
@@ -843,6 +846,16 @@ export function createVoice(
     showMic('standby');
   }
 
+  function enterPtmHoldMute() {
+    if (transmitting) {
+      setTransmitting(false);
+      clearSpeaking();
+      sendMic(false);
+    }
+    resetMutedSpeech();
+    showMic('hold-muted');
+  }
+
   function beginTransmitting() {
     resetMutedSpeech();
     setTransmitting(true);
@@ -853,10 +866,12 @@ export function createVoice(
   async function restartActiveStream() {
     if (capture) {
       const wasPttActive = pttActive;
+      const wasPtmActive = ptmActive;
       const wasTransmitting = transmitting;
       const wasPending = !capture.input;
       stop();
       pttActive = wasPttActive;
+      ptmActive = wasPtmActive;
       await startCapture({ transmit: wasPending || wasTransmitting });
     } else if (testCapture) {
       stopTest();
@@ -1106,6 +1121,8 @@ export function createVoice(
       if (!pipeline) return;
       if (mode === 'ptt' && !pttActive) {
         enterPttStandby();
+      } else if (mode === 'ptm' && ptmActive) {
+        enterPtmHoldMute();
       } else {
         beginTransmitting();
       }
@@ -1147,12 +1164,19 @@ export function createVoice(
   }
 
   function setMode(nextMode) {
-    const normalized = nextMode === 'ptt' ? 'ptt' : 'toggle';
+    const normalized = nextMode === 'ptt' || nextMode === 'ptm' ? nextMode : 'toggle';
     if (mode === normalized) return mode;
     mode = normalized;
     pttActive = false;
+    ptmActive = false;
     if (mode === 'toggle') {
       if (capture) stop();
+      return mode;
+    }
+    if (mode === 'ptm') {
+      if (capture?.input && !transmitting) {
+        beginTransmitting();
+      }
       return mode;
     }
     if (capture?.input) {
@@ -1182,6 +1206,24 @@ export function createVoice(
     }
     if (capture.input && !transmitting) {
       beginTransmitting();
+    }
+  }
+
+  function setPushToMute(active) {
+    const nextActive = Boolean(active);
+    if (!nextActive) {
+      const wasActive = ptmActive;
+      ptmActive = false;
+      if (!wasActive || mode !== 'ptm' || !capture?.input) return;
+      if (!quietMode && !transmitting) {
+        beginTransmitting();
+      }
+      return;
+    }
+    if (mode !== 'ptm' || quietMode || !capture) return;
+    ptmActive = true;
+    if (capture.input) {
+      enterPtmHoldMute();
     }
   }
 
@@ -1288,6 +1330,7 @@ export function createVoice(
     stopMic,
     setMode,
     setPushToTalk,
+    setPushToMute,
     receive,
     updateSpatial,
     get activePannerCount() {

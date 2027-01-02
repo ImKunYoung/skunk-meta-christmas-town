@@ -590,6 +590,7 @@ export const MESSAGES_KO_HUD = {
   'controls.hold': '길게',
   'controls.ghost': '고스트',
   'controls.ptt': '누르고 말하기',
+  'controls.ptm': '누르고 음소거',
   'controls.map': '지도',
   'controls.view': '시점',
   'controls.photo': '사진',
@@ -693,6 +694,7 @@ export const MESSAGES_KO_HUD = {
     '누르고 말하기 대기 중 · 확성기 · 방 내 청취자 {count}명 · 누르고 말하기 버튼을 눌러 말하기',
   'voice.pttStandbyTouchGuestSpotlightCount':
     '누르고 말하기 대기 중 · 스포트라이트 · 방 내 청취자 {count}명 · 누르고 말하기 버튼을 눌러 말하기',
+  'voice.ptmHoldMuted': '{key} 누르는 중 · 음소거됨 · 놓으면 다시 말하기',
   'voice.playbackBlocked': '음성 오디오를 활성화하려면 클릭하거나 키를 누르세요.',
   'voice.speaking': '말하는 중',
   'voice.speakingOutOfRange': '말하는 중 (범위 밖)',
@@ -709,6 +711,9 @@ export const MESSAGES_KO_HUD = {
   'hud.pttKeyCaptureHint': '다른 단축키와 겹치지 않는 키를 누르거나 Esc로 취소하세요.',
   'hud.pttKeyReserved': '{key} 키는 이미 다른 조작에 사용 중입니다. 다른 키를 선택하세요.',
   'hud.pttKeySaved': '누르고 말하기 키를 {key}(으)로 설정했습니다.',
+  'hud.ptmKey': '누르고 음소거 키',
+  'hud.ptmKeyHint': 'WASD로 이동하면서 {key} 키를 눌러 음소거할 수 있습니다.',
+  'hud.ptmKeySaved': '누르고 음소거 키를 {key}(으)로 설정했습니다.',
   'hud.pttKeyMigratedTitle': '누르고 말하기 키가 {key}(으)로 초기화됨',
   'hud.pttKeyMigratedGhost':
     'G 키는 유령 모드에 예약되어 있어 누르고 말하기 키를 {key}(으)로 초기화했습니다.',

@@ -586,6 +586,7 @@ export const MESSAGES_EN_HUD = {
   'controls.hold': 'Hold',
   'controls.ghost': 'ghost',
   'controls.ptt': 'hold to talk',
+  'controls.ptm': 'hold to mute',
   'controls.map': 'map',
   'controls.view': 'view',
   'controls.photo': 'photo',
@@ -689,6 +690,7 @@ export const MESSAGES_EN_HUD = {
     'Push-to-talk ready · Megaphone · {count} listeners in room · Hold the Hold to talk button to speak',
   'voice.pttStandbyTouchGuestSpotlightCount':
     'Push-to-talk ready · Spotlight · {count} listeners in room · Hold the Hold to talk button to speak',
+  'voice.ptmHoldMuted': 'Holding {key} · Muted · Release to talk',
   'voice.playbackBlocked': 'Click or press a key to enable voice audio.',
   'voice.speaking': 'Speaking',
   'voice.speakingOutOfRange': 'Speaking (out of range)',
@@ -705,6 +707,9 @@ export const MESSAGES_EN_HUD = {
   'hud.pttKeyCaptureHint': 'Press a non-conflicting key, or Esc to cancel.',
   'hud.pttKeyReserved': '{key} is already used by another control. Try another key.',
   'hud.pttKeySaved': 'Push-to-talk key set to {key}.',
+  'hud.ptmKey': 'Push-to-mute key',
+  'hud.ptmKeyHint': 'Hold {key} to mute while moving with WASD.',
+  'hud.ptmKeySaved': 'Push-to-mute key set to {key}.',
   'hud.pttKeyMigratedTitle': 'Push-to-talk key reset to {key}',
   'hud.pttKeyMigratedGhost': 'G is reserved for Ghost mode, so push-to-talk was reset to {key}.',
   'hud.pttKeyMigratedReserved':

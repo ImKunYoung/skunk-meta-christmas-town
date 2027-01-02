@@ -333,8 +333,8 @@ test('hud-session.js and arrival-media-check.js route PTT boot validation/format
   );
   assert.match(
     hudSrc,
-    /const\s+spaceBoundToPtt\s*=[\s\S]*?getSavedMicMode\(\)\s*===\s*'ptt'\s*&&\s*currentPttKey\s*===\s*'Space';[\s\S]*?\(\(!spaceBoundToPtt\s*&&\s*event\.code\s*===\s*'Space'\)\s*\|\|\s*event\.key\s*===\s*'Enter'\)/,
-    'handleExtraShortcutKeyDown must skip Space shutter when Space is bound to PTT while keeping Enter active',
+    /const\s+spaceBoundToPtt\s*=[\s\S]*?\(currentMicMode\s*===\s*'ptt'\s*\|\|\s*currentMicMode\s*===\s*'ptm'\)\s*&&\s*currentPttKey\s*===\s*'Space';[\s\S]*?\(\(!spaceBoundToPtt\s*&&\s*event\.code\s*===\s*'Space'\)\s*\|\|\s*event\.key\s*===\s*'Enter'\)/,
+    'handleExtraShortcutKeyDown must skip Space shutter when Space is bound to PTT or PTM while keeping Enter active',
   );
   assert.match(
     photoShellSrc,
@@ -345,5 +345,87 @@ test('hud-session.js and arrival-media-check.js route PTT boot validation/format
     photoShellSrc,
     /photoShutterKey\.textContent\s*=\s*shutterKey;/,
     'hud-photo-shell.js must update #photo-shutter-key text dynamically',
+  );
+});
+
+test('createPttKeyController updates label, helper note, and saved announcement for Push-to-Mute mode', () => {
+  const field = createMockElement({ hidden: true });
+  const labelEl = createMockElement();
+  const presets = ['Space', 'KeyB', 'KeyT', 'CapsLock'].map((code) =>
+    createMockElement({ dataset: { pttKey: code } }),
+  );
+  const captureButton = createMockElement();
+  const statusEl = createMockElement();
+  const root = {
+    querySelector(sel) {
+      if (sel === '#ptt-key-field') return field;
+      if (sel === '#ptt-key-label') return labelEl;
+      if (sel === '#ptt-key-capture') return captureButton;
+      if (sel === '#ptt-key-status') return statusEl;
+      return null;
+    },
+    querySelectorAll(sel) {
+      return sel === '.ptt-key-preset' ? presets : [];
+    },
+  };
+
+  let micMode = 'toggle';
+  let activeKey = 'KeyB';
+  let releaseCount = 0;
+  const announced = [];
+  const t = (key, vars) => (vars ? `${key}:${JSON.stringify(vars)}` : key);
+
+  const ctrl = createPttKeyController({
+    root,
+    isVisible: () => micMode === 'ptt' || micMode === 'ptm',
+    getMicMode: () => micMode,
+    getActiveKey: () => activeKey,
+    onSelectKey: (code) => {
+      activeKey = code;
+      ctrl.sync();
+    },
+    onReleasePtt: () => {
+      releaseCount++;
+    },
+    t,
+    announcer: {
+      announcePolite(msg) {
+        announced.push(msg);
+      },
+    },
+  });
+
+  // Hidden in toggle mode
+  assert.equal(field.hidden, true);
+
+  // Visible with Push-to-Mute copy when switched to ptm
+  micMode = 'ptm';
+  ctrl.sync();
+  assert.equal(field.hidden, false);
+  assert.equal(labelEl.textContent, 'hud.ptmKey');
+  assert.equal(statusEl.textContent, 'hud.ptmKeyHint:{"key":"B"}');
+
+  // Selecting Space preset announces ptmKeySaved and updates hint
+  presets[0].dispatch('click');
+  assert.equal(activeKey, 'Space');
+  assert.equal(releaseCount, 1);
+  assert.equal(statusEl.textContent, 'hud.ptmKeyHint:{"key":"Space"}');
+  assert.equal(announced.at(-1), 'hud.ptmKeySaved:{"key":"Space"}');
+
+  // Switching back to ptt restores ptt copy
+  micMode = 'ptt';
+  ctrl.sync();
+  assert.equal(field.hidden, false);
+  assert.equal(labelEl.textContent, 'hud.pttKey');
+  assert.equal(statusEl.textContent, 'hud.pttKeyHint:{"key":"Space"}');
+});
+
+test('main.js parseSavedMicMode accepts ptm alongside ptt and toggle', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const mainSrc = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(
+    mainSrc,
+    /function parseSavedMicMode\(raw\)\s*\{\s*return raw === 'ptt' \|\| raw === 'ptm' \? raw : 'toggle';\s*\}/,
+    'parseSavedMicMode must accept ptm alongside ptt and fall back to toggle',
   );
 });

@@ -337,6 +337,7 @@ export const MESSAGES_EN_STARTUP = {
   'hud.micModeToggle': 'Toggle (V)',
   'hud.micModePtt': 'Push-to-talk (Hold {key})',
   'hud.micModePttTouch': 'Push-to-talk (Hold button)',
+  'hud.micModePtm': 'Push-to-mute (Hold {key})',
   'hud.micDevice': 'Microphone',
   'hud.defaultMic': 'Default microphone',
   'hud.micTestPending': 'Testing…',

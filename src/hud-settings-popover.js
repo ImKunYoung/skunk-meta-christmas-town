@@ -141,6 +141,7 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
         <select id="mic-mode" name="mic-mode">
           <option value="toggle" data-i18n="hud.micModeToggle">Toggle (V)</option>
           <option value="ptt">Push-to-talk (Hold B)</option>
+          <option value="ptm">Push-to-mute (Hold B)</option>
         </select>
       </div>
       <div id="ptt-key-field" class="audio-field ptt-key-field" hidden>
@@ -349,6 +350,7 @@ export function mountSettingsPopover(audioSettingsEl = null, doc = document) {
 export function createPttKeyController({
   root,
   isVisible,
+  getMicMode = () => 'ptt',
   getActiveKey,
   getMigrationNotice = null,
   onSelectKey,
@@ -359,6 +361,7 @@ export function createPttKeyController({
   const announce = (msg) =>
     announcer?.announcePolite?.(msg, { dedupeKey: 'ptt-key-capture', forceRepeat: true });
   const field = root?.querySelector('#ptt-key-field') ?? null;
+  const labelEl = root?.querySelector('#ptt-key-label') ?? null;
   const presetButtons = Array.from(root?.querySelectorAll('.ptt-key-preset') ?? []);
   const captureButton = root?.querySelector('#ptt-key-capture') ?? null;
   const statusEl = root?.querySelector('#ptt-key-status') ?? null;
@@ -368,10 +371,14 @@ export function createPttKeyController({
   function sync() {
     if (!field) return;
     const visible = Boolean(isVisible());
+    const isPtm = getMicMode?.() === 'ptm';
     field.hidden = !visible;
     if (!visible && capturing) {
       capturing = false;
       errorKeyLabel = null;
+    }
+    if (labelEl) {
+      labelEl.textContent = t(isPtm ? 'hud.ptmKey' : 'hud.pttKey');
     }
     const activeCode = parseSavedPttKey(getActiveKey());
     const activeLabel = formatPttKeyLabel(activeCode);
@@ -402,7 +409,9 @@ export function createPttKeyController({
         statusEl.textContent = migrationNotice;
       } else {
         delete statusEl.dataset.tone;
-        statusEl.textContent = t('hud.pttKeyHint', { key: activeLabel });
+        statusEl.textContent = t(isPtm ? 'hud.ptmKeyHint' : 'hud.pttKeyHint', {
+          key: activeLabel,
+        });
       }
     }
   }
@@ -443,7 +452,9 @@ export function createPttKeyController({
     errorKeyLabel = null;
     onReleasePtt?.();
     onSelectKey(result.code, result.label);
-    announce?.(t('hud.pttKeySaved', { key: result.label }));
+    announce?.(
+      t(getMicMode?.() === 'ptm' ? 'hud.ptmKeySaved' : 'hud.pttKeySaved', { key: result.label }),
+    );
     return true;
   }
 
@@ -456,7 +467,9 @@ export function createPttKeyController({
       const validated = parseSavedPttKey(nextCode);
       const nextLabel = formatPttKeyLabel(validated);
       onSelectKey(validated, nextLabel);
-      announce?.(t('hud.pttKeySaved', { key: nextLabel }));
+      announce?.(
+        t(getMicMode?.() === 'ptm' ? 'hud.ptmKeySaved' : 'hud.pttKeySaved', { key: nextLabel }),
+      );
     });
   }
   captureButton?.addEventListener('click', () => {
@@ -722,13 +735,19 @@ export function createHudSettingsPopoverController(bridge) {
     void getVoice()?.setAudioProcessing({ [key]: nextValue });
   }
 
-  function syncHudMicModeOptionLabel(
-    label = coarsePointer.matches
-      ? t('hud.micModePttTouch')
-      : t('hud.micModePtt', { key: getActivePttKeyLabel() }),
-  ) {
+  function syncHudMicModeOptionLabel(label) {
+    const key = getActivePttKeyLabel();
+    const pttLabel =
+      typeof label === 'string'
+        ? label
+        : (label?.pttLabel ??
+          (coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt', { key })));
+    const ptmLabel =
+      typeof label === 'object' && label?.ptmLabel ? label.ptmLabel : t('hud.micModePtm', { key });
     const pttOption = micModeSelect?.querySelector('option[value="ptt"]');
-    if (pttOption) pttOption.textContent = label;
+    if (pttOption) pttOption.textContent = pttLabel;
+    const ptmOption = micModeSelect?.querySelector('option[value="ptm"]');
+    if (ptmOption) ptmOption.textContent = ptmLabel;
   }
 
   function updateAudioButton() {
@@ -1317,11 +1336,18 @@ export function createHudSettingsPopoverController(bridge) {
 
   const pttKeyController = createPttKeyController({
     root: popoverEl,
-    isVisible: () => !coarsePointer.matches && getSavedMicMode() === 'ptt',
+    isVisible: () => {
+      const mode = getSavedMicMode();
+      return !coarsePointer.matches && (mode === 'ptt' || mode === 'ptm');
+    },
+    getMicMode: getSavedMicMode,
     getActiveKey: getActivePttKey,
     getMigrationNotice: getPttMigrationNotice,
     onSelectKey: applyPttKeySelection,
-    onReleasePtt: () => getVoice()?.setPushToTalk(false),
+    onReleasePtt: () => {
+      getVoice()?.setPushToTalk(false);
+      getVoice()?.setPushToMute(false);
+    },
     t,
     announcer,
   });
