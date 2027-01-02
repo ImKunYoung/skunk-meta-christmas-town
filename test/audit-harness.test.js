@@ -17,6 +17,7 @@ import {
 } from './browser/audit-harness.js';
 import {
   CLOSEUP_VIEWS,
+  captureCloseupView,
   parseCloseupCliArgs,
   selectCloseupViews,
 } from './browser/geometry-closeups.js';
@@ -542,6 +543,104 @@ test('waitForAnimationFrames and navigateAndJoinAuditView coordinate asset waits
     );
     const failureShot = await readFile(joinPath(workDir, 'nav-failure.png'), 'utf8');
     assert.equal(failureShot, 'png');
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('captureCloseupView saves a failure screenshot in outDir and rethrows on capture errors', async () => {
+  const workDir = await mkdtemp(joinPath(tmpdir(), 'coco-closeup-failure-test-'));
+  const view = {
+    name: 'material-paving-plaza',
+    category: 'materials',
+    query: '?x=-5.5&z=74&floor=0.9&yaw=0.45',
+  };
+
+  function makeFakePage({ failGoto = false, failCaptureScreenshot = false, pngBytes = null } = {}) {
+    const screenshotCalls = [];
+    return {
+      screenshotCalls,
+      isClosed: () => false,
+      async goto() {
+        if (failGoto) throw new Error('goto timed out');
+      },
+      async waitForFunction() {},
+      async evaluate() {},
+      locator() {
+        return { async waitFor() {} };
+      },
+      async waitForTimeout() {},
+      async screenshot(opts = {}) {
+        screenshotCalls.push(opts);
+        if (opts.path) {
+          await writeFile(opts.path, Buffer.from('failure-png'));
+          return Buffer.from('failure-png');
+        }
+        if (failCaptureScreenshot) {
+          throw new Error('screenshot capture failed');
+        }
+        return pngBytes ?? makeSolidPng(4, 4, [100, 100, 100, 255]);
+      },
+    };
+  }
+
+  try {
+    // 1. Navigation error saves exactly one failure PNG and rethrows
+    const navFailPage = makeFakePage({ failGoto: true });
+    await assert.rejects(
+      () =>
+        captureCloseupView(navFailPage, view, {
+          origin: 'http://127.0.0.1:4000',
+          roomParam: 'room=closeup-worker-0',
+          waitForAssets: false,
+          outDir: workDir,
+          settleMs: 0,
+          settleFrames: 0,
+        }),
+      /goto timed out/,
+    );
+    assert.equal(navFailPage.screenshotCalls.length, 1);
+    const navFailurePath = joinPath(workDir, `geometry-closeups-failure-${view.name}.png`);
+    assert.equal(await readFile(navFailurePath, 'utf8'), 'failure-png');
+    await rm(navFailurePath);
+
+    // 2. Post-navigation screenshot error also saves failure PNG and rethrows
+    const shotFailPage = makeFakePage({ failCaptureScreenshot: true });
+    await assert.rejects(
+      () =>
+        captureCloseupView(shotFailPage, view, {
+          origin: 'http://127.0.0.1:4000',
+          roomParam: 'room=closeup-worker-0',
+          waitForAssets: false,
+          outDir: workDir,
+          settleMs: 0,
+          settleFrames: 0,
+        }),
+      /screenshot capture failed/,
+    );
+    assert.equal(shotFailPage.screenshotCalls.length, 2);
+    assert.equal(await readFile(navFailurePath, 'utf8'), 'failure-png');
+    await rm(navFailurePath);
+
+    // 3. Successful capture writes view PNG without writing a failure screenshot
+    const okPng = makeSolidPng(4, 4, [40, 80, 120, 255], (rgba) => {
+      rgba[0] = 220;
+    });
+    const okPage = makeFakePage({ pngBytes: okPng });
+    const entry = await captureCloseupView(okPage, view, {
+      origin: 'http://127.0.0.1:4000',
+      roomParam: 'room=closeup-worker-0',
+      waitForAssets: false,
+      outDir: workDir,
+      settleMs: 0,
+      settleFrames: 0,
+    });
+    assert.equal(entry.file, `${view.name}.png`);
+    assert.equal(entry.category, view.category);
+    assert.equal(entry.bytes, okPng.length);
+    assert.equal(okPage.screenshotCalls.length, 1);
+    assert.ok((await stat(joinPath(workDir, `${view.name}.png`))).size === okPng.length);
+    await assert.rejects(() => stat(navFailurePath), { code: 'ENOENT' });
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
