@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { meetingScreens as meetingScreenDefs } from '../shared/navigation.js';
-import { applyMoodAtmosphereValues, resolveGothicHallBloomTarget } from '../src/city-batching.js';
+import { getZoneAtmospherePreset } from '../src/atmosphere-presets.js';
+import { createMoodAtmosphereController } from '../src/city-batching.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { createGroundRing } from '../src/ground-ring.js';
 import { createPresentationScreens } from '../src/presentation-screens.js';
@@ -428,9 +429,28 @@ test('Gothic hall mood scales active bloomPass relative to medium/high presets a
     GRAPHICS_PRESETS.medium,
   );
 
+  const controller = createMoodAtmosphereController({
+    scene: { fog: new THREE.FogExp2('#251858', 0.0024) },
+    hemiLight,
+    personalLight,
+    altitudeFogStrength: { value: 0 },
+    updateAtmosphericFogUniforms: () => {},
+    sharedFogUniforms: {},
+  });
+  const cameraDir = new THREE.Vector3(0, 0, -1);
+  const gothicBloom = getZoneAtmospherePreset('gothic_hall').bloom;
+  const expectedGothicBloom = (preset) => ({
+    strength: preset.bloomStrength * gothicBloom.strengthScale,
+    radius: preset.bloomRadius * gothicBloom.radiusScale,
+    threshold: Math.max(
+      gothicBloom.minThreshold,
+      preset.bloomThreshold + gothicBloom.thresholdOffset,
+    ),
+  });
+
   // Entering Gothic Hall on medium vs high yields distinct preset-relative indoor targets
-  const mediumTarget = resolveGothicHallBloomTarget(GRAPHICS_PRESETS.medium);
-  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 1, GRAPHICS_PRESETS.medium);
+  const mediumTarget = expectedGothicBloom(GRAPHICS_PRESETS.medium);
+  controller.step('gothic_hall', { floor: 0.9 }, cameraDir, 1, bloomPass, GRAPHICS_PRESETS.medium);
   const mediumIndoor = {
     strength: bloomPass.strength,
     radius: bloomPass.radius,
@@ -440,8 +460,8 @@ test('Gothic hall mood scales active bloomPass relative to medium/high presets a
   assert.equal(mediumIndoor.radius, mediumTarget.radius);
   assert.equal(mediumIndoor.threshold, mediumTarget.threshold);
 
-  const highTarget = resolveGothicHallBloomTarget(GRAPHICS_PRESETS.high);
-  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 1, GRAPHICS_PRESETS.high);
+  const highTarget = expectedGothicBloom(GRAPHICS_PRESETS.high);
+  controller.step('gothic_hall', { floor: 0.9 }, cameraDir, 1, bloomPass, GRAPHICS_PRESETS.high);
   const highIndoor = {
     strength: bloomPass.strength,
     radius: bloomPass.radius,
@@ -455,12 +475,12 @@ test('Gothic hall mood scales active bloomPass relative to medium/high presets a
   assert.ok(mediumIndoor.strength < highIndoor.strength);
 
   // Exiting restores exact outdoor preset values for both medium and high
-  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, GRAPHICS_PRESETS.medium);
+  controller.step('outdoor', { floor: 0.9 }, cameraDir, 1, bloomPass, GRAPHICS_PRESETS.medium);
   assert.equal(bloomPass.strength, GRAPHICS_PRESETS.medium.bloomStrength);
   assert.equal(bloomPass.radius, GRAPHICS_PRESETS.medium.bloomRadius);
   assert.equal(bloomPass.threshold, GRAPHICS_PRESETS.medium.bloomThreshold);
 
-  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, GRAPHICS_PRESETS.high);
+  controller.step('outdoor', { floor: 0.9 }, cameraDir, 1, bloomPass, GRAPHICS_PRESETS.high);
   assert.equal(bloomPass.strength, GRAPHICS_PRESETS.high.bloomStrength);
   assert.equal(bloomPass.radius, GRAPHICS_PRESETS.high.bloomRadius);
   assert.equal(bloomPass.threshold, GRAPHICS_PRESETS.high.bloomThreshold);
@@ -468,7 +488,7 @@ test('Gothic hall mood scales active bloomPass relative to medium/high presets a
   // Low preset keeps bloom disabled by default and tolerates a null bloomPass
   assert.equal(GRAPHICS_PRESETS.low.bloom, false);
   assert.doesNotThrow(() =>
-    applyMoodAtmosphereValues(hemiLight, personalLight, null, 0, 1, GRAPHICS_PRESETS.low),
+    controller.step('gothic_hall', { floor: 0.9 }, cameraDir, 1, null, GRAPHICS_PRESETS.low),
   );
 
   dispose();

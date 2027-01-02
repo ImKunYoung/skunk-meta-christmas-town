@@ -7,6 +7,7 @@ import {
   isGothicHallRegion,
   isGothicHallSpotKind,
 } from '../shared/navigation-shared.js';
+import { getZoneAtmospherePreset } from '../src/atmosphere-presets.js';
 import {
   createAtmosphericFogUniforms,
   updateAtmosphericFogUniforms,
@@ -18,11 +19,8 @@ import {
   THEME_KEYS,
 } from '../src/audio.js';
 import {
-  applyMoodAtmosphereValues,
   createMoodAtmosphereController,
   FOG_DENSITY,
-  GOTHIC_HALL_BLOOM_ADJUSTMENT,
-  resolveGothicHallBloomTarget,
   resolveMoodFogTarget,
 } from '../src/city-batching.js';
 import {
@@ -369,22 +367,38 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.25, 500);
   const { bloomPass, dispose } = createPostProcessing(renderer, scene, camera);
+  const controller = createMoodAtmosphereController({
+    scene: { fog: sceneFog },
+    hemiLight,
+    personalLight,
+    altitudeFogStrength: { value: 0 },
+    updateAtmosphericFogUniforms,
+    sharedFogUniforms: fogUniforms,
+  });
+  const cameraDir = new THREE.Vector3(0, 0, -1);
+  const gothicPreset = getZoneAtmospherePreset('gothic_hall');
+  const gothicBloom = gothicPreset.bloom;
 
   // Full gothic_hall mood uses preset-relative scaling rather than hardcoded ceilings
-  const highTarget = resolveGothicHallBloomTarget(BLOOM_CONFIG);
-  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 1, BLOOM_CONFIG);
+  const expectedStrength = BLOOM_CONFIG.strength * gothicBloom.strengthScale;
+  const expectedRadius = BLOOM_CONFIG.radius * gothicBloom.radiusScale;
+  const expectedThreshold = Math.max(
+    gothicBloom.minThreshold,
+    BLOOM_CONFIG.threshold + gothicBloom.thresholdOffset,
+  );
+  controller.step('gothic_hall', { floor: 0.9 }, cameraDir, 1, bloomPass, BLOOM_CONFIG);
   assert.ok(
     bloomPass.strength > BLOOM_CONFIG.strength &&
-      Math.abs(bloomPass.strength - highTarget.strength) < 1e-6,
+      Math.abs(bloomPass.strength - expectedStrength) < 1e-6,
     'gothic_hall must boost UnrealBloomPass strength relative to baseline',
   );
   assert.ok(
-    bloomPass.radius > BLOOM_CONFIG.radius && Math.abs(bloomPass.radius - highTarget.radius) < 1e-6,
+    bloomPass.radius > BLOOM_CONFIG.radius && Math.abs(bloomPass.radius - expectedRadius) < 1e-6,
     'gothic_hall must widen UnrealBloomPass radius relative to baseline',
   );
   assert.ok(
     bloomPass.threshold < BLOOM_CONFIG.threshold &&
-      Math.abs(bloomPass.threshold - highTarget.threshold) < 1e-6,
+      Math.abs(bloomPass.threshold - expectedThreshold) < 1e-6,
     'gothic_hall must lower UnrealBloomPass threshold relative to baseline',
   );
   assert.ok(hemiLight.color.r > hemiLight.color.b, 'hemiLight sky shifts to warm amber');
@@ -397,16 +411,23 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
     `gothic_hall personalLight intensity should be capped to avoid glass specular bloom, got ${personalLight.intensity}`,
   );
 
-  // Combined zoneFill = 1 and gothicBlend = 1 stays capped at the zone-fill light ceilings
-  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 1, 1, BLOOM_CONFIG);
-  assert.ok(hemiLight.intensity <= 1.46 + 1e-9, 'combined hemiLight intensity must stay capped');
-  assert.ok(
-    personalLight.intensity <= 3.4 + 1e-9,
-    'combined personalLight intensity must stay capped',
+  // Enclosed gothic_hall suppresses extra zoneFill even at deep floor elevations
+  controller.step('gothic_hall', { floor: -4 }, cameraDir, 1, bloomPass, BLOOM_CONFIG, {
+    enclosed: true,
+  });
+  assert.equal(
+    hemiLight.intensity,
+    gothicPreset.lights.hemiIntensity,
+    'enclosed gothic_hall must not stack zoneFill onto preset hemiLight intensity',
+  );
+  assert.equal(
+    personalLight.intensity,
+    gothicPreset.lights.personalIntensity,
+    'enclosed gothic_hall must not stack zoneFill onto preset personalLight intensity',
   );
 
   // Exiting back to outdoor restores exact baseline BLOOM_CONFIG and outdoor light parameters
-  applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, BLOOM_CONFIG);
+  controller.step('outdoor', { floor: 0.9 }, cameraDir, 1, bloomPass, BLOOM_CONFIG);
   assert.equal(bloomPass.strength, BLOOM_CONFIG.strength);
   assert.equal(bloomPass.radius, BLOOM_CONFIG.radius);
   assert.equal(bloomPass.threshold, BLOOM_CONFIG.threshold);
@@ -421,6 +442,16 @@ test('Gothic hall mood classification, warm amber fog, lighting warmth, and adap
 test('Gothic hall preset-relative bloom preserves medium vs high separation, keeps stained glass below threshold, and bounds candle bloom energy', () => {
   const hemiLight = new THREE.HemisphereLight('#c4a0f5', '#7e3b76', 1.14);
   const personalLight = new THREE.PointLight('#ffb652', 2.1, 16, 1.85);
+  const controller = createMoodAtmosphereController({
+    scene: { fog: new THREE.FogExp2('#251858', 0.0024) },
+    hemiLight,
+    personalLight,
+    altitudeFogStrength: { value: 0 },
+    updateAtmosphericFogUniforms: () => {},
+    sharedFogUniforms: {},
+  });
+  const cameraDir = new THREE.Vector3(0, 0, -1);
+  const gothicBloom = getZoneAtmospherePreset('gothic_hall').bloom;
   const highBloom = {
     strength: GRAPHICS_PRESETS.high.bloomStrength,
     radius: GRAPHICS_PRESETS.high.bloomRadius,
@@ -432,9 +463,45 @@ test('Gothic hall preset-relative bloom preserves medium vs high separation, kee
     threshold: GRAPHICS_PRESETS.medium.bloomThreshold,
   };
 
-  applyMoodAtmosphereValues(hemiLight, personalLight, highBloom, 0, 1, GRAPHICS_PRESETS.high);
-  applyMoodAtmosphereValues(hemiLight, personalLight, mediumBloom, 0, 1, GRAPHICS_PRESETS.medium);
+  controller.step('gothic_hall', { floor: 18.9 }, cameraDir, 1, highBloom, GRAPHICS_PRESETS.high, {
+    enclosed: true,
+  });
+  controller.sync(mediumBloom, GRAPHICS_PRESETS.medium);
 
+  assert.ok(
+    Math.abs(highBloom.strength - GRAPHICS_PRESETS.high.bloomStrength * gothicBloom.strengthScale) <
+      1e-6,
+  );
+  assert.ok(
+    Math.abs(highBloom.radius - GRAPHICS_PRESETS.high.bloomRadius * gothicBloom.radiusScale) < 1e-6,
+  );
+  assert.ok(
+    Math.abs(
+      highBloom.threshold -
+        Math.max(
+          gothicBloom.minThreshold,
+          GRAPHICS_PRESETS.high.bloomThreshold + gothicBloom.thresholdOffset,
+        ),
+    ) < 1e-6,
+  );
+  assert.ok(
+    Math.abs(
+      mediumBloom.strength - GRAPHICS_PRESETS.medium.bloomStrength * gothicBloom.strengthScale,
+    ) < 1e-6,
+  );
+  assert.ok(
+    Math.abs(mediumBloom.radius - GRAPHICS_PRESETS.medium.bloomRadius * gothicBloom.radiusScale) <
+      1e-6,
+  );
+  assert.ok(
+    Math.abs(
+      mediumBloom.threshold -
+        Math.max(
+          gothicBloom.minThreshold,
+          GRAPHICS_PRESETS.medium.bloomThreshold + gothicBloom.thresholdOffset,
+        ),
+    ) < 1e-6,
+  );
   assert.ok(
     mediumBloom.threshold > highBloom.threshold,
     `expected medium indoor threshold (${mediumBloom.threshold}) > high (${highBloom.threshold})`,
@@ -447,7 +514,7 @@ test('Gothic hall preset-relative bloom preserves medium vs high separation, kee
     mediumBloom.radius < highBloom.radius,
     `expected medium indoor radius (${mediumBloom.radius}) < high (${highBloom.radius})`,
   );
-  assert.equal(GOTHIC_HALL_BLOOM_ADJUSTMENT.strengthScale > 1, true);
+  assert.equal(gothicBloom.strengthScale > 1, true);
 
   // Verify stained-glass material stays below indoor bloom threshold even with indoor hemi + close personal light
   const built = buildGothicCastleModules(new THREE.Scene(), [
@@ -550,24 +617,10 @@ test('Gothic hall preset-relative bloom preserves medium vs high separation, kee
   );
 
   // Switching presets while inside a Gothic hall via controller.sync() updates bloom immediately
-  const controller = createMoodAtmosphereController({
-    scene: { fog: new THREE.FogExp2('#251858', 0.0024) },
-    hemiLight,
-    personalLight,
-    altitudeFogStrength: { value: 0 },
-    updateAtmosphericFogUniforms: () => {},
-    sharedFogUniforms: {},
-  });
   const liveBloom = { ...highBloom };
-  controller.step(
-    'gothic_hall',
-    { floor: 18.9 },
-    new THREE.Vector3(0, 0, -1),
-    1,
-    liveBloom,
-    GRAPHICS_PRESETS.high,
-    { enclosed: true },
-  );
+  controller.step('gothic_hall', { floor: 18.9 }, cameraDir, 1, liveBloom, GRAPHICS_PRESETS.high, {
+    enclosed: true,
+  });
   assert.equal(liveBloom.threshold, highBloom.threshold);
   assert.equal(liveBloom.strength, highBloom.strength);
   assert.ok(hemiLight.color.r > hemiLight.color.b, 'gothic_hall controller shifts hemi sky warm');
