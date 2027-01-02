@@ -487,6 +487,22 @@ export const REGION_LABELS = {
     en: ['Plaza del Caldero Estelar', 'Starlight Cauldron Plaza'],
     ko: ['별빛 가마솥 광장', '별빛 가마솥 광장'],
   },
+  'Gothic Castle': {
+    en: ['Gothic Castle', 'Gothic Castle'],
+    ko: ['고딕 성', '고딕 성'],
+  },
+  'West Wizarding Village': {
+    en: ['West Wizarding Village', 'West Wizarding Village'],
+    ko: ['서쪽 마법 마을', '서쪽 마법 마을'],
+  },
+  'Casa del Consejo': {
+    en: ['Casa del Consejo', 'Casa del Consejo'],
+    ko: ['대회의실 센터', '대회의실 센터'],
+  },
+  'West Cliffs': {
+    en: ['West Cliffs', 'West Cliffs'],
+    ko: ['서쪽 절벽', '서쪽 절벽'],
+  },
   'Arco de las Estrellas Este Casa': {
     en: ['Arco de las Estrellas Este Casa', 'Arco de las Estrellas Este Casa'],
     ko: ['동쪽 별빛 아치 카사', '동쪽 별빛 아치 카사'],

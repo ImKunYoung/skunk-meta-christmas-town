@@ -128,6 +128,28 @@ const RESIDENT_NEIGHBORHOOD_ROLLUPS = Object.freeze({
   'Café Mirador de las Estrellas': 'Mirador de las Estrellas',
   'Arco de las Estrellas Oeste': 'Mirador de las Estrellas',
   'Arco de las Estrellas Este': 'Mirador de las Estrellas',
+
+  'Viaducto Gótico': 'Gothic Castle',
+  'Portal del Castillo': 'Gothic Castle',
+  'Patio del Castillo': 'Gothic Castle',
+  'Salón de las Velas': 'Gothic Castle',
+  'Escalera Oeste': 'Gothic Castle',
+  'Escalera Este': 'Gothic Castle',
+  'Galería Oeste': 'Gothic Castle',
+  'Galería Este': 'Gothic Castle',
+  'Almena Norte': 'Gothic Castle',
+  'Balcón Oeste': 'Gothic Castle',
+  'Balcón Este': 'Gothic Castle',
+  'Escalera de la Torre': 'Gothic Castle',
+  'Torre del Reloj y Astronomía': 'Gothic Castle',
+  'Torreón Suroeste': 'Gothic Castle',
+  'Torreón Sureste': 'Gothic Castle',
+  'Torreón Noroeste': 'Gothic Castle',
+  'Torreón Noreste': 'Gothic Castle',
+
+  'Portal del Callejón Mágico': 'West Wizarding Village',
+  'Callejón del Encanto': 'West Wizarding Village',
+  'Plaza del Caldero Estelar': 'West Wizarding Village',
 });
 
 export function resolveResidentParentDistrict(rawDistrict) {

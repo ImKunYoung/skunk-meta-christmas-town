@@ -1004,3 +1004,130 @@ test('buildResidentDistrictOptions collapses single-resident sub-areas and accur
     );
   }
 });
+
+test('all *Modules expansion wings roll up cleanly with zero leaked residents and EN/KO REGION_LABELS', () => {
+  const HANGUL = /[가-힣]/;
+  const districtData = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const moduleArrayKeys = Object.keys(districtData).filter(
+    (key) => key.endsWith('Modules') && Array.isArray(districtData[key]),
+  );
+  assert.ok(
+    moduleArrayKeys.includes('gothicModules') && moduleArrayKeys.includes('wizardingModules'),
+    `expected gothicModules and wizardingModules in shared/district.json, got: ${moduleArrayKeys.join(', ')}`,
+  );
+
+  const expansionRegions = new Set();
+  for (const key of moduleArrayKeys) {
+    const regions = [...new Set(districtData[key].map((m) => m?.region).filter(Boolean))];
+    assert.ok(regions.length > 0, `expected at least one region in ${key}`);
+    const parents = new Set();
+    for (const region of regions) {
+      expansionRegions.add(region);
+      const parent = resolveResidentParentDistrict(region);
+      assert.notEqual(
+        parent,
+        region,
+        `expansion region "${region}" in ${key} must roll up to a parent neighborhood`,
+      );
+      parents.add(parent);
+    }
+    assert.equal(
+      parents.size,
+      1,
+      `expected all regions in ${key} to roll up to a single parent wing, got: ${[...parents].join(', ')}`,
+    );
+  }
+
+  for (const mod of districtData.gothicModules) {
+    if (!mod?.region) continue;
+    assert.equal(
+      resolveResidentParentDistrict(mod.region),
+      'Gothic Castle',
+      `expected gothicModules region "${mod.region}" to roll up to Gothic Castle`,
+    );
+  }
+  for (const mod of districtData.wizardingModules) {
+    if (!mod?.region) continue;
+    assert.equal(
+      resolveResidentParentDistrict(mod.region),
+      'West Wizarding Village',
+      `expected wizardingModules region "${mod.region}" to roll up to West Wizarding Village`,
+    );
+  }
+
+  const enrichedNpcs = npcs.map((n) => {
+    const home = n.path?.[0] ?? [0, 0, n.floor ?? 0];
+    return {
+      ...n,
+      district: districtOf(home[0] ?? 0, home[1] ?? 0, n.floor ?? home[2] ?? 0),
+    };
+  });
+  const { options, matchDistrict } = buildResidentDistrictOptions(
+    enrichedNpcs,
+    (d) => localizeRegion(d, 'en').location || d,
+  );
+
+  const expansionNpcs = enrichedNpcs.filter((n) => expansionRegions.has(n.district));
+  assert.ok(
+    expansionNpcs.length >= 8,
+    `expected at least 8 expansion NPCs, got ${expansionNpcs.length}`,
+  );
+  const leakedExpansionNpcs = expansionNpcs.filter((n) =>
+    matchDistrict(n.district, RESIDENT_OTHER_DISTRICT_KEY),
+  );
+  assert.deepEqual(
+    leakedExpansionNpcs.map((n) => `${n.id} (${n.district})`),
+    [],
+    'zero expansion residents may fall into RESIDENT_OTHER_DISTRICT_KEY',
+  );
+
+  const optionValues = new Set(options.map((o) => o.value));
+  assert.ok(
+    optionValues.has('Gothic Castle'),
+    'expected Gothic Castle in resident district options',
+  );
+  assert.ok(
+    optionValues.has('West Wizarding Village'),
+    'expected West Wizarding Village in resident district options',
+  );
+
+  // Every non-Other option from buildResidentDistrictOptions must have a direct EN/KO entry in REGION_LABELS.
+  for (const opt of options) {
+    if (opt.isOther) continue;
+    const entry = REGION_LABELS[opt.value];
+    assert.ok(
+      entry,
+      `missing direct REGION_LABELS entry for resident district option: ${opt.value}`,
+    );
+    assert.ok(
+      Array.isArray(entry.en) &&
+        entry.en.length === 2 &&
+        entry.en.every((s) => typeof s === 'string' && s.length > 0),
+      `invalid EN tuple in REGION_LABELS for resident district option: ${opt.value}`,
+    );
+    assert.ok(
+      Array.isArray(entry.ko) &&
+        entry.ko.length === 2 &&
+        entry.ko.every((s) => typeof s === 'string' && s.length > 0) &&
+        HANGUL.test(entry.ko[0]),
+      `invalid KO tuple in REGION_LABELS for resident district option: ${opt.value}`,
+    );
+  }
+
+  assert.equal(localizeRegion('Gothic Castle', 'en').location, 'Gothic Castle');
+  assert.equal(localizeRegion('Gothic Castle', 'ko').location, '고딕 성');
+  assert.equal(localizeRegion('West Wizarding Village', 'en').location, 'West Wizarding Village');
+  assert.equal(localizeRegion('West Wizarding Village', 'ko').location, '서쪽 마법 마을');
+
+  const gothicOwl = alebrijes.find((a) => a.id === 'alebrije-gothic-owl');
+  const wizardingDragonfly = alebrijes.find((a) => a.id === 'alebrije-wizarding-dragonfly');
+  assert.ok(gothicOwl, 'expected alebrije-gothic-owl in alebrijes');
+  assert.ok(wizardingDragonfly, 'expected alebrije-wizarding-dragonfly in alebrijes');
+  assert.equal(resolveResidentParentDistrict(gothicOwl.district), 'Gothic Castle');
+  assert.equal(
+    resolveResidentParentDistrict(wizardingDragonfly.district),
+    'West Wizarding Village',
+  );
+});
