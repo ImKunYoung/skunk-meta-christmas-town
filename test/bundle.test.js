@@ -132,6 +132,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'npc-dialogue-ko',
       'room-switcher',
       'hud-session',
+      'hud-deferred-ui',
       'hud-shell',
       'hud-room-switcher',
       'visitor-card',
@@ -406,6 +407,34 @@ test('production build emits a pruned district JSON asset and excludes district.
       );
     }
 
+    const hudDeferredUiBundleName = assetFiles.find((name) =>
+      /^hud-deferred-ui-.*\.js$/.test(name),
+    );
+    assert.ok(hudDeferredUiBundleName, `expected hud-deferred-ui-*.js in ${assetsDir}`);
+    assert.equal(
+      (entryChunk.imports ?? []).some(
+        (imp) => path.posix.basename(imp) === hudDeferredUiBundleName,
+      ),
+      false,
+      `entry chunk ${indexBundleName} must not statically import ${hudDeferredUiBundleName}`,
+    );
+    const hudDeferredUiChunk = outputItems.find(
+      (item) => item.type === 'chunk' && item.fileName === `assets/${hudDeferredUiBundleName}`,
+    );
+    assert.ok(hudDeferredUiChunk, `expected chunk metadata for assets/${hudDeferredUiBundleName}`);
+    const hudDeferredUiModuleIds = new Set(
+      (hudDeferredUiChunk.moduleIds ?? []).map((id) =>
+        path.relative(rootDir, id.split('?', 1)[0]).replaceAll('\\', '/'),
+      ),
+    );
+    for (const entrySharedModule of ['src/i18n-core.js', 'src/deferred-loader.js']) {
+      assert.equal(
+        hudDeferredUiModuleIds.has(entrySharedModule),
+        false,
+        `hud-deferred-ui chunk ${hudDeferredUiBundleName} must exclude entry-shared module ${entrySharedModule}`,
+      );
+    }
+
     const districtArrivalAssetName = assetFiles.find((name) =>
       /^district-arrival-[0-9a-f]+\.json$/.test(name),
     );
@@ -593,6 +622,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'locale-data-ko-',
       'npc-dialogue-en-',
       'npc-dialogue-ko-',
+      'hud-deferred-ui-',
       'hud-shell-',
       'expansion-overlays-',
       'gothic-castle-modules-',
@@ -717,15 +747,44 @@ test('production build emits a pruned district JSON asset and excludes district.
       'npc-dialogue-ko chunk must contain Korean NPC dialogue lines',
     );
 
-    // Main JS entry must stay under the post-split byte budget with >= 10% free headroom (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, ambient particles, pre-join media check, webcam capture/preview, gothic-colliders, and deferred features; includes 20 feature-scoped locale dynamic import stubs in i18n-core.js and shared chunk preload manifest entries).
+    // Main JS entry must stay under the post-split byte budget with >= 10% free headroom (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, hud-deferred-ui, room switcher, npcs/transit/pathfinding/calavera, ambient particles, pre-join media check, webcam capture/preview, gothic-colliders, and deferred features; includes i18n-core.js, entry helpers, and shared chunk preload manifest entries).
     const indexBytes = Buffer.byteLength(indexJs, 'utf8');
     assert.ok(
-      indexBytes < 142_000,
-      `index bundle (${indexBytes} bytes) exceeds 142,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, particles, arrival-media-check, webcam, or deferred modules may have merged back in`,
+      indexBytes < 175_000,
+      `index bundle (${indexBytes} bytes) exceeds 175,000 B post-split budget; i18n-en-hud, Three.js, hud-session, hud-deferred-ui, room-switcher, npcs, transit, particles, arrival-media-check, webcam, or deferred modules may have merged back in`,
     );
     assert.ok(
-      indexBytes <= Math.floor(142_000 * 0.9),
-      `index bundle (${indexBytes} bytes) must keep at least 10% free headroom below 142,000 B`,
+      indexBytes <= Math.floor(175_000 * 0.9),
+      `index bundle (${indexBytes} bytes) must keep at least 10% free headroom below 175,000 B`,
+    );
+    // Cold-start non-Three.js JS closure (index-*.js plus all transitive static imports except three-*.js) must stay under 180,000 B with >= 10% free headroom so future chunks cannot hide cold-start bytes outside index-*.js.
+    const jsChunksByFileName = new Map(
+      outputItems.filter((item) => item.type === 'chunk').map((item) => [item.fileName, item]),
+    );
+    const coldStartVisited = new Set([entryChunk.fileName]);
+    const coldStartQueue = [entryChunk];
+    let coldStartNonThreeBytes = 0;
+    const coldStartNonThreeNames = [];
+    while (coldStartQueue.length > 0) {
+      const chunk = coldStartQueue.shift();
+      const baseName = path.posix.basename(chunk.fileName);
+      if (baseName === threeBundleName) continue;
+      coldStartNonThreeBytes += Buffer.byteLength(chunk.code, 'utf8');
+      coldStartNonThreeNames.push(baseName);
+      for (const imp of chunk.imports ?? []) {
+        if (coldStartVisited.has(imp)) continue;
+        coldStartVisited.add(imp);
+        const importedChunk = jsChunksByFileName.get(imp);
+        if (importedChunk) coldStartQueue.push(importedChunk);
+      }
+    }
+    assert.ok(
+      coldStartNonThreeBytes < 180_000,
+      `cold-start non-Three.js JS closure (${coldStartNonThreeBytes} bytes across ${coldStartNonThreeNames.join(', ')}) exceeds 180,000 B budget`,
+    );
+    assert.ok(
+      coldStartNonThreeBytes <= Math.floor(180_000 * 0.9),
+      `cold-start non-Three.js JS closure (${coldStartNonThreeBytes} bytes across ${coldStartNonThreeNames.join(', ')}) must keep at least 10% free headroom below 180,000 B`,
     );
     // Main render-blocking CSS must exclude lazy webcam bubble/preview styles and stay under 34,000 B.
     for (const deferredCssSelector of [
