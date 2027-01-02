@@ -92,7 +92,22 @@ function createMockNode(tagName, { id = '', doc = null } = {}) {
         }
       }
     },
+    contains(target) {
+      let curr = target;
+      while (curr) {
+        if (curr === node) return true;
+        curr = curr.parentElement ?? null;
+      }
+      return false;
+    },
     replaceChildren(...nodes) {
+      if (
+        node.ownerDocument?.activeElement &&
+        node.ownerDocument.activeElement !== node &&
+        node.contains(node.ownerDocument.activeElement)
+      ) {
+        node.ownerDocument.activeElement = node.ownerDocument.body ?? null;
+      }
       for (const child of childNodes) {
         if (child && typeof child === 'object') child.parentElement = null;
       }
@@ -151,9 +166,12 @@ function createHarness(options = {}) {
   const byId = new Map();
   const doc = {
     activeElement: null,
+    body: null,
     getElementById: (id) => byId.get(id) ?? null,
     createElement: (tag) => createMockNode(tag, { doc }),
   };
+  doc.body = createMockNode('body', { doc });
+  doc.activeElement = doc.body;
 
   const container = createMockNode('div', { id: 'hud', doc });
   const sibling = createMockNode('div', { id: 'hud-sibling', doc });
@@ -1497,10 +1515,43 @@ test('quick-jump renders pinned Home Landmark row with Go Home and Clear, plus H
   assert.equal(quietBtns[0].dataset.quickJumpAction, 'set-home');
   assert.equal(quietBtns[0].textContent, t('quickJump.actionSetHome'));
 
-  // Click Set Home on the second landmark
+  // Set Home aria-label must start with the exact visible label in both EN and KO (WCAG 2.5.3)
+  const prevLocale = getLocale();
+  try {
+    for (const locale of ['en', 'ko']) {
+      setLocale(locale);
+      h.ctrl.refresh();
+      const localizedQuietBtns = h.resultsEl.findByClass('quick-jump-quiet-btn');
+      const expectedPrefix = t('quickJump.actionSetHome');
+      assert.ok(localizedQuietBtns.length > 0);
+      for (const btn of localizedQuietBtns) {
+        const ariaLabel = btn.getAttribute('aria-label');
+        assert.equal(btn.textContent, expectedPrefix);
+        assert.ok(
+          ariaLabel?.startsWith(expectedPrefix),
+          `Expected ${locale} Set Home aria-label "${ariaLabel}" to start with "${expectedPrefix}"`,
+        );
+      }
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
+  h.ctrl.refresh();
+  quietBtns = h.resultsEl.findByClass('quick-jump-quiet-btn');
+
+  // Click Set Home on the second landmark while focused on the button
+  quietBtns[1].focus();
   quietBtns[1].dispatch('click');
   assert.deepEqual(setHomeCalls, ['cafe-marigold']);
   assert.equal(homeSpotId, 'cafe-marigold');
+  const expectedPreservedIndex = h.ctrl
+    .getItems()
+    .findIndex((item) => item.key === 'spot:cafe-marigold');
+  assert.ok(expectedPreservedIndex >= 0);
+  assert.equal(
+    h.doc.activeElement,
+    h.resultsEl.findByClass('quick-jump-primary-btn')[expectedPreservedIndex],
+  );
 
   // Pinned Home Landmark row now appears first at index 0
   const itemsAfterSet = h.ctrl.getItems();
@@ -1542,4 +1593,79 @@ test('quick-jump renders pinned Home Landmark row with Go Home and Clear, plus H
     false,
   );
   assert.equal(h.doc.activeElement, h.resultsEl.findByClass('quick-jump-primary-btn')[0]);
+});
+
+test('Quick Jump restores focus on Set Home with synchronous refresh() and preserves non-results focus', () => {
+  let spots = [
+    {
+      id: 'marigold-bridge',
+      name: 'Marigold Bridge',
+      district: 'Arrival Promenade',
+      x: 0,
+      north: 0,
+      floor: 0,
+    },
+    {
+      id: 'cafe-marigold',
+      name: 'Café Marigold',
+      district: 'South Quarter',
+      x: 12,
+      north: -8,
+      floor: 0,
+    },
+  ];
+  let homeSpotId = null;
+  let h = null;
+
+  h = createHarness({
+    getSpots: () => spots,
+    getHomeSpotId: () => homeSpotId,
+    onSetHomeSpot: (nextId) => {
+      homeSpotId = nextId;
+      // Mirrors src/hud-session.js:setHomeSpotId calling quickJumpModal.getInstance()?.refresh?.()
+      h.ctrl.refresh();
+    },
+  });
+
+  h.open();
+  const quietBtns = h.resultsEl.findByClass('quick-jump-quiet-btn');
+  assert.equal(quietBtns.length, 2);
+
+  // Focusing Set Home and activating it must keep focus on the preserved landmark row button, not doc.body
+  quietBtns[1].focus();
+  assert.equal(h.doc.activeElement, quietBtns[1]);
+  quietBtns[1].dispatch('click');
+
+  assert.equal(homeSpotId, 'cafe-marigold');
+  const preservedIndex = h.ctrl.getItems().findIndex((item) => item.key === 'spot:cafe-marigold');
+  assert.ok(preservedIndex >= 0);
+  const preservedPrimaryBtn = h.resultsEl.findByClass('quick-jump-primary-btn')[preservedIndex];
+  assert.equal(h.doc.activeElement, preservedPrimaryBtn);
+  assert.notEqual(h.doc.activeElement, h.doc.body);
+
+  // Background refresh() while a row button is focused keeps focus on the rebuilt row button
+  h.ctrl.refresh();
+  const refreshedPrimaryBtn = h.resultsEl.findByClass('quick-jump-primary-btn')[preservedIndex];
+  assert.equal(h.doc.activeElement, refreshedPrimaryBtn);
+  assert.notEqual(h.doc.activeElement, h.doc.body);
+
+  // Background refresh() while searchInput is focused must NOT steal focus from searchInput
+  h.searchInput.focus();
+  assert.equal(h.doc.activeElement, h.searchInput);
+  h.ctrl.refresh();
+  assert.equal(h.doc.activeElement, h.searchInput);
+
+  // Background refresh() while closeBtn is focused must NOT steal focus from closeBtn
+  h.closeBtn.focus();
+  assert.equal(h.doc.activeElement, h.closeBtn);
+  h.ctrl.refresh();
+  assert.equal(h.doc.activeElement, h.closeBtn);
+
+  // Refreshing to an empty results list while a row button had focus falls back to searchInput
+  h.resultsEl.findByClass('quick-jump-primary-btn')[0].focus();
+  spots = [];
+  homeSpotId = null;
+  h.ctrl.refresh();
+  assert.equal(h.ctrl.getItems().length, 0);
+  assert.equal(h.doc.activeElement, h.searchInput);
 });
