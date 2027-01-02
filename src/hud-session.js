@@ -12129,13 +12129,16 @@ export function createHudSession(bridge) {
 
   micButton.addEventListener('click', (event) => {
     if (quietMode) {
+      markLocalActivity();
       notifyMicUnavailableInQuietMode();
     } else if (isRoomMicsLockedForSelf()) {
+      markLocalActivity();
       notifyMicLockedByHost();
     } else {
       if (micState !== 'on' && micState !== 'pending') {
         ensureActiveBeforeUnmute();
       }
+      markLocalActivity();
       requestMicToggle({ trigger: micButton });
     }
     releaseHudFocus(event);
