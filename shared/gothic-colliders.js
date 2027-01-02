@@ -387,6 +387,7 @@ function deriveConicalTurret(def, out) {
   const yaw = finiteOr(def.yaw, 0);
   const radius = positiveOr(def.radius, 2.8);
   const shaftHeight = positiveOr(def.shaftHeight, 8.0);
+  const spireHeight = positiveOr(def.spireHeight, 5.4);
   const deckFloor = floor + shaftHeight;
   const parapetH = positiveOr(def.parapetHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
   const region = regionNameFor(def, 'gothic-turret');
@@ -440,6 +441,18 @@ function deriveConicalTurret(def, out) {
           deckFloor + 3.0,
         );
       }
+    }
+
+    // Stepped conical spire roof colliders from deckFloor + 3.0 to deckFloor + 3.0 + spireHeight
+    // so clipCameraSegment clips upward camera rays before entering the hollow slate cone.
+    const spireBaseY = deckFloor + 3.0;
+    const spireTiers = Math.max(4, Math.min(8, Math.ceil(spireHeight / 1.6)));
+    const tierH = spireHeight / spireTiers;
+    for (let i = 0; i < spireTiers; i++) {
+      const midFrac = (i + 0.5) / spireTiers;
+      const tierR = radius * 1.18 * (1 - midFrac);
+      if (tierR <= 0.1) continue;
+      out.circles.push([x, north, tierR, spireBaseY + i * tierH, spireBaseY + (i + 1) * tierH]);
     }
   }
 }
@@ -1095,8 +1108,34 @@ function deriveClockAstronomyTower(def, out) {
   }
 
   // Upper belfry walkable deck at upperDeckFloor with a rectangular stairwell opening
-  // above the final flight and an inner stairwell guardrail.
+  // above the final flight, solid 32 cm slab camera colliders, and an inner stairwell guardrail.
   const lastWall = (startWall + flightCount - 1) % 4;
+  const deckThick = 0.32;
+  const slabBottom = upperDeckFloor - deckThick;
+  // Slightly lower Slab B's top bound so the final flight's top step transition
+  // clears PLAYER_RADIUS against Slab B's stairwell-facing edge while still
+  // clipping camera rays across the full 32 cm stone slab.
+  const slabBClearance = Math.min(
+    deckThick - 0.05,
+    Math.max(0.05, PLAYER_RADIUS * (risePerFlight / flightRun) - STEP_HEIGHT + 0.02),
+  );
+  const slabBTop = upperDeckFloor - slabBClearance;
+  const pushUpperDeckSlabCollider = (lx0, lx1, ln0, ln1, topY = upperDeckFloor) => {
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      (lx0 + lx1) * 0.5,
+      (ln0 + ln1) * 0.5,
+      (lx1 - lx0) * 0.5,
+      (ln1 - ln0) * 0.5,
+      slabBottom,
+      topY,
+    );
+  };
   if (lastWall === 0) {
     // Arrived at NW corner along West wall -> open strip [-innerHalf, -atriumHalf] x [-innerHalf, +atriumHalf].
     pushLocalWalkSurface(
@@ -1127,6 +1166,8 @@ function deriveClockAstronomyTower(def, out) {
       innerHalf,
       upperDeckFloor,
     );
+    pushUpperDeckSlabCollider(-atriumHalf, innerHalf, -innerHalf, innerHalf);
+    pushUpperDeckSlabCollider(-innerHalf, -atriumHalf, atriumHalf, innerHalf, slabBTop);
     pushLocalBox(
       out.boxes,
       out.obbs,
@@ -1171,6 +1212,8 @@ function deriveClockAstronomyTower(def, out) {
       innerHalf,
       upperDeckFloor,
     );
+    pushUpperDeckSlabCollider(-innerHalf, innerHalf, -innerHalf, atriumHalf);
+    pushUpperDeckSlabCollider(atriumHalf, innerHalf, atriumHalf, innerHalf, slabBTop);
     pushLocalBox(
       out.boxes,
       out.obbs,
@@ -1215,6 +1258,8 @@ function deriveClockAstronomyTower(def, out) {
       -atriumHalf,
       upperDeckFloor,
     );
+    pushUpperDeckSlabCollider(-innerHalf, atriumHalf, -innerHalf, innerHalf);
+    pushUpperDeckSlabCollider(atriumHalf, innerHalf, -innerHalf, -atriumHalf, slabBTop);
     pushLocalBox(
       out.boxes,
       out.obbs,
@@ -1259,6 +1304,8 @@ function deriveClockAstronomyTower(def, out) {
       -atriumHalf,
       upperDeckFloor,
     );
+    pushUpperDeckSlabCollider(-innerHalf, innerHalf, -atriumHalf, innerHalf);
+    pushUpperDeckSlabCollider(-innerHalf, -atriumHalf, -innerHalf, -atriumHalf, slabBTop);
     pushLocalBox(
       out.boxes,
       out.obbs,
