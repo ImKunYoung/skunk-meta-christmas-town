@@ -127,14 +127,17 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await page
       .getByRole('button', { name: 'Mic', exact: true, pressed: false })
       .waitFor({ timeout: 60_000 });
-    await page.locator('#audio-settings summary').click();
+    await openSettingsPopover(page);
     await page.waitForFunction(
       () =>
         document.querySelector('#settings-audio-toggle')?.getAttribute('aria-pressed') === 'true',
       null,
-      { timeout: 60_000 },
+      { timeout: 60_000, polling: 100 },
     );
-    await page.locator('#audio-settings summary').click();
+    await page.evaluate(() => {
+      const details = document.getElementById('audio-settings');
+      if (details) details.open = false;
+    });
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(await trackStates(page), []);
     return { page, mic, traffic, errors };
@@ -165,8 +168,13 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   assert.ok(!overlaps(micBox, leaveBox), 'mic toggle overlaps leave button');
   assert.ok(micBox.x + micBox.width <= 320.5);
   assert.ok(leaveBox.x + leaveBox.width <= 320.5);
-  if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
+  if (process.env.VOICE_SCREENSHOT) {
+    await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT, animations: 'disabled' });
+  }
 
+  // Synthetic click bypasses window pointerdown, so refresh Sol's activity before unmuting
+  // in case joining Luna under software WebGL exceeded IDLE_AFK_MS (180s).
+  await a.page.evaluate(() => window.dispatchEvent(new Event('pointerdown')));
   await a.mic.dispatchEvent('click');
   await a.page
     .getByRole('button', { name: 'Mic', exact: true, pressed: true })
@@ -2908,6 +2916,7 @@ test('private meeting spot anchors 6.2 m voice halo, hides badge and halo in Pho
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 1280, height: 720 },
+    deviceScaleFactor: process.env.CAPTURE_PRIVATE_HALO_SCREENSHOTS ? 1 : 0.25,
   });
   const page = await context.newPage();
   page.setDefaultTimeout(60_000);

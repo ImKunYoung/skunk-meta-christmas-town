@@ -22,6 +22,7 @@ import {
 import { t } from './i18n-core.js';
 import { setInlineStatusState } from './inline-status.js';
 import { createKeyboard2DSurfaceController } from './meeting-keyboard-surface.js';
+import { resolveDoc, resolveMeetingActorName } from './meeting-runtime-helpers.js';
 import {
   clientPointToVideoNormalized,
   computeVideoContentRect,
@@ -112,19 +113,6 @@ export const MEETING_SCREEN_BODY_INNER_HTML = `    <div class="meeting-screen-me
 export const MEETING_SCREEN_BODY_HTML = `  <div id="meeting-screen-body" class="meeting-screen-body" role="tabpanel" aria-labelledby="meeting-screen-toggle" data-world-wheel-ignore="true" hidden>
 ${MEETING_SCREEN_BODY_INNER_HTML}
   </div>`;
-
-function resolveDoc(...elements) {
-  for (const el of elements) {
-    if (el?.ownerDocument) return el.ownerDocument;
-  }
-  return typeof document !== 'undefined' ? document : null;
-}
-
-function resolveMeetingActorName(explicitName, actorId, others, self) {
-  if (typeof explicitName === 'string' && explicitName.trim()) return explicitName.trim();
-  if (actorId && self?.id && actorId === self.id && self.name) return self.name;
-  return (actorId && others?.get?.(actorId)?.name) || '';
-}
 
 export function mountMeetingScreenBody(
   screenBodyEl = null,

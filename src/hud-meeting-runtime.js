@@ -49,8 +49,18 @@ import {
 import { getLocale, localizeSpot, t } from './i18n-core.js';
 import { setInlineStatusState } from './inline-status.js';
 import { createKeyboard2DSurfaceController } from './meeting-keyboard-surface.js';
+import {
+  evaluateMeetingSlideFeedback,
+  hydrateMeetingMap,
+  resolveDoc,
+  resolveMeetingActorName,
+} from './meeting-runtime-helpers.js';
 import { createMeetingWatchPlayer } from './meeting-watch.js';
-import { createSlideImageLoader, sharedSlideImageLoader } from './slide-image-loader.js';
+import {
+  createSlideImageLoader,
+  resolveSlideImageLoader,
+  sharedSlideImageLoader,
+} from './slide-image-loader.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
 import { createVoiceZoneShellController } from './voice-zone-shell.js';
 
@@ -124,13 +134,6 @@ function hasRawScreenActive(rawScreen) {
   if (typeof rawScreen !== 'object') return false;
   if (Array.isArray(rawScreen.sessions)) return rawScreen.sessions.length > 0;
   return Boolean(rawScreen.active || rawScreen.sessionId || rawScreen.presenterId);
-}
-
-function resolveDoc(...elements) {
-  for (const el of elements) {
-    if (el?.ownerDocument) return el.ownerDocument;
-  }
-  return typeof document !== 'undefined' ? document : null;
 }
 
 function normalizeMeetingPresenter(entry) {
@@ -502,21 +505,13 @@ export function createPrivateZoneHudController({
   let lastTimerResetDisabled = null;
   const pollOptionMap = new Map();
   let previousPollOptionKeys = [];
-  const hasCustomImageLoaderOpts =
-    typeof getSessionToken === 'function' ||
-    typeof fetchFn === 'function' ||
-    typeof createObjectURL === 'function' ||
-    typeof revokeObjectURL === 'function';
-  const activeSlideImageLoader =
-    slideImageLoader ??
-    (hasCustomImageLoaderOpts
-      ? createSlideImageLoader({
-          getSessionToken,
-          fetchFn,
-          createObjectURL,
-          revokeObjectURL,
-        })
-      : createSlideImageLoader());
+  const activeSlideImageLoader = resolveSlideImageLoader({
+    slideImageLoader,
+    getSessionToken,
+    fetchFn,
+    createObjectURL,
+    revokeObjectURL,
+  });
 
   function clearSlideImageCache() {
     activeSlideImageLoader?.clear?.();
@@ -3243,39 +3238,11 @@ export function createPrivateZoneHudController({
   };
 }
 
-export function evaluateMeetingSlideFeedback({
-  self,
-  spot,
-  presenterId = null,
-  blockedPeers = null,
-  quietMode = false,
-}) {
-  const isNearby =
-    Boolean(self && spot) &&
-    Math.hypot(self.x - spot.x, self.north - spot.north) <= spot.radius + 4 &&
-    Math.abs(self.floor - spot.floor) <= 2.4;
-  const isPresenter = Boolean(self && presenterId && presenterId === self.id);
-  const isBlocked = Boolean(presenterId && blockedPeers?.has(presenterId));
-  const shouldPlayEffects = !isBlocked && isNearby && (isPresenter || !quietMode);
-  const shouldShowToast = !isBlocked && (isPresenter || (isNearby && !quietMode));
-  return {
-    isNearby,
-    isPresenter,
-    isBlocked,
-    shouldPlayEffects,
-    shouldShowToast,
-  };
-}
+export { evaluateMeetingSlideFeedback };
 
 function resolveMeetingSpot(packet, meetingSpots) {
   if (!packet || typeof packet.spotId !== 'string' || !packet.spotId) return null;
   return meetingSpots.find((s) => s.id === packet.spotId && s.kind === 'meeting') ?? null;
-}
-
-function resolveMeetingActorName(explicitName, actorId, others, self) {
-  return typeof explicitName === 'string' && explicitName.trim()
-    ? explicitName.trim()
-    : others?.get?.(actorId)?.name || self?.name || '';
 }
 
 function dispatchMeetingToast(title, detail, dedupeKey, { showToast, announcer, announcement }) {
@@ -3309,18 +3276,10 @@ function dispatchMeetingPacketFeedback(
     presenterId,
     others,
     self,
+    { fallbackToSelf: true },
   );
   const { title, detail, announcement } = buildToast(actorName);
   dispatchMeetingToast(title, detail, dedupeKey, { showToast, announcer, announcement });
-}
-
-function hydrateMeetingMap(targetMap, rawEntries, normalizeEntry) {
-  targetMap.clear();
-  if (!rawEntries || typeof rawEntries !== 'object') return;
-  for (const [spotId, entry] of Object.entries(rawEntries)) {
-    const normalized = normalizeEntry(entry);
-    if (normalized) targetMap.set(spotId, normalized);
-  }
 }
 
 export function applyMeetingSlidePacket(
