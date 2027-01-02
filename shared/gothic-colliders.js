@@ -12,6 +12,11 @@ import {
   regionNameFor,
   toWorldXN,
 } from './district-collider-primitives.js';
+import { PLAYER_RADIUS, STEP_HEIGHT } from './movement-constants.js';
+
+const UNDER_STAIR_MIN_TOP_MARGIN = 0.12;
+const UNDER_STAIR_CLIMB_CLEARANCE = 0.05;
+const UNDER_STAIR_MIN_HEIGHT = 0.05;
 
 export const GOTHIC_CLEARANCE = Object.freeze({
   MIN_ARCH_WIDTH: 2.2,
@@ -1349,10 +1354,52 @@ function deriveGothicStaircase(def, out) {
     );
   }
 
+  // Stepped under-flight obstacle boxes matching the rendered treads and sloped stringers.
+  // Each segment top sits strictly below floor + STEP_HEIGHT for a player climbing the stair,
+  // while segment bottoms follow the rendered underside so high-clearance sections (>= 2.0 m)
+  // remain open beneath floor + PLAYER_HEIGHT.
+  const steps = Math.max(6, Math.min(24, Math.round(run / 0.42)));
+  const segLen = run / steps;
+  const segHalfD = segLen * 0.5;
+  const absRise = Math.abs(rise);
+  const treadThick = Math.max(0.14, absRise / steps + 0.08);
+  const cosPitch = run / Math.hypot(run, rise);
+  const underThick = Math.max(treadThick, treadThick * 0.5 + 0.14 + 0.17 / cosPitch);
+  const slope = absRise / run;
+  const topMargin = Math.max(
+    UNDER_STAIR_MIN_TOP_MARGIN,
+    PLAYER_RADIUS * slope - STEP_HEIGHT + UNDER_STAIR_CLIMB_CLEARANCE,
+  );
+  const minH = Math.min(floor, topFloor);
+  for (let i = 0; i < steps; i++) {
+    const t0 = i / steps;
+    const t1 = (i + 1) / steps;
+    const yA = floor + t0 * rise;
+    const yB = floor + t1 * rise;
+    const segSurfaceLow = Math.min(yA, yB);
+    const segTop = segSurfaceLow - topMargin;
+    const segBottom = Math.max(minH, segSurfaceLow - underThick);
+    if (segTop <= segBottom || segTop <= minH + UNDER_STAIR_MIN_HEIGHT) continue;
+    const lnMid = -halfRun + (i + 0.5) * segLen;
+    pushLocalBox(
+      out.boxes,
+      out.obbs,
+      x,
+      north,
+      cosY,
+      sinY,
+      0,
+      lnMid,
+      halfW,
+      segHalfD,
+      segBottom,
+      segTop,
+    );
+  }
+
   // Solid stone balustrades along both left and right sides of the stair flight, top landing,
   // and any opt-in railed outer edges of the bottom landing.
   const railOffset = halfW + railThickness * 0.5;
-  const minH = Math.min(floor, topFloor);
   const maxH = Math.max(floor, topFloor) + railHeight;
   for (const side of [-1, 1]) {
     pushLocalBox(
