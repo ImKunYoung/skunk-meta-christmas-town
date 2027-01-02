@@ -448,6 +448,8 @@ export const MESSAGES_EN_HUD = {
     'Messages can be up to {max} characters (tabs count as 2 spaces). Remove 1 character to send.',
   'chat.textTooLong':
     'Messages can be up to {max} characters (tabs count as 2 spaces). Remove {excess} characters to send.',
+  'chat.codeBlockAria': 'Code block',
+  'chat.codeBlockLangAria': '{lang} code block',
   'chat.codeCopy': 'Copy',
   'chat.codeCopyAria': 'Copy code block',
   'chat.codeCopied': 'Copied',

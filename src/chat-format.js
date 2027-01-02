@@ -5,7 +5,12 @@ import {
   QUICK_REACTION_EMOJIS,
   summarizeVisibleReactions,
 } from '../shared/chat-reactions.js';
-import { CHAT_MAX_LINES, validateChatText } from '../shared/chat-validation.js';
+import {
+  CHAT_CHAR_COUNTER_THRESHOLD,
+  CHAT_LINE_COUNTER_THRESHOLD,
+  CHAT_MAX_LINES,
+  validateChatText,
+} from '../shared/chat-validation.js';
 import { parseInviteSearch } from '../shared/invite.js';
 import { parseRoomSearch } from '../shared/rooms.js';
 import { syncToggleButton } from './audio-check-ui.js';
@@ -555,6 +560,14 @@ function appendTextWithBreaks(parent, value, doc) {
   }
 }
 
+function formatCodeBlockAria(lang, t) {
+  const cleanLang = typeof lang === 'string' ? lang.trim() : '';
+  if (typeof t === 'function') {
+    return cleanLang ? t('chat.codeBlockLangAria', { lang: cleanLang }) : t('chat.codeBlockAria');
+  }
+  return cleanLang ? `${cleanLang} code block` : 'Code block';
+}
+
 function renderCodeBlockToken(tok, doc, options = {}) {
   const { t = null, announcer = null, writeClipboard = null } = options;
   const container = doc.createElement('div');
@@ -623,6 +636,9 @@ function renderCodeBlockToken(tok, doc, options = {}) {
 
   const pre = doc.createElement('pre');
   pre.className = 'chat-code-pre';
+  pre.setAttribute('tabindex', '0');
+  pre.setAttribute('role', 'region');
+  pre.setAttribute('aria-label', formatCodeBlockAria(tok.lang, t));
   const code = doc.createElement('code');
   code.className = 'chat-code-content';
 
@@ -2013,6 +2029,13 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   for (const cancelBtn of chatLog.querySelectorAll('.chat-delete-cancel-btn')) {
     cancelBtn.textContent = t('chat.deleteCancel');
   }
+  for (const pre of chatLog.querySelectorAll('.chat-code-pre')) {
+    const lang =
+      pre.closest?.('.chat-code-block')?.dataset?.codeLang ??
+      pre.parentNode?.dataset?.codeLang ??
+      '';
+    pre.setAttribute('aria-label', formatCodeBlockAria(lang, t));
+  }
   for (const copyBtn of chatLog.querySelectorAll('.chat-code-copy')) {
     const copied = copyBtn.dataset?.copied === 'true';
     copyBtn.textContent = t(copied ? 'chat.codeCopied' : 'chat.codeCopy');
@@ -2023,6 +2046,87 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
     const extraLines = Number(toggleBtn.dataset?.extraLines ?? 0);
     toggleBtn.textContent = formatCodeToggleLabel(expanded, extraLines, t);
   }
+}
+
+function toggleElementClass(el, className, active) {
+  if (!el?.classList) return;
+  if (typeof el.classList.toggle === 'function') {
+    el.classList.toggle(className, active);
+  } else if (active) {
+    el.classList.add(className);
+  } else {
+    el.classList.remove(className);
+  }
+}
+
+export function syncChatComposerBudget({
+  chatInput,
+  chatCharCount,
+  t,
+  announcer = null,
+  previousState = 'normal',
+  announce = false,
+  maxLength = CHAT_MAX_LENGTH,
+  maxLines = CHAT_MAX_LINES,
+} = {}) {
+  if (!chatInput) return previousState;
+  const resolvedMaxLength = Number(chatInput.getAttribute?.('maxlength')) || maxLength;
+  const validation = validateChatText(chatInput.value, {
+    maxLength: resolvedMaxLength,
+    maxLines,
+  });
+  const isOverChars = validation.charCount > validation.maxLength;
+  const isOverLines = validation.lineCount > validation.maxLines;
+  const isOverLimit = isOverChars || isOverLines;
+  toggleElementClass(chatInput, 'is-over-limit', isOverLimit);
+  if (isOverLimit) {
+    chatInput.setAttribute?.('aria-invalid', 'true');
+  } else if (chatInput.getAttribute?.('aria-invalid') === 'true') {
+    chatInput.removeAttribute?.('aria-invalid');
+  }
+  if (!chatCharCount) return isOverLimit ? 'over' : 'normal';
+
+  const showLines = validation.lineCount >= CHAT_LINE_COUNTER_THRESHOLD || isOverLines;
+  const showChars = validation.charCount > CHAT_CHAR_COUNTER_THRESHOLD || isOverChars;
+  let nextState = 'normal';
+
+  if (showLines || showChars) {
+    const isNearChars = validation.charCount >= validation.maxLength - 50;
+    const isNearLines = validation.lineCount >= validation.maxLines - 1;
+    const isNear = !isOverLimit && (isNearChars || isNearLines);
+    nextState = isOverLimit ? 'over' : isNear ? 'near' : 'counting';
+    const budgetText = showLines
+      ? t('chat.composerBudget', {
+          lines: validation.lineCount,
+          maxLines: validation.maxLines,
+          count: validation.charCount,
+          max: validation.maxLength,
+        })
+      : t('chat.charCount', { count: validation.charCount, max: validation.maxLength });
+    chatCharCount.hidden = false;
+    chatCharCount.textContent = budgetText;
+    toggleElementClass(chatCharCount, 'is-near-limit', isNear);
+    toggleElementClass(chatCharCount, 'is-over-limit', isOverLimit);
+    if (chatInput.getAttribute?.('aria-describedby') !== 'chat-char-count') {
+      chatInput.setAttribute?.('aria-describedby', 'chat-char-count');
+    }
+    if (announce && nextState !== previousState) {
+      const announceText = isOverLimit
+        ? formatChatValidationError(validation, t) || budgetText
+        : budgetText;
+      announcer?.announcePolite?.(announceText, { dedupeKey: 'chat-composer-budget' });
+    }
+  } else {
+    chatCharCount.hidden = true;
+    chatCharCount.textContent = '';
+    chatCharCount.classList?.remove?.('is-near-limit', 'is-over-limit');
+    if (chatInput.getAttribute?.('aria-describedby') === 'chat-char-count') {
+      chatInput.removeAttribute?.('aria-describedby');
+    }
+    announcer?.resetKey?.('chat-composer-budget');
+  }
+
+  return nextState;
 }
 
 export const CHAT_SCROLL_BOTTOM_THRESHOLD = 24;

@@ -442,6 +442,10 @@
   tab-size: 2;
   white-space: pre;
 }
+.chat-code-pre:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: -2px;
+}
 .chat-code-content {
   font-family: inherit;
   display: block;
@@ -472,6 +476,10 @@
 .chat-code-toggle:focus-visible {
   background: #3b304a4d;
   color: #ecdcff;
+}
+.chat-code-toggle:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: -2px;
 }
 @media (pointer: coarse) {
   .chat-reply-btn {

@@ -100,8 +100,6 @@ import {
 } from './chat-channels.js';
 import {
   buildMentionNames,
-  CHAT_CHAR_COUNTER_THRESHOLD,
-  CHAT_LINE_COUNTER_THRESHOLD,
   CHAT_MAX_LENGTH,
   CHAT_MAX_LINES,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
@@ -119,6 +117,7 @@ import {
   setChatEditError,
   shouldAutoScrollChat,
   syncAutoGrowTextarea,
+  syncChatComposerBudget,
   syncChatLineReactions,
   tokenizeChatText,
   validateChatText,
@@ -3093,6 +3092,9 @@ export function createHudSession(bridge) {
     syncChatTabBadges();
     updateChatJumpLatest();
     renderChatTyping({ announce: false });
+    if (typeof syncChatComposerUi === 'function') {
+      syncChatComposerUi();
+    }
     if (typeof outbox !== 'undefined') {
       outbox.refreshLocale();
     } else if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
@@ -8240,48 +8242,24 @@ export function createHudSession(bridge) {
     lastTypingSentAt = -Infinity;
   }
 
-  function syncChatComposerUi() {
+  let chatComposerBudgetState = 'normal';
+
+  function syncChatComposerUi({ announce = false } = {}) {
     syncAutoGrowTextarea(chatInput);
-    const maxLength = Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
-    const validation = validateChatText(chatInput.value, {
-      maxLength,
+    chatComposerBudgetState = syncChatComposerBudget({
+      chatInput,
+      chatCharCount,
+      t,
+      announcer,
+      previousState: chatComposerBudgetState,
+      announce,
+      maxLength: CHAT_MAX_LENGTH,
       maxLines: CHAT_MAX_LINES,
     });
-    const isOverChars = validation.charCount > validation.maxLength;
-    const isOverLines = validation.lineCount > validation.maxLines;
-    const isOverLimit = isOverChars || isOverLines;
-    chatInput.classList.toggle('is-over-limit', isOverLimit);
-    if (isOverLimit) {
-      chatInput.setAttribute('aria-invalid', 'true');
-    } else if (chatInput.getAttribute('aria-invalid') === 'true') {
-      chatInput.removeAttribute('aria-invalid');
-    }
-    if (!chatCharCount) return;
-    const showLines = validation.lineCount >= CHAT_LINE_COUNTER_THRESHOLD || isOverLines;
-    const showChars = validation.charCount > CHAT_CHAR_COUNTER_THRESHOLD || isOverChars;
-    if (showLines || showChars) {
-      const isNearChars = validation.charCount >= validation.maxLength - 50;
-      const isNearLines = validation.lineCount >= validation.maxLines - 1;
-      chatCharCount.hidden = false;
-      chatCharCount.textContent = showLines
-        ? t('chat.composerBudget', {
-            lines: validation.lineCount,
-            maxLines: validation.maxLines,
-            count: validation.charCount,
-            max: validation.maxLength,
-          })
-        : t('chat.charCount', { count: validation.charCount, max: validation.maxLength });
-      chatCharCount.classList.toggle('is-near-limit', !isOverLimit && (isNearChars || isNearLines));
-      chatCharCount.classList.toggle('is-over-limit', isOverLimit);
-    } else {
-      chatCharCount.hidden = true;
-      chatCharCount.textContent = '';
-      chatCharCount.classList.remove('is-near-limit', 'is-over-limit');
-    }
   }
 
   function handleLocalChatInput() {
-    syncChatComposerUi();
+    syncChatComposerUi({ announce: true });
     if (isChatComposerBlocked()) {
       stopLocalTyping({ send: true });
       return;
@@ -12253,7 +12231,7 @@ export function createHudSession(bridge) {
   });
   chatInput.addEventListener('compositionend', () => {
     chatInputComposing = false;
-    syncChatComposerUi();
+    syncChatComposerUi({ announce: true });
     updateMentionAutocomplete();
   });
   chatInput.addEventListener('input', (event) => {
