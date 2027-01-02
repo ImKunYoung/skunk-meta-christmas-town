@@ -9,7 +9,9 @@ import {
   computeBloomSkyDrift,
   computePngRoiColorDrift,
   DEFAULT_PHOTOMETRIC_BUDGETS,
+  DEFAULT_PHOTOMETRIC_DRIFT_BUDGETS,
   diffMetricReports,
+  evaluatePhotometricDrift,
   evaluateSuiteBudgets,
   formatMetricDiff,
   formatMetricSummary,
@@ -158,6 +160,34 @@ export const LIGHTING_VIEWS = Object.freeze([
     bloom: true,
     checkSkyBanding: true,
   }),
+  Object.freeze({
+    name: 'landmark-marigold-bridge',
+    category: 'landmark',
+    query: '?x=0&z=12&floor=0&yaw=0',
+    bloom: true,
+    checkSkyBanding: true,
+  }),
+  Object.freeze({
+    name: 'landmark-cafe-marigold',
+    category: 'landmark',
+    query: '?x=-47.5&z=68&floor=2.7&yaw=-2.9679',
+    bloom: true,
+    checkSkyBanding: true,
+  }),
+  Object.freeze({
+    name: 'landmark-estacion-central',
+    category: 'landmark',
+    query: '?x=112&z=114&floor=2.7&yaw=0.3029',
+    bloom: true,
+    checkSkyBanding: true,
+  }),
+  Object.freeze({
+    name: 'corridor-alebrije-trail',
+    category: 'corridor',
+    query: '?x=-120.46&z=245.72&floor=8.85&yaw=-0.0944',
+    bloom: true,
+    checkSkyBanding: true,
+  }),
 ]);
 
 export function parseCliArgs(argv = process.argv.slice(2)) {
@@ -172,9 +202,18 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
   });
 }
 
-export function shouldFailLightingCapture({ assertBudgets = true, evaluation, errors = [] } = {}) {
+export function shouldFailLightingCapture({
+  assertBudgets = true,
+  evaluation,
+  driftEvaluation = null,
+  errors = [],
+} = {}) {
   if (!assertBudgets) return false;
-  return !evaluation?.passed || (Array.isArray(errors) && errors.length > 0);
+  return (
+    !evaluation?.passed ||
+    (driftEvaluation !== null && !driftEvaluation.passed) ||
+    (Array.isArray(errors) && errors.length > 0)
+  );
 }
 
 async function keepVisitorActive(page) {
@@ -609,6 +648,20 @@ export async function runLightingCapture(options = {}) {
   const evaluation = evaluateSuiteBudgets(report, DEFAULT_PHOTOMETRIC_BUDGETS);
   report.evaluation = evaluation;
 
+  let diff = null;
+  let driftEvaluation = null;
+  if (baselineDir) {
+    const baselineReport = await readBaselineMetrics(baselineDir);
+    diff = diffMetricReports(report, baselineReport);
+    driftEvaluation = evaluatePhotometricDrift(diff, DEFAULT_PHOTOMETRIC_DRIFT_BUDGETS);
+    report.baselineDiff = {
+      baselineDir,
+      budgets: DEFAULT_PHOTOMETRIC_DRIFT_BUDGETS,
+      diff,
+      evaluation: driftEvaluation,
+    };
+  }
+
   const metricsPath = joinPath(outDir, 'metrics.json');
   await writeFile(metricsPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
 
@@ -622,19 +675,24 @@ export async function runLightingCapture(options = {}) {
     }
   }
 
-  let diff = null;
-  if (baselineDir) {
-    const baselineReport = await readBaselineMetrics(baselineDir);
-    diff = diffMetricReports(report, baselineReport);
+  if (diff) {
     console.log('');
     console.log(formatMetricDiff(diff));
+    if (driftEvaluation && !driftEvaluation.passed) {
+      console.error(
+        `Photometric baseline drift failed (${driftEvaluation.violations.length} violation(s)):`,
+      );
+      for (const violation of driftEvaluation.violations) {
+        console.error(`  - ${violation.message}`);
+      }
+    }
   }
 
-  if (shouldFailLightingCapture({ assertBudgets, evaluation, errors })) {
+  if (shouldFailLightingCapture({ assertBudgets, evaluation, driftEvaluation, errors })) {
     process.exitCode = 1;
   }
 
-  return { outDir, metricsPath, report, evaluation, diff };
+  return { outDir, metricsPath, report, evaluation, diff, driftEvaluation };
 }
 
 async function main() {

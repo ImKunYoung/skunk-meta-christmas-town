@@ -745,6 +745,7 @@ test('close-up harness covers multi-angle standable viewpoints for ramps, benche
 
   for (const category of [
     'ramp',
+    'aqueduct',
     'bench',
     'hearth',
     'bridge',
@@ -754,6 +755,17 @@ test('close-up harness covers multi-angle standable viewpoints for ramps, benche
     assert.ok(
       (countsByCategory[category] ?? 0) >= 2,
       `expected >= 2 close-up angles for "${category}", got ${countsByCategory[category] ?? 0}`,
+    );
+  }
+
+  for (const requiredCableRamp of [
+    'ramp-cable-crown-east',
+    'ramp-cable-mirador-estrellas',
+    'ramp-cable-sala-mirador',
+  ]) {
+    assert.ok(
+      CLOSEUP_VIEWS.some((v) => v.name === requiredCableRamp && v.category === 'ramp'),
+      `expected remote cable-car boarding ramp close-up "${requiredCableRamp}"`,
     );
   }
 

@@ -31,6 +31,36 @@ export const CLOSEUP_VIEWS = Object.freeze([
     query: '?x=105.9&z=108&floor=6.55&yaw=3.1416',
   }),
   Object.freeze({
+    name: 'ramp-cable-crown-east',
+    category: 'ramp',
+    query: '?x=-5.5&z=155&floor=8.1&yaw=-1.8539',
+  }),
+  Object.freeze({
+    name: 'ramp-cable-mirador-estrellas',
+    category: 'ramp',
+    query: '?x=10.5&z=466.55&floor=18.9&yaw=-1.5708',
+  }),
+  Object.freeze({
+    name: 'ramp-cable-sala-mirador',
+    category: 'ramp',
+    query: '?x=176.5&z=182&floor=8.1&yaw=-1.5708',
+  }),
+  Object.freeze({
+    name: 'aqueduct-marigold-piers',
+    category: 'aqueduct',
+    query: '?x=-20&z=34&floor=-3.6&yaw=2.45',
+  }),
+  Object.freeze({
+    name: 'aqueduct-belfry-piers',
+    category: 'aqueduct',
+    query: '?x=59&z=98&floor=-3.6&yaw=-1.5708',
+  }),
+  Object.freeze({
+    name: 'aqueduct-crown-piers',
+    category: 'aqueduct',
+    query: '?x=0&z=190&floor=-3.6&yaw=3.1416',
+  }),
+  Object.freeze({
     name: 'bench-hillside-front',
     category: 'bench',
     query: '?x=-73.1&z=41.6&floor=-3.6&yaw=-1.079',
@@ -209,6 +239,7 @@ export async function captureCloseupView(
           baselineDir,
           diffDir,
           channelTolerance,
+          allowMissingBaseline: true,
         })
       : null;
 
@@ -221,7 +252,11 @@ export async function captureCloseupView(
       diff: diffSummary,
     };
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
-    const diffNote = diffSummary ? ` [diff ${(diffSummary.changedRatio * 100).toFixed(2)}%]` : '';
+    const diffNote = diffSummary
+      ? diffSummary.missingBaseline
+        ? ' [no baseline]'
+        : ` [diff ${(diffSummary.changedRatio * 100).toFixed(2)}%]`
+      : '';
     const frameNote = frame.valid ? '' : ` [FRAME INVALID: ${frame.reasons.join('; ')}]`;
     console.log(`  captured ${view.name} (${elapsed}s)${diffNote}${frameNote}`);
     return entry;

@@ -217,6 +217,34 @@ export async function createAuditContext(
       } catch {
         // Ignore unavailable storage.
       }
+      if (
+        typeof document !== 'undefined' &&
+        typeof document.addEventListener === 'function' &&
+        typeof MutationObserver === 'function'
+      ) {
+        const hideSoloBanner = () => {
+          const banner = document.getElementById('solo-welcome-banner');
+          if (banner && !banner.hidden) {
+            banner.hidden = true;
+          }
+        };
+        const attachObserver = () => {
+          hideSoloBanner();
+          if (!document.body) return;
+          const observer = new MutationObserver(hideSoloBanner);
+          observer.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['hidden'],
+          });
+        };
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', attachObserver, { once: true });
+        } else {
+          attachObserver();
+        }
+      }
     },
     [
       GRAPHICS_STORAGE_KEYS.preset,
@@ -345,9 +373,27 @@ export async function diffAndWriteBaselinePng({
   baselineBytes,
   diffDir = null,
   channelTolerance = 2,
+  allowMissingBaseline = false,
 }) {
-  const resolvedBaselineBytes =
-    baselineBytes ?? (await readFile(joinPath(baselineDir, `${name}.png`)));
+  let resolvedBaselineBytes = baselineBytes;
+  if (!resolvedBaselineBytes) {
+    try {
+      resolvedBaselineBytes = await readFile(joinPath(baselineDir, `${name}.png`));
+    } catch (error) {
+      if (allowMissingBaseline && error?.code === 'ENOENT') {
+        return {
+          missingBaseline: true,
+          changedPixels: 0,
+          totalPixels: 0,
+          changedRatio: 0,
+          maxChannelDelta: 0,
+          meanAbsoluteError: 0,
+          diffFile: null,
+        };
+      }
+      throw error;
+    }
+  }
   const diff = diffPngBuffers(currentBytes, resolvedBaselineBytes, {
     channelTolerance,
     emitDiffPng: Boolean(diffDir),

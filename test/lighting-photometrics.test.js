@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import * as THREE from 'three';
 import { canStand, floorAt, regionAt } from '../shared/navigation.js';
 import { isEnclosedLocation } from '../shared/navigation-shared.js';
-import { BASELINE_ATMOSPHERE } from '../src/atmosphere-presets.js';
+import {
+  BASELINE_ATMOSPHERE,
+  resolveZoneAtmospherePreset,
+  ZONE_ATMOSPHERE_PRESET_KEYS,
+} from '../src/atmosphere-presets.js';
 import { createMoodAtmosphereController, INTERIOR_ZONE_FILL } from '../src/city-batching.js';
 import { BLOOM_CONFIG } from '../src/world.js';
 import {
@@ -22,9 +27,11 @@ import {
   computePngRoiColorDrift,
   computeRoiColorDrift,
   DEFAULT_PHOTOMETRIC_BUDGETS,
+  DEFAULT_PHOTOMETRIC_DRIFT_BUDGETS,
   DEFAULT_UI_ROI_COLOR_DRIFT_BUDGET,
   decodePng,
   diffMetricReports,
+  evaluatePhotometricDrift,
   evaluateSuiteBudgets,
   evaluateViewBudgets,
   formatMetricDiff,
@@ -398,6 +405,69 @@ test('shouldFailLightingCapture gates exit status on runtime errors and photomet
     shouldFailLightingCapture({ assertBudgets: false, evaluation: failingEval, errors: [] }),
     false,
   );
+
+  // Photometric baseline drift failure gates exit status unless --no-assert is set
+  const failingDrift = {
+    passed: false,
+    violations: [{ view: 'landmark-plaza-bloom-on', metric: 'meanLuminanceDelta' }],
+  };
+  assert.equal(
+    shouldFailLightingCapture({
+      assertBudgets: true,
+      evaluation: passingEval,
+      driftEvaluation: failingDrift,
+      errors: [],
+    }),
+    true,
+  );
+  assert.equal(
+    shouldFailLightingCapture({
+      assertBudgets: false,
+      evaluation: passingEval,
+      driftEvaluation: failingDrift,
+      errors: [],
+    }),
+    false,
+  );
+});
+
+test('evaluatePhotometricDrift gates mean/sky luminance shifts, crushed/clipped regressions, and bloom/UI drift', () => {
+  const baseMetrics = analyzeRgba(makeSolidRgba(10, 10, 80, 80, 80), 10, 10);
+  const shiftedMetrics = analyzeRgba(makeSolidRgba(10, 10, 100, 100, 100), 10, 10);
+
+  const baselineReport = {
+    views: { 'landmark-plaza-bloom-on': { metrics: baseMetrics } },
+    bloomPair: { drift: { absRatio: 0.01, signedRatio: 0.01 } },
+    uiBloomPair: { drift: { meanChannelDrift: 0.01 } },
+  };
+  const cleanCurrent = {
+    views: { 'landmark-plaza-bloom-on': { metrics: baseMetrics } },
+    bloomPair: { drift: { absRatio: 0.015, signedRatio: 0.015 } },
+    uiBloomPair: { drift: { meanChannelDrift: 0.015 } },
+  };
+  const cleanEval = evaluatePhotometricDrift(
+    diffMetricReports(cleanCurrent, baselineReport),
+    DEFAULT_PHOTOMETRIC_DRIFT_BUDGETS,
+  );
+  assert.equal(cleanEval.passed, true);
+  assert.deepEqual(cleanEval.violations, []);
+
+  const regressedCurrent = {
+    views: { 'landmark-plaza-bloom-on': { metrics: shiftedMetrics } },
+    bloomPair: { drift: { absRatio: 0.06, signedRatio: 0.06 } },
+    uiBloomPair: { drift: { meanChannelDrift: 0.06 } },
+  };
+  const regressedEval = evaluatePhotometricDrift(
+    diffMetricReports(regressedCurrent, baselineReport),
+    DEFAULT_PHOTOMETRIC_DRIFT_BUDGETS,
+  );
+  assert.equal(regressedEval.passed, false);
+  const metrics = regressedEval.violations.map((v) => v.metric);
+  assert.ok(metrics.includes('meanLuminanceDelta'));
+  assert.ok(metrics.includes('p50LuminanceDelta'));
+  assert.ok(metrics.includes('top20MeanLuminanceDelta'));
+  assert.ok(metrics.includes('bloomSkyDriftDelta'));
+  assert.ok(metrics.includes('uiRoiColorDriftDelta'));
 });
 
 test('computeRoiColorDrift and computePngRoiColorDrift isolate ROI changes and validate bounds', () => {
@@ -547,9 +617,9 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
     assert.ok(names.includes(existingName), `missing baseline view ${existingName}`);
   }
 
-  // The 6 original primary views + 2 Gothic Castle primary views + 1 hardware-shader alley view + 2 Wizarding Village primary views trigger full-page navigations.
+  // The 6 original primary views + 2 Gothic Castle + 1 hardware-shader alley + 2 Wizarding Village + 4 district preset views trigger full-page navigations.
   const primaryViews = LIGHTING_VIEWS.filter((view) => !view.pairedFrom);
-  assert.equal(primaryViews.length, 11);
+  assert.equal(primaryViews.length, 15);
 
   const alleyHwShaders = LIGHTING_VIEWS.find((view) => view.name === 'alley-lower-city-hw-shaders');
   assert.ok(alleyHwShaders, 'missing hardware-shader alley-lower-city lighting view');
@@ -590,7 +660,12 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
     gothicInterior,
     wizardingHighStreet,
     wizardingSquare,
+    LIGHTING_VIEWS.find((v) => v.name === 'landmark-marigold-bridge'),
+    LIGHTING_VIEWS.find((v) => v.name === 'landmark-cafe-marigold'),
+    LIGHTING_VIEWS.find((v) => v.name === 'landmark-estacion-central'),
+    LIGHTING_VIEWS.find((v) => v.name === 'corridor-alebrije-trail'),
   ]) {
+    assert.ok(view, 'expected lighting view to exist');
     const params = new URLSearchParams(view.query);
     const x = Number(params.get('x'));
     const north = Number(params.get('z'));
@@ -618,6 +693,50 @@ test('LIGHTING_VIEWS preserves the 7 existing views and pairs 3D UI and Low-pres
   assert.ok(UI_OVERLAY_ROI.width > 0 && UI_OVERLAY_ROI.height > 0);
   assert.ok(UI_OVERLAY_ROI.x + UI_OVERLAY_ROI.width <= VIEWPORT.width);
   assert.ok(UI_OVERLAY_ROI.y + UI_OVERLAY_ROI.height <= VIEWPORT.height);
+});
+
+test('LIGHTING_VIEWS resolves via resolveZoneAtmospherePreset to all 13 of 13 ZONE_ATMOSPHERE_PRESETS', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const spotsById = new Map((district.spots ?? []).map((spot) => [spot.id, spot]));
+  const coveredPresets = new Set();
+
+  for (const view of LIGHTING_VIEWS) {
+    const params = new URLSearchParams(view.query);
+    let x;
+    let north;
+    let floor;
+    let spotKind = '';
+    if (params.has('spot')) {
+      const spot = spotsById.get(params.get('spot'));
+      assert.ok(spot, `Unknown spot "${params.get('spot')}" in lighting view "${view.name}"`);
+      x = spot.x;
+      north = spot.north;
+      floor = spot.floor;
+      spotKind = spot.kind ?? '';
+    } else {
+      x = Number(params.get('x'));
+      north = Number(params.get('z'));
+      floor = Number(params.get('floor'));
+    }
+    const region = regionAt(x, north, floor);
+    const preset = resolveZoneAtmospherePreset({
+      regionName: region?.[0] ?? '',
+      spotKind,
+      floor,
+    });
+    coveredPresets.add(preset);
+  }
+
+  assert.equal(ZONE_ATMOSPHERE_PRESET_KEYS.length, 13);
+  for (const presetKey of ZONE_ATMOSPHERE_PRESET_KEYS) {
+    assert.ok(
+      coveredPresets.has(presetKey),
+      `LIGHTING_VIEWS is missing atmosphere preset "${presetKey}" (covered: ${[...coveredPresets].sort().join(', ')})`,
+    );
+  }
+  assert.equal(coveredPresets.size, ZONE_ATMOSPHERE_PRESET_KEYS.length);
 });
 
 test('dark-zone and interior fill lighting lifts shadowed bounce while preserving zoneFill = 0 landmarks', () => {

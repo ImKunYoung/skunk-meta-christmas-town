@@ -379,6 +379,46 @@ test('AGENTS.md and README.md stay in parity with coco.yml verify commands and b
     /- name: Upload closeup artifacts\n\s+if: always\(\) && matrix\.name == 'browser-closeups'/,
     'Expected browser-closeups artifact upload on every run or failure',
   );
+  assert.match(
+    browserTestsJob,
+    /- name: Upload lighting capture artifacts\n\s+if: always\(\) && matrix\.name == 'browser-lighting-capture'/,
+    'Expected browser-lighting-capture artifact upload on every run or failure',
+  );
+  assert.match(
+    browserTestsJob,
+    /permissions:\n\s+contents: read/,
+    'Expected browser-tests job to retain read-only contents permission',
+  );
+  assert.match(
+    browserTestsJob,
+    /- name: Restore visual baseline cache[\s\S]*?uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6\.1\.0[\s\S]*?visual-baseline-\$\{\{ runner\.os \}\}-\$\{\{ matrix\.name \}\}-pw-\$\{\{ steps\.playwright-version\.outputs\.version \}\}-/,
+    'Expected PR visual baseline restore cache keyed by Playwright version',
+  );
+  assert.match(
+    browserTestsJob,
+    /- name: Save visual baseline cache[\s\S]*?github\.event_name == 'push' &&[\s\S]*?github\.ref == 'refs\/heads\/main'[\s\S]*?uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6\.1\.0[\s\S]*?visual-baseline-\$\{\{ runner\.os \}\}-\$\{\{ matrix\.name \}\}-pw-\$\{\{ steps\.playwright-version\.outputs\.version \}\}-/,
+    'Expected main-branch visual baseline save cache keyed by Playwright version',
+  );
+  assert.match(
+    browserTestsJob,
+    /node test\/browser\/visual-audit\.js --out "\$\{EVIDENCE_DIR\}" --baseline "\$\{BASELINE_DIR\}" --max-diff-ratio 0\.03 --channel-tolerance 4/,
+    'Expected PR visual-audit to run with --baseline, --max-diff-ratio, and --channel-tolerance',
+  );
+  assert.match(
+    browserTestsJob,
+    /node test\/browser\/geometry-closeups\.js --out "\$\{EVIDENCE_DIR\}" --baseline "\$\{BASELINE_DIR\}" --max-diff-ratio 0\.03 --channel-tolerance 4/,
+    'Expected PR geometry-closeups to run with --baseline, --max-diff-ratio, and --channel-tolerance',
+  );
+  assert.match(
+    browserTestsJob,
+    /node test\/browser\/lighting-capture\.js --out "\$\{EVIDENCE_DIR\}" --baseline "\$\{BASELINE_DIR\}"/,
+    'Expected PR lighting-capture to run with --baseline',
+  );
+  assert.match(
+    browserTestsJob,
+    />> "\$GITHUB_STEP_SUMMARY"/,
+    'Expected browser-tests to warn in $GITHUB_STEP_SUMMARY when no main baseline cache exists',
+  );
   for (const leg of matrixLegs) {
     assert.match(
       agentsDoc,

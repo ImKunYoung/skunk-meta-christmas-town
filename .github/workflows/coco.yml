@@ -137,13 +137,99 @@ jobs:
       - name: Install Chromium system dependencies
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx playwright-core install-deps chromium
+      - name: Restore visual baseline cache
+        id: visual-baseline-cache
+        if: >-
+          github.event_name == 'pull_request' &&
+          (matrix.name == 'browser-visual-audit' || matrix.name == 'browser-closeups' || matrix.name == 'browser-lighting-capture')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/visual-baseline-${{ matrix.name }}
+          key: visual-baseline-${{ runner.os }}-${{ matrix.name }}-pw-${{ steps.playwright-version.outputs.version }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: |
+            visual-baseline-${{ runner.os }}-${{ matrix.name }}-pw-${{ steps.playwright-version.outputs.version }}-
       - name: Run ${{ matrix.name }} verification suite
+        shell: bash
         env:
           EVIDENCE_DIR: ${{ runner.temp }}/artifacts-${{ matrix.name }}
           VOICE_SCREENSHOT: ${{ runner.temp }}/artifacts-${{ matrix.name }}/voice-mobile.png
+          BASELINE_DIR: ${{ runner.temp }}/visual-baseline-${{ matrix.name }}
+          BASELINE_CACHE_KEY: ${{ steps.visual-baseline-cache.outputs.cache-matched-key }}
+          MATRIX_NAME: ${{ matrix.name }}
+          PLAYWRIGHT_VERSION: ${{ steps.playwright-version.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          mkdir -p "${{ runner.temp }}/artifacts-${{ matrix.name }}"
-          ${{ matrix.command }}
+          set -euo pipefail
+          mkdir -p "${EVIDENCE_DIR}"
+          if [[ "$EVENT_NAME" == "pull_request" && ( "$MATRIX_NAME" == "browser-visual-audit" || "$MATRIX_NAME" == "browser-closeups" || "$MATRIX_NAME" == "browser-lighting-capture" ) ]]; then
+            has_baseline=false
+            if [[ -n "$BASELINE_CACHE_KEY" && -d "$BASELINE_DIR" ]]; then
+              if [[ "$MATRIX_NAME" == "browser-lighting-capture" && -f "${BASELINE_DIR}/metrics.json" ]]; then
+                has_baseline=true
+              elif [[ "$MATRIX_NAME" != "browser-lighting-capture" ]] && compgen -G "${BASELINE_DIR}/*.png" >/dev/null; then
+                has_baseline=true
+              fi
+            fi
+            if [[ "$has_baseline" == "true" ]]; then
+              printf 'Diffing %s against main baseline cache (%s)\n' "$MATRIX_NAME" "$BASELINE_CACHE_KEY"
+              case "$MATRIX_NAME" in
+                browser-visual-audit)
+                  node test/browser/visual-audit.js --out "${EVIDENCE_DIR}" --baseline "${BASELINE_DIR}" --max-diff-ratio 0.03 --channel-tolerance 4
+                  ;;
+                browser-closeups)
+                  node test/browser/geometry-closeups.js --out "${EVIDENCE_DIR}" --baseline "${BASELINE_DIR}" --max-diff-ratio 0.03 --channel-tolerance 4
+                  ;;
+                browser-lighting-capture)
+                  node test/browser/lighting-capture.js --out "${EVIDENCE_DIR}" --baseline "${BASELINE_DIR}"
+                  ;;
+              esac
+            else
+              printf '::warning::No prior main visual baseline cache found for %s (Playwright Chromium %s); skipping baseline diffing.\n' "$MATRIX_NAME" "$PLAYWRIGHT_VERSION"
+              {
+                echo "### Visual baseline diff skipped (${MATRIX_NAME})"
+                echo ""
+                echo "- **Warning**: No prior \`main\` visual baseline cache exists for \`${MATRIX_NAME}\` on Playwright Chromium \`${PLAYWRIGHT_VERSION}\` (for example, right after a Playwright Chromium upgrade)."
+                echo "- **Action**: Baseline pixel/photometric diffing was skipped for this run; frame integrity and photometric budgets were still enforced."
+              } >> "$GITHUB_STEP_SUMMARY"
+              case "$MATRIX_NAME" in
+                browser-visual-audit)
+                  node test/browser/visual-audit.js --out "${EVIDENCE_DIR}"
+                  ;;
+                browser-closeups)
+                  node test/browser/geometry-closeups.js --out "${EVIDENCE_DIR}"
+                  ;;
+                browser-lighting-capture)
+                  node test/browser/lighting-capture.js --out "${EVIDENCE_DIR}"
+                  ;;
+              esac
+            fi
+          else
+            ${{ matrix.command }}
+          fi
+      - name: Stage visual baseline bundle for main cache
+        if: >-
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          (matrix.name == 'browser-visual-audit' || matrix.name == 'browser-closeups' || matrix.name == 'browser-lighting-capture')
+        shell: bash
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/artifacts-${{ matrix.name }}
+          BASELINE_DIR: ${{ runner.temp }}/visual-baseline-${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          rm -rf "${BASELINE_DIR}"
+          mkdir -p "${BASELINE_DIR}"
+          cp -a "${EVIDENCE_DIR}/." "${BASELINE_DIR}/"
+          rm -rf "${BASELINE_DIR}/diffs"
+      - name: Save visual baseline cache
+        if: >-
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          (matrix.name == 'browser-visual-audit' || matrix.name == 'browser-closeups' || matrix.name == 'browser-lighting-capture')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/visual-baseline-${{ matrix.name }}
+          key: visual-baseline-${{ runner.os }}-${{ matrix.name }}-pw-${{ steps.playwright-version.outputs.version }}-${{ github.sha }}-${{ github.run_id }}
       - name: Upload visual audit artifacts
         if: always() && matrix.name == 'browser-visual-audit'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -160,8 +246,16 @@ jobs:
           path: ${{ runner.temp }}/artifacts-${{ matrix.name }}
           retention-days: 7
           if-no-files-found: ignore
+      - name: Upload lighting capture artifacts
+        if: always() && matrix.name == 'browser-lighting-capture'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-lighting-capture-${{ github.sha }}
+          path: ${{ runner.temp }}/artifacts-${{ matrix.name }}
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload failure screenshots
-        if: failure() && matrix.name != 'browser-visual-audit' && matrix.name != 'browser-closeups'
+        if: failure() && matrix.name != 'browser-visual-audit' && matrix.name != 'browser-closeups' && matrix.name != 'browser-lighting-capture'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-failure-${{ matrix.name }}-${{ github.sha }}
