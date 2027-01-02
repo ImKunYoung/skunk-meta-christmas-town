@@ -145,9 +145,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/visual-baseline-${{ matrix.name }}
-          key: visual-baseline-${{ runner.os }}-${{ matrix.name }}-pw-${{ steps.playwright-version.outputs.version }}-${{ github.event.pull_request.base.sha }}
+          key: visual-baseline-${{ runner.os }}-${{ matrix.name }}-pw-${{ steps.playwright-version.outputs.version }}-v2-${{ github.event.pull_request.base.sha }}
           restore-keys: |
-            visual-baseline-${{ runner.os }}-${{ matrix.name }}-pw-${{ steps.playwright-version.outputs.version }}-
+            visual-baseline-${{ runner.os }}-${{ matrix.name }}-pw-${{ steps.playwright-version.outputs.version }}-v2-
       - name: Run ${{ matrix.name }} verification suite
         shell: bash
         env:
@@ -188,7 +188,7 @@ jobs:
               {
                 echo "### Visual baseline diff skipped (${MATRIX_NAME})"
                 echo ""
-                echo "- **Warning**: No prior \`main\` visual baseline cache exists for \`${MATRIX_NAME}\` on Playwright Chromium \`${PLAYWRIGHT_VERSION}\` (for example, right after a Playwright Chromium upgrade)."
+                echo "- **Warning**: No prior \`main\` visual baseline cache exists for \`${MATRIX_NAME}\` on Playwright Chromium \`${PLAYWRIGHT_VERSION}\` (for example, right after a Playwright Chromium upgrade or visual baseline cache schema bump)."
                 echo "- **Action**: Baseline pixel/photometric diffing was skipped for this run; frame integrity and photometric budgets were still enforced."
               } >> "$GITHUB_STEP_SUMMARY"
               case "$MATRIX_NAME" in
@@ -229,7 +229,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/visual-baseline-${{ matrix.name }}
-          key: visual-baseline-${{ runner.os }}-${{ matrix.name }}-pw-${{ steps.playwright-version.outputs.version }}-${{ github.sha }}-${{ github.run_id }}
+          key: visual-baseline-${{ runner.os }}-${{ matrix.name }}-pw-${{ steps.playwright-version.outputs.version }}-v2-${{ github.sha }}-${{ github.run_id }}
       - name: Upload visual audit artifacts
         if: always() && matrix.name == 'browser-visual-audit'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
