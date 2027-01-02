@@ -294,3 +294,89 @@ test('landmark interiors anchor ceiling pendants with inline iron rods and fiest
     'midair 36m fiesta bunting span at cy - 8 must be removed',
   );
 });
+
+test('grand_central_station uses a Y-extruded clock bezel, grounded stained-glass window frames, and corbel-braced west sign cornice', () => {
+  const stationStart = cocoLandmarksSrc.indexOf('def grand_central_station(');
+  const stationEnd = cocoLandmarksSrc.indexOf('def supermarket(', stationStart);
+  assert.ok(
+    stationStart >= 0 && stationEnd > stationStart,
+    'expected grand_central_station definition',
+  );
+  const stationSrc = cocoLandmarksSrc.slice(stationStart, stationEnd);
+
+  // 1. Bridge clock uses a 12-sided Y-extruded prism bezel clear of the south railing, plus mounting struts
+  assert.doesNotMatch(
+    stationSrc,
+    /mesh\.drum\(cx,\s*cy - 1\.85,\s*bz \+ 0\.8,/,
+    'vertical Z-extruded mesh.drum clock bezel must be replaced with a Y-extruded prism',
+  );
+  assert.match(
+    stationSrc,
+    /clock_front\s*=\s*\[[\s\S]*?cy - 2\.07[\s\S]*?\]\s*\n\s*clock_back\s*=\s*\[[\s\S]*?cy - 1\.72[\s\S]*?\]\s*\n\s*mesh\.prism\(clock_front,\s*clock_back,\s*'bronze',\s*smooth_sides=True\)/,
+    'bridge clock bezel must extrude along Y from cy - 2.07 to cy - 1.72 with mesh.prism',
+  );
+  assert.match(
+    stationSrc,
+    /for sx in \(-0\.72,\s*0\.72\):\s*\n\s*mesh\.box\(cx \+ sx,\s*cy - 1\.65,\s*bz - 0\.10,\s*0\.16,\s*0\.24,\s*0\.12,\s*'bronze'\)/,
+    'bridge clock bezel must anchor back to the bridge fascia with two horizontal bronze mounting struts',
+  );
+  assert.match(
+    stationSrc,
+    /mesh\.gem\(cx,\s*cy - 2\.08,\s*bz \+ 0\.8,\s*1\.25,\s*0\.14,\s*1\.25,\s*'cream',\s*12,\s*4\)/,
+    'clock dial must sit at cy - 2.08 with ry = 0.14 inside the Y-extruded bezel',
+  );
+  assert.match(
+    stationSrc,
+    /mesh\.box\(cx,\s*cy - 2\.25,\s*bz \+ 1\.05,[\s\S]*?mesh\.box\(cx \+ 0\.32,\s*cy - 2\.25,\s*bz \+ 0\.8,/,
+    'both clock hands must be shifted forward to cy - 2.25',
+  );
+
+  // 2. All seven non-portal stained-glass windows are framed by basalt sill, jamb piers, header lintel, and spandrel wall
+  assert.match(
+    stationSrc,
+    /mesh\.box\(wx,\s*wy,\s*z \+ 4\.45,\s*0\.50,\s*6\.8,\s*0\.50,\s*'basalt'\)/,
+    'stained-glass window bays must include a 0.50m basalt sill closing the gap above the lower wall',
+  );
+  assert.match(
+    stationSrc,
+    /for dy in \(-2\.85,\s*2\.85\):\s*\n\s*mesh\.box\(wx,\s*wy \+ dy,\s*z \+ 6\.8,\s*0\.42,\s*1\.10,\s*4\.2,\s*'basalt'\)/,
+    'stained-glass window bays must include flanking 1.10m basalt jamb piers at wy +/- 2.85',
+  );
+  assert.match(
+    stationSrc,
+    /mesh\.box\(wx,\s*wy,\s*z \+ 9\.15,\s*0\.50,\s*6\.8,\s*0\.50,\s*'basalt'\)/,
+    'stained-glass window bays must include a basalt header lintel from z + 8.9 to z + 9.4',
+  );
+  assert.match(
+    stationSrc,
+    /mesh\.box\(wx,\s*wy,\s*z \+ 10\.7,\s*0\.42,\s*6\.8,\s*2\.6,\s*'basalt'\)/,
+    'stained-glass window bays must include an upper basalt spandrel wall from z + 9.4 to z + 12.0',
+  );
+
+  // 3. West sign cornice seats inward into the west iron columns and is braced by three instanced corbels
+  assert.doesNotMatch(
+    stationSrc,
+    /mesh\.box\(cx - hw - 0\.12,\s*cy,\s*z \+ 9\.95,\s*0\.34,\s*11\.4,\s*1\.35,\s*'basalt'\)/,
+    'floating 0.34m-deep west sign cornice must be deepened inward to seat into the columns',
+  );
+  assert.match(
+    stationSrc,
+    /mesh\.box\(cx - hw \+ 0\.06,\s*cy,\s*z \+ 9\.95,\s*0\.70,\s*11\.4,\s*1\.35,\s*'basalt'\)/,
+    'west sign cornice must span inward to x = cx - hw + 0.06 with 0.70m depth',
+  );
+  assert.match(
+    stationSrc,
+    /for sy in \(-5\.5,\s*0\.0,\s*5\.5\):\s*\n\s*place_corbel\(mesh,\s*cx - hw \+ 0\.28,\s*cy \+ sy,\s*z \+ 9\.28,\s*angle=-pi \/ 2,/,
+    'west sign cornice must be braced by three instanced place_corbel brackets along the west column face',
+  );
+
+  // 4. Exported ciudad.glb reflects the 3 added instanced corbel nodes
+  const gltf = loadCiudadGltf();
+  const corbelIdx = gltf.meshes.findIndex((m) => m.name === 'Archetype | Corbel');
+  assert.ok(corbelIdx >= 0, 'expected Archetype | Corbel mesh in ciudad.glb');
+  const corbelInstances = (gltf.nodes ?? []).filter((n) => n.mesh === corbelIdx).length;
+  assert.ok(
+    corbelInstances >= 354,
+    `expected >= 354 Archetype | Corbel instances including 3 station west cornice corbels, got ${corbelInstances}`,
+  );
+});
