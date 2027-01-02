@@ -11,6 +11,7 @@ import {
   parseGraphicsBloom,
   parseGraphicsPreset,
   resolveGraphicsSettings,
+  resolveOverlayCullDistance,
   saveGraphicsSettings,
   scaleParticleCount,
 } from '../src/graphics.js';
@@ -268,6 +269,42 @@ test('scaleParticleCount scales cleanly and clamps bounds', () => {
   assert.equal(scaleParticleCount(10, 0), 0);
   assert.equal(scaleParticleCount(0, 1), 0);
   assert.equal(scaleParticleCount(10, 2), 10);
+});
+
+test('resolveOverlayCullDistance resolves finite numbers, preset strings, settings objects, and ignores invalid inputs', () => {
+  assert.equal(resolveOverlayCullDistance(180), 180);
+  assert.equal(resolveOverlayCullDistance(0), 0);
+  assert.equal(resolveOverlayCullDistance(Number.NaN), undefined);
+  assert.equal(resolveOverlayCullDistance(Number.POSITIVE_INFINITY), undefined);
+  assert.equal(resolveOverlayCullDistance(Number.NEGATIVE_INFINITY), undefined);
+
+  assert.equal(resolveOverlayCullDistance('low'), GRAPHICS_PRESETS.low.overlayCullDistance);
+  assert.equal(resolveOverlayCullDistance('medium'), GRAPHICS_PRESETS.medium.overlayCullDistance);
+  assert.equal(resolveOverlayCullDistance('high'), GRAPHICS_PRESETS.high.overlayCullDistance);
+  assert.equal(resolveOverlayCullDistance('unknown'), GRAPHICS_PRESETS.high.overlayCullDistance);
+
+  assert.equal(
+    resolveOverlayCullDistance({ overlayCullDistance: 145, preset: 'low' }),
+    145,
+    'explicit finite overlayCullDistance takes precedence over preset',
+  );
+  assert.equal(
+    resolveOverlayCullDistance({ overlayCullDistance: Number.NaN, preset: 'low' }),
+    GRAPHICS_PRESETS.low.overlayCullDistance,
+    'non-finite overlayCullDistance falls back to object preset',
+  );
+  assert.equal(
+    resolveOverlayCullDistance({ preset: 'medium' }),
+    GRAPHICS_PRESETS.medium.overlayCullDistance,
+  );
+  assert.equal(
+    resolveOverlayCullDistance({ preset: 'ultra' }),
+    GRAPHICS_PRESETS.high.overlayCullDistance,
+  );
+  assert.equal(resolveOverlayCullDistance({}), undefined);
+  assert.equal(resolveOverlayCullDistance(null), undefined);
+  assert.equal(resolveOverlayCullDistance(undefined), undefined);
+  assert.equal(resolveOverlayCullDistance(true), undefined);
 });
 
 test('ambient particle systems scale geometry.drawRange without altering full VBO attribute counts', () => {

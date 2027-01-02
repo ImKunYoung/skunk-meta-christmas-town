@@ -50,6 +50,25 @@ export const GRAPHICS_PRESETS = Object.freeze({
   }),
 });
 
+export function resolveOverlayCullDistance(graphicsSettings) {
+  if (typeof graphicsSettings === 'number' && Number.isFinite(graphicsSettings)) {
+    return graphicsSettings;
+  }
+  if (typeof graphicsSettings === 'string') {
+    return (GRAPHICS_PRESETS[graphicsSettings] ?? GRAPHICS_PRESETS.high).overlayCullDistance;
+  }
+  if (graphicsSettings && typeof graphicsSettings === 'object') {
+    if (Number.isFinite(graphicsSettings.overlayCullDistance)) {
+      return graphicsSettings.overlayCullDistance;
+    }
+    if (typeof graphicsSettings.preset === 'string') {
+      return (GRAPHICS_PRESETS[graphicsSettings.preset] ?? GRAPHICS_PRESETS.high)
+        .overlayCullDistance;
+    }
+  }
+  return undefined;
+}
+
 export function parseGraphicsPreset(raw) {
   if (typeof raw !== 'string') return DEFAULT_GRAPHICS_PRESET;
   const normalized = raw.trim().toLowerCase();
