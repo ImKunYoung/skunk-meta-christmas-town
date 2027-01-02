@@ -6,13 +6,17 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createCityServer } from '../server/index.js';
 import {
+  buildMeetingWatchEmbedUrl,
   buildYouTubeEmbedUrl,
   computeMeetingWatchPositionSec,
   createIdleMeetingWatch,
   formatMeetingWatchTime,
   MEETING_WATCH_DRIFT_THRESHOLD_SEC,
+  MEETING_WATCH_EMBED_ORIGINS,
+  MEETING_WATCH_IFRAME_SANDBOX,
   MEETING_WATCH_ORIGIN,
   normalizeMeetingWatch,
+  parseMeetingWatchUrl,
   parseYouTubeVideoId,
   validateMeetingWatchAction,
 } from '../shared/meeting.js';
@@ -24,7 +28,7 @@ import {
   createPrivateZoneHudController,
   MEETING_WATCH_ANNOUNCE_KEY,
 } from '../src/hud-meeting-runtime.js';
-import { localizeSpot, setLocale, t } from '../src/i18n-core.js';
+import { loadLocaleMessages, localizeSpot, setLocale, t } from '../src/i18n-core.js';
 import { createMeetingWatchPlayer } from '../src/meeting-watch.js';
 import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
@@ -132,8 +136,12 @@ test('watch state helpers compute live playback timestamps and validate actions'
   assert.equal(formatMeetingWatchTime(3725), '1:02:05');
 
   assert.equal(
-    validateMeetingWatchAction({ action: 'load', url: 'https://vimeo.com/1' }).ok,
+    validateMeetingWatchAction({ action: 'load', url: 'https://example.com/1' }).ok,
     false,
+  );
+  assert.equal(
+    validateMeetingWatchAction({ action: 'load', url: 'https://vimeo.com/123456789' }).ok,
+    true,
   );
   assert.equal(
     validateMeetingWatchAction({ action: 'load', url: 'https://youtu.be/dQw4w9WgXcQ' }).ok,
@@ -145,7 +153,129 @@ test('watch state helpers compute live playback timestamps and validate actions'
   assert.equal(validateMeetingWatchAction({ action: 'clear' }).ok, true);
 });
 
-test('server Content-Security-Policy allows only single-origin YouTube frame-src and preserves frame-ancestors and object-src', async (t) => {
+test('parseMeetingWatchUrl recognizes all six allowlisted providers and rejects unsafe or unsupported URLs', () => {
+  const validCases = [
+    {
+      input: 'dQw4w9WgXcQ',
+      provider: 'youtube',
+      mode: 'video',
+      resourceId: 'dQw4w9WgXcQ',
+      embedPrefix: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?',
+    },
+    {
+      input: 'https://vimeo.com/123456789',
+      provider: 'vimeo',
+      mode: 'video',
+      resourceId: '123456789',
+      embedPrefix: 'https://player.vimeo.com/video/123456789?',
+    },
+    {
+      input: 'https://player.vimeo.com/video/987654321?h=abc123def',
+      provider: 'vimeo',
+      mode: 'video',
+      resourceId: '987654321',
+      embedPrefix: 'https://player.vimeo.com/video/987654321?',
+    },
+    {
+      input: 'https://www.loom.com/share/abcdef0123456789abcdef0123456789',
+      provider: 'loom',
+      mode: 'video',
+      resourceId: 'abcdef0123456789abcdef0123456789',
+      embedPrefix: 'https://www.loom.com/embed/abcdef0123456789abcdef0123456789',
+    },
+    {
+      input: 'https://www.figma.com/file/checkout-redesign',
+      provider: 'figma',
+      mode: 'interactive',
+      resourceId: 'checkout-redesign',
+      embedPrefix: 'https://www.figma.com/embed?',
+    },
+    {
+      input: 'https://www.figma.com/proto/abc123XYZ/Checkout-Flow?node-id=1-2',
+      provider: 'figma',
+      mode: 'interactive',
+      resourceId: 'abc123XYZ',
+      embedPrefix: 'https://www.figma.com/embed?',
+    },
+    {
+      input: 'https://miro.com/app/board/o9J_l12345=/',
+      provider: 'miro',
+      mode: 'interactive',
+      resourceId: 'o9J_l12345=',
+      embedPrefix: 'https://miro.com/app/live-embed/o9J_l12345=/',
+    },
+    {
+      input: 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit',
+      provider: 'google_docs',
+      mode: 'interactive',
+      resourceId: 'document/1AbCdEfGhIjKlMnOpQrStUvWxYz',
+      embedPrefix: 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/preview',
+    },
+    {
+      input: 'https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit',
+      provider: 'google_docs',
+      mode: 'interactive',
+      resourceId: 'presentation/1AbCdEfGhIjKlMnOpQrStUvWxYz',
+      embedPrefix: 'https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/embed',
+    },
+  ];
+
+  for (const tc of validCases) {
+    const parsed = parseMeetingWatchUrl(tc.input);
+    assert.equal(parsed.ok, true, `expected valid Watch input: ${tc.input}`);
+    assert.equal(parsed.provider, tc.provider);
+    assert.equal(parsed.mode, tc.mode);
+    assert.equal(parsed.resourceId, tc.resourceId);
+    assert.ok(
+      parsed.embedUrl.startsWith(tc.embedPrefix),
+      `expected embedUrl ${parsed.embedUrl} to start with ${tc.embedPrefix}`,
+    );
+    const normalized = normalizeMeetingWatch({
+      status: tc.mode === 'interactive' ? 'interactive' : 'playing',
+      provider: parsed.provider,
+      mode: parsed.mode,
+      resourceId: parsed.resourceId,
+      embedUrl: parsed.embedUrl,
+      canonicalUrl: parsed.canonicalUrl,
+      videoId: parsed.videoId,
+    });
+    assert.equal(normalized.provider, tc.provider);
+    assert.equal(normalized.mode, tc.mode);
+    assert.equal(normalized.resourceId, tc.resourceId);
+    assert.equal(
+      buildMeetingWatchEmbedUrl(normalized)?.startsWith(tc.embedPrefix),
+      true,
+      `expected buildMeetingWatchEmbedUrl for ${tc.provider}`,
+    );
+  }
+
+  const invalidInputs = [
+    '',
+    '   ',
+    null,
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'http://vimeo.com/123456789',
+    'http://www.figma.com/file/checkout-redesign',
+    'http://miro.com/app/board/o9J_l12345=/',
+    'http://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit',
+    'https://user:pass@vimeo.com/123456789',
+    'https://vimeo.com.evil.test/123456789',
+    'https://figma.com.evil.test/file/checkout-redesign',
+    'https://docs.google.com.evil.test/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit',
+    'https://www.figma.com/embed?url=https%3A%2F%2Fevil.example%2Fphish',
+    'https://www.notion.so/Workspace-12345678901',
+    'https://example.com/watch?v=dQw4w9WgXcQ',
+  ];
+
+  for (const input of invalidInputs) {
+    const parsed = parseMeetingWatchUrl(input);
+    assert.equal(parsed.ok, false, `expected rejection for: ${String(input)}`);
+    assert.equal(parsed.error, 'watch_url_invalid');
+  }
+});
+
+test('server Content-Security-Policy allows only the six Watch embed origins in frame-src and preserves frame-ancestors and object-src', async (t) => {
   const server = createCityServer(null);
   server.http.listen(0, '127.0.0.1');
   await once(server.http, 'listening');
@@ -156,11 +286,17 @@ test('server Content-Security-Policy allows only single-origin YouTube frame-src
   const res = await httpGet(server.http.address().port, '/api/rooms');
   assert.equal(res.status, 200);
   const csp = String(res.headers['content-security-policy'] ?? '');
-  assert.match(csp, /(?:^|;\s*)frame-src https:\/\/www\.youtube-nocookie\.com(?:;|$)/);
+  const expectedFrameSrc = MEETING_WATCH_EMBED_ORIGINS.join(' ');
+  assert.equal(
+    expectedFrameSrc,
+    'https://www.youtube-nocookie.com https://player.vimeo.com https://www.loom.com https://www.figma.com https://miro.com https://docs.google.com',
+  );
+  assert.ok(csp.includes(`frame-src ${expectedFrameSrc};`));
   assert.match(csp, /(?:^|;\s*)frame-ancestors 'none'(?:;|$)/);
   assert.match(csp, /(?:^|;\s*)object-src 'none'(?:;|$)/);
   assert.match(csp, /(?:^|;\s*)script-src 'self' 'wasm-unsafe-eval'(?:;|$)/);
-  assert.doesNotMatch(csp, /youtube\.com/);
+  assert.doesNotMatch(csp, /frame-src[^;]*\*/);
+  assert.doesNotMatch(csp, /frame-src[^;]*youtube\.com/);
 });
 
 test('meeting_watch syncs load/play/pause/seek/clear, persists after creator leaves/disconnects, and enforces presenter & zone locks', async (t) => {
@@ -186,12 +322,12 @@ test('meeting_watch syncs load/play/pause/seek/clear, persists after creator lea
   await teleportToSpot(presenter, 'meeting-consejo');
   await teleportToSpot(viewer, 'meeting-consejo');
 
-  // Invalid non-YouTube URL -> rejected.
+  // Invalid unsupported URL -> rejected.
   presenter.send({
     type: 'meeting_watch',
     action: 'load',
     spotId: 'meeting-consejo',
-    url: 'https://vimeo.com/123456',
+    url: 'https://example.com/video/123456',
   });
   await delay(60);
   assert.equal(viewer.inbox.filter((m) => m.type === 'meeting_watch').length, 0);
@@ -285,6 +421,98 @@ test('meeting_watch syncs load/play/pause/seek/clear, persists after creator lea
   );
   assert.equal(cleared.watch.status, 'idle');
   assert.equal(cleared.watch.videoId, null);
+});
+
+test('meeting_watch supports Vimeo video sync and interactive Figma/Miro/Google Docs embeds while rejecting playback actions in interactive mode', async (t) => {
+  const { origin } = await startRoomServer(t, { teleportIntervalMs: 0 });
+  const host = await joinRoomClient(t, origin, 'Host', { roomId: 'watch-multi-room' });
+  const viewer = await joinRoomClient(t, origin, 'Viewer', { roomId: 'watch-multi-room' });
+
+  await teleportToSpot(host, 'meeting-consejo');
+  await teleportToSpot(viewer, 'meeting-consejo');
+
+  // 1. Load Vimeo video -> video mode supports play/pause/seek.
+  host.send({
+    type: 'meeting_watch',
+    action: 'load',
+    spotId: 'meeting-consejo',
+    url: 'https://vimeo.com/123456789',
+    title: 'Product Walkthrough',
+    durationSec: 180,
+  });
+  const vimeoLoaded = await viewer.nextPacket(
+    (m) => m.type === 'meeting_watch' && m.action === 'load',
+  );
+  assert.equal(vimeoLoaded.watch.provider, 'vimeo');
+  assert.equal(vimeoLoaded.watch.mode, 'video');
+  assert.equal(vimeoLoaded.watch.resourceId, '123456789');
+  assert.equal(vimeoLoaded.watch.status, 'playing');
+
+  host.send({
+    type: 'meeting_watch',
+    action: 'pause',
+    spotId: 'meeting-consejo',
+    positionSec: 24,
+  });
+  const vimeoPaused = await viewer.nextPacket(
+    (m) => m.type === 'meeting_watch' && m.action === 'pause',
+  );
+  assert.equal(vimeoPaused.watch.provider, 'vimeo');
+  assert.equal(vimeoPaused.watch.status, 'paused');
+  assert.equal(vimeoPaused.watch.positionSec, 24);
+
+  // 2. Load interactive Figma file -> status is interactive, and play/pause/seek are rejected.
+  host.send({
+    type: 'meeting_watch',
+    action: 'load',
+    spotId: 'meeting-consejo',
+    url: 'https://www.figma.com/file/checkout-redesign',
+    title: 'Checkout Flow v3',
+  });
+  const figmaLoaded = await viewer.nextPacket(
+    (m) => m.type === 'meeting_watch' && m.action === 'load' && m.watch.provider === 'figma',
+  );
+  assert.equal(figmaLoaded.watch.mode, 'interactive');
+  assert.equal(figmaLoaded.watch.status, 'interactive');
+  assert.equal(figmaLoaded.watch.resourceId, 'checkout-redesign');
+  assert.ok(figmaLoaded.watch.embedUrl.startsWith('https://www.figma.com/embed?'));
+
+  const beforeInteractiveActions = viewer.inbox.filter((m) => m.type === 'meeting_watch').length;
+  host.send({ type: 'meeting_watch', action: 'play', spotId: 'meeting-consejo', positionSec: 5 });
+  host.send({ type: 'meeting_watch', action: 'pause', spotId: 'meeting-consejo', positionSec: 5 });
+  host.send({ type: 'meeting_watch', action: 'seek', spotId: 'meeting-consejo', positionSec: 10 });
+  await delay(60);
+  assert.equal(
+    viewer.inbox.filter((m) => m.type === 'meeting_watch').length,
+    beforeInteractiveActions,
+  );
+
+  // 3. Presenter lock blocks viewer from clearing or replacing the interactive embed.
+  host.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  await viewer.nextPacket(
+    (m) => m.type === 'meeting_presenter' && m.presenterId === host.welcome.self.id,
+  );
+  viewer.send({
+    type: 'meeting_watch',
+    action: 'load',
+    spotId: 'meeting-consejo',
+    url: 'https://miro.com/app/board/o9J_l12345=/',
+  });
+  viewer.send({ type: 'meeting_watch', action: 'clear', spotId: 'meeting-consejo' });
+  await delay(60);
+  assert.equal(
+    viewer.inbox.filter((m) => m.type === 'meeting_watch').length,
+    beforeInteractiveActions,
+  );
+
+  // 4. Host can clear the interactive embed.
+  host.send({ type: 'meeting_watch', action: 'clear', spotId: 'meeting-consejo' });
+  const cleared = await viewer.nextPacket(
+    (m) => m.type === 'meeting_watch' && m.action === 'clear',
+  );
+  assert.equal(cleared.watch.status, 'idle');
+  assert.equal(cleared.watch.provider, null);
+  assert.equal(cleared.watch.resourceId, null);
 });
 
 test('createMeetingWatchPlayer enforces nocookie origin, corrects drift > 1.5s, and surfaces autoplay Unmute and Play prompt', () => {
@@ -399,6 +627,128 @@ test('createMeetingWatchPlayer enforces nocookie origin, corrects drift > 1.5s, 
   player.destroy();
 });
 
+test('createMeetingWatchPlayer adapts Vimeo postMessage sync, Loom embed mode, and interactive embeds without transport handshakes', () => {
+  const posted = [];
+  const winListeners = new Map();
+  const fakeContentWindow = {
+    postMessage(data, targetOrigin) {
+      posted.push({ data: JSON.parse(data), targetOrigin });
+    },
+  };
+  const fakeIframe = {
+    hidden: true,
+    src: 'about:blank',
+    contentWindow: fakeContentWindow,
+    attrs: new Map(),
+    setAttribute(k, v) {
+      this.attrs.set(k, v);
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const fakeWin = {
+    addEventListener(type, fn) {
+      winListeners.set(type, fn);
+    },
+    removeEventListener(type) {
+      winListeners.delete(type);
+    },
+  };
+
+  let now = 20_000;
+  const player = createMeetingWatchPlayer({
+    iframeEl: fakeIframe,
+    win: fakeWin,
+    nowFn: () => now,
+  });
+
+  // 1. Vimeo adapter exchanges postMessage with https://player.vimeo.com.
+  const vimeoState = {
+    status: 'playing',
+    provider: 'vimeo',
+    mode: 'video',
+    resourceId: '123456789',
+    embedUrl: 'https://player.vimeo.com/video/123456789?dnt=1',
+    canonicalUrl: 'https://vimeo.com/123456789',
+    positionSec: 15,
+    durationSec: 120,
+    updatedAtMs: 20_000,
+  };
+  player.syncToState(vimeoState, { nowMs: now });
+  assert.equal(fakeIframe.hidden, false);
+  assert.equal(fakeIframe.src, 'https://player.vimeo.com/video/123456789?dnt=1');
+  assert.equal(fakeIframe.attrs.get('sandbox'), MEETING_WATCH_IFRAME_SANDBOX);
+  assert.equal(fakeIframe.attrs.get('referrerpolicy'), 'strict-origin-when-cross-origin');
+  assert.ok(posted.length > 0);
+  assert.ok(posted.every((entry) => entry.targetOrigin === 'https://player.vimeo.com'));
+
+  const onMessage = winListeners.get('message');
+  posted.length = 0;
+  onMessage({
+    origin: 'https://player.vimeo.com',
+    source: fakeContentWindow,
+    data: JSON.stringify({ event: 'ready' }),
+  });
+  assert.equal(player.getSnapshot().ready, true);
+  assert.ok(posted.some((m) => m.data.method === 'setCurrentTime' && m.data.value === 15));
+  assert.ok(posted.some((m) => m.data.method === 'play'));
+
+  // Vimeo drift correction (> 1.5s).
+  posted.length = 0;
+  now = 30_000; // live pos = 25s
+  onMessage({
+    origin: 'https://player.vimeo.com',
+    source: fakeContentWindow,
+    data: JSON.stringify({ event: 'timeupdate', data: { seconds: 19, duration: 120 } }),
+  });
+  assert.ok(
+    posted.some((m) => m.data.method === 'setCurrentTime' && Math.abs(m.data.value - 25) < 0.01),
+  );
+
+  // 2. Loom loads in embed mode without postMessage transport handshake.
+  posted.length = 0;
+  player.syncToState(
+    {
+      status: 'playing',
+      provider: 'loom',
+      mode: 'video',
+      resourceId: 'abcdef0123456789abcdef0123456789',
+      embedUrl: 'https://www.loom.com/embed/abcdef0123456789abcdef0123456789',
+      canonicalUrl: 'https://www.loom.com/share/abcdef0123456789abcdef0123456789',
+      positionSec: 0,
+      updatedAtMs: now,
+    },
+    { nowMs: now },
+  );
+  assert.equal(fakeIframe.src, 'https://www.loom.com/embed/abcdef0123456789abcdef0123456789');
+  assert.equal(posted.length, 0);
+  assert.equal(player.getSnapshot().provider, 'loom');
+  assert.equal(player.getSnapshot().ready, true);
+
+  // 3. Interactive Figma embed skips transport handshakes and marks ready immediately.
+  posted.length = 0;
+  player.syncToState(
+    {
+      status: 'interactive',
+      provider: 'figma',
+      mode: 'interactive',
+      resourceId: 'checkout-redesign',
+      embedUrl:
+        'https://www.figma.com/embed?embed_host=coco&url=https%3A%2F%2Fwww.figma.com%2Ffile%2Fcheckout-redesign',
+      canonicalUrl: 'https://www.figma.com/file/checkout-redesign',
+      positionSec: 0,
+      updatedAtMs: now,
+    },
+    { nowMs: now },
+  );
+  assert.ok(fakeIframe.src.startsWith('https://www.figma.com/embed?'));
+  assert.equal(posted.length, 0);
+  assert.equal(player.getSnapshot().mode, 'interactive');
+  assert.equal(player.getSnapshot().ready, true);
+
+  player.destroy();
+});
+
 test('meeting drawer markup has 7 tabs in order, nocookie iframe referrerpolicy, and locked-zone CSS hides Watch body', () => {
   const tabIds = [
     ...MEETING_SLIDE_READER_HTML.matchAll(/id="(meeting-[a-z]+-toggle)"[^>]*role="tab"/g),
@@ -414,7 +764,12 @@ test('meeting drawer markup has 7 tabs in order, nocookie iframe referrerpolicy,
   ]);
   assert.match(
     MEETING_SLIDE_READER_HTML,
-    /id="meeting-watch-iframe"[^>]*referrerpolicy="strict-origin-when-cross-origin"/,
+    /id="meeting-watch-iframe"[^>]*sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-forms"[^>]*referrerpolicy="strict-origin-when-cross-origin"/,
+  );
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-watch-interactive-bar"[^>]*hidden/);
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /id="meeting-watch-open-link"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/,
   );
   assert.match(
     MEETING_CSS,
@@ -656,8 +1011,9 @@ function createFocusAwareWatchDom() {
   };
 }
 
-test('Watch tab error state sets aria-invalid, aria-describedby, announces assertively, and clears on input, load, and reset', () => {
-  setLocale('en');
+test('Watch tab error state sets aria-invalid, aria-describedby, announces assertively, and clears on input, load, and reset', async () => {
+  await setLocale('en');
+  await loadLocaleMessages('en', 'meeting');
   assert.doesNotMatch(
     MEETING_SLIDE_READER_HTML,
     /id="meeting-watch-error"[^>]*\b(?:role="alert"|aria-live=)/,
@@ -695,10 +1051,16 @@ test('Watch tab error state sets aria-invalid, aria-describedby, announces asser
   runtime.setActiveZone(consejo);
 
   // 1. Invalid URL submission associates error, announces assertively with dedicated dedupeKey, and focuses input.
-  elements.watchUrlInputEl.value = 'https://vimeo.com/123456';
+  elements.watchUrlInputEl.value = 'https://example.com/unsupported/123456';
   elements.watchFormEl.dispatchEvent({ type: 'submit', preventDefault() {} });
   assert.equal(elements.watchErrorEl.hidden, false);
   assert.equal(elements.watchErrorEl.textContent, t('meeting.watchErrorInvalidUrl'));
+  for (const name of ['YouTube', 'Vimeo', 'Loom', 'Figma', 'Miro', 'Google Docs']) {
+    assert.ok(
+      elements.watchErrorEl.textContent.includes(name),
+      `expected error message to mention ${name}`,
+    );
+  }
   assert.equal(elements.watchUrlInputEl.getAttribute('aria-invalid'), 'true');
   assert.equal(elements.watchUrlInputEl.getAttribute('aria-describedby'), 'meeting-watch-error');
   assert.equal(doc.activeElement, elements.watchUrlInputEl);
@@ -901,4 +1263,170 @@ test('renderWatch restores focus instead of dropping to document.body when disab
   presenter = { id: 'presenter-2', name: 'Carlos', locked: true };
   controller.syncPresenter(consejo.id);
   assert.equal(focusWorldCalls, 1);
+});
+
+test('Watch HUD switches between interactive and video modes, updates provider chips, exposes external open link, and sends no WS message on invalid URL', async () => {
+  await setLocale('en');
+  await loadLocaleMessages('en', 'meeting');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { byId, getElementById, elements } = createFocusAwareWatchDom();
+  const makeExtraEl = (id, dataset = {}) => {
+    const attrs = new Map();
+    const el = {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      dataset: { ...dataset },
+      isConnected: true,
+      ownerDocument: elements.reader.ownerDocument,
+      childNodes: [],
+      contains(node) {
+        return node === el;
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      focus() {},
+    };
+    if (id) byId.set(id, el);
+    return el;
+  };
+
+  const watchProviderChipEls = ['youtube', 'vimeo', 'loom', 'figma', 'miro', 'google_docs'].map(
+    (provider) => makeExtraEl('', { watchProvider: provider, active: 'false' }),
+  );
+  const watchProvidersEl = makeExtraEl('meeting-watch-providers');
+  watchProvidersEl.querySelectorAll = () => watchProviderChipEls;
+  const watchProviderBadgeEl = makeExtraEl('meeting-watch-provider-badge');
+  const watchTitleTextEl = makeExtraEl('meeting-watch-title-text');
+  const watchTransportEl = makeExtraEl('meeting-watch-transport');
+  const watchSourceEl = makeExtraEl('meeting-watch-source');
+  const watchInteractiveBarEl = makeExtraEl('meeting-watch-interactive-bar');
+  watchInteractiveBarEl.hidden = true;
+  const watchInteractiveSourceEl = makeExtraEl('meeting-watch-interactive-source');
+  const watchOpenLinkEl = makeExtraEl('meeting-watch-open-link');
+
+  const sentPackets = [];
+  const fakeSocket = {
+    readyState: 1,
+    send(raw) {
+      sentPackets.push(JSON.parse(raw));
+    },
+  };
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Elena',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    getSocket: () => fakeSocket,
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // Invalid domain triggers inline error and sends NO WebSocket message.
+  elements.watchUrlInputEl.value = 'https://not-allowed.example/doc/123';
+  elements.watchFormEl.dispatchEvent({ type: 'submit', preventDefault() {} });
+  assert.equal(sentPackets.length, 0);
+  assert.equal(elements.watchErrorEl.hidden, false);
+
+  // Valid Figma link sends load action with canonical URL.
+  elements.watchUrlInputEl.value = 'https://www.figma.com/file/checkout-redesign';
+  elements.watchFormEl.dispatchEvent({ type: 'submit', preventDefault() {} });
+  assert.equal(sentPackets.length, 1);
+  assert.equal(sentPackets[0].type, 'meeting_watch');
+  assert.equal(sentPackets[0].action, 'load');
+  assert.equal(sentPackets[0].url, 'https://www.figma.com/file/checkout-redesign');
+
+  // Apply server Figma packet -> transport bar hidden, interactive bar & external link shown, Figma chip active.
+  runtime.applyPacket({
+    type: 'meeting_watch',
+    action: 'load',
+    spotId: consejo.id,
+    actorId: 'self-1',
+    actorName: 'Elena',
+    watch: {
+      status: 'interactive',
+      provider: 'figma',
+      mode: 'interactive',
+      resourceId: 'checkout-redesign',
+      embedUrl:
+        'https://www.figma.com/embed?embed_host=coco&url=https%3A%2F%2Fwww.figma.com%2Ffile%2Fcheckout-redesign',
+      canonicalUrl: 'https://www.figma.com/file/checkout-redesign',
+      title: 'Checkout Flow v3',
+      positionSec: 0,
+      durationSec: 0,
+      updatedAtMs: 1000,
+    },
+    serverNow: 1000,
+  });
+
+  assert.equal(watchTransportEl.hidden, true);
+  assert.equal(watchInteractiveBarEl.hidden, false);
+  assert.equal(watchInteractiveSourceEl.textContent, 'Figma');
+  assert.equal(watchOpenLinkEl.hidden, false);
+  assert.equal(
+    watchOpenLinkEl.getAttribute('href'),
+    'https://www.figma.com/file/checkout-redesign',
+  );
+  assert.equal(watchProviderBadgeEl.textContent, 'Figma ·');
+  assert.equal(watchTitleTextEl.textContent, 'Checkout Flow v3');
+  assert.equal(elements.watchStatusLabelEl.textContent, t('meeting.watchStatusInteractiveSingle'));
+  assert.equal(
+    watchProviderChipEls.find((chip) => chip.dataset.watchProvider === 'figma').dataset.active,
+    'true',
+  );
+  assert.equal(
+    watchProviderChipEls.find((chip) => chip.dataset.watchProvider === 'youtube').dataset.active,
+    'false',
+  );
+
+  // Switch to Vimeo video -> transport bar visible, interactive bar hidden, source caption updated to Vimeo.
+  runtime.applyPacket({
+    type: 'meeting_watch',
+    action: 'load',
+    spotId: consejo.id,
+    actorId: 'self-1',
+    actorName: 'Elena',
+    watch: {
+      status: 'playing',
+      provider: 'vimeo',
+      mode: 'video',
+      resourceId: '123456789',
+      embedUrl: 'https://player.vimeo.com/video/123456789?dnt=1',
+      canonicalUrl: 'https://vimeo.com/123456789',
+      title: 'Demo Walkthrough',
+      positionSec: 0,
+      durationSec: 120,
+      updatedAtMs: 2000,
+    },
+    serverNow: 2000,
+  });
+
+  assert.equal(watchTransportEl.hidden, false);
+  assert.equal(watchInteractiveBarEl.hidden, true);
+  assert.equal(watchSourceEl.textContent, 'Vimeo');
+  assert.equal(
+    watchProviderChipEls.find((chip) => chip.dataset.watchProvider === 'vimeo').dataset.active,
+    'true',
+  );
+  assert.equal(
+    watchProviderChipEls.find((chip) => chip.dataset.watchProvider === 'figma').dataset.active,
+    'false',
+  );
+
+  runtime.reset();
 });
