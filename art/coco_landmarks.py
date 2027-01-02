@@ -942,6 +942,12 @@ def grand_central_station(
                 continue
             mesh.box(wx, wy, z + 2.1, 0.42, 6.8, 4.2, 'basalt')
             mesh.layout.block(wx, wy, z, 0.55, 6.8, 4.2)
+            # Grounded basalt sill, flanking jamb piers, header lintel, and upper spandrel wall
+            mesh.box(wx, wy, z + 4.45, 0.50, 6.8, 0.50, 'basalt')
+            for dy in (-2.85, 2.85):
+                mesh.box(wx, wy + dy, z + 6.8, 0.42, 1.10, 4.2, 'basalt')
+            mesh.box(wx, wy, z + 9.15, 0.50, 6.8, 0.50, 'basalt')
+            mesh.box(wx, wy, z + 10.7, 0.42, 6.8, 2.6, 'basalt')
             # Glowing stained glass arch window above
             mesh.box(wx, wy, z + 6.8, 0.28, 4.6, 4.2, ('stain-1', 'stain-2', 'stain-3')[j % 3])
             mesh.box(wx, wy, z + 6.8, 0.36, 0.18, 4.2, 'iron')
@@ -959,11 +965,24 @@ def grand_central_station(
         mesh.spawn(mesh.archetypes.bridge_bracket, 'gcbr', (cx + 19.2, cy, bz - 0.52), rot_z=pi, scale=(2.8, 2.9, 2.0))
     for sy in (-1.55, 1.55):
         rail(mesh, cx - 19.0, cy + sy, cx + 19.0, cy + sy, bz, lamp_color='neon-gold', sparse=True)
-    # Iconic Giant Glowing Station Clock suspended from center of bridge!
-    mesh.drum(cx, cy - 1.85, bz + 0.8, 1.55, 0.35, 1.55, 'bronze', 12)
-    mesh.gem(cx, cy - 2.05, bz + 0.8, 1.25, 0.16, 1.25, 'cream', 12, 4)
-    mesh.box(cx, cy - 2.22, bz + 1.05, 0.10, 0.08, 0.78, 'eye')
-    mesh.box(cx + 0.32, cy - 2.22, bz + 0.8, 0.65, 0.08, 0.10, 'eye')
+    # Iconic Giant Glowing Station Clock suspended from center of bridge (Y-extruded bezel facing -Y)
+    clock_sides = 12
+    clock_r = 1.55
+    clock_angles = [pi / clock_sides + k * 2 * pi / clock_sides for k in range(clock_sides)]
+    clock_front = [
+        (cx + clock_r * cos(a), cy - 2.07, bz + 0.8 - clock_r * sin(a))
+        for a in clock_angles
+    ]
+    clock_back = [
+        (cx + clock_r * cos(a), cy - 1.72, bz + 0.8 - clock_r * sin(a))
+        for a in clock_angles
+    ]
+    mesh.prism(clock_front, clock_back, 'bronze', smooth_sides=True)
+    for sx in (-0.72, 0.72):
+        mesh.box(cx + sx, cy - 1.65, bz - 0.10, 0.16, 0.24, 0.12, 'bronze')
+    mesh.gem(cx, cy - 2.08, bz + 0.8, 1.25, 0.14, 1.25, 'cream', 12, 4)
+    mesh.box(cx, cy - 2.25, bz + 1.05, 0.10, 0.08, 0.78, 'eye')
+    mesh.box(cx + 0.32, cy - 2.25, bz + 0.8, 0.65, 0.08, 0.10, 'eye')
 
     # Multi-globe vintage golden station lamps aligned cleanly along kiosk & outer column lines (clear platform!)
     station_lamp_coords = [
@@ -992,10 +1011,12 @@ def grand_central_station(
     place_bistro_seat(inst_col, mesh.layout, archetypes, 'station-bistro-1', 'Concourse Café Bistro 1', cx + 12.2, cy - 3.6, z, pi / 2, 'Sip Espresso Before Boarding')
     place_bistro_seat(inst_col, mesh.layout, archetypes, 'station-bistro-2', 'Concourse Café Bistro 2', cx + 12.2, cy + 3.6, z, pi / 2, 'Sip Espresso Before Boarding')
 
-    # Station Sign mounted cleanly on a dark cornice frieze above the stained-glass windows (zero overlap!)
-    mesh.box(cx - hw - 0.12, cy, z + 9.95, 0.34, 11.4, 1.35, 'basalt')
+    # Station Sign mounted cleanly on a dark cornice frieze seated into the west columns and spandrel wall
+    mesh.box(cx - hw + 0.06, cy, z + 9.95, 0.70, 11.4, 1.35, 'basalt')
     mesh.box(cx - hw - 0.28, cy, z + 10.62, 0.10, 11.5, 0.12, 'neon-gold')
     mesh.box(cx - hw - 0.28, cy, z + 9.28, 0.10, 11.5, 0.12, 'neon-gold')
+    for sy in (-5.5, 0.0, 5.5):
+        place_corbel(mesh, cx - hw + 0.28, cy + sy, z + 9.28, angle=-pi / 2, width=0.75, depth=0.50, height=0.80)
     sign(collection, materials, 'ESTACION CENTRAL', cx - hw - 0.32, cy, z + 9.62, 0.85, 'neon-gold', rot_z=-pi / 2)
     mesh.layout.interiors.append((cx - 9.0, cy, z))
     mesh.layout.interiors.append((cx + 9.0, cy, z))
