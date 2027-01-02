@@ -87,7 +87,27 @@ export function createHudTouchControlsController(bridge) {
   let suppressTouchPttClickTimer = null;
   let lastTouchPttLive = false;
   let touchGhostPointerId = null;
-  let touchGhostKeyHeld = false;
+  let touchGhostToggled = false;
+  let suppressTouchGhostClick = false;
+  let suppressTouchGhostClickTimer = null;
+
+  function clearTouchGhostClickSuppression() {
+    if (suppressTouchGhostClickTimer !== null) {
+      clearTimeout(suppressTouchGhostClickTimer);
+      suppressTouchGhostClickTimer = null;
+    }
+    suppressTouchGhostClick = false;
+  }
+
+  function scheduleTouchGhostClickSuppressionReset() {
+    if (suppressTouchGhostClickTimer !== null) {
+      clearTimeout(suppressTouchGhostClickTimer);
+    }
+    suppressTouchGhostClickTimer = setTimeout(() => {
+      suppressTouchGhostClickTimer = null;
+      suppressTouchGhostClick = false;
+    }, 0);
+  }
 
   function clearTouchPttClickSuppression() {
     if (suppressTouchPttClickTimer !== null) {
@@ -236,7 +256,7 @@ export function createHudTouchControlsController(bridge) {
 
   function releaseTouchGhostHold(scope = 'all', pointerId = touchGhostPointerId) {
     const releasePointer = scope === 'all' || scope === 'pointer';
-    const releaseKeyboard = scope === 'all' || scope === 'keyboard';
+    const releaseToggle = scope === 'all' || scope === 'toggle';
     let released = false;
     if (releasePointer && touchGhostPointerId !== null) {
       if (pointerId === null || pointerId === touchGhostPointerId) {
@@ -250,11 +270,16 @@ export function createHudTouchControlsController(bridge) {
         } catch {}
       }
     }
-    if (releaseKeyboard && touchGhostKeyHeld) {
-      touchGhostKeyHeld = false;
+    if (releaseToggle && touchGhostToggled) {
+      touchGhostToggled = false;
       released = true;
     }
-    if (released && touchGhostPointerId === null && !touchGhostKeyHeld) {
+    if (scope === 'all') {
+      clearTouchGhostClickSuppression();
+    } else if (released && suppressTouchGhostClick) {
+      scheduleTouchGhostClickSuppressionReset();
+    }
+    if (released && touchGhostPointerId === null && !touchGhostToggled) {
       onGhostHoldChange?.(false);
     }
   }
@@ -370,6 +395,9 @@ export function createHudTouchControlsController(bridge) {
     if (!getSelf() || touchGhostPointerId !== null || event.button !== 0) return;
     event.preventDefault();
     if (doc?.activeElement === chatInput) chatInput.blur();
+    clearTouchGhostClickSuppression();
+    suppressTouchGhostClick = true;
+    touchGhostToggled = false;
     touchGhostPointerId = event.pointerId;
     try {
       touchGhostButton.setPointerCapture?.(event.pointerId);
@@ -381,20 +409,14 @@ export function createHudTouchControlsController(bridge) {
       releaseTouchGhostHold('pointer', event.pointerId);
     });
   }
-  touchGhostButton?.addEventListener('keydown', (event) => {
-    if (!getSelf() || hasShortcutModifier(event) || !isTouchPttKey(event)) return;
-    event.preventDefault();
-    if (event.repeat || touchGhostKeyHeld) return;
-    touchGhostKeyHeld = true;
-    onGhostHoldChange?.(true);
-  });
-  touchGhostButton?.addEventListener('keyup', (event) => {
-    if (!touchGhostKeyHeld || !isTouchPttKey(event)) return;
-    event.preventDefault();
-    releaseTouchGhostHold('keyboard');
-  });
-  touchGhostButton?.addEventListener('blur', () => {
-    releaseTouchGhostHold('keyboard');
+  touchGhostButton?.addEventListener('click', () => {
+    if (suppressTouchGhostClick) {
+      clearTouchGhostClickSuppression();
+      return;
+    }
+    if (!getSelf() || touchGhostPointerId !== null) return;
+    touchGhostToggled = !touchGhostToggled;
+    onGhostHoldChange?.(touchGhostToggled);
   });
   touchGhostButton?.addEventListener('contextmenu', (event) => {
     event.preventDefault();
@@ -429,6 +451,7 @@ export function createHudTouchControlsController(bridge) {
     getTouchModeToggle: () => touchModeToggle,
     getTouchPttButton: () => touchPttButton,
     getTouchGhostButton: () => touchGhostButton,
+    isTouchGhostToggled: () => touchGhostToggled,
     getStick: () => stick,
     releaseStick,
     releaseTouchPttHold,
