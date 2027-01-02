@@ -14,6 +14,8 @@ import {
   STANDARD_BENCH_SEAT_HEIGHT,
   STANDARD_SIT_BODY_DROP,
 } from '../shared/seating.js';
+import { formatToastAnnouncement } from '../src/announcer.js';
+import { getLocale, setLocale, t as translate } from '../src/i18n.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 async function waitForMove(client, id, predicate = () => true) {
@@ -452,10 +454,19 @@ test('flushed approach-sit within 55 ms throttle window succeeds with accurate r
   assert.equal('seatSeq' in legacyStand, false);
 });
 
-test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand echo, and resets envelope on server-forced stand', () => {
+function createHudSeatingHarness({ socketReadyState = 1 } = {}) {
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const clearPendingMatch = hudSrc.match(
+    /function clearPendingBenchSeat\(\{ bumpSeq = false, refreshPrompt = false \} = \{\}\) \{[\s\S]*?\n {2}\}/,
+  );
+  const rejectionMatch = hudSrc.match(
+    /function resolveSeatRejectionFeedback\(reason, bench\) \{[\s\S]*?\n {2}\}/,
+  );
   const restoreMatch = hudSrc.match(
     /function restoreBenchSeatReturnPose\(\{ notifyServer = true \} = \{\}\) \{[\s\S]*?\n {2}\}/,
+  );
+  const standMatch = hudSrc.match(
+    /if\s*\(act\.type === 'stand'\)\s*\{([\s\S]*?)\n {6}return;\n {4}\}/,
   );
   const benchMatch = hudSrc.match(
     /if\s*\(act\.type === 'bench'\)\s*\{([\s\S]*?)\n {6}return;\n {4}\}/,
@@ -463,17 +474,28 @@ test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand
   const seatCasesMatch = hudSrc.match(
     /case 'seat': \{[\s\S]*?case 'seat_rejected': \{[\s\S]*?\n {8}\}\n {8}case 'position':/,
   );
+  assert.ok(clearPendingMatch, 'expected clearPendingBenchSeat in src/hud-session.js');
+  assert.ok(rejectionMatch, 'expected resolveSeatRejectionFeedback in src/hud-session.js');
   assert.ok(restoreMatch, 'expected restoreBenchSeatReturnPose in src/hud-session.js');
-  assert.ok(benchMatch, 'expected bench activation handler in src/hud-session.js');
+  assert.ok(standMatch, 'expected stand interaction handler in src/hud-session.js');
+  assert.ok(benchMatch, 'expected bench interaction handler in src/hud-session.js');
   assert.ok(seatCasesMatch, 'expected seat and seat_rejected handlers in src/hud-session.js');
 
   const seatCasesBody = seatCasesMatch[0].replace(/\n {8}case 'position':$/, '');
   const sent = [];
+  const toasts = [];
+  const announcements = [];
+  const celebrations = [];
+  const chimes = [];
+  const timers = new Map();
+  let nextTimerId = 1;
   let snapCount = 0;
   let envelopeResets = 0;
+  let promptCheckCount = 0;
+  const spotAttrs = new Map();
   const bench = {
     id: 'sim-bench',
-    name: 'Sim Bench',
+    name: 'Marigold Bridge Bench',
     x: 10,
     north: 22,
     floor: 0,
@@ -482,13 +504,23 @@ test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand
   };
 
   const sandbox = {
-    WebSocket: { OPEN: 1 },
+    WebSocket: { OPEN: 1, CLOSED: 3 },
+    BENCH_SEAT_PENDING_TIMEOUT_MS: 3000,
     performance: { now: () => 1000 },
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => {
+      timers.delete(id);
+    },
     benches: [bench],
     STANDARD_SIT_BODY_DROP,
     normalizeSitDrop,
     quantizeMoveCoord,
     computeBenchSlotPose,
+    formatToastAnnouncement,
     canStand: () => true,
     findStandableOffset: () => null,
     resolveLocalBenchReturnPose: (seat) => seat.returnPose,
@@ -504,23 +536,48 @@ test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand
       snapLocalVisuals: () => {
         snapCount += 1;
       },
-      celebrate: () => {},
+      celebrate: (effect, x, north, floor) => {
+        celebrations.push({ effect, x, north, floor });
+      },
     },
     lookController: { syncAimMarker: () => {} },
     districtMap: { syncSelf: () => {} },
     updatePlace: () => {},
-    playNotes: () => {},
+    playNotes: (...args) => {
+      chimes.push(args);
+    },
     localizeBench: (b) => b,
-    t: (key) => key,
-    showToast: () => {},
-    checkInteractions: () => {},
+    t: (key, vars) => translate(key, vars),
+    showToast: (title, detail, options) => {
+      toasts.push({ title, detail, options });
+    },
+    announcer: {
+      announcePolite: (text, options) => {
+        announcements.push({ text, options });
+      },
+    },
+    spotAction: {
+      setAttribute: (k, v) => spotAttrs.set(k, v),
+      removeAttribute: (k) => spotAttrs.delete(k),
+      getAttribute: (k) => spotAttrs.get(k) ?? null,
+    },
+    npcTalkPending: false,
+    checkInteractions: () => {
+      promptCheckCount += 1;
+      if (sandbox.pendingBenchSeat && !sandbox.sitting) {
+        sandbox.spotAction.setAttribute('aria-busy', 'true');
+      } else if (!sandbox.npcTalkPending) {
+        sandbox.spotAction.removeAttribute('aria-busy');
+      }
+    },
     socket: {
-      readyState: 1,
+      readyState: socketReadyState,
       send: (payload) => sent.push(JSON.parse(payload)),
     },
     self: { x: 10.1234, north: 19.8765, floor: 0, angle: 0.7891, sitting: false },
     sitting: false,
     activeBenchSeat: null,
+    pendingBenchSeat: null,
     seatSeq: 0,
     dirty: true,
     positionDirty: false,
@@ -528,9 +585,16 @@ test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand
   };
 
   const harnessSrc = `
+    ${clearPendingMatch[0]}
+    ${rejectionMatch[0]}
     ${restoreMatch[0]}
     function activateBench(act) {
       if (act.type === 'bench') {${benchMatch[1]}
+      return;
+      }
+    }
+    function activateStand(act) {
+      if (act.type === 'stand') {${standMatch[1]}
       return;
       }
     }
@@ -541,22 +605,53 @@ test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand
     }
     ({
       activateBench,
+      activateStand,
+      clearPendingBenchSeat,
       restoreBenchSeatReturnPose,
       handlePacket,
       walkOff(nextX, nextNorth, nextAngle) {
-        restoreBenchSeatReturnPose({ notifyServer: true });
-        sitting = false;
-        self.sitting = false;
-        delete self.sitDrop;
+        clearPendingBenchSeat({ bumpSeq: true, refreshPrompt: true });
+        if (sitting) {
+          restoreBenchSeatReturnPose({ notifyServer: true });
+          sitting = false;
+          self.sitting = false;
+          delete self.sitDrop;
+        }
         self.x = nextX;
         self.north = nextNorth;
         self.angle = nextAngle;
       },
-      getState: () => ({ self: { ...self }, sitting, activeBenchSeat, seatSeq, dirty }),
+      getState: () => ({
+        self: { ...self },
+        sitting,
+        activeBenchSeat,
+        pendingBenchSeat,
+        seatSeq,
+        dirty,
+        ariaBusy: spotAction.getAttribute('aria-busy'),
+      }),
     })
   `;
 
   const api = vm.runInNewContext(harnessSrc, sandbox);
+  return {
+    api,
+    bench,
+    sent,
+    toasts,
+    announcements,
+    celebrations,
+    chimes,
+    timers,
+    getSnapCount: () => snapCount,
+    getEnvelopeResets: () => envelopeResets,
+    getPromptCheckCount: () => promptCheckCount,
+  };
+}
+
+test('hud-session flushes pre-sit move, defers celebration until server sit confirmation, ignores stale seatSeq and walk-off stand echo, and resets envelope on server-forced stand', () => {
+  const { api, bench, sent, toasts, celebrations, chimes, getSnapCount, getEnvelopeResets } =
+    createHudSeatingHarness();
 
   // 1. Activating a bench while dirty flushes quantized pre-sit move BEFORE seat: sit with seatSeq: 1
   api.activateBench({ type: 'bench', bench });
@@ -574,12 +669,50 @@ test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand
     benchId: 'sim-bench',
     seatSeq: 1,
   });
-  assert.equal(api.getState().seatSeq, 1);
+  const pendingState = api.getState();
+  assert.equal(pendingState.seatSeq, 1);
+  assert.equal(pendingState.sitting, false);
+  assert.equal(pendingState.activeBenchSeat, null);
+  assert.equal(pendingState.pendingBenchSeat?.benchId, 'sim-bench');
+  assert.equal(pendingState.ariaBusy, 'true');
+  // Zero false celebration, chime, toast, or avatar snap before server confirmation
+  assert.equal(celebrations.length, 0);
+  assert.equal(chimes.length, 0);
+  assert.equal(toasts.length, 0);
+  assert.equal(getSnapCount(), 0);
+  assert.equal(pendingState.self.x, 10.1234);
+
+  // Server confirms multi-seat slot 1 directly (when slot 0 is already occupied)
+  const slot1 = computeBenchSlotPose(bench, 1);
+  api.handlePacket({
+    type: 'seat',
+    mode: 'sit',
+    benchId: 'sim-bench',
+    slotIndex: 1,
+    x: slot1.x,
+    north: slot1.north,
+    floor: slot1.floor,
+    angle: bench.yaw,
+    sitting: true,
+    sitDrop: slot1.sitDrop,
+    seatSeq: 1,
+  });
+  const confirmedState = api.getState();
+  assert.equal(confirmedState.sitting, true);
+  assert.equal(confirmedState.pendingBenchSeat, null);
+  assert.equal(confirmedState.ariaBusy, null);
+  assert.equal(confirmedState.activeBenchSeat?.slotIndex, 1);
+  assert.ok(Math.abs(confirmedState.self.x - slot1.x) < 1e-6);
+  assert.ok(Math.abs(confirmedState.self.north - slot1.north) < 1e-6);
+  assert.equal(celebrations.length, 1);
+  assert.equal(chimes.length, 1);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].title, 'Marigold Bridge Bench');
 
   // 2. Walking off sends seat: stand with seatSeq: 2; late stand echo does NOT snap pose or yaw back
   api.walkOff(10.55, 19.4, 1.35);
   assert.deepEqual(sent[2], { type: 'seat', mode: 'stand', seatSeq: 2 });
-  const snapsBeforeEcho = snapCount;
+  const snapsBeforeEcho = getSnapCount();
   api.handlePacket({
     type: 'seat',
     mode: 'stand',
@@ -594,12 +727,12 @@ test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand
   assert.equal(afterWalkOff.self.x, 10.55);
   assert.equal(afterWalkOff.self.north, 19.4);
   assert.equal(afterWalkOff.self.angle, 1.35);
-  assert.equal(snapCount, snapsBeforeEcho);
+  assert.equal(getSnapCount(), snapsBeforeEcho);
 
   // 3. Rapid re-sit increments seatSeq to 3; stale stand (seq 2) and stale seat_rejected (seq 1) are ignored
   api.activateBench({ type: 'bench', bench });
   assert.equal(api.getState().seatSeq, 3);
-  assert.equal(api.getState().sitting, true);
+  assert.equal(api.getState().pendingBenchSeat?.benchId, 'sim-bench');
 
   api.handlePacket({
     type: 'seat',
@@ -617,11 +750,27 @@ test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand
     benchId: 'sim-bench',
     seatSeq: 1,
   });
+  assert.equal(api.getState().pendingBenchSeat?.benchId, 'sim-bench');
+  assert.equal(toasts.length, 1);
+
+  api.handlePacket({
+    type: 'seat',
+    mode: 'sit',
+    benchId: 'sim-bench',
+    slotIndex: 0,
+    x: bench.x,
+    north: bench.north,
+    floor: bench.floor,
+    angle: bench.yaw,
+    sitting: true,
+    sitDrop: STANDARD_SIT_BODY_DROP,
+    seatSeq: 3,
+  });
   assert.equal(api.getState().sitting, true);
   assert.equal(api.getState().activeBenchSeat?.benchId, 'sim-bench');
 
   // 4. Server-forced stand while still seated applies server pose and calls moveEnvelope.reset()
-  const resetsBeforeForced = envelopeResets;
+  const resetsBeforeForced = getEnvelopeResets();
   api.handlePacket({
     type: 'seat',
     mode: 'stand',
@@ -637,5 +786,135 @@ test('hud-session flushes pre-sit move, ignores stale seatSeq and walk-off stand
   assert.equal(afterForced.self.x, 10.2);
   assert.equal(afterForced.self.north, 19.7);
   assert.equal(afterForced.self.angle, 0.5);
-  assert.equal(envelopeResets, resetsBeforeForced + 1);
+  assert.equal(getEnvelopeResets(), resetsBeforeForced + 1);
+});
+
+test('hud-session seat_rejected maps all 5 reasons to localized EN/KO toasts and polite announcements without false celebration', () => {
+  const prevLocale = getLocale();
+  try {
+    const reasons = ['occupied', 'out_of_range', 'riding', 'rate_limited', 'invalid_bench'];
+    for (const locale of ['en', 'ko']) {
+      setLocale(locale);
+      for (const reason of reasons) {
+        const { api, bench, toasts, announcements, celebrations, chimes } =
+          createHudSeatingHarness();
+        api.activateBench({ type: 'bench', bench });
+        assert.equal(api.getState().pendingBenchSeat?.benchId, 'sim-bench');
+        assert.equal(api.getState().ariaBusy, 'true');
+
+        api.handlePacket({
+          type: 'seat_rejected',
+          reason,
+          benchId: 'sim-bench',
+          seatSeq: 1,
+        });
+
+        const state = api.getState();
+        assert.equal(state.sitting, false);
+        assert.equal(state.pendingBenchSeat, null);
+        assert.equal(state.activeBenchSeat, null);
+        assert.equal(state.ariaBusy, null);
+        assert.equal(celebrations.length, 0, `no celebration on ${reason}`);
+        assert.equal(chimes.length, 0, `no chime on ${reason}`);
+        assert.equal(toasts.length, 1, `expected rejection toast for ${reason} (${locale})`);
+        assert.equal(
+          announcements.length,
+          1,
+          `expected polite announcement for ${reason} (${locale})`,
+        );
+        assert.equal(announcements[0].options?.forceRepeat, true);
+        assert.ok(toasts[0].title.length > 0);
+        assert.ok(toasts[0].detail.length > 0);
+        if (locale === 'en' && reason === 'occupied') {
+          assert.equal(toasts[0].title, 'Bench is full');
+          assert.equal(toasts[0].detail, 'All seats on Marigold Bridge Bench are currently taken.');
+        }
+      }
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('hud-session clears pendingBenchSeat on timeout or movement, preserves offline sit, and keeps E stand-up toast', () => {
+  // 1. Timeout clears pendingBenchSeat, removes aria-busy, and ignores late confirmation
+  {
+    const { api, bench, timers, celebrations, toasts } = createHudSeatingHarness();
+    api.activateBench({ type: 'bench', bench });
+    assert.equal(timers.size, 1);
+    const [timerEntry] = timers.values();
+    assert.equal(timerEntry.ms, 3000);
+    timerEntry.fn();
+
+    assert.equal(api.getState().pendingBenchSeat, null);
+    assert.equal(api.getState().ariaBusy, null);
+    assert.equal(api.getState().seatSeq, 2);
+
+    api.handlePacket({
+      type: 'seat',
+      mode: 'sit',
+      benchId: 'sim-bench',
+      slotIndex: 0,
+      x: bench.x,
+      north: bench.north,
+      floor: bench.floor,
+      angle: bench.yaw,
+      sitting: true,
+      seatSeq: 1,
+    });
+    assert.equal(api.getState().sitting, false);
+    assert.equal(celebrations.length, 0);
+    assert.equal(toasts.length, 0);
+  }
+
+  // 2. Player movement cancels pendingBenchSeat and ignores late confirmation
+  {
+    const { api, bench, celebrations } = createHudSeatingHarness();
+    api.activateBench({ type: 'bench', bench });
+    api.walkOff(11.0, 19.0, 0.5);
+    assert.equal(api.getState().pendingBenchSeat, null);
+    assert.equal(api.getState().ariaBusy, null);
+
+    api.handlePacket({
+      type: 'seat',
+      mode: 'sit',
+      benchId: 'sim-bench',
+      slotIndex: 0,
+      x: bench.x,
+      north: bench.north,
+      floor: bench.floor,
+      angle: bench.yaw,
+      sitting: true,
+      seatSeq: 1,
+    });
+    assert.equal(api.getState().sitting, false);
+    assert.equal(api.getState().self.x, 11.0);
+    assert.equal(celebrations.length, 0);
+  }
+
+  // 3. Offline sit immediately seats locally at slot 0 with celebration, chime, and toast,
+  //    and pressing E to stand up restores exit pose and shows stood-up toast
+  {
+    const { api, bench, sent, toasts, celebrations, chimes } = createHudSeatingHarness({
+      socketReadyState: 3,
+    });
+    api.activateBench({ type: 'bench', bench });
+    const satState = api.getState();
+    assert.equal(sent.length, 0);
+    assert.equal(satState.sitting, true);
+    assert.equal(satState.activeBenchSeat?.slotIndex, 0);
+    assert.equal(celebrations.length, 1);
+    assert.equal(chimes.length, 1);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].title, 'Marigold Bridge Bench');
+
+    api.activateStand({ type: 'stand' });
+    const stoodState = api.getState();
+    assert.equal(stoodState.sitting, false);
+    assert.equal(stoodState.activeBenchSeat, null);
+    assert.equal(stoodState.self.x, 10.1234);
+    assert.equal(stoodState.self.north, 19.8765);
+    assert.equal(toasts.length, 2);
+    assert.equal(toasts[1].title, translate('toast.stoodUpTitle'));
+  }
 });

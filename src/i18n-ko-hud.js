@@ -725,6 +725,7 @@ export const MESSAGES_KO_HUD = {
   'prompt.disembarkAt': '{station}에서 하차',
   'prompt.teleportToStation': '{station}로 바로 이동',
   'prompt.standUp': '일어나기',
+  'prompt.benchPending': '앉는 중… · {name}',
   'prompt.talkTo': '{name} ({role})와 대화하기',
   'prompt.fitnessReps': '{action} ({count}회)',
   'prompt.candlesLit': '{action} ({count}개 점등)',

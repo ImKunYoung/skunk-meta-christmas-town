@@ -1853,8 +1853,10 @@ export function createHudSession(bridge) {
   let lastWheelCycle = 0;
   let lastRideMoveHintAt = -Infinity;
   let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, stopRequested }
+  const BENCH_SEAT_PENDING_TIMEOUT_MS = 3000;
   let sitting = false;
   let activeBenchSeat = null; // { bench, benchId, slotIndex, sitDrop, returnPose: { x, north, floor } }
+  let pendingBenchSeat = null; // { bench, benchId, seatSeq, returnPose: { x, north, floor }, timer }
   let seatSeq = 0;
   let transitSeq = 0;
   const moveEnvelope = createScalarSpeedEnvelope({ maxSpeed: RUN_SPEED });
@@ -4736,6 +4738,9 @@ export function createHudSession(bridge) {
     activeAction = action;
     activeActionIndex = action ? index : -1;
     const isTouch = coarsePointer.matches;
+    const isBusy = Boolean(action?.busy) || npcTalkPending;
+    if (isBusy) spotAction.setAttribute?.('aria-busy', 'true');
+    else spotAction.removeAttribute?.('aria-busy');
     const key = buildPromptRenderKey(action, index, total, {
       isTouch,
       shortcutsEnabled: characterShortcutsEnabled,
@@ -5170,11 +5175,15 @@ export function createHudSession(bridge) {
         const d = Math.hypot(x - b.x, north - b.north);
         if (d <= BENCH_SIT_MAX_HORIZONTAL && Math.abs(floor - b.floor) <= BENCH_SIT_MAX_VERTICAL) {
           const locBench = localizeBench(b);
+          const isPendingBench = Boolean(pendingBenchSeat && pendingBenchSeat.benchId === b.id);
           candidates.push({
             id: `bench:${b.id}`,
             type: 'bench',
             bench: b,
-            label: `${locBench.label} · ${locBench.name}`,
+            busy: isPendingBench,
+            label: isPendingBench
+              ? t('prompt.benchPending', { name: locBench.name })
+              : `${locBench.label} · ${locBench.name}`,
             x: b.x,
             north: b.north,
           });
@@ -5323,6 +5332,61 @@ export function createHudSession(bridge) {
     return null;
   }
 
+  function clearPendingBenchSeat({ bumpSeq = false, refreshPrompt = false } = {}) {
+    if (!pendingBenchSeat) return false;
+    if (pendingBenchSeat.timer != null) {
+      clearTimeout(pendingBenchSeat.timer);
+    }
+    pendingBenchSeat = null;
+    if (bumpSeq) {
+      seatSeq += 1;
+    }
+    if (typeof spotAction !== 'undefined' && spotAction && !npcTalkPending) {
+      spotAction.removeAttribute?.('aria-busy');
+    }
+    if (refreshPrompt && self) {
+      checkInteractions();
+    }
+    return true;
+  }
+
+  function resolveSeatRejectionFeedback(reason, bench) {
+    const locBench = bench ? localizeBench(bench) : null;
+    const benchName = locBench?.name ?? '';
+    switch (reason) {
+      case 'occupied':
+        return {
+          title: t('toast.benchRejectedOccupiedTitle'),
+          detail: benchName
+            ? t('toast.benchRejectedOccupiedDetail', { name: benchName })
+            : t('toast.benchRejectedOccupiedDetailFallback'),
+        };
+      case 'out_of_range':
+        return {
+          title: t('toast.benchRejectedOutOfRangeTitle'),
+          detail: benchName
+            ? t('toast.benchRejectedOutOfRangeDetail', { name: benchName })
+            : t('toast.benchRejectedOutOfRangeDetailFallback'),
+        };
+      case 'riding':
+        return {
+          title: t('toast.benchRejectedRidingTitle'),
+          detail: t('toast.benchRejectedRidingDetail'),
+        };
+      case 'rate_limited':
+        return {
+          title: t('toast.benchRejectedRateLimitedTitle'),
+          detail: t('toast.benchRejectedRateLimitedDetail'),
+        };
+      case 'invalid_bench':
+      default:
+        return {
+          title: t('toast.benchRejectedUnavailableTitle'),
+          detail: t('toast.benchRejectedUnavailableDetail'),
+        };
+    }
+  }
+
   function restoreBenchSeatReturnPose({ notifyServer = true } = {}) {
     if (!activeBenchSeat) return false;
     const seat = activeBenchSeat;
@@ -5354,6 +5418,9 @@ export function createHudSession(bridge) {
     navInput.pendingWalk = null;
     dirty = false;
     positionDirty = false;
+    if (typeof clearPendingBenchSeat === 'function') {
+      clearPendingBenchSeat({ bumpSeq: true });
+    }
     if (activeBenchSeat) {
       activeBenchSeat = null;
       seatSeq += 1;
@@ -5411,6 +5478,9 @@ export function createHudSession(bridge) {
       cancelClickToMove({ clearHover: true });
       wayfinding?.stopFollowing({ reason: 'transit', silent: true });
       moveEnvelope.reset();
+      if (typeof clearPendingBenchSeat === 'function') {
+        clearPendingBenchSeat({ bumpSeq: true });
+      }
       if (activeBenchSeat) {
         restoreBenchSeatReturnPose({ notifyServer: false });
       }
@@ -5499,6 +5569,12 @@ export function createHudSession(bridge) {
     }
 
     if (act.type === 'bench') {
+      if (pendingBenchSeat && pendingBenchSeat.benchId === act.bench.id) {
+        return;
+      }
+      if (pendingBenchSeat) {
+        clearPendingBenchSeat({ bumpSeq: true });
+      }
       cancelClickToMove({ clearHover: true });
       wayfinding?.stopFollowing({ reason: 'sit', silent: true });
       moveEnvelope.reset();
@@ -5521,8 +5597,30 @@ export function createHudSession(bridge) {
             radii: [0.85, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0],
             baseAngle: act.bench.yaw,
           }) ?? { x: self.x, north: self.north, floor: self.floor });
-      const slotPose = computeBenchSlotPose(act.bench, 0);
       seatSeq += 1;
+      if (socket?.readyState === WebSocket.OPEN) {
+        const requestSeq = seatSeq;
+        const timer = setTimeout(() => {
+          if (pendingBenchSeat?.seatSeq === requestSeq) {
+            clearPendingBenchSeat({ bumpSeq: true, refreshPrompt: true });
+          }
+        }, BENCH_SEAT_PENDING_TIMEOUT_MS);
+        pendingBenchSeat = {
+          bench: act.bench,
+          benchId: act.bench.id,
+          seatSeq: requestSeq,
+          returnPose,
+          timer,
+        };
+        socket.send(
+          JSON.stringify({ type: 'seat', mode: 'sit', benchId: act.bench.id, seatSeq: requestSeq }),
+        );
+        dirty = false;
+        lastMove = performance.now();
+        checkInteractions();
+        return;
+      }
+      const slotPose = computeBenchSlotPose(act.bench, 0);
       activeBenchSeat = {
         bench: act.bench,
         benchId: act.bench.id,
@@ -5539,13 +5637,7 @@ export function createHudSession(bridge) {
       self.sitDrop = slotPose.sitDrop;
       world.setSitting(true, act.bench.yaw, slotPose.sitDrop);
       world.snapLocalVisuals(self);
-      if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: 'seat', mode: 'sit', benchId: act.bench.id, seatSeq }));
-        dirty = false;
-        lastMove = performance.now();
-      } else {
-        dirty = true;
-      }
+      dirty = true;
       lookController.syncAimMarker();
       districtMap?.syncSelf({ positionChanged: true });
       updatePlace();
@@ -7157,8 +7249,9 @@ export function createHudSession(bridge) {
           ensureDistrictMap,
           isPhotoMode: () => photoMode,
           isRiding: () => Boolean(riding),
-          isSitting: () => sitting,
+          isSitting: () => sitting || Boolean(pendingBenchSeat),
           clearSitting: () => {
+            clearPendingBenchSeat({ bumpSeq: true, refreshPrompt: true });
             if (sitting) {
               restoreBenchSeatReturnPose({ notifyServer: true });
               dirty = true;
@@ -10389,6 +10482,7 @@ export function createHudSession(bridge) {
     riding = null;
     transitSeq += 1;
     sitting = false;
+    clearPendingBenchSeat();
     activeBenchSeat = null;
     seatSeq += 1;
     moveEnvelope.reset();
@@ -11328,6 +11422,7 @@ export function createHudSession(bridge) {
     const handleClose = () => {
       if (connection !== socket) return;
       socket = undefined;
+      clearPendingBenchSeat({ bumpSeq: true, refreshPrompt: true });
       followInviteController?.clrAll();
       cancelPendingGroundClick();
       rttProbe.stop({ reset: true });
@@ -11690,20 +11785,35 @@ export function createHudSession(bridge) {
           if (!self) break;
           if (packet.seatSeq != null && packet.seatSeq !== seatSeq) break;
           if (packet.mode === 'sit') {
-            if (!sitting || (activeBenchSeat && activeBenchSeat.benchId !== packet.benchId)) {
+            const pendingMatch =
+              pendingBenchSeat &&
+              pendingBenchSeat.benchId === packet.benchId &&
+              (packet.seatSeq == null || packet.seatSeq === pendingBenchSeat.seatSeq)
+                ? pendingBenchSeat
+                : null;
+            const activeMatch =
+              sitting && (!activeBenchSeat || activeBenchSeat.benchId === packet.benchId);
+            if (!pendingMatch && !activeMatch) {
               break;
             }
+            const wasPending = Boolean(pendingMatch);
+            const matchedBench =
+              pendingMatch?.bench ??
+              activeBenchSeat?.bench ??
+              benches.find((b) => b.id === packet.benchId) ??
+              null;
+            const preservedReturnPose =
+              pendingMatch?.returnPose ?? activeBenchSeat?.returnPose ?? null;
+            clearPendingBenchSeat();
             const nextDrop = Number.isFinite(packet.sitDrop)
               ? normalizeSitDrop(packet.sitDrop, STANDARD_SIT_BODY_DROP)
               : STANDARD_SIT_BODY_DROP;
-            const matchedBench =
-              activeBenchSeat?.bench ?? benches.find((b) => b.id === packet.benchId) ?? null;
             activeBenchSeat = {
               bench: matchedBench,
               benchId: packet.benchId,
               slotIndex: Number.isInteger(packet.slotIndex) ? packet.slotIndex : 0,
               sitDrop: nextDrop,
-              returnPose: activeBenchSeat?.returnPose ?? null,
+              returnPose: preservedReturnPose,
             };
             moveEnvelope.reset();
             sitting = true;
@@ -11718,9 +11828,16 @@ export function createHudSession(bridge) {
             lookController.syncAimMarker();
             districtMap?.syncSelf({ positionChanged: true });
             updatePlace();
+            if (wasPending) {
+              world.celebrate('lanterns', self.x, self.north, self.floor);
+              playNotes([261.63, 329.63, 392.0], 'sine', 0.09, 0.85);
+              const locBench = matchedBench ? localizeBench(matchedBench) : null;
+              showToast(locBench?.name ?? t('toast.benchTitleFallback'), t('toast.benchDetail'));
+            }
             checkInteractions();
           } else if (packet.mode === 'stand') {
             if (!sitting && !activeBenchSeat) break;
+            clearPendingBenchSeat();
             activeBenchSeat = null;
             sitting = false;
             moveEnvelope.reset();
@@ -11739,16 +11856,37 @@ export function createHudSession(bridge) {
           break;
         }
         case 'seat_rejected': {
-          if (!self || !activeBenchSeat) break;
+          if (!self) break;
           if (packet.seatSeq != null && packet.seatSeq !== seatSeq) break;
-          if (packet.benchId && activeBenchSeat.benchId !== packet.benchId) break;
-          restoreBenchSeatReturnPose({ notifyServer: false });
-          sitting = false;
-          self.sitting = false;
-          delete self.sitDrop;
-          world.setSitting(false);
-          dirty = false;
-          updatePlace();
+          const matchedPending =
+            pendingBenchSeat && (!packet.benchId || pendingBenchSeat.benchId === packet.benchId)
+              ? pendingBenchSeat
+              : null;
+          const matchedActive =
+            activeBenchSeat && (!packet.benchId || activeBenchSeat.benchId === packet.benchId)
+              ? activeBenchSeat
+              : null;
+          if (!matchedPending && !matchedActive) break;
+          const rejectedBench =
+            matchedPending?.bench ??
+            matchedActive?.bench ??
+            benches.find((b) => b.id === packet.benchId) ??
+            null;
+          clearPendingBenchSeat();
+          if (matchedActive) {
+            restoreBenchSeatReturnPose({ notifyServer: false });
+            sitting = false;
+            self.sitting = false;
+            delete self.sitDrop;
+            world.setSitting(false);
+            dirty = false;
+            updatePlace();
+          }
+          const { title, detail } = resolveSeatRejectionFeedback(packet.reason, rejectedBench);
+          showToast(title, detail, { announce: false });
+          announcer?.announcePolite?.(formatToastAnnouncement({ title, detail, t }), {
+            forceRepeat: true,
+          });
           checkInteractions();
           break;
         }
@@ -11764,6 +11902,9 @@ export function createHudSession(bridge) {
             manualSelectionId = null;
             manualSelectionOrigin = null;
             exitedRide = true;
+          }
+          if (typeof clearPendingBenchSeat === 'function') {
+            clearPendingBenchSeat({ bumpSeq: true });
           }
           if (activeBenchSeat && canStand(packet.x, packet.north, packet.floor)) {
             activeBenchSeat = null;
@@ -11816,6 +11957,9 @@ export function createHudSession(bridge) {
           transitSeq += 1;
           world.setRiding(false);
           lastRideMoveHintAt = -Infinity;
+          if (typeof clearPendingBenchSeat === 'function') {
+            clearPendingBenchSeat({ bumpSeq: true });
+          }
           if (activeBenchSeat) {
             activeBenchSeat = null;
             seatSeq += 1;
@@ -13076,6 +13220,7 @@ export function createHudSession(bridge) {
     };
     const running = clickToMoveMod.isDoubleClickGround(lastGroundClick, clickSample);
     lastGroundClick = clickSample;
+    clearPendingBenchSeat({ bumpSeq: true, refreshPrompt: true });
     if (sitting) {
       restoreBenchSeatReturnPose({ notifyServer: true });
     }
@@ -13429,6 +13574,7 @@ export function createHudSession(bridge) {
       wayfinding.stopFollowing({ reason: 'manual' });
     }
     if (dt && (hasManualMove || navInput.pendingWalk)) {
+      clearPendingBenchSeat({ bumpSeq: true, refreshPrompt: true });
       if (sitting) {
         restoreBenchSeatReturnPose({ notifyServer: true });
         sitting = false;
