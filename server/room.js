@@ -4912,6 +4912,105 @@ export function attachRoom(http, publicOrigin, options = {}) {
       sendTypingUpdate(socket, peer, false, null, prevScope);
     }
 
+    function deliverDirectMessage(
+      socket,
+      peer,
+      targetId,
+      { line, replyTo, now, finalizeAttachment },
+    ) {
+      const normalizedTargetId = typeof targetId === 'string' ? targetId.trim() : '';
+      const target =
+        normalizedTargetId && normalizedTargetId !== peer.player.id
+          ? findPeerById(normalizedTargetId)
+          : null;
+      if (!target || target.socket.readyState !== WebSocket.OPEN) {
+        sendChatError(socket, 'recipient_offline', 'That visitor is no longer in the district.');
+        return;
+      }
+      if (!isPeerAvailableTo(target.peer, peer.player.id)) {
+        sendChatError(
+          socket,
+          'recipient_unavailable',
+          'That visitor is not available for direct messages right now.',
+        );
+        return;
+      }
+      const dmReply = resolveReplyToSnapshot(replyTo, {
+        scope: 'dm',
+        peerId: peer.player.id,
+        targetId: target.peer.player.id,
+      });
+      if (!dmReply.ok) {
+        sendChatError(socket, 'reply_invalid', 'That message is no longer available to reply to.');
+        return;
+      }
+      peer.chatAt = now;
+      clearPeerTyping(socket, peer);
+      const messageId = randomUUID();
+      const ts = Date.now();
+      const dmAudienceIds = new Set([peer.player.id, target.peer.player.id]);
+      const attachmentMeta = finalizeAttachment(messageId, 'dm', dmAudienceIds);
+      const dmRecord = {
+        scope: 'dm',
+        id: peer.player.id,
+        name: peer.player.name,
+        text: line,
+        ts,
+        deleted: false,
+        deletedByHost: false,
+        audienceIds: dmAudienceIds,
+        reactions: new Map(),
+        ...(attachmentMeta
+          ? {
+              attachmentAssetId: attachmentMeta.assetId,
+              attachmentAlt: attachmentMeta.alt,
+              attachmentFilename: attachmentMeta.filename,
+              attachmentKind: attachmentMeta.kind,
+            }
+          : {}),
+      };
+      rememberScopedChat(messageId, dmRecord);
+      const payload = JSON.stringify({
+        type: 'chat',
+        messageId,
+        id: peer.player.id,
+        name: peer.player.name,
+        color: peer.player.color,
+        text: line,
+        ts,
+        dm: true,
+        to: target.peer.player.id,
+        toName: target.peer.player.name,
+        ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
+        ...(dmReply.replyTo ? { replyTo: dmReply.replyTo } : {}),
+      });
+      send(socket, payload);
+      send(target.socket, payload);
+      scheduleChatLinkPreview(messageId, dmRecord, socket, peer, line);
+    }
+
+    function updateDirectTyping(socket, peer, targetId, typing) {
+      const normalizedTargetId = typeof targetId === 'string' ? targetId.trim() : '';
+      if (!normalizedTargetId || normalizedTargetId === peer.player.id) return;
+      const target = findPeerById(normalizedTargetId);
+      if (
+        !target ||
+        target.socket.readyState !== WebSocket.OPEN ||
+        !isPeerAvailableTo(target.peer, peer.player.id)
+      ) {
+        return;
+      }
+      if (peer.typing && (peer.typingTo !== normalizedTargetId || peer.typingToIds !== null)) {
+        clearPeerTyping(socket, peer);
+      }
+      peer.typing = typing;
+      peer.typingTo = typing ? normalizedTargetId : null;
+      peer.typingToIds = null;
+      peer.typingGroupKey = null;
+      peer.typingScope = 'room';
+      sendTypingUpdate(socket, peer, typing, target);
+    }
+
     function forEachNearbyListener(socket, peer, callback, maxBacklog = Infinity) {
       forEachNearbyPeer(players, socket, peer, callback, maxBacklog, computeDirectionalVoiceVolume);
     }
@@ -9107,79 +9206,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
             return;
           }
           if (requestedIds.length === 1) {
-            const target = findPeerById(requestedIds[0]);
-            if (!target || target.socket.readyState !== WebSocket.OPEN) {
-              sendChatError(
-                socket,
-                'recipient_offline',
-                'That visitor is no longer in the district.',
-              );
-              return;
-            }
-            if (!isPeerAvailableTo(target.peer, peer.player.id)) {
-              sendChatError(
-                socket,
-                'recipient_unavailable',
-                'That visitor is not available for direct messages right now.',
-              );
-              return;
-            }
-            const dmReply = resolveReplyToSnapshot(message.replyTo, {
-              scope: 'dm',
-              peerId: peer.player.id,
-              targetId: target.peer.player.id,
+            deliverDirectMessage(socket, peer, requestedIds[0], {
+              line,
+              replyTo: message.replyTo,
+              now,
+              finalizeAttachment,
             });
-            if (!dmReply.ok) {
-              sendChatError(
-                socket,
-                'reply_invalid',
-                'That message is no longer available to reply to.',
-              );
-              return;
-            }
-            peer.chatAt = now;
-            clearPeerTyping(socket, peer);
-            const messageId = randomUUID();
-            const ts = Date.now();
-            const dmAudienceIds = new Set([peer.player.id, target.peer.player.id]);
-            const attachmentMeta = finalizeAttachment(messageId, 'dm', dmAudienceIds);
-            const dmRecord = {
-              scope: 'dm',
-              id: peer.player.id,
-              name: peer.player.name,
-              text: line,
-              ts,
-              deleted: false,
-              deletedByHost: false,
-              audienceIds: dmAudienceIds,
-              reactions: new Map(),
-              ...(attachmentMeta
-                ? {
-                    attachmentAssetId: attachmentMeta.assetId,
-                    attachmentAlt: attachmentMeta.alt,
-                    attachmentFilename: attachmentMeta.filename,
-                    attachmentKind: attachmentMeta.kind,
-                  }
-                : {}),
-            };
-            rememberScopedChat(messageId, dmRecord);
-            const payload = JSON.stringify({
-              type: 'chat',
-              messageId,
-              id: peer.player.id,
-              name: peer.player.name,
-              color: peer.player.color,
-              text: line,
-              ts,
-              dm: true,
-              to: target.peer.player.id,
-              toName: target.peer.player.name,
-              ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
-              ...(dmReply.replyTo ? { replyTo: dmReply.replyTo } : {}),
-            });
-            send(socket, payload);
-            send(target.socket, payload);
-            scheduleChatLinkPreview(messageId, dmRecord, socket, peer, line);
             return;
           }
 
@@ -9296,80 +9328,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         if (hasTarget) {
-          const targetId = typeof message.to === 'string' ? message.to.trim() : '';
-          const target = targetId && targetId !== peer.player.id ? findPeerById(targetId) : null;
-          if (!target || target.socket.readyState !== WebSocket.OPEN) {
-            sendChatError(
-              socket,
-              'recipient_offline',
-              'That visitor is no longer in the district.',
-            );
-            return;
-          }
-          if (!isPeerAvailableTo(target.peer, peer.player.id)) {
-            sendChatError(
-              socket,
-              'recipient_unavailable',
-              'That visitor is not available for direct messages right now.',
-            );
-            return;
-          }
-          const dmReply = resolveReplyToSnapshot(message.replyTo, {
-            scope: 'dm',
-            peerId: peer.player.id,
-            targetId: target.peer.player.id,
+          deliverDirectMessage(socket, peer, message.to, {
+            line,
+            replyTo: message.replyTo,
+            now,
+            finalizeAttachment,
           });
-          if (!dmReply.ok) {
-            sendChatError(
-              socket,
-              'reply_invalid',
-              'That message is no longer available to reply to.',
-            );
-            return;
-          }
-          peer.chatAt = now;
-          clearPeerTyping(socket, peer);
-          const messageId = randomUUID();
-          const ts = Date.now();
-          const dmAudienceIds = new Set([peer.player.id, target.peer.player.id]);
-          const attachmentMeta = finalizeAttachment(messageId, 'dm', dmAudienceIds);
-          const dmRecord = {
-            scope: 'dm',
-            id: peer.player.id,
-            name: peer.player.name,
-            text: line,
-            ts,
-            deleted: false,
-            deletedByHost: false,
-            audienceIds: dmAudienceIds,
-            reactions: new Map(),
-            ...(attachmentMeta
-              ? {
-                  attachmentAssetId: attachmentMeta.assetId,
-                  attachmentAlt: attachmentMeta.alt,
-                  attachmentFilename: attachmentMeta.filename,
-                  attachmentKind: attachmentMeta.kind,
-                }
-              : {}),
-          };
-          rememberScopedChat(messageId, dmRecord);
-          const payload = JSON.stringify({
-            type: 'chat',
-            messageId,
-            id: peer.player.id,
-            name: peer.player.name,
-            color: peer.player.color,
-            text: line,
-            ts,
-            dm: true,
-            to: target.peer.player.id,
-            toName: target.peer.player.name,
-            ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
-            ...(dmReply.replyTo ? { replyTo: dmReply.replyTo } : {}),
-          });
-          send(socket, payload);
-          send(target.socket, payload);
-          scheduleChatLinkPreview(messageId, dmRecord, socket, peer, line);
           return;
         }
         const scope = message.scope === 'nearby' ? 'nearby' : 'room';
@@ -9827,24 +9791,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           });
           if (tooMany || normalizedIds.length === 0) return;
           if (normalizedIds.length === 1) {
-            const targetId = normalizedIds[0];
-            const target = findPeerById(targetId);
-            if (
-              !target ||
-              target.socket.readyState !== WebSocket.OPEN ||
-              !isPeerAvailableTo(target.peer, peer.player.id)
-            ) {
-              return;
-            }
-            if (peer.typing && (peer.typingTo !== targetId || peer.typingToIds !== null)) {
-              clearPeerTyping(socket, peer);
-            }
-            peer.typing = message.typing;
-            peer.typingTo = message.typing ? targetId : null;
-            peer.typingToIds = null;
-            peer.typingGroupKey = null;
-            peer.typingScope = 'room';
-            sendTypingUpdate(socket, peer, message.typing, target);
+            updateDirectTyping(socket, peer, normalizedIds[0], message.typing);
             return;
           }
           const groupKey = computeGroupDmKey([peer.player.id, ...normalizedIds]);
@@ -9867,25 +9814,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         if (hasTarget) {
-          const targetId = typeof message.to === 'string' ? message.to.trim() : '';
-          if (!targetId || targetId === peer.player.id) return;
-          const target = findPeerById(targetId);
-          if (
-            !target ||
-            target.socket.readyState !== WebSocket.OPEN ||
-            !isPeerAvailableTo(target.peer, peer.player.id)
-          ) {
-            return;
-          }
-          if (peer.typing && (peer.typingTo !== targetId || peer.typingToIds !== null)) {
-            clearPeerTyping(socket, peer);
-          }
-          peer.typing = message.typing;
-          peer.typingTo = message.typing ? targetId : null;
-          peer.typingToIds = null;
-          peer.typingGroupKey = null;
-          peer.typingScope = 'room';
-          sendTypingUpdate(socket, peer, message.typing, target);
+          updateDirectTyping(socket, peer, message.to, message.typing);
           return;
         }
         const scope = message.scope === 'nearby' ? 'nearby' : 'room';
