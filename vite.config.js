@@ -883,6 +883,7 @@ export default defineConfig({
               // Keep popover status/retry placeholders, chat channel store, and offline outbox
               // fallback helpers in a lightweight sibling chunk loaded alongside hud-session.
               test: /(?:src[\\/](?:hud-deferred-ui|chat-channels|chat-format)|shared[\\/]chat-dm)\.js$/,
+              includeDependenciesRecursively: false,
             },
           ],
         },
