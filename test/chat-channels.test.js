@@ -1019,8 +1019,8 @@ test('createChatTabsController.syncBadges and renderChatDmThreadChips render Dra
       formatUnreadAria: (tab, count) => `${tab}, ${count} unread`,
       draftTabs: { room: true, nearby: true, dm: true },
       draftLabel: 'Draft',
-      formatDraftAria: (tab) => `${tab}, has unsent draft`,
-      formatUnreadDraftAria: (tab, count) => `${tab}, ${count} unread, has unsent draft`,
+      formatDraftAria: (tab) => `${tab}, Draft`,
+      formatUnreadDraftAria: (tab, count) => `${tab}, Draft, ${count} unread`,
     },
   );
 
@@ -1028,13 +1028,13 @@ test('createChatTabsController.syncBadges and renderChatDmThreadChips render Dra
   assert.equal(roomDraft.hidden, false);
   assert.equal(roomDraft.textContent, 'Draft');
   assert.equal(roomBtn.classList.contains('has-draft'), true);
-  assert.equal(roomBtn.getAttribute('aria-label'), 'Room, has unsent draft');
+  assert.equal(roomBtn.getAttribute('aria-label'), 'Room, Draft');
 
   // Nearby (inactive, unread + draft) shows both pills and combined aria-label
   assert.equal(nearbyDraft.hidden, false);
   assert.equal(nearbyBadge.hidden, false);
   assert.equal(nearbyBadge.textContent, '2');
-  assert.equal(nearbyBtn.getAttribute('aria-label'), 'Nearby, 2 unread, has unsent draft');
+  assert.equal(nearbyBtn.getAttribute('aria-label'), 'Nearby, Draft, 2 unread');
 
   // DMs (active tab) hides Draft badge
   assert.equal(dmDraft.hidden, true);
@@ -1111,5 +1111,5 @@ test('createChatTabsController.syncBadges and renderChatDmThreadChips render Dra
   const groupDraftPill = groupChip.children.find((c) => c.className === 'chat-dm-chip-draft');
   assert.ok(groupDraftPill, 'inactive DM chip with saved draft must render Draft pill');
   assert.equal(groupDraftPill.textContent, 'Draft');
-  assert.match(groupChip.getAttribute('aria-label') ?? '', /has unsent draft/);
+  assert.equal(groupChip.getAttribute('aria-label'), 'Alex, Sam, Draft');
 });

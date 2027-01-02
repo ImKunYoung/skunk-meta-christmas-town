@@ -358,4 +358,45 @@ test('hud-session.js scopes drafts across tab/scope/target switches and suppress
     assert.ok(MESSAGES.ko[key], `Missing KO message for ${key}`);
     assert.ok(/[가-힣]/.test(MESSAGES.ko[key]), `Expected Hangul in KO message for ${key}`);
   }
+
+  // WCAG 2.2 SC 2.5.3 Label in Name (Technique G208): every draft aria-label must start
+  // with the normalized visible tab/thread label followed by the visible chat.draftBadge text
+  // (and the unread count immediately after for unread+draft combinations).
+  const normalizeLabel = (value) =>
+    value
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const draftAriaChecks = [
+    { key: 'chat.tabDraftAria', placeholder: 'tab', hasUnread: false },
+    { key: 'chat.tabUnreadDraftAria', placeholder: 'tab', hasUnread: true },
+    { key: 'chat.tabMutedDraftAria', placeholder: 'tab', hasUnread: false },
+    { key: 'chat.tabMutedUnreadDraftAria', placeholder: 'tab', hasUnread: true },
+    { key: 'chat.dmThreadDraftAria', placeholder: 'name', hasUnread: false },
+    { key: 'chat.dmThreadUnreadDraftAria', placeholder: 'name', hasUnread: true },
+    { key: 'chat.dmThreadMutedDraftAria', placeholder: 'name', hasUnread: false },
+    { key: 'chat.dmThreadMutedUnreadDraftAria', placeholder: 'name', hasUnread: true },
+  ];
+
+  for (const locale of ['en', 'ko']) {
+    const messages = MESSAGES[locale];
+    const draftBadge = messages['chat.draftBadge'];
+    for (const { key, placeholder, hasUnread } of draftAriaChecks) {
+      const sampleLabel = placeholder === 'tab' ? messages['chat.tabRoom'] : 'Alex';
+      const renderedAria = messages[key]
+        .replaceAll(`{${placeholder}}`, sampleLabel)
+        .replaceAll('{count}', '2');
+      const expectedVisible = hasUnread
+        ? `${sampleLabel} ${draftBadge} 2`
+        : `${sampleLabel} ${draftBadge}`;
+      const normalizedAria = normalizeLabel(renderedAria);
+      const normalizedVisible = normalizeLabel(expectedVisible);
+      assert.ok(
+        normalizedAria.startsWith(normalizedVisible),
+        `SC 2.5.3 Label in Name (${locale}) ${key}: "${normalizedAria}" must start with "${normalizedVisible}"`,
+      );
+    }
+  }
 });
