@@ -4858,3 +4858,249 @@ test('live shared/district.json blocks under-stair pass-through on Patio del Cas
     );
   }
 });
+
+test('deriveClockAstronomyTower belfry slabs and deriveConicalTurret spires clip camera rays without blocking climbing or deck walking', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const nav = createNavigation(district);
+  const byId = new Map(district.gothicModules.map((m) => [m.id, m]));
+
+  // 1. Live Clock Tower (gothic-clock-tower): Slab A and Slab B clip camera rays
+  //    from flights 4 and 5 while keeping the stairwell opening clear and Flight 5 climbable.
+  const clockDef = byId.get('gothic-clock-tower');
+  assert.ok(clockDef, 'expected gothic-clock-tower in shared/district.json');
+  const clockDeckY = clockDef.floor + clockDef.shaftHeight;
+  const clockUpperY = clockDeckY + clockDef.upperDeckHeight;
+  assert.ok(Math.abs(clockUpperY - 45.0) < 1e-6);
+
+  assert.equal(
+    nav.canStand(clockDef.x, clockDef.north, clockUpperY),
+    true,
+    'canStand must stay true on Clock Tower Slab A',
+  );
+  assert.equal(
+    nav.canStand(clockDef.x - 3.68, clockDef.north + 3.68, clockUpperY),
+    true,
+    'canStand must stay true on Clock Tower Slab B',
+  );
+
+  // Upward camera ray from Flight 4 (south wall) into Slab A clips (< 1).
+  const slabAClip = nav.clipCameraSegment(
+    clockDef.x,
+    clockDef.north - 3.68,
+    42.05,
+    clockDef.x,
+    clockDef.north - 3.68,
+    45.6,
+    0.24,
+  );
+  assert.ok(
+    slabAClip < 1,
+    `expected Flight 4 upward ray through Slab A to clip (< 1), got ${slabAClip}`,
+  );
+
+  // Diagonal/upward camera ray from Flight 5 (west wall) into Slab B clips (< 1).
+  const slabBClip = nav.clipCameraSegment(
+    clockDef.x - 3.68,
+    clockDef.north + 1.4,
+    43.9,
+    clockDef.x - 3.68,
+    clockDef.north + 3.68,
+    45.2,
+    0.24,
+  );
+  assert.ok(slabBClip < 1, `expected Flight 5 ray through Slab B to clip (< 1), got ${slabBClip}`);
+
+  // Vertical ray straight up through the open stairwell above Flight 5 stays unclipped.
+  const stairwellClear = nav.clipCameraSegment(
+    clockDef.x - 3.68,
+    clockDef.north,
+    43.5,
+    clockDef.x - 3.68,
+    clockDef.north,
+    46.5,
+    0.24,
+  );
+  assert.equal(
+    stairwellClear,
+    1,
+    `expected stairwell opening ray above Flight 5 to remain clear (1), got ${stairwellClear}`,
+  );
+
+  // Fine-step moveFloor across the top of Flight 5 onto Slab B clears PLAYER_RADIUS without stalling.
+  let f5Floor = 41.94 + ((1.8 + 2.68) / 5.36) * 3.06;
+  for (let ln = 1.8; ln < 3.6; ln += 0.05) {
+    const nextLn = Math.min(3.6, ln + 0.05);
+    f5Floor = nav.moveFloor(
+      clockDef.x - 3.68,
+      clockDef.north + ln,
+      clockDef.x - 3.68,
+      clockDef.north + nextLn,
+      f5Floor,
+    );
+    assert.ok(
+      f5Floor !== undefined,
+      `Flight 5 top-step moveFloor must not block at ln=${nextLn.toFixed(2)}`,
+    );
+  }
+  assert.ok(
+    Math.abs(f5Floor - clockUpperY) < 1e-3,
+    `expected Flight 5 top-step sweep to reach ${clockUpperY}, got ${f5Floor}`,
+  );
+
+  // 2. All four live corner turrets clip upward camera rays into their conical spires
+  //    while keeping deck walking unobstructed.
+  for (const turretId of [
+    'gothic-turret-sw',
+    'gothic-turret-se',
+    'gothic-turret-nw',
+    'gothic-turret-ne',
+  ]) {
+    const t = byId.get(turretId);
+    assert.ok(t, `expected ${turretId} in shared/district.json`);
+    const deckY = t.floor + t.shaftHeight;
+    const spireBaseY = deckY + 3.0;
+    assert.equal(
+      nav.canStand(t.x, t.north, deckY),
+      true,
+      `${turretId}: canStand must stay true on turret deck`,
+    );
+    for (const offset of [0.4, 0.9, t.spireHeight * 0.5]) {
+      const clip = nav.clipCameraSegment(
+        t.x,
+        t.north,
+        deckY + 1.64,
+        t.x,
+        t.north,
+        spireBaseY + offset,
+        0.24,
+      );
+      assert.ok(
+        clip < 1,
+        `${turretId}: expected upward camera ray to spireBaseY+${offset.toFixed(2)} to clip (< 1), got ${clip}`,
+      );
+    }
+    const belowSpire = nav.clipCameraSegment(
+      t.x,
+      t.north,
+      deckY + 1.64,
+      t.x + 0.5,
+      t.north,
+      deckY + 2.4,
+      0.24,
+    );
+    assert.equal(
+      belowSpire,
+      1,
+      `${turretId}: camera ray below spire canopy must stay clear (1), got ${belowSpire}`,
+    );
+  }
+
+  // 3. All four lastWall orientations (0..3) and rotated Clock Towers (yaw !== 0)
+  //    emit valid slab colliders (OBBs when rotated), clip Slab A/B rays, and stay climbable.
+  const towerCases = [
+    { label: 'lastWall=0', entrySide: 'south', upperDeckHeight: 15.3, yaw: 0 },
+    { label: 'lastWall=1', entrySide: 'west', upperDeckHeight: 12.0, yaw: 0 },
+    { label: 'lastWall=2', entrySide: 'west', upperDeckHeight: 15.3, yaw: 0 },
+    { label: 'lastWall=3', entrySide: 'south', upperDeckHeight: 12.0, yaw: 0 },
+    { label: 'rotated', entrySide: 'south', upperDeckHeight: 15.3, yaw: 0.65 },
+  ];
+  for (const tc of towerCases) {
+    const def = {
+      id: `clock-slab-${tc.label}`,
+      kind: 'clock-astronomy-tower',
+      x: 30,
+      north: 90,
+      floor: 10,
+      width: 10.4,
+      shaftHeight: 10.8,
+      upperDeckHeight: tc.upperDeckHeight,
+      entrySide: tc.entrySide,
+      entryWidth: 3.8,
+      yaw: tc.yaw,
+    };
+    const derived = deriveGothicColliders([def]);
+    const upperY = def.floor + def.shaftHeight + def.upperDeckHeight;
+    if (tc.yaw !== 0) {
+      const slabObbs = derived.obbs.filter(
+        (obb) => Math.abs(obb[6] - (upperY - 0.32)) < 1e-3 && obb[7] <= upperY + 1e-3,
+      );
+      assert.equal(slabObbs.length, 2, `${tc.label}: rotated tower must emit 2 OBB belfry slabs`);
+    } else {
+      const slabBoxes = derived.boxes.filter(
+        (box) => Math.abs(box[4] - (upperY - 0.32)) < 1e-3 && box[5] <= upperY + 1e-3,
+      );
+      assert.equal(
+        slabBoxes.length,
+        2,
+        `${tc.label}: axis-aligned tower must emit 2 AABB belfry slabs`,
+      );
+    }
+
+    const tNav = createNavigation({
+      gothicModules: [def],
+      walks: [],
+      boxes: [],
+      obbs: [],
+      circles: [],
+      quads: [],
+    });
+    const cosY = Math.cos(tc.yaw);
+    const sinY = Math.sin(tc.yaw);
+    const toWorld = (lx, ln) => [def.x + lx * cosY - ln * sinY, def.north + lx * sinY + ln * cosY];
+    const [cx, cn] = toWorld(0, 0);
+    assert.equal(
+      tNav.canStand(cx, cn, upperY),
+      true,
+      `${tc.label}: canStand must stay true at upper belfry center`,
+    );
+    const slabRay = tNav.clipCameraSegment(cx, cn, upperY - 1.2, cx, cn, upperY + 0.6, 0.24);
+    assert.ok(
+      slabRay < 1,
+      `${tc.label}: expected upward ray through Slab A at center to clip (< 1), got ${slabRay}`,
+    );
+  }
+
+  // 4. Rotated conical turret emits yaw-invariant spire circles that clip upward rays.
+  const rotTurret = {
+    id: 'turret-rotated-spire',
+    kind: 'conical-turret',
+    x: -40,
+    north: 120,
+    floor: 5,
+    yaw: 0.85,
+    radius: 3.2,
+    shaftHeight: 10,
+    spireHeight: 9.0,
+    walkableDeck: true,
+    entrySide: 'east',
+    entryWidth: 2.0,
+  };
+  const rotTurretNav = createNavigation({
+    gothicModules: [rotTurret],
+    walks: [],
+    boxes: [],
+    obbs: [],
+    circles: [],
+    quads: [],
+  });
+  assert.equal(
+    rotTurretNav.canStand(rotTurret.x, rotTurret.north, 15),
+    true,
+    'rotated turret deck must stay standable',
+  );
+  const rotSpireClip = rotTurretNav.clipCameraSegment(
+    rotTurret.x,
+    rotTurret.north,
+    16.64,
+    rotTurret.x,
+    rotTurret.north,
+    20.0,
+    0.24,
+  );
+  assert.ok(
+    rotSpireClip < 1,
+    `expected rotated turret upward spire ray to clip (< 1), got ${rotSpireClip}`,
+  );
+});
