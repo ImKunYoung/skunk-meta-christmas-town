@@ -1161,7 +1161,7 @@ test('createProximityWebcamController fails closed into blur_failed_paused when 
   assert.equal(rawStream.getTracks()[0].stopped, true);
 });
 
-function createMockWebGL2Context() {
+function createMockWebGL2Context({ omitTexSubImage2D = false } = {}) {
   const gl = {
     VERTEX_SHADER: 0x8b31,
     FRAGMENT_SHADER: 0x8b30,
@@ -1183,6 +1183,8 @@ function createMockWebGL2Context() {
     ARRAY_BUFFER: 0x8892,
     STATIC_DRAW: 0x88e4,
     FRAMEBUFFER: 0x8d40,
+    READ_FRAMEBUFFER: 0x8ca8,
+    DRAW_FRAMEBUFFER: 0x8ca9,
     COLOR_ATTACHMENT0: 0x8ce0,
     TRIANGLE_STRIP: 0x0005,
     BLEND: 0x0be2,
@@ -1214,8 +1216,14 @@ function createMockWebGL2Context() {
     buffers: [],
   };
   const texImage2DCalls = [];
+  const texSubImage2DCalls = [];
   const drawCalls = [];
   const uniforms = new Map();
+  const queryCounts = {
+    getParameter: 0,
+    isEnabled: 0,
+    viewportAllocations: 0,
+  };
 
   const state = {
     activeTexture: gl.TEXTURE0,
@@ -1238,7 +1246,9 @@ function createMockWebGL2Context() {
     _created: created,
     _deleted: deleted,
     _texImage2DCalls: texImage2DCalls,
+    _texSubImage2DCalls: texSubImage2DCalls,
     _drawCalls: drawCalls,
+    _queryCounts: queryCounts,
     isContextLost: () => false,
     createShader(type) {
       const s = { id: nextId++, kind: 'shader', type };
@@ -1284,6 +1294,7 @@ function createMockWebGL2Context() {
     },
     deleteVertexArray(vao) {
       deleted.vaos.push(vao);
+      if (state.vao === vao) state.vao = null;
     },
     createBuffer() {
       const b = { id: nextId++, kind: 'buffer' };
@@ -1315,20 +1326,36 @@ function createMockWebGL2Context() {
         args,
       });
     },
+    ...(omitTexSubImage2D
+      ? {}
+      : {
+          texSubImage2D(...args) {
+            texSubImage2DCalls.push({
+              texture: state.texturesByUnit.get(state.activeTexture),
+              args,
+            });
+          },
+        }),
     deleteTexture(texture) {
       deleted.textures.push(texture);
+      for (const [unit, bound] of state.texturesByUnit.entries()) {
+        if (bound === texture) state.texturesByUnit.set(unit, null);
+      }
     },
     createFramebuffer() {
       const f = { id: nextId++, kind: 'framebuffer' };
       created.framebuffers.push(f);
       return f;
     },
-    bindFramebuffer(_target, framebuffer) {
-      state.framebuffer = framebuffer;
+    bindFramebuffer(target, framebuffer) {
+      if (target === gl.FRAMEBUFFER || target === gl.DRAW_FRAMEBUFFER) {
+        state.framebuffer = framebuffer;
+      }
     },
     framebufferTexture2D() {},
     deleteFramebuffer(framebuffer) {
       deleted.framebuffers.push(framebuffer);
+      if (state.framebuffer === framebuffer) state.framebuffer = null;
     },
     viewport(x, y, w, h) {
       state.viewport = Int32Array.from([x, y, w, h]);
@@ -1347,11 +1374,13 @@ function createMockWebGL2Context() {
       if (cap === gl.SCISSOR_TEST) state.scissor = false;
     },
     isEnabled(cap) {
+      queryCounts.isEnabled += 1;
       if (cap === gl.BLEND) return state.blend;
       if (cap === gl.SCISSOR_TEST) return state.scissor;
       return false;
     },
     getParameter(pname) {
+      queryCounts.getParameter += 1;
       switch (pname) {
         case gl.ACTIVE_TEXTURE:
           return state.activeTexture;
@@ -1360,6 +1389,7 @@ function createMockWebGL2Context() {
         case gl.CURRENT_PROGRAM:
           return state.program;
         case gl.VIEWPORT:
+          queryCounts.viewportAllocations += 1;
           return Int32Array.from(state.viewport);
         case gl.VERTEX_ARRAY_BINDING:
           return state.vao;
@@ -1408,9 +1438,12 @@ function createMockWebGL2Context() {
   return gl;
 }
 
-function createMockWebGL2CanvasEnv() {
+function createMockWebGL2CanvasEnv({ omitTexSubImage2D = false, freezeGl = false } = {}) {
   const baseEnv = createMockCanvasEnv();
-  const gl = createMockWebGL2Context();
+  const gl = createMockWebGL2Context({ omitTexSubImage2D });
+  if (freezeGl) {
+    Object.freeze(gl);
+  }
   const canvasListeners = new Map();
   let webgl2Canvas = null;
 
@@ -1528,17 +1561,20 @@ test('createWebcamBlurProcessor composites on shared WebGL2 canvas via callback-
   const externalTex2 = { id: 706, kind: 'mp-tex2' };
 
   const setExternalMediaPipeState = () => {
-    env.gl._state.framebuffer = externalFbo;
-    env.gl._state.program = externalProgram;
-    env.gl._state.viewport = Int32Array.from([4, 8, 256, 144]);
-    env.gl._state.vao = externalVao;
-    env.gl._state.activeTexture = env.gl.TEXTURE1;
-    env.gl._state.texturesByUnit.set(env.gl.TEXTURE0, externalTex0);
-    env.gl._state.texturesByUnit.set(env.gl.TEXTURE1, externalTex1);
-    env.gl._state.texturesByUnit.set(env.gl.TEXTURE2, externalTex2);
-    env.gl._state.unpackFlipY = true;
-    env.gl._state.blend = true;
-    env.gl._state.scissor = true;
+    env.gl.bindFramebuffer(env.gl.FRAMEBUFFER, externalFbo);
+    env.gl.useProgram(externalProgram);
+    env.gl.viewport(4, 8, 256, 144);
+    env.gl.bindVertexArray(externalVao);
+    env.gl.activeTexture(env.gl.TEXTURE0);
+    env.gl.bindTexture(env.gl.TEXTURE_2D, externalTex0);
+    env.gl.activeTexture(env.gl.TEXTURE1);
+    env.gl.bindTexture(env.gl.TEXTURE_2D, externalTex1);
+    env.gl.activeTexture(env.gl.TEXTURE2);
+    env.gl.bindTexture(env.gl.TEXTURE_2D, externalTex2);
+    env.gl.activeTexture(env.gl.TEXTURE1);
+    env.gl.pixelStorei(env.gl.UNPACK_FLIP_Y_WEBGL, true);
+    env.gl.enable(env.gl.BLEND);
+    env.gl.enable(env.gl.SCISSOR_TEST);
   };
 
   const assertExternalMediaPipeStateRestored = () => {
@@ -1719,6 +1755,332 @@ test('createWebcamBlurProcessor falls back to Canvas 2D when WebGL2 is available
   assert.ok(putOp, 'expected Canvas 2D fallback to rasterize CPU mask via putImageData');
 
   processor.stop();
+});
+
+test('createWebcamBlurProcessor WebGL2 steady-state frames perform zero GL queries, reuse videoTex via texSubImage2D, reallocate on video resize, and preserve MediaPipe state across blur and preset modes', async () => {
+  for (const mode of ['light', 'plaza-de-flores']) {
+    const env = createMockWebGL2CanvasEnv();
+    // Preset rendering uses 2D canvas drawing primitives on a separate preset canvas.
+    const origCreateElement = env.doc.createElement.bind(env.doc);
+    env.doc.createElement = (tag) => {
+      const el = origCreateElement(tag);
+      if (tag === 'canvas' && el.ctx) {
+        const stubGrad = { addColorStop() {} };
+        Object.assign(el.ctx, {
+          createLinearGradient: () => stubGrad,
+          createRadialGradient: () => stubGrad,
+          fillRect() {},
+          strokeRect() {},
+          beginPath() {},
+          closePath() {},
+          moveTo() {},
+          lineTo() {},
+          arc() {},
+          ellipse() {},
+          quadraticCurveTo() {},
+          bezierCurveTo() {},
+          fill() {},
+          stroke() {},
+          translate() {},
+          rotate() {},
+          scale() {},
+        });
+      }
+      return el;
+    };
+
+    const rawStream = createFakeStream(`raw-webgl2-${mode}`);
+    const maskTexture = { id: 900, kind: 'mp-mask-texture' };
+    const externalFbo = { id: 801, kind: 'mp-fbo' };
+    const externalReadFbo = { id: 802, kind: 'mp-read-fbo' };
+    const externalProgram = { id: 803, kind: 'mp-program' };
+    const externalVao = { id: 804, kind: 'mp-vao' };
+    const externalTex0 = { id: 805, kind: 'mp-tex0' };
+    const externalTex1 = { id: 806, kind: 'mp-tex1' };
+    const externalTex2 = { id: 807, kind: 'mp-tex2' };
+    const tempFbo = { id: 808, kind: 'mp-temp-fbo' };
+    const tempVao = { id: 809, kind: 'mp-temp-vao' };
+    const tempTex = { id: 810, kind: 'mp-temp-tex' };
+
+    let deleteBoundObjectsOnFrame = false;
+
+    const processor = createWebcamBlurProcessor({
+      rawStream,
+      blurMode: mode,
+      lowBandwidth: false,
+      doc: env.doc,
+      win: env.win,
+      setTimeoutFn: env.setTimeoutFn,
+      clearTimeoutFn: env.clearTimeoutFn,
+      createSegmenter: async () => ({
+        segmentForVideo(_video, _timestampMs, callback) {
+          if (deleteBoundObjectsOnFrame) {
+            env.gl.bindFramebuffer(env.gl.DRAW_FRAMEBUFFER, tempFbo);
+            env.gl.bindVertexArray(tempVao);
+            env.gl.activeTexture(env.gl.TEXTURE0);
+            env.gl.bindTexture(env.gl.TEXTURE_2D, tempTex);
+            env.gl.deleteFramebuffer(tempFbo);
+            env.gl.deleteVertexArray(tempVao);
+            env.gl.deleteTexture(tempTex);
+          } else {
+            env.gl.bindFramebuffer(env.gl.DRAW_FRAMEBUFFER, externalFbo);
+            env.gl.bindFramebuffer(env.gl.READ_FRAMEBUFFER, externalReadFbo);
+            env.gl.useProgram(externalProgram);
+            env.gl.viewport(4, 8, 256, 144);
+            env.gl.bindVertexArray(externalVao);
+            env.gl.activeTexture(env.gl.TEXTURE0);
+            env.gl.bindTexture(env.gl.TEXTURE_2D, externalTex0);
+            env.gl.activeTexture(env.gl.TEXTURE1);
+            env.gl.bindTexture(env.gl.TEXTURE_2D, externalTex1);
+            env.gl.activeTexture(env.gl.TEXTURE2);
+            env.gl.bindTexture(env.gl.TEXTURE_2D, externalTex2);
+            env.gl.activeTexture(env.gl.TEXTURE1);
+            env.gl.pixelStorei(env.gl.UNPACK_FLIP_Y_WEBGL, true);
+            env.gl.enable(env.gl.BLEND);
+            env.gl.enable(env.gl.SCISSOR_TEST);
+          }
+
+          callback({
+            confidenceMasks: [
+              {
+                width: 256,
+                height: 144,
+                hasWebGLTexture: () => true,
+                getAsWebGLTexture: () => maskTexture,
+                close() {},
+              },
+            ],
+            close() {},
+          });
+
+          if (deleteBoundObjectsOnFrame) {
+            assert.equal(env.gl._state.framebuffer, null);
+            assert.equal(env.gl._state.vao, null);
+            assert.equal(env.gl._state.texturesByUnit.get(env.gl.TEXTURE0), null);
+          } else {
+            assert.equal(env.gl._state.framebuffer, externalFbo);
+            assert.equal(env.gl._state.program, externalProgram);
+            assert.deepEqual([...env.gl._state.viewport], [4, 8, 256, 144]);
+            assert.equal(env.gl._state.vao, externalVao);
+            assert.equal(env.gl._state.activeTexture, env.gl.TEXTURE1);
+            assert.equal(env.gl._state.texturesByUnit.get(env.gl.TEXTURE0), externalTex0);
+            assert.equal(env.gl._state.texturesByUnit.get(env.gl.TEXTURE1), externalTex1);
+            assert.equal(env.gl._state.texturesByUnit.get(env.gl.TEXTURE2), externalTex2);
+            assert.equal(env.gl._state.unpackFlipY, true);
+            assert.equal(env.gl._state.blend, true);
+            assert.equal(env.gl._state.scissor, true);
+          }
+        },
+        async close() {},
+      }),
+    });
+
+    await processor.start();
+    const videoTex = env.gl._created.textures[0];
+    const video = env.videos[0];
+
+    // Frame 1 allocated videoTex via texImage2D once
+    assert.equal(
+      env.gl._texImage2DCalls.filter((c) => c.texture === videoTex).length,
+      1,
+      `${mode}: first frame should allocate videoTex with texImage2D`,
+    );
+    assert.equal(
+      env.gl._texSubImage2DCalls.filter((c) => c.texture === videoTex).length,
+      0,
+      `${mode}: first frame should not call texSubImage2D`,
+    );
+
+    // Reset counters and run steady-state frames at 640x360
+    const runNextFrame = async () => {
+      const [[id, entry]] = [...env.scheduledTimers.entries()];
+      env.scheduledTimers.delete(id);
+      entry.fn();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    env.gl._queryCounts.getParameter = 0;
+    env.gl._queryCounts.isEnabled = 0;
+    env.gl._queryCounts.viewportAllocations = 0;
+    env.gl._texImage2DCalls.length = 0;
+    env.gl._texSubImage2DCalls.length = 0;
+
+    await runNextFrame();
+    await runNextFrame();
+    await runNextFrame();
+
+    assert.equal(env.gl._queryCounts.getParameter, 0, `${mode}: zero steady-state getParameter`);
+    assert.equal(env.gl._queryCounts.isEnabled, 0, `${mode}: zero steady-state isEnabled`);
+    assert.equal(
+      env.gl._queryCounts.viewportAllocations,
+      0,
+      `${mode}: zero steady-state VIEWPORT allocations`,
+    );
+    assert.equal(
+      env.gl._texImage2DCalls.filter((c) => c.texture === videoTex).length,
+      0,
+      `${mode}: zero steady-state videoTex texImage2D reallocations`,
+    );
+    assert.equal(
+      env.gl._texSubImage2DCalls.filter((c) => c.texture === videoTex).length,
+      3,
+      `${mode}: steady-state frames should upload videoTex via texSubImage2D`,
+    );
+
+    // Dynamic video resolution switch (640x360 -> 320x180) reallocates videoTex once, then resumes texSubImage2D
+    video.videoWidth = WEBCAM_LOW_BW_WIDTH;
+    video.videoHeight = WEBCAM_LOW_BW_HEIGHT;
+    processor.setProfile({
+      width: WEBCAM_LOW_BW_WIDTH,
+      height: WEBCAM_LOW_BW_HEIGHT,
+      frameRate: WEBCAM_LOW_BW_FPS,
+    });
+    env.gl._texImage2DCalls.length = 0;
+    env.gl._texSubImage2DCalls.length = 0;
+
+    await runNextFrame();
+    assert.equal(
+      env.gl._texImage2DCalls.filter((c) => c.texture === videoTex).length,
+      1,
+      `${mode}: video dimension change must reallocate videoTex via texImage2D`,
+    );
+    assert.equal(
+      env.gl._texSubImage2DCalls.filter((c) => c.texture === videoTex).length,
+      0,
+      `${mode}: resize frame should not call texSubImage2D`,
+    );
+
+    await runNextFrame();
+    assert.equal(
+      env.gl._texImage2DCalls.filter((c) => c.texture === videoTex).length,
+      1,
+      `${mode}: post-resize steady frame must not reallocate videoTex`,
+    );
+    assert.equal(
+      env.gl._texSubImage2DCalls.filter((c) => c.texture === videoTex).length,
+      1,
+      `${mode}: post-resize steady frame must resume texSubImage2D`,
+    );
+    assert.equal(
+      env.gl._queryCounts.getParameter,
+      0,
+      `${mode}: resize must not trigger GL queries`,
+    );
+    assert.equal(env.gl._queryCounts.isEnabled, 0, `${mode}: resize must not trigger isEnabled`);
+
+    // Deleting bound framebuffer/VAO/texture clears tracked bindings cleanly
+    deleteBoundObjectsOnFrame = true;
+    await runNextFrame();
+    assert.equal(env.gl._queryCounts.getParameter, 0);
+    assert.equal(env.gl._queryCounts.isEnabled, 0);
+
+    processor.stop();
+  }
+});
+
+test('createWebcamBlurProcessor WebGL2 falls back cleanly when texSubImage2D is missing or context cannot be wrapped', async () => {
+  // 1. Missing texSubImage2D falls back to texImage2D without throwing
+  {
+    const env = createMockWebGL2CanvasEnv({ omitTexSubImage2D: true });
+    const maskTexture = { id: 910, kind: 'mp-mask-texture' };
+    const processor = createWebcamBlurProcessor({
+      rawStream: createFakeStream('raw-no-subimage'),
+      blurMode: 'light',
+      doc: env.doc,
+      win: env.win,
+      setTimeoutFn: env.setTimeoutFn,
+      clearTimeoutFn: env.clearTimeoutFn,
+      createSegmenter: async () => ({
+        segmentForVideo(_video, _timestampMs, callback) {
+          callback({
+            confidenceMasks: [
+              {
+                width: 256,
+                height: 144,
+                hasWebGLTexture: () => true,
+                getAsWebGLTexture: () => maskTexture,
+                close() {},
+              },
+            ],
+            close() {},
+          });
+        },
+        async close() {},
+      }),
+    });
+
+    await processor.start();
+    const videoTex = env.gl._created.textures[0];
+    env.gl._texImage2DCalls.length = 0;
+
+    const [[id, entry]] = [...env.scheduledTimers.entries()];
+    env.scheduledTimers.delete(id);
+    entry.fn();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(
+      env.gl._texImage2DCalls.filter((c) => c.texture === videoTex).length,
+      1,
+      'missing texSubImage2D should fall back to texImage2D',
+    );
+    processor.stop();
+  }
+
+  // 2. Frozen/unwrappable GL context falls back to direct getParameter/isEnabled queries and still restores state
+  {
+    const env = createMockWebGL2CanvasEnv({ freezeGl: true });
+    const maskTexture = { id: 911, kind: 'mp-mask-texture' };
+    const externalFbo = { id: 912, kind: 'mp-fbo' };
+    const externalProgram = { id: 913, kind: 'mp-program' };
+    const processor = createWebcamBlurProcessor({
+      rawStream: createFakeStream('raw-frozen-gl'),
+      blurMode: 'light',
+      doc: env.doc,
+      win: env.win,
+      setTimeoutFn: env.setTimeoutFn,
+      clearTimeoutFn: env.clearTimeoutFn,
+      createSegmenter: async () => ({
+        segmentForVideo(_video, _timestampMs, callback) {
+          env.gl.bindFramebuffer(env.gl.FRAMEBUFFER, externalFbo);
+          env.gl.useProgram(externalProgram);
+          env.gl.viewport(2, 4, 128, 72);
+          env.gl.enable(env.gl.BLEND);
+          callback({
+            confidenceMasks: [
+              {
+                width: 256,
+                height: 144,
+                hasWebGLTexture: () => true,
+                getAsWebGLTexture: () => maskTexture,
+                close() {},
+              },
+            ],
+            close() {},
+          });
+          assert.equal(env.gl._state.framebuffer, externalFbo);
+          assert.equal(env.gl._state.program, externalProgram);
+          assert.deepEqual([...env.gl._state.viewport], [2, 4, 128, 72]);
+          assert.equal(env.gl._state.blend, true);
+        },
+        async close() {},
+      }),
+    });
+
+    await processor.start();
+    env.gl._queryCounts.getParameter = 0;
+    env.gl._queryCounts.isEnabled = 0;
+
+    const [[id, entry]] = [...env.scheduledTimers.entries()];
+    env.scheduledTimers.delete(id);
+    entry.fn();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.ok(
+      env.gl._queryCounts.getParameter > 0 && env.gl._queryCounts.isEnabled > 0,
+      'unwrappable GL context should fall back to direct getParameter/isEnabled queries',
+    );
+    processor.stop();
+  }
 });
 
 test('createWebcamBlurProcessor().start() invokes createSegmenter before waitForVideoReady resolves and cleans up on early stop()', async () => {
