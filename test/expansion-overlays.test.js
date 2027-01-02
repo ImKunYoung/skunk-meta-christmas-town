@@ -3715,3 +3715,235 @@ test('all 6 trolley-infill-station overlays align stair treads within +/-0.10m, 
     for (const geo of geoPool.values()) geo.dispose();
   }
 });
+
+test('terrace-bridge far-LOD emits 66 end abutment corbels, 36 intermediate pier bents, and grounded explicit groundFloor piers within chunk and material budgets', () => {
+  const registry = createExpansionOverlayRegistry();
+  const bridgeDefs = overlays.filter((o) => o.kind === 'terrace-bridge');
+  assert.equal(
+    bridgeDefs.length,
+    33,
+    'expected 33 terrace-bridge overlays in shared/district.json',
+  );
+
+  const geoPool = new Map();
+  const geometries = {
+    get(key, factory) {
+      if (!geoPool.has(key)) geoPool.set(key, factory());
+      return geoPool.get(key);
+    },
+  };
+  const matPool = new Map();
+  const materials = {
+    get(key) {
+      if (!matPool.has(key)) matPool.set(key, { key });
+      return matPool.get(key);
+    },
+  };
+
+  const toBox = (inst) => {
+    const posAttr = inst.geometry.attributes.position;
+    const box = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < posAttr.count; i++) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(inst.matrix);
+      box.expandByPoint(v);
+    }
+    return box;
+  };
+
+  const triCount = (instances) =>
+    instances.reduce((sum, inst) => {
+      const idx = inst.geometry.index;
+      if (idx) return sum + idx.count / 3;
+      return sum + inst.geometry.attributes.position.count / 3;
+    }, 0);
+
+  try {
+    let totalCorbels = 0;
+    let totalIntermediateBents = 0;
+
+    for (const def of bridgeDefs) {
+      const built = registry.get('terrace-bridge')(def, {
+        geometries,
+        materials,
+        terraceBridges: bridgeDefs,
+      });
+      const boxGeo = geoPool.get('unit-box');
+      const barXGeo = geoPool.get('bar-prism-x');
+      const barZGeo = geoPool.get('bar-prism-z');
+      const dx = Math.abs(def.x1 - def.x0);
+      const dn = Math.abs(def.n1 - def.n0);
+      const alongX = dx >= dn;
+      const span = alongX ? dx : dn;
+      const expectedBents = span >= 18 ? Math.max(2, Math.min(5, Math.round(span / 24))) - 1 : 0;
+
+      const farMaterials = new Set(built.farInstances.map((i) => i.material.key));
+      assert.deepEqual(
+        [...farMaterials],
+        ['iron'],
+        `${def.id}: farInstances should only use iron material`,
+      );
+
+      const farTris = triCount(built.farInstances);
+      const nearTris = triCount(built.instances);
+      assert.ok(
+        farTris > 0 && farTris < nearTris,
+        `${def.id}: expected farTris (${farTris}) < nearTris (${nearTris})`,
+      );
+
+      // Transverse cross-bracing must stay out of farInstances (only 2 longitudinal girders)
+      const farBars = built.farInstances.filter(
+        (i) => i.geometry === barXGeo || i.geometry === barZGeo,
+      );
+      assert.equal(
+        farBars.length,
+        2,
+        `${def.id}: expected only 2 longitudinal girders in farInstances, got ${farBars.length}`,
+      );
+
+      const farSubDeckSupports = built.farInstances
+        .map((inst) => ({ inst, box: toBox(inst) }))
+        .filter(({ box }) => box.min.y < def.floor - 1.2);
+
+      assert.equal(
+        farSubDeckSupports.length,
+        2 + expectedBents,
+        `${def.id}: expected ${2 + expectedBents} far-LOD supports (2 corbels + ${expectedBents} bents), got ${farSubDeckSupports.length}`,
+      );
+
+      let corbelCount = 0;
+      let bentCount = 0;
+      for (const { inst, box } of farSubDeckSupports) {
+        assert.equal(
+          inst.geometry,
+          boxGeo,
+          `${def.id}: far-LOD corbels and pier bents must use closed unit-box geometry`,
+        );
+        assert.equal(inst.material.key, 'iron', `${def.id}: far-LOD supports must use iron`);
+        const size = box.getSize(new THREE.Vector3());
+        const alongDim = alongX ? size.x : size.z;
+        if (Math.abs(alongDim - 0.9) < 0.02) {
+          corbelCount += 1;
+        } else if (Math.abs(alongDim - 0.28) < 0.02) {
+          bentCount += 1;
+        }
+        assert.ok(
+          box.min.y >= def.floor - 1.9,
+          `${def.id}: bounded far-LOD support bottom (${box.min.y.toFixed(2)}) must stay clear of lower terraces`,
+        );
+      }
+      assert.equal(corbelCount, 2, `${def.id}: expected 2 far-LOD end abutment corbels`);
+      assert.equal(
+        bentCount,
+        expectedBents,
+        `${def.id}: expected ${expectedBents} far-LOD intermediate pier bents`,
+      );
+      totalCorbels += corbelCount;
+      totalIntermediateBents += bentCount;
+    }
+
+    assert.equal(
+      totalCorbels,
+      66,
+      'expected 66 total far-LOD end abutment corbels across district',
+    );
+    assert.equal(
+      totalIntermediateBents,
+      36,
+      'expected 36 total far-LOD intermediate pier bents across district',
+    );
+
+    // Short bridge (< 18m) without groundFloor emits only 2 corbels and 0 intermediate bents
+    {
+      const shortBridge = registry.get('terrace-bridge')(
+        { id: 'short-bridge', x0: 0, x1: 12, n0: 0, n1: 2.2, floor: 10 },
+        { geometries, materials, terraceBridges: [] },
+      );
+      const boxGeo = geoPool.get('unit-box');
+      const farSupports = shortBridge.farInstances
+        .map((inst) => ({ inst, box: toBox(inst) }))
+        .filter(({ box }) => box.min.y < 10 - 1.2);
+      assert.equal(farSupports.length, 2, 'short bridge (< 18m) must emit exactly 2 far corbels');
+      for (const { inst } of farSupports) {
+        assert.equal(inst.geometry, boxGeo);
+      }
+      assert.ok(triCount(shortBridge.farInstances) < triCount(shortBridge.instances));
+    }
+
+    // Bridge with groundFloor >= floor - 0.6 falls back to bounded corbels in farInstances
+    {
+      const shallowGround = registry.get('terrace-bridge')(
+        { id: 'shallow-ground-bridge', x0: 0, x1: 12, n0: 0, n1: 2.2, floor: 10, groundFloor: 9.6 },
+        { geometries, materials, terraceBridges: [] },
+      );
+      const postGeo = geoPool.get('post-prism');
+      const farPosts = shallowGround.farInstances.filter((i) => i.geometry === postGeo);
+      assert.equal(
+        farPosts.length,
+        0,
+        'groundFloor >= floor - 0.6 must use bounded corbels, not post piers',
+      );
+      const farSupports = shallowGround.farInstances
+        .map((inst) => ({ inst, box: toBox(inst) }))
+        .filter(({ box }) => box.min.y < 10 - 1.2);
+      assert.equal(farSupports.length, 2);
+    }
+
+    // Explicit groundFloor (< floor - 0.6) emits grounded post-prism piers in farInstances and omits cap beams
+    for (const def of [
+      { id: 'grounded-x', x0: 0, x1: 24, n0: 0, n1: 2.2, floor: 10, groundFloor: 0 },
+      { id: 'grounded-n', x0: 0, x1: 2.2, n0: 0, n1: 24, floor: 10, groundFloor: 1.5 },
+    ]) {
+      const built = registry.get('terrace-bridge')(def, {
+        geometries,
+        materials,
+        terraceBridges: [],
+      });
+      const postGeo = geoPool.get('post-prism');
+      const barXGeo = geoPool.get('bar-prism-x');
+      const barZGeo = geoPool.get('bar-prism-z');
+      const farPiers = built.farInstances.filter(
+        (i) => i.geometry === postGeo && i.material.key === 'iron',
+      );
+      // span = 24 -> pierBays = 2 -> 3 bents * 2 sides = 6 vertical piers
+      assert.equal(farPiers.length, 6, `${def.id}: expected 6 far-LOD grounded post-prism piers`);
+      for (const pier of farPiers) {
+        const box = toBox(pier);
+        assert.ok(
+          Math.abs(box.min.y - def.groundFloor) <= 0.05,
+          `${def.id}: far-LOD pier bottom (${box.min.y.toFixed(3)}) must reach groundFloor (${def.groundFloor})`,
+        );
+        assert.ok(
+          box.max.y >= def.floor - 0.6,
+          `${def.id}: far-LOD pier top (${box.max.y.toFixed(3)}) must embed into underside girder`,
+        );
+      }
+      // Cap beams and cross-bracing must stay out of farInstances (only 2 longitudinal girders)
+      const farBars = built.farInstances.filter(
+        (i) => i.geometry === barXGeo || i.geometry === barZGeo,
+      );
+      assert.equal(
+        farBars.length,
+        2,
+        `${def.id}: cap beams and cross-bracing must be omitted from farInstances`,
+      );
+      assert.ok(triCount(built.farInstances) < triCount(built.instances));
+    }
+
+    // Full district build remains within OVERLAY_MAX_CHUNKS (48) and <= 4 shared materials
+    const fullScene = new THREE.Scene();
+    const builtAll = buildExpansionOverlays(fullScene, overlays);
+    const stats = builtAll.getStats();
+    assert.ok(
+      stats.chunks <= OVERLAY_MAX_CHUNKS,
+      `expected chunks <= ${OVERLAY_MAX_CHUNKS}, got ${stats.chunks}`,
+    );
+    assert.ok(
+      stats.sharedMaterials <= 4,
+      `expected sharedMaterials <= 4, got ${stats.sharedMaterials}`,
+    );
+    builtAll.dispose();
+  } finally {
+    for (const geo of geoPool.values()) geo.dispose();
+  }
+});
