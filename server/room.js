@@ -2571,7 +2571,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         );
       }
       const activeWatch = meetingWatches[spotId];
-      if (activeWatch?.videoId) {
+      if (activeWatch?.resourceId || activeWatch?.videoId) {
         const nowMs = Date.now();
         send(
           socket,
@@ -2790,16 +2790,35 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function serializeMeetingWatch(watch, nowMs = Date.now()) {
       const current = watch ?? createIdleMeetingWatch();
-      if (!current.videoId || current.status === 'idle') {
+      const hasResource = Boolean(current.resourceId || current.videoId);
+      if (!hasResource || current.status === 'idle') {
         return createIdleMeetingWatch();
       }
-      const positionSec = computeMeetingWatchPositionSec(current, nowMs);
+      const mode = current.mode === 'interactive' ? 'interactive' : 'video';
+      const status =
+        mode === 'interactive'
+          ? 'interactive'
+          : current.status === 'playing'
+            ? 'playing'
+            : 'paused';
+      const positionSec =
+        mode === 'interactive' ? 0 : computeMeetingWatchPositionSec(current, nowMs);
       return {
-        status: current.status === 'playing' ? 'playing' : 'paused',
-        videoId: current.videoId,
+        status,
+        provider: current.provider ?? (current.videoId ? 'youtube' : null),
+        mode,
+        resourceId: current.resourceId ?? current.videoId ?? null,
+        embedUrl: current.embedUrl ?? null,
+        canonicalUrl: current.canonicalUrl ?? null,
+        videoId: current.videoId ?? null,
         title: current.title ?? '',
         positionSec,
-        durationSec: Number.isFinite(current.durationSec) ? current.durationSec : 0,
+        durationSec:
+          mode === 'interactive'
+            ? 0
+            : Number.isFinite(current.durationSec)
+              ? current.durationSec
+              : 0,
         updatedAtMs: nowMs,
         updatedById: current.updatedById ?? null,
         updatedByName: current.updatedByName ?? '',
@@ -7802,37 +7821,52 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       if (validated.action === 'load') {
         if (!consumeToken(peer.rateLimits.meetingWatch)) return;
+        const isInteractive = validated.mode === 'interactive';
         commitMeetingWatch('load', spot.id, peer, nowMs, {
-          status: 'playing',
-          videoId: validated.videoId,
+          status: isInteractive ? 'interactive' : 'playing',
+          provider: validated.provider,
+          mode: validated.mode,
+          resourceId: validated.resourceId,
+          embedUrl: validated.embedUrl,
+          canonicalUrl: validated.canonicalUrl,
+          videoId: validated.videoId ?? null,
           title: validated.title,
-          positionSec: validated.positionSec,
-          durationSec: validated.durationSec,
+          positionSec: isInteractive ? 0 : validated.positionSec,
+          durationSec: isInteractive ? 0 : validated.durationSec,
         });
         return;
       }
 
       if (validated.action === 'clear') {
-        if (!current.videoId) return;
+        if (!current.resourceId && !current.videoId) return;
         if (!consumeToken(peer.rateLimits.meetingWatch)) return;
         commitMeetingWatch('clear', spot.id, peer, nowMs, createIdleMeetingWatch());
         return;
       }
 
-      if (!current.videoId) return;
+      if (!current.resourceId && !current.videoId) return;
+      if (current.mode === 'interactive') return;
       const livePos = computeMeetingWatchPositionSec(current, nowMs);
       const nextDurationSec =
         validated.durationSec !== null && validated.durationSec > 0
           ? validated.durationSec
           : current.durationSec;
       const nextTitle = validated.title ? validated.title : current.title;
+      const preservedEmbed = {
+        provider: current.provider ?? (current.videoId ? 'youtube' : null),
+        mode: current.mode ?? 'video',
+        resourceId: current.resourceId ?? current.videoId ?? null,
+        embedUrl: current.embedUrl ?? null,
+        canonicalUrl: current.canonicalUrl ?? null,
+        videoId: current.videoId ?? null,
+      };
 
       if (validated.action === 'play') {
         const nextPos = validated.positionSec !== null ? validated.positionSec : livePos;
         if (!consumeToken(peer.rateLimits.meetingWatch)) return;
         commitMeetingWatch('play', spot.id, peer, nowMs, {
+          ...preservedEmbed,
           status: 'playing',
-          videoId: current.videoId,
           title: nextTitle,
           positionSec: nextDurationSec > 0 ? Math.min(nextDurationSec, nextPos) : nextPos,
           durationSec: nextDurationSec,
@@ -7844,8 +7878,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const nextPos = validated.positionSec !== null ? validated.positionSec : livePos;
         if (!consumeToken(peer.rateLimits.meetingWatch)) return;
         commitMeetingWatch('pause', spot.id, peer, nowMs, {
+          ...preservedEmbed,
           status: 'paused',
-          videoId: current.videoId,
           title: nextTitle,
           positionSec: nextDurationSec > 0 ? Math.min(nextDurationSec, nextPos) : nextPos,
           durationSec: nextDurationSec,
@@ -7860,8 +7894,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
             : validated.positionSec;
         if (!consumeToken(peer.rateLimits.meetingWatch)) return;
         commitMeetingWatch('seek', spot.id, peer, nowMs, {
+          ...preservedEmbed,
           status: current.status === 'playing' ? 'playing' : 'paused',
-          videoId: current.videoId,
           title: nextTitle,
           positionSec: nextPos,
           durationSec: nextDurationSec,

@@ -188,19 +188,31 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   <div id="meeting-screen-body" class="meeting-screen-body" role="tabpanel" aria-labelledby="meeting-screen-toggle" data-world-wheel-ignore="true" hidden></div>
   <div id="meeting-watch-body" class="meeting-watch-body" role="tabpanel" aria-labelledby="meeting-watch-toggle" data-world-wheel-ignore="true" hidden>
     <form id="meeting-watch-form" class="meeting-watch-bar reflow-row" novalidate>
-      <input id="meeting-watch-url-input" class="meeting-watch-url-input" type="url" autocomplete="off" spellcheck="false" aria-label="YouTube video URL or ID" data-i18n-aria-label="meeting.watchUrlLabel" placeholder="Paste a YouTube link or video ID" data-i18n-placeholder="meeting.watchUrlPlaceholder" />
-      <button id="meeting-watch-load-btn" type="submit" class="meeting-tool-btn meeting-tool-btn-primary meeting-watch-load-btn target-min reflow-btn" data-i18n="meeting.watchLoadBtn">Load video</button>
+      <input id="meeting-watch-url-input" class="meeting-watch-url-input" type="url" autocomplete="off" spellcheck="false" aria-label="Video or document URL" data-i18n-aria-label="meeting.watchUrlLabel" placeholder="Paste a YouTube, Vimeo, Loom, Figma, Miro, or Google Docs link" data-i18n-placeholder="meeting.watchUrlPlaceholder" />
+      <button id="meeting-watch-load-btn" type="submit" class="meeting-tool-btn meeting-tool-btn-primary meeting-watch-load-btn target-min reflow-btn" data-i18n="meeting.watchLoadBtn">Load</button>
       <button id="meeting-watch-clear-btn" type="button" class="meeting-tool-btn meeting-watch-clear-btn target-min reflow-btn" data-i18n="meeting.watchClearBtn" disabled>Clear</button>
     </form>
+    <div id="meeting-watch-providers" class="meeting-watch-providers" role="list" aria-label="Supported Watch providers" data-i18n-aria-label="meeting.watchProvidersAria">
+      <span class="meeting-watch-provider-chip" role="listitem" data-watch-provider="youtube" data-active="false">YouTube</span>
+      <span class="meeting-watch-provider-chip" role="listitem" data-watch-provider="vimeo" data-active="false">Vimeo</span>
+      <span class="meeting-watch-provider-chip" role="listitem" data-watch-provider="loom" data-active="false">Loom</span>
+      <span class="meeting-watch-provider-chip" role="listitem" data-watch-provider="figma" data-active="false">Figma</span>
+      <span class="meeting-watch-provider-chip" role="listitem" data-watch-provider="miro" data-active="false">Miro</span>
+      <span class="meeting-watch-provider-chip" role="listitem" data-watch-provider="google_docs" data-active="false">Google Docs</span>
+    </div>
     <p id="meeting-watch-error" class="meeting-watch-error" hidden></p>
-    <div id="meeting-watch-stage" class="meeting-watch-stage" data-state="idle">
-      <iframe id="meeting-watch-iframe" class="meeting-watch-iframe" title="Synchronized YouTube video player" data-i18n-title="meeting.watchIframeTitle" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen hidden></iframe>
+    <div id="meeting-watch-stage" class="meeting-watch-stage" data-state="idle" data-mode="idle">
+      <iframe id="meeting-watch-iframe" class="meeting-watch-iframe" title="Shared Watch embed" data-i18n-title="meeting.watchIframeTitle" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-forms" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen hidden></iframe>
       <div id="meeting-watch-empty" class="meeting-watch-empty">
-        <p id="meeting-watch-empty-title" class="meeting-watch-empty-title" data-i18n="meeting.watchEmptyTitle">Watch a YouTube video together</p>
-        <p id="meeting-watch-empty-detail" class="meeting-watch-empty-detail" data-i18n="meeting.watchEmptyDetail">Paste a YouTube link or video ID above to start synchronized playback for everyone in this spot.</p>
+        <p id="meeting-watch-empty-title" class="meeting-watch-empty-title" data-i18n="meeting.watchEmptyTitle">Watch videos or review docs together</p>
+        <p id="meeting-watch-empty-detail" class="meeting-watch-empty-detail" data-i18n="meeting.watchEmptyDetail">Paste a YouTube, Vimeo, Loom, Figma, Miro, or Google Docs link above to share it with everyone in this spot.</p>
       </div>
       <div id="meeting-watch-overlay-top" class="meeting-watch-overlay-top" hidden>
-        <span id="meeting-watch-title-pill" class="meeting-watch-title-pill" data-i18n="meeting.watchDefaultTitle">YouTube video</span>
+        <span id="meeting-watch-title-pill" class="meeting-watch-title-pill">
+          <span class="meeting-watch-title-dot" aria-hidden="true"></span>
+          <span id="meeting-watch-provider-badge" class="meeting-watch-provider-badge" hidden></span>
+          <span id="meeting-watch-title-text" class="meeting-watch-title-text" data-i18n="meeting.watchDefaultTitle">Shared embed</span>
+        </span>
         <span id="meeting-watch-status-pill" class="meeting-watch-status-pill" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
           <span class="meeting-watch-status-dot" aria-hidden="true"></span>
           <span id="meeting-watch-status-label"></span>
@@ -224,6 +236,19 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <input id="meeting-watch-volume" class="meeting-watch-volume" type="range" min="0" max="100" step="1" value="75" aria-label="Local video volume" data-i18n-aria-label="meeting.watchVolumeAria" aria-valuetext="75%" />
       </div>
       <span id="meeting-watch-source" class="meeting-watch-source" data-i18n="meeting.watchSourceCaption">YouTube</span>
+    </div>
+    <div id="meeting-watch-interactive-bar" class="meeting-watch-interactive-bar reflow-row" hidden>
+      <span class="meeting-watch-interactive-hint">
+        <svg class="meeting-watch-interactive-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3v18M3 12h18M8 7l4-4 4 4M8 17l4 4 4-4M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>
+        <span data-i18n="meeting.watchInteractiveHint">Interactive embed · Each viewer can scroll and pan</span>
+      </span>
+      <div class="meeting-watch-interactive-actions">
+        <span id="meeting-watch-interactive-source" class="meeting-watch-interactive-source"></span>
+        <a id="meeting-watch-open-link" class="meeting-tool-btn meeting-watch-open-link target-min reflow-btn" href="#" target="_blank" rel="noopener noreferrer">
+          <span data-i18n="meeting.watchOpenExternal">Open in new tab</span>
+          <svg class="meeting-watch-open-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 5h5v5M10 14 19 5M19 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h4"/></svg>
+        </a>
+      </div>
     </div>
   </div>
   <div id="meeting-timer-body" class="meeting-timer-body" role="tabpanel" aria-labelledby="meeting-timer-toggle" hidden>

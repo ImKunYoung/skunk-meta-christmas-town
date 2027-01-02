@@ -2008,6 +2008,31 @@ html[lang="ko"] .meeting-slide-reader {
   flex: none;
   border-radius: 999px;
 }
+.meeting-watch-providers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+}
+.meeting-watch-provider-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(26, 31, 48, 0.9);
+  border: 1px solid var(--control-border);
+  color: #bacac5;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+}
+.meeting-watch-provider-chip[data-active="true"] {
+  background: rgba(79, 219, 200, 0.16);
+  border-color: #4fdbc8;
+  color: #57f1db;
+}
 .meeting-watch-error {
   margin: 0;
   padding: 6px 10px;
@@ -2090,6 +2115,9 @@ html[lang="ko"] .meeting-slide-reader {
   display: none;
 }
 .meeting-watch-title-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   max-width: 62%;
   padding: 3px 10px;
   border-radius: 999px;
@@ -2099,6 +2127,24 @@ html[lang="ko"] .meeting-slide-reader {
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meeting-watch-title-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #4fdbc8;
+  flex: none;
+}
+.meeting-watch-provider-badge {
+  color: #57f1db;
+  flex: none;
+}
+.meeting-watch-provider-badge[hidden] {
+  display: none;
+}
+.meeting-watch-title-text {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2152,6 +2198,71 @@ html[lang="ko"] .meeting-slide-reader {
   background: rgba(8, 13, 30, 0.86);
   border: 1px solid rgba(87, 241, 219, 0.22);
   min-width: 0;
+}
+.meeting-watch-transport[hidden] {
+  display: none;
+}
+.meeting-watch-interactive-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(8, 13, 30, 0.88);
+  border: 1px solid rgba(87, 241, 219, 0.22);
+  min-width: 0;
+}
+.meeting-watch-interactive-bar[hidden] {
+  display: none;
+}
+.meeting-watch-interactive-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #bacac5;
+  font-size: 11px;
+  line-height: 1.3;
+  min-width: 0;
+}
+.meeting-watch-interactive-icon {
+  width: 14px;
+  height: 14px;
+  color: #4fdbc8;
+  flex: none;
+}
+.meeting-watch-interactive-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.meeting-watch-interactive-source {
+  color: #bacac5;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.meeting-watch-open-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #dde1fa;
+}
+.meeting-watch-open-link:hover {
+  color: #57f1db;
+  border-color: rgba(87, 241, 219, 0.65);
+}
+.meeting-watch-open-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
 }
 .meeting-watch-play-btn {
   width: 30px;

@@ -10,6 +10,7 @@ import {
 import {
   MEETING_DECK_MAX_SLIDES,
   MEETING_DECK_MAX_TOTAL_BYTES,
+  MEETING_WATCH_EMBED_ORIGINS,
   MEETING_WHITEBOARD_IMAGE_MAX_BYTES,
 } from '../shared/meeting.js';
 import { listenerAuthorities } from './addresses.js';
@@ -25,6 +26,7 @@ import { createStaticMiddleware } from './static.js';
 const DECK_UPLOAD_IP_RATE_INTERVAL_MS = 1_500;
 const DECK_UPLOAD_IP_RATE_BURST = 12;
 const MAX_DECK_UPLOAD_IP_RATE_ENTRIES = 1_024;
+const WATCH_FRAME_SRC = MEETING_WATCH_EMBED_ORIGINS.join(' ');
 
 function parseOptionalDimension(raw) {
   if (typeof raw !== 'string') return null;
@@ -76,7 +78,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
         : `ws://${listenerAuthorities(req.socket).join(' ws://')}`;
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; frame-ancestors 'none'; object-src 'none'; frame-src https://www.youtube-nocookie.com; img-src 'self' blob:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ${roomSources}`,
+      `default-src 'self'; frame-ancestors 'none'; object-src 'none'; frame-src ${WATCH_FRAME_SRC}; img-src 'self' blob:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ${roomSources}`,
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
