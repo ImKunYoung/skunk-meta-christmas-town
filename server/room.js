@@ -325,6 +325,7 @@ const JOIN_RATE_INTERVAL_MS = 2_000;
 const JOIN_RATE_BURST = 8;
 const MAX_JOIN_RATE_ENTRIES = 1_024;
 export const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
+export const DEFAULT_MAX_BINARY_ASSET_MEMORY_BYTES = 96 * 1024 * 1024;
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
 const INVITE_RING_RADII = [0.9, 1.35, 1.85, 2.4, 3.0, 3.5];
 const INVITE_RING_SAMPLES = 16;
@@ -1148,6 +1149,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
     whiteboardAssetsMaxRoomBytes,
     Math.max(1, options.whiteboardAssetsMaxPeerBytes ?? MEETING_WHITEBOARD_ASSETS_MAX_PEER_BYTES),
   );
+  const maxBinaryAssetMemoryBytes = Math.max(
+    1,
+    Number.isFinite(options.maxBinaryAssetMemoryBytes)
+      ? Math.floor(options.maxBinaryAssetMemoryBytes)
+      : DEFAULT_MAX_BINARY_ASSET_MEMORY_BYTES,
+  );
   const meetingWhiteboardBurst = Math.max(
     1,
     options.meetingWhiteboardBurst ?? MEETING_WHITEBOARD_BURST,
@@ -1259,8 +1266,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const dummyKnockSalt = randomBytes(16).toString('hex');
   const dummyKnockHash = randomBytes(32);
   let emptyRoomSeq = 0;
+  let assetAccessSeq = 0;
   let activeScryptOps = 0;
   let closed = false;
+
+  function nextAssetAccessSeq() {
+    assetAccessSeq += 1;
+    return assetAccessSeq;
+  }
 
   function createScryptRateLimitError() {
     const err = new Error('Too many concurrent passcode operations.');
@@ -1618,6 +1631,121 @@ export function attachRoom(http, publicOrigin, options = {}) {
     room.dispose();
     rooms.delete(room.id);
     return true;
+  }
+
+  function getBinaryAssetMemoryBytes() {
+    let total = 0;
+    for (const roomInstance of rooms.values()) {
+      total += roomInstance.getBinaryAssetTotalBytes();
+    }
+    return total;
+  }
+
+  function compareLruCandidates(a, b) {
+    return a.lastAccessedAt - b.lastAccessedAt || a.accessSeq - b.accessSeq;
+  }
+
+  function ensureGlobalBinaryAssetBudget(
+    incomingBytes,
+    { replacingBytes = 0, excludeRoomId = null, excludeSpotId = null } = {},
+  ) {
+    if (incomingBytes <= 0) return true;
+    if (incomingBytes > maxBinaryAssetMemoryBytes) return false;
+    const currentTotal = getBinaryAssetMemoryBytes();
+    const projectedTotal = Math.max(0, currentTotal - replacingBytes) + incomingBytes;
+    if (projectedTotal <= maxBinaryAssetMemoryBytes) {
+      return true;
+    }
+    const bytesToFree = projectedTotal - maxBinaryAssetMemoryBytes;
+
+    // Tier 1: idle rooms (no connected players), prioritizing completely empty rooms first.
+    const idleRooms = [];
+    let reclaimableBytes = 0;
+    for (const roomInstance of rooms.values()) {
+      if (roomInstance.players.size > 0) continue;
+      const roomBytes = roomInstance.getBinaryAssetTotalBytes();
+      if (roomBytes <= 0) continue;
+      idleRooms.push({
+        room: roomInstance,
+        hasResume: roomInstance.resumeSessions.size > 0 ? 1 : 0,
+        emptyOrder: roomInstance.getEmptyOrder(),
+        bytes: roomBytes,
+      });
+      reclaimableBytes += roomBytes;
+    }
+    idleRooms.sort(
+      (a, b) =>
+        a.hasResume - b.hasResume ||
+        a.emptyOrder - b.emptyOrder ||
+        (a.room.id < b.room.id ? -1 : a.room.id > b.room.id ? 1 : 0),
+    );
+
+    // Tiers 2, 3, and 4 across active rooms.
+    const unattachedCandidates = [];
+    const lruChatAndUnrefWhiteboardCandidates = [];
+    const inactiveSpotCandidates = [];
+    for (const roomInstance of rooms.values()) {
+      if (roomInstance.players.size === 0) continue;
+      const collected = roomInstance.collectGlobalEvictionCandidates({
+        excludeSpotId: roomInstance.id === excludeRoomId ? excludeSpotId : null,
+      });
+      for (const item of collected.unattached) {
+        unattachedCandidates.push(item);
+        reclaimableBytes += item.bytes;
+      }
+      for (const item of collected.chatAndUnrefWhiteboard) {
+        lruChatAndUnrefWhiteboardCandidates.push(item);
+        reclaimableBytes += item.bytes;
+      }
+      for (const item of collected.inactiveSpots) {
+        inactiveSpotCandidates.push(item);
+        reclaimableBytes += item.bytes;
+      }
+    }
+
+    if (reclaimableBytes < bytesToFree) {
+      return false;
+    }
+
+    unattachedCandidates.sort(compareLruCandidates);
+    lruChatAndUnrefWhiteboardCandidates.sort(compareLruCandidates);
+    inactiveSpotCandidates.sort(compareLruCandidates);
+
+    const hasEnoughRoom = () =>
+      Math.max(0, getBinaryAssetMemoryBytes() - replacingBytes) + incomingBytes <=
+      maxBinaryAssetMemoryBytes;
+
+    // Execute Tier 1: idle rooms.
+    for (const entry of idleRooms) {
+      if (hasEnoughRoom()) return true;
+      const { room } = entry;
+      if (rooms.get(room.id) !== room) continue;
+      if (
+        room.id !== DEFAULT_ROOM_ID &&
+        room.players.size === 0 &&
+        room.resumeSessions.size === 0
+      ) {
+        disposeRoomIfEmpty(room);
+      } else {
+        room.purgeBinaryAssets();
+      }
+    }
+
+    // Execute Tiers 2, 3, and 4 in deterministic order.
+    const candidateTiers = [
+      unattachedCandidates,
+      lruChatAndUnrefWhiteboardCandidates,
+      inactiveSpotCandidates,
+    ];
+    for (const tier of candidateTiers) {
+      for (const candidate of tier) {
+        if (hasEnoughRoom()) return true;
+        candidate.evict();
+      }
+      if (hasEnoughRoom()) return true;
+    }
+
+    return hasEnoughRoom();
   }
 
   function createRoomInstance(id, options = {}) {
@@ -2858,6 +2986,192 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function entryReferencesWhiteboardAssetId(entry, targetAssetId) {
+      for (const candidate of [entry?.item, entry?.before, entry?.after]) {
+        if (candidate?.type !== 'image' || typeof candidate.assetUrl !== 'string') continue;
+        const parsed = parseMeetingWhiteboardAssetUrl(candidate.assetUrl);
+        if (parsed?.assetId === targetAssetId) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function pruneWhiteboardHistoryForAssetId(spotId, targetAssetId) {
+      const spotHistory = meetingWhiteboardHistory[spotId];
+      if (!spotHistory || spotHistory.size === 0) return;
+      for (const peerMap of spotHistory.values()) {
+        for (const pageHistory of peerMap.values()) {
+          for (const stack of [pageHistory.undo, pageHistory.redo]) {
+            if (!Array.isArray(stack) || stack.length === 0) continue;
+            let writeIdx = 0;
+            for (let i = 0; i < stack.length; i += 1) {
+              if (entryReferencesWhiteboardAssetId(stack[i], targetAssetId)) {
+                continue;
+              }
+              stack[writeIdx] = stack[i];
+              writeIdx += 1;
+            }
+            stack.length = writeIdx;
+          }
+        }
+      }
+    }
+
+    function deleteWhiteboardAssetById(assetId, { removeBoardItems = false } = {}) {
+      const existing = meetingWhiteboardAssets.get(assetId);
+      if (!existing) return 0;
+      meetingWhiteboardAssets.delete(assetId);
+      meetingWhiteboardAssetTotalBytes = Math.max(
+        0,
+        meetingWhiteboardAssetTotalBytes - existing.bytes,
+      );
+      pruneWhiteboardHistoryForAssetId(existing.spotId, assetId);
+      if (removeBoardItems) {
+        const board = meetingWhiteboards[existing.spotId];
+        if (board) {
+          const pages = Array.isArray(board.pages) ? board.pages : [board];
+          let modified = false;
+          for (const page of pages) {
+            if (!Array.isArray(page?.items) || page.items.length === 0) continue;
+            const nextItems = page.items.filter((item) => {
+              if (item?.type !== 'image' || typeof item.assetUrl !== 'string') return true;
+              const parsed = parseMeetingWhiteboardAssetUrl(item.assetUrl);
+              return parsed?.assetId !== assetId;
+            });
+            if (nextItems.length !== page.items.length) {
+              page.items = nextItems;
+              modified = true;
+            }
+          }
+          if (modified) {
+            const activePage = resolveMeetingWhiteboardPage(board);
+            board.items = activePage.items;
+            board.revision = (board.revision ?? 0) + 1;
+            meetingWhiteboardSyncCache[existing.spotId] = null;
+          }
+        }
+      }
+      return existing.bytes;
+    }
+
+    function isMeetingSpotActive(spotId) {
+      const spot = SPOTS_BY_ID.get(spotId);
+      if (!spot) return false;
+      for (const peer of players.values()) {
+        if (peer.riding) continue;
+        if (
+          meetingSpotDistance(peer.player, spot) !== null &&
+          isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function evictMeetingDeck(spotId) {
+      const existing = meetingDecks[spotId];
+      if (!existing?.assets || existing.assets.size === 0) return 0;
+      const freedBytes = getMeetingDeckBinaryBytes(existing);
+      clearMeetingDeck(spotId);
+      meetingSlides[spotId] = 0;
+      clearMeetingPointerForSpot(spotId);
+      for (const [targetSocket, targetPeer] of players) {
+        syncMeetingDecksForPeer(targetSocket, targetPeer);
+      }
+      return freedBytes;
+    }
+
+    function purgeBinaryAssets() {
+      for (const assetId of [...chatAssets.keys()]) {
+        deleteChatAsset(assetId);
+      }
+      chatAssetTotalBytes = 0;
+      for (const assetId of [...meetingWhiteboardAssets.keys()]) {
+        deleteWhiteboardAssetById(assetId, { removeBoardItems: true });
+      }
+      meetingWhiteboardAssets.clear();
+      meetingWhiteboardAssetTotalBytes = 0;
+      for (const spot of MEETING_SPOTS) {
+        evictMeetingDeck(spot.id);
+      }
+    }
+
+    function collectGlobalEvictionCandidates({ excludeSpotId = null } = {}) {
+      const unattached = [];
+      const chatAndUnrefWhiteboard = [];
+      const inactiveSpots = [];
+
+      for (const [assetId, asset] of chatAssets) {
+        const candidate = {
+          bytes: asset.bytes,
+          lastAccessedAt: asset.lastAccessedAt ?? asset.createdAt ?? 0,
+          accessSeq: asset.accessSeq ?? 0,
+          evict: () => deleteChatAsset(assetId),
+        };
+        if (!asset.attached) {
+          unattached.push(candidate);
+        } else {
+          chatAndUnrefWhiteboard.push(candidate);
+        }
+      }
+
+      const activePageAssetIdsBySpot = new Map();
+      const activeSpotById = new Map();
+      for (const spot of MEETING_SPOTS) {
+        activePageAssetIdsBySpot.set(spot.id, collectActivePageWhiteboardAssetIds(spot.id));
+        activeSpotById.set(spot.id, spot.id === excludeSpotId || isMeetingSpotActive(spot.id));
+      }
+
+      for (const [assetId, asset] of meetingWhiteboardAssets) {
+        const lastAccessedAt = asset.lastAccessedAt ?? asset.createdAt ?? 0;
+        const accessSeq = asset.accessSeq ?? 0;
+        if (!asset.attached) {
+          unattached.push({
+            bytes: asset.bytes,
+            lastAccessedAt,
+            accessSeq,
+            evict: () => deleteWhiteboardAssetById(assetId, { removeBoardItems: false }),
+          });
+          continue;
+        }
+        const activePageAssetIds = activePageAssetIdsBySpot.get(asset.spotId);
+        if (!activePageAssetIds?.has(assetId)) {
+          chatAndUnrefWhiteboard.push({
+            bytes: asset.bytes,
+            lastAccessedAt,
+            accessSeq,
+            evict: () => deleteWhiteboardAssetById(assetId, { removeBoardItems: false }),
+          });
+          continue;
+        }
+        if (!activeSpotById.get(asset.spotId)) {
+          inactiveSpots.push({
+            bytes: asset.bytes,
+            lastAccessedAt,
+            accessSeq,
+            evict: () => deleteWhiteboardAssetById(assetId, { removeBoardItems: true }),
+          });
+        }
+      }
+
+      for (const spot of MEETING_SPOTS) {
+        if (activeSpotById.get(spot.id)) continue;
+        const deck = meetingDecks[spot.id];
+        const deckBytes = getMeetingDeckBinaryBytes(deck);
+        if (deckBytes <= 0) continue;
+        inactiveSpots.push({
+          bytes: deckBytes,
+          lastAccessedAt: deck.lastAccessedAt ?? deck.updatedAt ?? 0,
+          accessSeq: deck.accessSeq ?? 0,
+          evict: () => evictMeetingDeck(spot.id),
+        });
+      }
+
+      return { unattached, chatAndUnrefWhiteboard, inactiveSpots };
+    }
+
     function clearWhiteboardHistoryForPage(spotId, pageId) {
       const spotMap = meetingWhiteboardHistory[spotId];
       if (!spotMap || !pageId) return;
@@ -3028,6 +3342,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function getMeetingSlideCount(spotId) {
       const deck = meetingDecks[spotId];
       return deck?.slides?.length ? deck.slides.length : MEETING_DEFAULT_SLIDE_COUNT;
+    }
+
+    function getMeetingDeckBinaryBytes(deck) {
+      if (!deck?.assets || deck.assets.size === 0) return 0;
+      if (Number.isFinite(deck.binaryBytes)) return deck.binaryBytes;
+      let sum = 0;
+      for (const asset of deck.assets.values()) {
+        sum += asset.bytes;
+      }
+      return sum;
     }
 
     function clearMeetingDeck(spotId) {
@@ -4680,14 +5004,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function scheduleIdleReclaim() {
-      if (id === DEFAULT_ROOM_ID) return;
       if (players.size > 0 || resumeSessions.size > 0) return;
       cancelIdleReclaim();
       idleTimer = setTimeout(() => {
         idleTimer = null;
         if (players.size === 0 && resumeSessions.size === 0 && rooms.get(id) === instance) {
-          dispose();
-          rooms.delete(id);
+          if (id === DEFAULT_ROOM_ID) {
+            purgeBinaryAssets();
+          } else {
+            dispose();
+            rooms.delete(id);
+          }
         }
       }, roomIdleTtlMs);
       idleTimer.unref?.();
@@ -6827,16 +7154,35 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return { status: 400, error: 'deck_empty' };
       }
 
+      const binaryBytes = assets.size > 0 ? totalBytes : 0;
+      if (binaryBytes > 0) {
+        const existingDeckBinaryBytes = getMeetingDeckBinaryBytes(meetingDecks[spot.id]);
+        if (
+          !ensureGlobalBinaryAssetBudget(binaryBytes, {
+            replacingBytes: existingDeckBinaryBytes,
+            excludeRoomId: id,
+            excludeSpotId: spot.id,
+          })
+        ) {
+          assets.clear();
+          return { status: 507, error: 'deck_storage_full' };
+        }
+      }
+
       clearMeetingDeck(spot.id);
+      const nowMs = Date.now();
       const nextDeck = {
         id: deckId,
         title: normalizedTitle,
         slides: normalizedSlides,
         assets,
         totalBytes,
+        binaryBytes,
         updatedById: peer.player.id,
         updatedByName: peer.player.name,
-        updatedAt: Date.now(),
+        updatedAt: nowMs,
+        lastAccessedAt: nowMs,
+        accessSeq: nextAssetAccessSeq(),
       };
       meetingDecks[spot.id] = nextDeck;
       meetingSlides[spot.id] = 0;
@@ -6873,17 +7219,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       const asset = deck.assets.get(assetId) ?? null;
       if (!asset) return { status: 404, error: 'not_found' };
+      const nowMs = Date.now();
+      deck.lastAccessedAt = nowMs;
+      deck.accessSeq = nextAssetAccessSeq();
+      asset.lastAccessedAt = nowMs;
       return { status: 200, asset };
     }
 
     function getMeetingDeckTotalBytes() {
       let sum = 0;
       for (const spot of MEETING_SPOTS) {
-        const deck = meetingDecks[spot.id];
-        if (!deck?.assets) continue;
-        for (const asset of deck.assets.values()) {
-          sum += asset.bytes;
-        }
+        sum += getMeetingDeckBinaryBytes(meetingDecks[spot.id]);
       }
       return sum;
     }
@@ -6926,6 +7272,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         1;
       const alt = normalizeMeetingWhiteboardImageAlt(body.alt ?? '');
 
+      if (buffer.length > maxBinaryAssetMemoryBytes) {
+        return { status: 507, error: 'whiteboard_storage_full' };
+      }
+
       const peerId = peer.player.id;
       const exceedsPeerQuota = () =>
         getWhiteboardAssetBytesByPeer(peerId) + buffer.length > whiteboardAssetsMaxPeerBytes;
@@ -6966,11 +7316,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (exceedsAnyQuota()) {
         return { status: 507, error: 'whiteboard_storage_full' };
       }
+      if (
+        !ensureGlobalBinaryAssetBudget(buffer.length, {
+          excludeRoomId: id,
+          excludeSpotId: spot.id,
+        })
+      ) {
+        return { status: 507, error: 'whiteboard_storage_full' };
+      }
 
       const assetId = randomUUID();
       const encodedRoomId = encodeURIComponent(id);
       const encodedSpotId = encodeURIComponent(spot.id);
       const assetUrl = `/api/rooms/${encodedRoomId}/meeting-spots/${encodedSpotId}/whiteboard/assets/${assetId}`;
+      const nowMs = Date.now();
       meetingWhiteboardAssets.set(assetId, {
         assetId,
         spotId: spot.id,
@@ -6982,7 +7341,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         naturalHeight,
         uploaderId: peer.player.id,
         attached: false,
-        createdAt: Date.now(),
+        createdAt: nowMs,
+        lastAccessedAt: nowMs,
+        accessSeq: nextAssetAccessSeq(),
       });
       meetingWhiteboardAssetTotalBytes += buffer.length;
       return {
@@ -7012,6 +7373,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!asset || asset.spotId !== spotId) {
         return { status: 404, error: 'not_found' };
       }
+      asset.lastAccessedAt = Date.now();
+      asset.accessSeq = nextAssetAccessSeq();
       return { status: 200, asset };
     }
 
@@ -7060,12 +7423,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const height = isImage ? normalizeChatImageDimension(body.height) : null;
       const alt = normalizeChatAttachmentAlt(body.alt ?? '');
       const filename = sanitizeChatAttachmentFilename(body.filename ?? '', detectedMime);
+      if (buffer.length > maxBinaryAssetMemoryBytes) {
+        return { status: 507, error: 'chat_storage_full' };
+      }
       if (!evictChatAssetsForBytes(buffer.length, peer.player.id)) {
+        return { status: 507, error: 'chat_storage_full' };
+      }
+      if (!ensureGlobalBinaryAssetBudget(buffer.length)) {
         return { status: 507, error: 'chat_storage_full' };
       }
       const assetId = randomUUID();
       const encodedRoomId = encodeURIComponent(id);
       const url = `/api/rooms/${encodedRoomId}/chat-assets/${assetId}`;
+      const nowMs = Date.now();
       const record = {
         assetId,
         url,
@@ -7082,7 +7452,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         messageId: null,
         scope: null,
         audienceIds: null,
-        createdAt: Date.now(),
+        createdAt: nowMs,
+        lastAccessedAt: nowMs,
+        accessSeq: nextAssetAccessSeq(),
       };
       chatAssets.set(assetId, record);
       chatAssetTotalBytes += buffer.length;
@@ -7118,11 +7490,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return { status: 403, error: 'forbidden' };
         }
       }
+      asset.lastAccessedAt = Date.now();
+      asset.accessSeq = nextAssetAccessSeq();
       return { status: 200, asset };
     }
 
     function getChatAssetTotalBytes() {
       return chatAssetTotalBytes;
+    }
+
+    function getBinaryAssetTotalBytes() {
+      return getMeetingDeckTotalBytes() + meetingWhiteboardAssetTotalBytes + chatAssetTotalBytes;
     }
 
     function handleMeetingPoll(peer, message) {
@@ -7779,10 +8157,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           sendWhiteboardRejected(socket, spot.id, 'rate_limited', { rejectedAction: 'item_add' });
           return;
         }
+        const nowMs = Date.now();
         if (imageAssetRecord) {
           imageAssetRecord.attached = true;
+          imageAssetRecord.lastAccessedAt = nowMs;
+          imageAssetRecord.accessSeq = nextAssetAccessSeq();
         }
-        const nowMs = Date.now();
         const item = {
           id: randomUUID(),
           ...validated.item,
@@ -9218,6 +9598,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           pendingAsset.messageId = messageId;
           pendingAsset.scope = scope;
           pendingAsset.audienceIds = audienceIds;
+          pendingAsset.lastAccessedAt = Date.now();
+          pendingAsset.accessSeq = nextAssetAccessSeq();
           enforcePeerAttachedChatAssetQuota(pendingAsset.uploaderId, pendingAsset.assetId);
           return {
             assetId: pendingAsset.assetId,
@@ -10744,6 +11126,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       uploadChatAsset,
       getChatAsset,
       getChatAssetTotalBytes,
+      getBinaryAssetTotalBytes,
+      purgeBinaryAssets,
+      collectGlobalEvictionCandidates,
       dispose,
     };
     rooms.set(id, instance);
@@ -11533,5 +11918,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
     uploadChatAsset,
     getChatAsset,
     getChatAssetMemoryBytes,
+    getBinaryAssetMemoryBytes,
   };
 }
