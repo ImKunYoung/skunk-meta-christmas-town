@@ -12,6 +12,8 @@ import {
 import { createChatChannelStore, resolveDmThread } from '../src/chat-channels.js';
 import { buildChatSendPayload, buildChatTargetFromRecipients } from '../src/hud-deferred-ui.js';
 import { createOfflineChatOutboxController } from '../src/offline-chat-outbox.js';
+import { VALID_PNG_BYTES } from './helpers/image-fixtures.js';
+import { buildChatAssetFormData } from './helpers/multipart-fixtures.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 test('shared/chat-dm helpers compute deterministic canonical keys and labels', () => {
@@ -374,4 +376,311 @@ test('offline chat outbox and chat target helpers preserve toIds for group DMs',
   blockedPeers.add('elena');
   outbox.pruneInvalidDirectMessages({ others, blockedPeers, announce: false });
   assert.equal(outbox.length, 0);
+});
+
+async function uploadDmImage(origin, sessionToken, alt) {
+  const res = await fetch(`${origin}/api/rooms/main/chat-assets`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': sessionToken,
+    },
+    body: buildChatAssetFormData({
+      data: VALID_PNG_BYTES.toString('base64'),
+      mimeType: 'image/png',
+      width: 64,
+      height: 64,
+      alt,
+    }),
+  });
+  assert.equal(res.status, 201);
+  return (await res.json()).attachment;
+}
+
+test('single-item toIds matches to for 1:1 DM delivery, replies, and hasToIds precedence', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
+  const carol = await joinRoomClient(t, origin, 'Carol');
+
+  // 1) Send via `to` and via single-item `toIds` — payloads must have identical 1:1 shape.
+  alice.send({ type: 'chat', text: 'Via to', to: bob.welcome.self.id });
+  const [aViaTo, bViaTo] = await Promise.all([alice.nextPacket('chat'), bob.nextPacket('chat')]);
+
+  await delay(500);
+  alice.send({ type: 'chat', text: 'Via toIds', toIds: [bob.welcome.self.id] });
+  const [aViaToIds, bViaToIds] = await Promise.all([
+    alice.nextPacket('chat'),
+    bob.nextPacket('chat'),
+  ]);
+
+  for (const [senderPkt, recipPkt] of [
+    [aViaTo, bViaTo],
+    [aViaToIds, bViaToIds],
+  ]) {
+    assert.equal(senderPkt.dm, true);
+    assert.equal(senderPkt.to, bob.welcome.self.id);
+    assert.equal(senderPkt.toName, 'Bob');
+    assert.equal(senderPkt.groupKey, undefined);
+    assert.equal(senderPkt.toIds, undefined);
+    assert.equal(senderPkt.toNames, undefined);
+    assert.deepEqual(recipPkt, senderPkt);
+  }
+
+  // 2) Valid DM reply works identically via both `to` and single-item `toIds`.
+  bob.send({
+    type: 'chat',
+    text: 'Reply via toIds',
+    toIds: [alice.welcome.self.id],
+    replyTo: bViaTo.messageId,
+  });
+  const [aReply1, bReply1] = await Promise.all([alice.nextPacket('chat'), bob.nextPacket('chat')]);
+  assert.equal(aReply1.replyTo?.messageId, bViaTo.messageId);
+  assert.equal(aReply1.replyTo?.text, 'Via to');
+  assert.equal(aReply1.to, alice.welcome.self.id);
+  assert.equal(aReply1.groupKey, undefined);
+  assert.deepEqual(bReply1, aReply1);
+
+  await delay(500);
+  bob.send({
+    type: 'chat',
+    text: 'Reply via to',
+    to: alice.welcome.self.id,
+    replyTo: bViaToIds.messageId,
+  });
+  const [aReply2, bReply2] = await Promise.all([alice.nextPacket('chat'), bob.nextPacket('chat')]);
+  assert.equal(aReply2.replyTo?.messageId, bViaToIds.messageId);
+  assert.equal(aReply2.replyTo?.text, 'Via toIds');
+  assert.equal(aReply2.to, alice.welcome.self.id);
+  assert.equal(aReply2.groupKey, undefined);
+  assert.deepEqual(bReply2, aReply2);
+
+  // 3) Precedence: when both `toIds` (array) and `to` are present, `hasToIds` wins.
+  await delay(500);
+  alice.send({
+    type: 'chat',
+    text: 'Precedence check',
+    toIds: [bob.welcome.self.id],
+    to: carol.welcome.self.id,
+  });
+  const [aPrec, bPrec] = await Promise.all([alice.nextPacket('chat'), bob.nextPacket('chat')]);
+  assert.equal(aPrec.to, bob.welcome.self.id);
+  assert.equal(aPrec.toName, 'Bob');
+  assert.equal(bPrec.text, 'Precedence check');
+
+  // Verify Carol did not receive the message sent with toIds: [bob] + to: carol.
+  carol.send({ type: 'chat', text: 'Carol room ping' });
+  const carolPkt = await carol.nextPacket('chat');
+  assert.equal(carolPkt.text, 'Carol room ping');
+  assert.equal(carolPkt.dm, undefined);
+});
+
+test('single-item toIds matches to for 1:1 DM errors without mutating cooldown or attachments', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
+  const carol = await joinRoomClient(t, origin, 'Carol');
+
+  // Create a room message so we can test cross-scope `reply_invalid` in DM.
+  carol.send({ type: 'chat', text: 'Public room line' });
+  const [roomMsg] = await Promise.all([alice.nextPacket('chat'), bob.nextPacket('chat')]);
+  assert.equal(roomMsg.text, 'Public room line');
+
+  // Put Carol in busy mode to test `recipient_unavailable`.
+  carol.send({ type: 'status', status: 'busy' });
+  await alice.nextPacket('status');
+
+  // Upload a pending attachment before triggering errors; failed sends must not consume it.
+  const pendingAsset = await uploadDmImage(origin, alice.welcome.resumeToken, 'preserved.png');
+
+  const cases = [
+    {
+      label: 'offline via to',
+      payload: {
+        type: 'chat',
+        text: 'fail offline to',
+        to: 'missing-peer-id',
+        attachment: { assetId: pendingAsset.assetId },
+      },
+      code: 'recipient_offline',
+      message: 'That visitor is no longer in the district.',
+    },
+    {
+      label: 'offline via toIds',
+      payload: {
+        type: 'chat',
+        text: 'fail offline toIds',
+        toIds: ['missing-peer-id'],
+        attachment: { assetId: pendingAsset.assetId },
+      },
+      code: 'recipient_offline',
+      message: 'That visitor is no longer in the district.',
+    },
+    {
+      label: 'unavailable via to',
+      payload: {
+        type: 'chat',
+        text: 'fail busy to',
+        to: carol.welcome.self.id,
+        attachment: { assetId: pendingAsset.assetId },
+      },
+      code: 'recipient_unavailable',
+      message: 'That visitor is not available for direct messages right now.',
+    },
+    {
+      label: 'unavailable via toIds',
+      payload: {
+        type: 'chat',
+        text: 'fail busy toIds',
+        toIds: [carol.welcome.self.id],
+        attachment: { assetId: pendingAsset.assetId },
+      },
+      code: 'recipient_unavailable',
+      message: 'That visitor is not available for direct messages right now.',
+    },
+    {
+      label: 'reply_invalid via to',
+      payload: {
+        type: 'chat',
+        text: 'fail reply to',
+        to: bob.welcome.self.id,
+        replyTo: roomMsg.messageId,
+        attachment: { assetId: pendingAsset.assetId },
+      },
+      code: 'reply_invalid',
+      message: 'That message is no longer available to reply to.',
+    },
+    {
+      label: 'reply_invalid via toIds',
+      payload: {
+        type: 'chat',
+        text: 'fail reply toIds',
+        toIds: [bob.welcome.self.id],
+        replyTo: roomMsg.messageId,
+        attachment: { assetId: pendingAsset.assetId },
+      },
+      code: 'reply_invalid',
+      message: 'That message is no longer available to reply to.',
+    },
+  ];
+
+  // Send all error cases back-to-back with zero delay — none should trigger chat_rate_limited.
+  for (const entry of cases) {
+    alice.send(entry.payload);
+    const err = await alice.nextPacket('chat_error');
+    assert.equal(err.code, entry.code, entry.label);
+    assert.equal(err.message, entry.message, entry.label);
+  }
+
+  // Immediately send a valid 1:1 DM via toIds reusing the preserved attachment (no cooldown wait).
+  alice.send({
+    type: 'chat',
+    text: 'Now delivered with preserved attachment',
+    toIds: [bob.welcome.self.id],
+    attachment: { assetId: pendingAsset.assetId, alt: 'updated alt' },
+  });
+  const [aDelivered, bDelivered] = await Promise.all([
+    alice.nextPacket('chat'),
+    bob.nextPacket('chat'),
+  ]);
+  assert.equal(aDelivered.dm, true);
+  assert.equal(aDelivered.to, bob.welcome.self.id);
+  assert.equal(aDelivered.attachment?.assetId, pendingAsset.assetId);
+  assert.equal(aDelivered.attachment?.alt, 'updated alt');
+  assert.deepEqual(bDelivered, aDelivered);
+
+  // Attachment is scoped to DM audience: Bob can fetch it, Carol gets 403.
+  const bobAssetRes = await fetch(`${origin}${aDelivered.attachment.url}`, {
+    headers: { 'X-Coco-Session-Token': bob.welcome.resumeToken },
+  });
+  assert.equal(bobAssetRes.status, 200);
+  const carolAssetRes = await fetch(`${origin}${aDelivered.attachment.url}`, {
+    headers: { 'X-Coco-Session-Token': carol.welcome.resumeToken },
+  });
+  assert.equal(carolAssetRes.status, 403);
+
+  // Parity check: sending a fresh attachment via `to` produces the same attachment fields.
+  await delay(500);
+  const secondAsset = await uploadDmImage(origin, alice.welcome.resumeToken, 'via-to.png');
+  alice.send({
+    type: 'chat',
+    text: 'Delivered via to',
+    to: bob.welcome.self.id,
+    attachment: { assetId: secondAsset.assetId, alt: 'via to alt' },
+  });
+  const [aViaTo, bViaTo] = await Promise.all([alice.nextPacket('chat'), bob.nextPacket('chat')]);
+  assert.equal(aViaTo.attachment?.assetId, secondAsset.assetId);
+  assert.equal(aViaTo.attachment?.alt, 'via to alt');
+  assert.equal(aViaTo.attachment?.mimeType, 'image/png');
+  assert.equal(aViaTo.attachment?.width, 64);
+  assert.equal(aViaTo.attachment?.height, 64);
+  assert.deepEqual(bViaTo, aViaTo);
+});
+
+test('single-item toIds matches to for 1:1 DM typing updates, target switching, and silent rejections', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
+  const carol = await joinRoomClient(t, origin, 'Carol');
+
+  // Start typing to Bob via single-item `toIds`.
+  alice.send({ type: 'typing', typing: true, toIds: [bob.welcome.self.id] });
+  const bobStartToIds = await bob.nextPacket('typing');
+  assert.equal(bobStartToIds.id, alice.welcome.self.id);
+  assert.equal(bobStartToIds.dm, true);
+  assert.equal(bobStartToIds.to, bob.welcome.self.id);
+  assert.equal(bobStartToIds.typing, true);
+  assert.equal(bobStartToIds.groupKey, undefined);
+  assert.equal(bobStartToIds.toIds, undefined);
+
+  // Switch typing to Carol via `to` — Bob must receive typing: false and Carol typing: true.
+  alice.send({ type: 'typing', typing: true, to: carol.welcome.self.id });
+  const [bobCleared, carolStartTo] = await Promise.all([
+    bob.nextPacket('typing'),
+    carol.nextPacket('typing'),
+  ]);
+  assert.equal(bobCleared.id, alice.welcome.self.id);
+  assert.equal(bobCleared.dm, true);
+  assert.equal(bobCleared.to, bob.welcome.self.id);
+  assert.equal(bobCleared.typing, false);
+
+  assert.equal(carolStartTo.id, alice.welcome.self.id);
+  assert.equal(carolStartTo.dm, true);
+  assert.equal(carolStartTo.to, carol.welcome.self.id);
+  assert.equal(carolStartTo.typing, true);
+  assert.equal(carolStartTo.groupKey, undefined);
+  assert.equal(carolStartTo.toIds, undefined);
+
+  // Switch back to Bob via single-item `toIds` — Carol must receive typing: false.
+  alice.send({ type: 'typing', typing: true, toIds: [bob.welcome.self.id] });
+  const [carolCleared, bobRestart] = await Promise.all([
+    carol.nextPacket('typing'),
+    bob.nextPacket('typing'),
+  ]);
+  assert.equal(carolCleared.typing, false);
+  assert.equal(carolCleared.to, carol.welcome.self.id);
+  assert.equal(bobRestart.typing, true);
+  assert.equal(bobRestart.to, bob.welcome.self.id);
+
+  // Stop typing via `to`.
+  alice.send({ type: 'typing', typing: false, to: bob.welcome.self.id });
+  const bobStop = await bob.nextPacket('typing');
+  assert.equal(bobStop.typing, false);
+  assert.equal(bobStop.to, bob.welcome.self.id);
+
+  // Put Carol in busy mode; typing to offline, self, or busy via either format returns silently.
+  carol.send({ type: 'status', status: 'busy' });
+  await alice.nextPacket('status');
+
+  alice.send({ type: 'typing', typing: true, toIds: ['offline-id'] });
+  alice.send({ type: 'typing', typing: true, to: 'offline-id' });
+  alice.send({ type: 'typing', typing: true, toIds: [alice.welcome.self.id] });
+  alice.send({ type: 'typing', typing: true, to: alice.welcome.self.id });
+  alice.send({ type: 'typing', typing: true, toIds: [carol.welcome.self.id] });
+  alice.send({ type: 'typing', typing: true, to: carol.welcome.self.id });
+
+  // Confirm Carol receives no typing packet by verifying her next chat packet arrives cleanly.
+  carol.send({ type: 'chat', text: 'Carol silence check' });
+  const carolChat = await carol.nextPacket('chat');
+  assert.equal(carolChat.text, 'Carol silence check');
 });
