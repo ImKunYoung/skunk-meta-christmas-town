@@ -7085,3 +7085,84 @@ test('Push-to-Mute mode wires settings dropdown, HUD hold-muted badge, blur/Esca
     { releasePtt: true, muteOpenMic: false, reason: null },
   );
 });
+
+test('shortcut dispatcher routes KeyZ to onDanceKeyDown (ignoring repeat) and Digit6 to confetti emote', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const chatInput = createMockElement('input', { id: 'chat-input', interactive: true });
+  const calls = [];
+  let shortcutsEnabled = true;
+
+  const dispatch = createShortcutDispatcher({
+    isInWorld: () => true,
+    isEditableTarget: (target) => target === chatInput,
+    hasShortcutModifier: (e) => e.ctrlKey || e.altKey || e.metaKey,
+    canUseCharacterShortcuts: (e) =>
+      shortcutsEnabled &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey &&
+      docState.activeElement === canvas,
+    isCharacterShortcutsEnabled: () => shortcutsEnabled,
+    overlayManager: { hasOpenOverlay: () => false, handleEscape: () => false },
+    getActionCount: () => 0,
+    cycleAction: () => {},
+    emoteKeys: {
+      Digit1: 'wave',
+      Digit2: 'clap',
+      Digit3: 'cheer',
+      Digit4: 'heart',
+      Digit6: 'confetti',
+    },
+    sendEmote: (emote) => calls.push(`emote:${emote}`),
+    danceKey: 'KeyZ',
+    onDanceKeyDown: () => calls.push('dance-down'),
+    toggleMic: () => {},
+    hasActiveAction: () => false,
+    triggerInteraction: () => {},
+    openDistrictMap: () => {},
+    isDistrictMapOpen: () => false,
+    closeDistrictMap: () => {},
+    canOpenChatWithEnter: () => false,
+    openChat: () => {},
+    lookKeys: new Set(),
+    resetCameraPitch: () => {},
+    handleLookKeyTap: () => {},
+    characterWalkKeys: new Set(),
+    navigationKeys: new Set(),
+    addKey: () => {},
+    hasKey: () => false,
+    releaseLook: () => {},
+    focusWorld: () => {},
+    isHudFocused: () => false,
+  });
+
+  docState.activeElement = canvas;
+
+  const zEv = makeKeyEvent({ code: 'KeyZ', key: 'z', target: canvas });
+  assert.equal(dispatch(zEv), true);
+  assert.equal(zEv.defaultPrevented, true);
+  assert.deepEqual(calls, ['dance-down']);
+
+  // KeyZ ignores key repeat
+  const zRepeat = makeKeyEvent({ code: 'KeyZ', key: 'z', repeat: true, target: canvas });
+  assert.equal(dispatch(zRepeat), false);
+  assert.equal(zRepeat.defaultPrevented, false);
+  assert.deepEqual(calls, ['dance-down']);
+
+  // Digit6 triggers confetti burst
+  const d6Ev = makeKeyEvent({ code: 'Digit6', key: '6', target: canvas });
+  assert.equal(dispatch(d6Ev), true);
+  assert.equal(d6Ev.defaultPrevented, true);
+  assert.deepEqual(calls, ['dance-down', 'emote:confetti']);
+
+  // Editable target does not trigger KeyZ or Digit6
+  assert.equal(dispatch(makeKeyEvent({ code: 'KeyZ', key: 'z', target: chatInput })), false);
+  assert.equal(dispatch(makeKeyEvent({ code: 'Digit6', key: '6', target: chatInput })), false);
+  assert.deepEqual(calls, ['dance-down', 'emote:confetti']);
+
+  // Disabled shortcuts do not trigger KeyZ or Digit6
+  shortcutsEnabled = false;
+  assert.equal(dispatch(makeKeyEvent({ code: 'KeyZ', key: 'z', target: canvas })), false);
+  assert.equal(dispatch(makeKeyEvent({ code: 'Digit6', key: '6', target: canvas })), false);
+  assert.deepEqual(calls, ['dance-down', 'emote:confetti']);
+});

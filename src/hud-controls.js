@@ -660,6 +660,8 @@ export function createShortcutDispatcher({
   cycleAction,
   emoteKeys,
   sendEmote,
+  danceKey = 'KeyZ',
+  onDanceKeyDown = null,
   raiseHandKey = 'Digit5',
   toggleRaiseHand = () => {},
   toggleMic,
@@ -776,6 +778,13 @@ export function createShortcutDispatcher({
       if (!canUseCharacterShortcuts(event)) return false;
       event.preventDefault();
       sendEmote(emoteKeys[event.code]);
+      return true;
+    }
+
+    if (danceKey && event.code === danceKey && typeof onDanceKeyDown === 'function') {
+      if (event.repeat || !canUseCharacterShortcuts(event)) return false;
+      event.preventDefault();
+      onDanceKeyDown();
       return true;
     }
 

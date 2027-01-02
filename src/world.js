@@ -395,12 +395,16 @@ export function createLazyCharacterController(scene, names, options = {}) {
     setLocalVisible(visible, opts) {
       if (localAvatar) syncLocalVisible(visible, opts);
     },
-    triggerLocalEmote(emote) {
+    triggerLocalEmote(emote, options = null) {
       if (localAvatar) {
-        localAvatar.triggerEmote(emote);
+        localAvatar.triggerEmote(emote, options);
       } else if (pendingLocal) {
-        pendingLocal.emote = emote;
-        pendingLocal.bubble = null;
+        if (emote === 'dance' && options?.active === false) {
+          if (pendingLocal.emote === 'dance') pendingLocal.emote = null;
+        } else {
+          pendingLocal.emote = emote;
+          pendingLocal.bubble = null;
+        }
       }
     },
     showLocalBubble(text, kind = 'chat') {
@@ -575,13 +579,17 @@ export function createLazyCharacterController(scene, names, options = {}) {
       entry.bubble = null;
       entry.emote = null;
     },
-    triggerEmote(id, emote) {
+    triggerEmote(id, emote, options = null) {
       if (actors) {
-        actors.triggerEmote(id, emote);
+        actors.triggerEmote(id, emote, options);
         return;
       }
       const entry = pendingRemotes.get(id);
       if (!entry) return;
+      if (emote === 'dance' && options?.active === false) {
+        if (entry.emote === 'dance') entry.emote = null;
+        return;
+      }
       entry.emote = emote;
       entry.bubble = null;
     },
@@ -2260,12 +2268,22 @@ export function createWorld(canvas, names, initialGraphics) {
     triggerLocalEmote(emote, origin = null) {
       characters.triggerLocalEmote(emote);
       if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
+        const reduced = reducedMotionActive || voiceRangeState.reducedMotion;
+        if (emote === 'confetti' && typeof fireworks !== 'undefined') {
+          fireworks?.spawn(
+            origin.x,
+            origin.floor + 2.2,
+            -origin.north,
+            'confetti',
+            reduced ? 0.28 : 0.45,
+          );
+        }
         npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
         const npcReaction = npcSystem?.getLastEmoteReaction?.() ?? null;
         const alebrijeReaction =
           alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
             actorId: origin.id ?? 'local',
-            reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+            reducedMotion: reduced,
             enclosed: riding ? false : undefined,
           }) ?? null;
         if (alebrijeReaction) {
@@ -2274,6 +2292,9 @@ export function createWorld(canvas, names, initialGraphics) {
         return npcReaction ? { npcReaction } : null;
       }
       return null;
+    },
+    cancelLocalEmote(emote) {
+      characters.triggerLocalEmote(emote, { active: false });
     },
     showLocalBubble(text, kind = 'chat') {
       characters.showLocalBubble(text, kind);
@@ -2681,12 +2702,22 @@ export function createWorld(canvas, names, initialGraphics) {
     triggerEmote(id, emote, origin = null) {
       characters.triggerEmote(id, emote);
       if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
+        const reduced = reducedMotionActive || voiceRangeState.reducedMotion;
+        if (emote === 'confetti' && typeof fireworks !== 'undefined') {
+          fireworks?.spawn(
+            origin.x,
+            origin.floor + 2.2,
+            -origin.north,
+            'confetti',
+            reduced ? 0.28 : 0.45,
+          );
+        }
         npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
         const npcReaction = npcSystem?.getLastEmoteReaction?.() ?? null;
         const alebrijeReaction =
           alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
             actorId: id,
-            reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+            reducedMotion: reduced,
           }) ?? null;
         if (alebrijeReaction) {
           return npcReaction ? { ...alebrijeReaction, npcReaction } : alebrijeReaction;
@@ -2694,6 +2725,9 @@ export function createWorld(canvas, names, initialGraphics) {
         return npcReaction ? { npcReaction } : null;
       }
       return null;
+    },
+    cancelEmote(id, emote) {
+      characters.triggerEmote(id, emote, { active: false });
     },
     remove(id) {
       characters.remove(id);

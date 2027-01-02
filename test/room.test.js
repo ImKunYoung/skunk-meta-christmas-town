@@ -7068,3 +7068,65 @@ test('derived server movement credit accepts steady runs and 176ms-210ms frame h
     'sustained speed-hack packets above RUN_SPEED + CREDIT_SPEED_MARGIN must trigger a position correction',
   );
 });
+
+test('room relays dance active/inactive and confetti emotes, bypasses cooldown on dance stop, and cancels dance on movement', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const dancer = await joinRoomClient(t, origin, 'Dancer');
+  const observer = await joinRoomClient(t, origin, 'Observer');
+  await dancer.nextPacket('join');
+  observer.inbox.length = 0;
+
+  // 1. Starting dance sets active: true and relays to peers
+  dancer.send({ type: 'emote', emote: 'dance', active: true });
+  const danceStart = await observer.nextPacket('emote');
+  assert.equal(danceStart.id, dancer.welcome.self.id);
+  assert.equal(danceStart.emote, 'dance');
+  assert.equal(danceStart.active, true);
+
+  // 2. Late joiner receives dancing: true in their welcome players snapshot
+  const lateJoiner = await joinRoomClient(t, origin, 'LateJoiner');
+  const dancerSnapshot = lateJoiner.welcome.players.find((p) => p.id === dancer.welcome.self.id);
+  assert.ok(dancerSnapshot, 'late joiner should see dancer in welcome.players');
+  assert.equal(dancerSnapshot.dancing, true);
+  await dancer.nextPacket('join');
+  await observer.nextPacket('join');
+  observer.inbox.length = 0;
+
+  // 3. Stopping dance immediately (within EMOTE_INTERVAL) bypasses cooldown and relays active: false
+  dancer.send({ type: 'emote', emote: 'dance', active: false });
+  const danceStop = await observer.nextPacket('emote');
+  assert.equal(danceStop.id, dancer.welcome.self.id);
+  assert.equal(danceStop.emote, 'dance');
+  assert.equal(danceStop.active, false);
+
+  // Wait past EMOTE_INTERVAL (1000ms) so next emote is allowed
+  await new Promise((r) => setTimeout(r, 1050));
+  observer.inbox.length = 0;
+
+  // 4. Confetti emote relays to peers
+  dancer.send({ type: 'emote', emote: 'confetti' });
+  const confettiPacket = await observer.nextPacket('emote');
+  assert.equal(confettiPacket.id, dancer.welcome.self.id);
+  assert.equal(confettiPacket.emote, 'confetti');
+
+  // Wait past EMOTE_INTERVAL, start dancing again, then move to verify server auto-cancels dance
+  await new Promise((r) => setTimeout(r, 1050));
+  observer.inbox.length = 0;
+  dancer.send({ type: 'emote', emote: 'dance' });
+  const danceAgain = await observer.nextPacket('emote');
+  assert.equal(danceAgain.emote, 'dance');
+  assert.equal(danceAgain.active, true);
+
+  dancer.send({
+    type: 'move',
+    x: quantizeMoveCoord(dancer.welcome.self.x + 0.3),
+    north: quantizeMoveCoord(dancer.welcome.self.north),
+    angle: 0,
+  });
+  const danceAutoCancel = await observer.nextPacket('emote');
+  assert.equal(danceAutoCancel.id, dancer.welcome.self.id);
+  assert.equal(danceAutoCancel.emote, 'dance');
+  assert.equal(danceAutoCancel.active, false);
+
+  await lateJoiner.close();
+});

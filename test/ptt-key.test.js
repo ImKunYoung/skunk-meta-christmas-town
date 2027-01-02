@@ -429,3 +429,13 @@ test('main.js parseSavedMicMode accepts ptm alongside ptt and toggle', async () 
     'parseSavedMicMode must accept ptm alongside ptt and fall back to toggle',
   );
 });
+
+test('KeyZ (dance) and Digit6 (confetti) are reserved and rejected for Push-to-Talk', () => {
+  for (const code of ['KeyZ', 'Digit6']) {
+    assert.equal(RESERVED_PTT_KEYS.has(code), true, `${code} must be in RESERVED_PTT_KEYS`);
+    assert.equal(isValidPttKeyCode(code), false, `${code} must fail isValidPttKeyCode`);
+    assert.equal(parseSavedPttKey(code), DEFAULT_PTT_KEY, `${code} must fall back to default`);
+    const validation = validatePttKeyEvent({ code, key: code.slice(-1).toLowerCase() });
+    assert.equal(validation.status, 'reserved', `${code} must return reserved status`);
+  }
+});

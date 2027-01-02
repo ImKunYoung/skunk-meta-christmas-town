@@ -103,8 +103,12 @@ export function resolveEmoteReaction(emote) {
   if (Object.hasOwn(NAMED_EMOTE_EMOJIS, emote)) {
     return { badge: NAMED_EMOTE_EMOJIS[emote], namedEmote: emote };
   }
+  const namedEmote = getNamedEmoteForEmoji(emote);
+  if (namedEmote) {
+    return { badge: emote, namedEmote };
+  }
   if (isValidChatReactionEmoji(emote)) {
-    return { badge: emote, namedEmote: getNamedEmoteForEmoji(emote) };
+    return { badge: emote, namedEmote: null };
   }
   return null;
 }
@@ -621,7 +625,7 @@ function createReactionDisplay(state, names, color, badge) {
 }
 
 function createEmoteScratch() {
-  return { elapsed: 0, env: 0 };
+  return { elapsed: 0, env: 0, reducedMotion: false };
 }
 
 function createPoseScratch() {
@@ -691,9 +695,24 @@ export function stepAvatarMotion(
     }
   }
 
+  if (
+    state.activeEmote === 'dance' &&
+    (state.pace > PACE_EPSILON ||
+      (state.danceSitting !== undefined && Boolean(state.sitting) !== state.danceSitting))
+  ) {
+    state.activeEmote = null;
+    state.danceSitting = undefined;
+  }
+
   let emoteEnv = 0;
   let emoteElapsed = 0;
-  if (state.activeEmote) {
+  if (state.activeEmote === 'dance') {
+    if (state.danceSitting === undefined) {
+      state.danceSitting = Boolean(state.sitting);
+    }
+    emoteElapsed = Math.max(0, (now - state.emoteStartAt) / 1000);
+    emoteEnv = Math.min(1, emoteElapsed / 0.18);
+  } else if (state.activeEmote) {
     emoteElapsed = (now - state.emoteStartAt) / 1000;
     if (emoteElapsed >= EMOTE_DURATION) {
       state.activeEmote = null;
@@ -704,6 +723,7 @@ export function stepAvatarMotion(
   }
   outEmote.elapsed = emoteElapsed;
   outEmote.env = emoteEnv;
+  outEmote.reducedMotion = Boolean(reducedMotion);
 }
 
 export function computeAvatarPose(state, emoteScratch, outPose) {
@@ -719,6 +739,7 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
   const walkWeight = 1 - sitBlend;
   const emoteElapsed = emoteScratch.elapsed;
   const emoteEnv = emoteScratch.env;
+  const reducedMotion = Boolean(emoteScratch.reducedMotion);
 
   let bodyBounce = 0;
   let bodyTilt = 0;
@@ -728,6 +749,16 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
     bodyBounce = Math.abs(Math.sin(emoteElapsed * 7.5)) * 0.24 * emoteEnv;
   } else if (activeEmote === 'heart') {
     bodyBounce = Math.abs(Math.sin(emoteElapsed * 5.5)) * 0.08 * emoteEnv;
+  } else if (activeEmote === 'dance') {
+    if (reducedMotion) {
+      bodyBounce = Math.abs(Math.sin(emoteElapsed * 3.2)) * 0.03 * emoteEnv;
+      bodyTilt = Math.sin(emoteElapsed * 2.2) * 0.04 * emoteEnv;
+    } else {
+      bodyBounce = Math.abs(Math.sin(emoteElapsed * 6.4)) * 0.14 * emoteEnv;
+      bodyTilt = Math.sin(emoteElapsed * 3.2) * 0.12 * emoteEnv;
+    }
+  } else if (activeEmote === 'confetti') {
+    bodyBounce = Math.abs(Math.sin(emoteElapsed * 7.0)) * (reducedMotion ? 0.04 : 0.18) * emoteEnv;
   }
 
   const emoteBounce = bodyBounce * (1 - 0.5 * sitBlend);
@@ -740,7 +771,12 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
   for (let li = 0; li < 2; li++) {
     const side = li === 0 ? -1 : 1;
     const swing = sinStride * pace * side;
-    outPose.legX[li] = swing * 0.58 * walkWeight + seatedLegPitch * sitBlend;
+    let legX = swing * 0.58 * walkWeight + seatedLegPitch * sitBlend;
+    if (activeEmote === 'dance' && !reducedMotion && walkWeight > 0) {
+      const dancePhase = emoteElapsed * 6.4 + (side < 0 ? 0 : Math.PI);
+      legX += Math.sin(dancePhase) * 0.14 * emoteEnv * walkWeight;
+    }
+    outPose.legX[li] = legX;
     if (outPose.kneeX) {
       outPose.kneeX[li] = sitBlend > 0 ? seatedKneePitch * sitBlend : 0;
     }
@@ -767,6 +803,24 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
     } else if (activeEmote === 'heart') {
       const targetX = 2.45;
       const targetZ = side * (0.18 + Math.sin(emoteElapsed * 5.5) * 0.08);
+      armX = restArmX + (targetX - restArmX) * emoteEnv;
+      armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
+    } else if (activeEmote === 'dance') {
+      if (reducedMotion) {
+        const targetX = 0.75 + Math.sin(emoteElapsed * 2.2 + side * 0.8) * 0.18;
+        const targetZ = side * (0.28 + Math.sin(emoteElapsed * 2.2) * 0.08);
+        armX = restArmX + (targetX - restArmX) * emoteEnv;
+        armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
+      } else {
+        const dancePhase = emoteElapsed * 6.4 + (side < 0 ? 0 : Math.PI);
+        const targetX = 1.65 + Math.sin(dancePhase) * 0.85;
+        const targetZ = side * (0.48 + Math.cos(dancePhase) * 0.28);
+        armX = restArmX + (targetX - restArmX) * emoteEnv;
+        armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
+      }
+    } else if (activeEmote === 'confetti') {
+      const targetX = 2.65;
+      const targetZ = side * (0.52 + Math.sin(emoteElapsed * 9) * (reducedMotion ? 0.05 : 0.14));
       armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (!activeEmote && state.handRaised && side === 1) {
@@ -860,8 +914,9 @@ export function createCharacterSystem(scene, names, options = {}) {
       statusText: normalizeCustomStatusText(player.statusText),
       statusEmoji: normalizeCustomStatusEmoji(player.statusEmoji),
       handRaised: Boolean(player.handRaised),
-      activeEmote: null,
-      emoteStartAt: 0,
+      activeEmote: player.dancing ? 'dance' : null,
+      emoteStartAt: player.dancing ? performance.now() : 0,
+      danceSitting: player.dancing ? isSitting : undefined,
       packedIndex: -1,
       packedGeneration: -1,
       packedX: NaN,
@@ -1041,12 +1096,20 @@ export function createCharacterSystem(scene, names, options = {}) {
       showBubble(text, kind = 'chat') {
         createBubbleDisplay(actor, names, actor.color, text, kind);
       },
-      triggerEmote(emote) {
+      triggerEmote(emote, options = null) {
+        if (emote === 'dance' && options?.active === false) {
+          if (actor.activeEmote === 'dance') {
+            actor.activeEmote = null;
+            actor.danceSitting = undefined;
+          }
+          return;
+        }
         const resolved = resolveEmoteReaction(emote);
         if (!resolved) return;
         if (resolved.namedEmote) {
           actor.activeEmote = resolved.namedEmote;
           actor.emoteStartAt = performance.now();
+          actor.danceSitting = resolved.namedEmote === 'dance' ? Boolean(actor.sitting) : undefined;
         }
         createReactionDisplay(actor, names, actor.color, resolved.badge);
       },
@@ -1166,14 +1229,22 @@ export function createCharacterSystem(scene, names, options = {}) {
     createBubbleDisplay(actor, names, actor.color, text, kind);
   }
 
-  function triggerEmote(id, emote) {
+  function triggerEmote(id, emote, options = null) {
     const actor = actors.get(id);
     if (!actor) return;
+    if (emote === 'dance' && options?.active === false) {
+      if (actor.activeEmote === 'dance') {
+        actor.activeEmote = null;
+        actor.danceSitting = undefined;
+      }
+      return;
+    }
     const resolved = resolveEmoteReaction(emote);
     if (!resolved) return;
     if (resolved.namedEmote) {
       actor.activeEmote = resolved.namedEmote;
       actor.emoteStartAt = performance.now();
+      actor.danceSitting = resolved.namedEmote === 'dance' ? Boolean(actor.sitting) : undefined;
     }
     createReactionDisplay(actor, names, actor.color, resolved.badge);
   }
@@ -1580,8 +1651,9 @@ export function createCharacter(scene, names, player, options = {}) {
     stride: 0,
     pace: 0,
     handRaised: Boolean(player.handRaised),
-    activeEmote: null,
-    emoteStartAt: 0,
+    activeEmote: player.dancing ? 'dance' : null,
+    emoteStartAt: player.dancing ? performance.now() : 0,
+    danceSitting: player.dancing ? initialSitting : undefined,
   };
   const emoteScratch = createEmoteScratch();
   const poseScratch = createPoseScratch();
@@ -1615,12 +1687,20 @@ export function createCharacter(scene, names, player, options = {}) {
     createBubbleDisplay(bubbleState, names, player.color, text, kind);
   }
 
-  function triggerEmote(emote) {
+  function triggerEmote(emote, options = null) {
+    if (emote === 'dance' && options?.active === false) {
+      if (motion.activeEmote === 'dance') {
+        motion.activeEmote = null;
+        motion.danceSitting = undefined;
+      }
+      return;
+    }
     const resolved = resolveEmoteReaction(emote);
     if (!resolved) return;
     if (resolved.namedEmote) {
       motion.activeEmote = resolved.namedEmote;
       motion.emoteStartAt = performance.now();
+      motion.danceSitting = resolved.namedEmote === 'dance' ? Boolean(motion.sitting) : undefined;
     }
     createReactionDisplay(bubbleState, names, player.color, resolved.badge);
   }

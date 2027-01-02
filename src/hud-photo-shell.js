@@ -80,6 +80,8 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
       <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="clap" aria-label="Clap 2" data-i18n-aria-label="emote.clapAria" aria-keyshortcuts="2" data-i18n-title="emote.clapAria" title="Clap 2"><span aria-hidden="true">👏</span></button>
       <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span aria-hidden="true">🎉</span></button>
       <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span aria-hidden="true">❤️</span></button>
+      <button id="photo-dance-btn" type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="dance" aria-pressed="false" aria-label="Dance Z" data-i18n-aria-label="emote.danceAria" aria-keyshortcuts="z" data-i18n-title="emote.danceAria" title="Dance Z"><span aria-hidden="true">💃</span></button>
+      <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="confetti" aria-label="Confetti 6" data-i18n-aria-label="emote.confettiAria" aria-keyshortcuts="6" data-i18n-title="emote.confettiAria" title="Confetti 6"><span aria-hidden="true">🎊</span></button>
       <button id="photo-raise-hand" type="button" class="photo-btn photo-emote-btn reflow-btn" data-action="raise-hand" aria-pressed="false" aria-label="Raise hand 5" data-i18n-aria-label="emote.raiseHandAria" aria-keyshortcuts="5" data-i18n-title="emote.raiseHandAria" title="Raise hand 5"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg></button>
     </div>
     <button id="photo-timer-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-label="3s timer, toggle 3-second photo countdown" data-i18n-aria-label="photo.timerAria">
@@ -164,6 +166,7 @@ export function createHudPhotoController({
   const photoZoom = get('photo-zoom');
   const photoZoomValue = get('photo-zoom-value');
   const photoPoseGroup = get('photo-pose-group');
+  const photoDanceBtn = get('photo-dance-btn');
   const photoRaiseHand = get('photo-raise-hand');
   const photoCopy = get('photo-copy');
   const photoViewToggle = get('photo-view-toggle');
@@ -292,6 +295,16 @@ export function createHudPhotoController({
     if (photoRaiseHand) {
       syncToggleButton(photoRaiseHand, {
         pressed: raised,
+        ariaLabel: aria,
+        title: aria,
+      });
+    }
+  }
+
+  function syncDanceUI(dancing, aria) {
+    if (photoDanceBtn) {
+      syncToggleButton(photoDanceBtn, {
+        pressed: dancing,
         ariaLabel: aria,
         title: aria,
       });
@@ -610,6 +623,7 @@ export function createHudPhotoController({
     updateUI: updatePhotoUI,
     syncCameraUI,
     syncRaiseHandUI,
+    syncDanceUI,
     cancelCountdown: cancelPhotoCountdown,
     takePhoto,
     capturePhotoNow,

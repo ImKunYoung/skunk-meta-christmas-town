@@ -847,6 +847,7 @@ export function createHudSession(bridge) {
   const chatAlertToggle = get('chat-alert-toggle');
   const chatUnread = get('chat-unread');
   const emoteBar = get('emote-bar');
+  const danceBtn = get('dance-btn');
   const emotePickerToggle = get('emote-picker-toggle');
   const emotePickerPopover = get('emote-picker-popover');
   const raiseHandBtn = get('raise-hand-btn');
@@ -1689,14 +1690,19 @@ export function createHudSession(bridge) {
     Digit2: 'clap',
     Digit3: 'cheer',
     Digit4: 'heart',
+    Digit6: 'confetti',
   };
   const EMOTE_LABEL_KEYS = {
     wave: 'emote.waveBadge',
     clap: 'emote.clapBadge',
     cheer: 'emote.cheerBadge',
     heart: 'emote.heartBadge',
+    dance: 'emote.danceBadge',
+    confetti: 'emote.confettiBadge',
   };
   const EMOTE_COOLDOWN = 1000;
+  const DANCE_HOLD_MS = 350;
+  let danceKeyDownAt = null;
 
   function parseSavedChatAlerts(raw) {
     return raw !== 'off';
@@ -5656,6 +5662,7 @@ export function createHudSession(bridge) {
       self.angle = act.bench.yaw;
       self.sitting = true;
       self.sitDrop = slotPose.sitDrop;
+      if (typeof stopLocalDance === 'function') stopLocalDance();
       world.setSitting(true, act.bench.yaw, slotPose.sitDrop);
       world.snapLocalVisuals(self);
       dirty = true;
@@ -6070,6 +6077,7 @@ export function createHudSession(bridge) {
       photoMode = active;
       photoController?.resetToolsOpen();
       if (!photoMode) {
+        stopLocalDance();
         photoZoomFov = PHOTO_FOV_DEFAULT;
         world?.resetPhotoFov?.();
         photoController?.resetForExit();
@@ -8465,6 +8473,27 @@ export function createHudSession(bridge) {
 
   function ensureEmotePickerGrid() {
     if (!emotePickerPopover || emotePickerPopover.childElementCount > 0) return;
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'emote-picker-actions';
+    for (const [emote, emoji, labelKey, ariaKey] of [
+      ['dance', '💃', 'emote.dance', 'emote.danceAria'],
+      ['confetti', '🎊', 'emote.confetti', 'emote.confettiAria'],
+    ]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'emote-picker-action';
+      btn.dataset.emote = emote;
+      btn.dataset.i18nAriaLabel = ariaKey;
+      btn.dataset.i18nTitle = ariaKey;
+      const aria = t(ariaKey);
+      btn.setAttribute('aria-label', aria);
+      btn.title = aria;
+      if (emote === 'dance') {
+        btn.setAttribute('aria-pressed', String(Boolean(self?.dancing)));
+      }
+      btn.textContent = `${emoji} ${t(labelKey)}`;
+      actionsRow.append(btn);
+    }
     const grid = document.createElement('div');
     grid.className = 'emote-picker-grid';
     for (const { emoji, labelKey } of EMOTE_PICKER_REACTIONS) {
@@ -8480,7 +8509,7 @@ export function createHudSession(bridge) {
       btn.textContent = emoji;
       grid.append(btn);
     }
-    emotePickerPopover.append(grid);
+    emotePickerPopover.append(actionsRow, grid);
     syncEmoteControlsState();
   }
 
@@ -8602,17 +8631,46 @@ export function createHudSession(bridge) {
     if (activeSelfEmote && isSupportedEmote(activeSelfEmote)) {
       emoteSelfBadge.textContent = formatEmoteLabel(activeSelfEmote);
       delete emoteSelfBadge.dataset.handRaised;
+      delete emoteSelfBadge.dataset.dancing;
+      emoteSelfBadge.hidden = false;
+      return;
+    }
+    if (self?.dancing) {
+      emoteSelfBadge.textContent = t('emote.dancingBadge');
+      emoteSelfBadge.dataset.dancing = 'true';
+      delete emoteSelfBadge.dataset.handRaised;
       emoteSelfBadge.hidden = false;
       return;
     }
     if (self?.handRaised) {
       emoteSelfBadge.textContent = t('emote.handRaisedBadge');
       emoteSelfBadge.dataset.handRaised = 'true';
+      delete emoteSelfBadge.dataset.dancing;
       emoteSelfBadge.hidden = false;
       return;
     }
     delete emoteSelfBadge.dataset.handRaised;
+    delete emoteSelfBadge.dataset.dancing;
     emoteSelfBadge.hidden = true;
+  }
+
+  function updateDanceUI() {
+    const dancing = Boolean(self?.dancing);
+    const aria = t('emote.danceAria');
+    if (danceBtn) {
+      syncToggleButton(danceBtn, {
+        pressed: dancing,
+        ariaLabel: aria,
+        title: aria,
+      });
+    }
+    const popoverDanceBtn = emotePickerPopover?.querySelector?.('[data-emote="dance"]');
+    if (popoverDanceBtn) {
+      popoverDanceBtn.setAttribute('aria-pressed', String(dancing));
+    }
+    photoController?.syncDanceUI?.(dancing, aria);
+    syncEmoteSelfBadge();
+    if (typeof syncEmoteControlsState === 'function') syncEmoteControlsState();
   }
 
   function updateRaiseHandUI() {
@@ -8669,7 +8727,9 @@ export function createHudSession(bridge) {
       ...(photoPoseGroupEl ? photoPoseGroupEl.querySelectorAll('[data-emote]') : []),
     ];
     for (const control of controls) {
-      if (disabled) {
+      const keepActiveDanceEnabled =
+        emotesOnline && self?.dancing && control.dataset?.emote === 'dance';
+      if (disabled && !keepActiveDanceEnabled) {
         control.setAttribute('aria-disabled', 'true');
       } else {
         control.removeAttribute('aria-disabled');
@@ -8708,6 +8768,9 @@ export function createHudSession(bridge) {
       clearTimeout(emoteCooldownTimer);
       emoteCooldownTimer = null;
       emoteCooldownActive = false;
+      if (typeof stopLocalDance === 'function') {
+        stopLocalDance({ notifyServer: false });
+      }
     }
     syncEmoteControlsState();
   }
@@ -8741,22 +8804,84 @@ export function createHudSession(bridge) {
     announcer.announcePolite(detail, { dedupeKey, forceRepeat: true });
   }
 
-  function sendEmote(emote) {
-    if (!self || !isSupportedEmote(emote)) return;
+  function sendEmote(emote, options = null) {
+    if (!self || !isSupportedEmote(emote)) return false;
+    if (emote === 'dance' && options?.active === false) {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'emote', emote: 'dance', active: false }));
+      }
+      return true;
+    }
     if (socket?.readyState !== WebSocket.OPEN) {
       showEmoteBlockedFeedback('offline');
-      return;
+      return false;
     }
     const now = performance.now();
     if (now - lastEmote < EMOTE_COOLDOWN) {
       showEmoteBlockedFeedback('cooldown', now);
-      return;
+      return false;
     }
     lastEmote = now;
     startEmoteCooldown();
     markLocalActivity();
-    socket.send(JSON.stringify({ type: 'emote', emote }));
+    const payload =
+      emote === 'dance'
+        ? { type: 'emote', emote: 'dance', active: true }
+        : { type: 'emote', emote };
+    socket.send(JSON.stringify(payload));
+    if (emote === 'dance') {
+      const wasDancing = Boolean(self.dancing);
+      self.dancing = true;
+      world?.triggerLocalEmote?.('dance', self);
+      if (typeof updateDanceUI === 'function') updateDanceUI();
+      if (!wasDancing) announcer?.announcePolite?.(t('emote.danceStartedAnnounce'));
+    }
     completeOnboardingStep('emote');
+    return true;
+  }
+
+  function stopLocalDance({ notifyServer = true } = {}) {
+    danceKeyDownAt = null;
+    if (!self?.dancing) return false;
+    self.dancing = false;
+    world?.cancelLocalEmote?.('dance');
+    if (typeof updateDanceUI === 'function') updateDanceUI();
+    announcer?.announcePolite?.(t('emote.danceStoppedAnnounce'));
+    if (notifyServer && socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'emote', emote: 'dance', active: false }));
+    }
+    return true;
+  }
+
+  function toggleDance() {
+    if (!self) return false;
+    if (self.dancing) {
+      return stopLocalDance();
+    }
+    return sendEmote('dance', { active: true });
+  }
+
+  function handleDanceKeyDown() {
+    if (!self) return false;
+    if (self.dancing) {
+      danceKeyDownAt = null;
+      return stopLocalDance();
+    }
+    const sent = sendEmote('dance', { active: true });
+    if (sent) {
+      danceKeyDownAt = performance.now();
+    }
+    return sent;
+  }
+
+  function handleDanceKeyUp() {
+    if (danceKeyDownAt === null) return false;
+    const heldMs = performance.now() - danceKeyDownAt;
+    danceKeyDownAt = null;
+    if (heldMs >= DANCE_HOLD_MS && self?.dancing) {
+      return stopLocalDance();
+    }
+    return false;
   }
 
   function normalizeHandRaisedAt(raised, raisedAt) {
@@ -10726,6 +10851,7 @@ export function createHudSession(bridge) {
         : undefined,
       handRaised: Boolean(packet.self?.handRaised),
       handRaisedAt: normalizeHandRaisedAt(packet.self?.handRaised, packet.self?.handRaisedAt),
+      dancing: Boolean(packet.self?.dancing),
       profile: isRoomSwitch
         ? preservedProfile
         : (preservedOfflineProfile ?? normalizeVisitorProfile(packet.self?.profile)),
@@ -11169,6 +11295,7 @@ export function createHudSession(bridge) {
   });
 
   function returnToLanding(statusKey, { errorCode = null } = {}) {
+    stopLocalDance({ notifyServer: false });
     photoController?.resetForExit?.();
     roomSettings = { ...DEFAULT_ROOM_SETTINGS };
     roomTopicNotice.reset();
@@ -11548,6 +11675,7 @@ export function createHudSession(bridge) {
               packet.player.handRaised,
               packet.player.handRaisedAt,
             ),
+            dancing: Boolean(packet.player.dancing),
             profile: normalizeVisitorProfile(packet.player.profile),
           };
           others.set(joinedPlayer.id, joinedPlayer);
@@ -12089,7 +12217,40 @@ export function createHudSession(bridge) {
           break;
         case 'emote':
           if (packet.id && blockedPeers.has(packet.id)) break;
+          if (packet.emote === 'dance') {
+            const active = packet.active !== false;
+            if (packet.id && self && packet.id === self.id) {
+              const changed = Boolean(self.dancing) !== active;
+              self.dancing = active;
+              if (active) {
+                const reaction = world.triggerLocalEmote('dance', self);
+                updateDanceUI();
+                playAlebrijeEmoteAudio(reaction, false);
+                playNpcEmoteAudio(reaction?.npcReaction, false);
+                if (changed) announcer.announcePolite(t('emote.danceStartedAnnounce'));
+              } else {
+                world.cancelLocalEmote?.('dance');
+                updateDanceUI();
+                if (changed) announcer.announcePolite(t('emote.danceStoppedAnnounce'));
+              }
+            } else if (packet.id) {
+              const peer = others.get(packet.id);
+              if (peer) peer.dancing = active;
+              if (active) {
+                const reaction = world.triggerEmote(packet.id, 'dance', peer);
+                playAlebrijeEmoteAudio(reaction, true);
+                playNpcEmoteAudio(reaction?.npcReaction, true);
+              } else {
+                world.cancelEmote?.(packet.id, 'dance');
+              }
+            }
+            break;
+          }
           if (packet.id && self && packet.id === self.id) {
+            if (self.dancing && Object.hasOwn(EMOTE_LABEL_KEYS, packet.emote)) {
+              self.dancing = false;
+              updateDanceUI();
+            }
             const reaction = world.triggerLocalEmote(packet.emote, self);
             playAlebrijeEmoteAudio(reaction, false);
             playNpcEmoteAudio(reaction?.npcReaction, false);
@@ -12099,6 +12260,9 @@ export function createHudSession(bridge) {
               showSelfEmote(packet.emote);
             }
           } else if (packet.id) {
+            if (others.get(packet.id)?.dancing && Object.hasOwn(EMOTE_LABEL_KEYS, packet.emote)) {
+              others.get(packet.id).dancing = false;
+            }
             const reaction = world.triggerEmote(packet.id, packet.emote, others.get(packet.id));
             playAlebrijeEmoteAudio(reaction, true);
             playNpcEmoteAudio(reaction?.npcReaction, true);
@@ -12672,6 +12836,23 @@ export function createHudSession(bridge) {
       return;
     }
     if (event.target.closest('#emote-picker-popover')) {
+      const popoverEmoteBtn = event.target.closest('[data-emote]');
+      if (popoverEmoteBtn) {
+        const emote = popoverEmoteBtn.dataset.emote;
+        const isKeyboard = event.detail === 0;
+        overlayManager.close('emote-picker-popover', {
+          reason: isKeyboard ? 'keyboard' : 'programmatic',
+          restoreFocus: isKeyboard,
+        });
+        if (emote === 'dance' && typeof toggleDance === 'function') {
+          toggleDance();
+        } else {
+          sendEmote(emote);
+        }
+        if (!isKeyboard) {
+          releaseHudFocus(event);
+        }
+      }
       return;
     }
     const handBtn = event.target.closest('[data-action="raise-hand"]');
@@ -12681,7 +12862,13 @@ export function createHudSession(bridge) {
       return;
     }
     const btn = event.target.closest('[data-emote]');
-    if (btn) sendEmote(btn.dataset.emote);
+    if (btn) {
+      if (btn.dataset.emote === 'dance' && typeof toggleDance === 'function') {
+        toggleDance();
+      } else {
+        sendEmote(btn.dataset.emote);
+      }
+    }
     releaseHudFocus(event);
   }
   const handleEmotePickerFocusOut = (event) => {
@@ -12787,6 +12974,8 @@ export function createHudSession(bridge) {
     cycleAction,
     emoteKeys: EMOTE_KEYS,
     sendEmote,
+    danceKey: 'KeyZ',
+    onDanceKeyDown: handleDanceKeyDown,
     toggleRaiseHand,
     toggleMic: () => {
       if (quietMode) {
@@ -13062,12 +13251,16 @@ export function createHudSession(bridge) {
   window.addEventListener('keyup', (event) => {
     keys.delete(event.code);
     if (event.code === 'KeyG') releaseGhostHolds('key');
+    if (event.code === 'KeyZ') handleDanceKeyUp();
     if (event.code === getActivePttKey()) {
       getVoice()?.setPushToTalk(false);
       getVoice()?.setPushToMute(false);
     }
   });
-  window.addEventListener('blur', clearInput);
+  window.addEventListener('blur', () => {
+    clearInput();
+    stopLocalDance();
+  });
   canvas.addEventListener('blur', clearInput);
   window.addEventListener('resize', releaseStick);
   chatInput.addEventListener('focus', () => {
@@ -13106,6 +13299,7 @@ export function createHudSession(bridge) {
 
   function clearInput() {
     keys.clear();
+    danceKeyDownAt = null;
     releasePadHolds();
     releaseStick();
     moveEnvelope.reset();
@@ -13724,6 +13918,7 @@ export function createHudSession(bridge) {
         );
         if (step && step.moved > 1e-6) {
           const isRunning = envelope.speed > WALK_SPEED + 0.6;
+          if (self.dancing) stopLocalDance();
           self.x = step.x;
           self.north = step.north;
           self.floor = step.floor;

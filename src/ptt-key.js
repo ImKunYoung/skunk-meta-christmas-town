@@ -1,7 +1,7 @@
 export const DEFAULT_PTT_KEY = 'KeyB';
 
 export const RESERVED_PTT_KEYS = new Set(
-  'KeyW KeyA KeyS KeyD KeyV KeyE KeyQ KeyM KeyP KeyC KeyH KeyG Digit1 Digit2 Digit3 Digit4 Digit5 ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home Equal Minus NumpadAdd NumpadSubtract Enter NumpadEnter Tab Escape ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight OSLeft OSRight ContextMenu'.split(
+  'KeyW KeyA KeyS KeyD KeyV KeyE KeyQ KeyM KeyP KeyC KeyH KeyG KeyZ Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home Equal Minus NumpadAdd NumpadSubtract Enter NumpadEnter Tab Escape ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight OSLeft OSRight ContextMenu'.split(
     ' ',
   ),
 );
