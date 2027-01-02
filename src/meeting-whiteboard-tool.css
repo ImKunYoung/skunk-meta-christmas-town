@@ -715,34 +715,48 @@
 }
 .meeting-board-resize-handle {
   position: absolute;
+  width: var(--target-min);
+  height: var(--target-min);
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  box-sizing: border-box;
+  z-index: 5;
+  pointer-events: auto;
+  touch-action: none;
+}
+.meeting-board-resize-handle::after {
+  content: "";
   width: 12px;
   height: 12px;
   border-radius: 999px;
   background: #e0e0f9;
   border: 2px solid #4eead2;
   box-sizing: border-box;
-  z-index: 5;
-  pointer-events: auto;
-  touch-action: none;
+  pointer-events: none;
 }
 .meeting-board-resize-handle[data-resize-corner="nw"] {
-  top: -6px;
-  left: -6px;
+  top: -12px;
+  left: -12px;
   cursor: nwse-resize;
 }
 .meeting-board-resize-handle[data-resize-corner="ne"] {
-  top: -6px;
-  right: -6px;
+  top: -12px;
+  right: -12px;
   cursor: nesw-resize;
 }
 .meeting-board-resize-handle[data-resize-corner="sw"] {
-  bottom: -6px;
-  left: -6px;
+  bottom: -12px;
+  left: -12px;
   cursor: nesw-resize;
 }
 .meeting-board-resize-handle[data-resize-corner="se"] {
-  bottom: -6px;
-  right: -6px;
+  bottom: -12px;
+  right: -12px;
   cursor: nwse-resize;
 }
 .meeting-board-image-bar {
@@ -758,11 +772,16 @@
   border: 1px solid var(--control-border);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
   z-index: 6;
-  max-width: 260px;
+  max-width: 340px;
+}
+.meeting-board-image-bar .meeting-board-item-action {
+  flex: 0 0 auto;
 }
 .meeting-board-image-alt-input {
   width: 148px;
   min-width: 80px;
+  min-height: var(--target-min);
+  box-sizing: border-box;
   padding: 3px 6px;
   border-radius: 5px;
   border: 1px solid var(--control-border);
@@ -869,7 +888,8 @@
   outline: 2px solid #ffcf87;
   outline-offset: 1px;
 }
-.meeting-board-item-edit:hover {
+.meeting-board-item-edit:hover,
+.meeting-board-image-resize:hover {
   background: rgba(46, 230, 197, 0.18);
   color: #83ffe2;
 }
@@ -988,6 +1008,10 @@
     min-width: 32px;
     min-height: 32px;
     font-size: 15px;
+  }
+  .meeting-board-image-bar {
+    flex-wrap: wrap;
+    max-width: min(360px, calc(100vw - 24px));
   }
   .meeting-board-toolbar,
   .meeting-board-tools,

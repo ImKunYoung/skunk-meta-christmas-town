@@ -1012,3 +1012,240 @@ test('deleting an image allows replacement upload when near per-peer quota by pr
   assert.equal(up2.status, 201);
   assert.equal(server.getMeetingWhiteboardAssetMemoryBytes(), padded500.length);
 });
+
+test('selected whiteboard image supports keyboard and toolbar resizing, presenter-lock guards, and Enter focus restoration', () => {
+  setLocale('en');
+  const { doc, byId, getElementById } = createFakeMeetingDom({
+    preset: 'whiteboard-items',
+  });
+  const sentActions = [];
+  const runtime = createPrivateMeetingRuntime({
+    whiteboardToolModule,
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => CONSEJO,
+    getSelf: () => ({
+      id: 'peer-a',
+      name: 'Alice',
+      x: CONSEJO.x,
+      north: CONSEJO.north,
+      floor: CONSEJO.floor,
+    }),
+    getRoomId: () => 'main',
+    getSessionToken: () => 'tok-123',
+    triggerMeetingWhiteboardAction: (spotId, payload) => {
+      sentActions.push({ spotId, payload });
+      return true;
+    },
+    announcer: {
+      announcePolite: () => {},
+      resetKey: () => {},
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  runtime.setActiveZone(CONSEJO);
+  byId.get('meeting-board-toggle').click();
+
+  const imageItem = {
+    id: 'img-1',
+    type: 'image',
+    x: 0.2,
+    y: 0.2,
+    w: 0.4,
+    h: 0.4,
+    assetUrl: '/api/rooms/main/meeting-spots/meeting-consejo/whiteboard/assets/wb-img-1',
+    naturalWidth: 1600,
+    naturalHeight: 900,
+    alt: 'Initial diagram',
+    authorId: 'peer-a',
+  };
+  let revision = 0;
+  const applyBoardItem = (item) => {
+    revision += 1;
+    runtime.applyPacket({
+      type: 'meeting_whiteboard',
+      spotId: CONSEJO.id,
+      action: 'sync',
+      revision,
+      board: {
+        revision,
+        strokes: [],
+        items: [item],
+      },
+    });
+  };
+  applyBoardItem(imageItem);
+
+  const itemsLayer = byId.get('meeting-board-items-layer');
+  const getImageGroup = () =>
+    itemsLayer.children.find((child) => child.dataset?.itemId === 'img-1');
+  const getBodyBtn = () =>
+    getImageGroup().children.find((child) => child.className === 'meeting-board-item-body');
+  const getImageBar = () =>
+    getImageGroup().children.find((child) => child.className === 'meeting-board-image-bar');
+
+  // Unselected image ignores keyboard resize shortcuts
+  const bodyBtn = getBodyBtn();
+  bodyBtn.dispatchEvent({
+    type: 'keydown',
+    key: '+',
+    target: bodyBtn,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sentActions.length, 0);
+
+  // Select the image
+  bodyBtn.click();
+  const bar = getImageBar();
+  assert.ok(bar, 'selected unlocked image renders image bar');
+  const altInput = bar.children.find((c) => c.className === 'meeting-board-image-alt-input');
+  const resizeBtns = bar.children.filter((c) =>
+    String(c.className).includes('meeting-board-image-resize'),
+  );
+  assert.ok(altInput, 'image bar includes alt text input');
+  assert.equal(resizeBtns.length, 2, 'image bar includes shrink and enlarge buttons');
+  const [shrinkBtn, enlargeBtn] = resizeBtns;
+  assert.equal(shrinkBtn.type, 'button');
+  assert.equal(enlargeBtn.type, 'button');
+  assert.ok(shrinkBtn.className.includes('meeting-board-item-action'));
+  assert.ok(shrinkBtn.className.includes('target-min'));
+  assert.ok(enlargeBtn.className.includes('meeting-board-item-action'));
+  assert.ok(enlargeBtn.className.includes('target-min'));
+  assert.equal(shrinkBtn.getAttribute('aria-label'), t('meeting.boardImageResizeSmallerAria'));
+  assert.equal(enlargeBtn.getAttribute('aria-label'), t('meeting.boardImageResizeLargerAria'));
+
+  // Keyboard '+' and '=' enlarge by 0.02 (normal) and 0.05 (Shift)
+  bodyBtn.dispatchEvent({
+    type: 'keydown',
+    key: '=',
+    shiftKey: false,
+    target: bodyBtn,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sentActions.length, 1);
+  assert.equal(sentActions[0].payload.action, 'item_update');
+  assert.deepEqual(sentActions[0].payload.patch, { x: 0.2, y: 0.2, w: 0.42, h: 0.42 });
+
+  bodyBtn.dispatchEvent({
+    type: 'keydown',
+    key: '+',
+    shiftKey: true,
+    target: bodyBtn,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sentActions.length, 2);
+  assert.deepEqual(sentActions[1].payload.patch, { x: 0.2, y: 0.2, w: 0.45, h: 0.45 });
+
+  // Keyboard '-' and '_' shrink by 0.02 (normal) and 0.05 (Shift)
+  bodyBtn.dispatchEvent({
+    type: 'keydown',
+    key: '-',
+    shiftKey: false,
+    target: bodyBtn,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sentActions.length, 3);
+  assert.deepEqual(sentActions[2].payload.patch, { x: 0.2, y: 0.2, w: 0.38, h: 0.38 });
+
+  bodyBtn.dispatchEvent({
+    type: 'keydown',
+    key: '_',
+    shiftKey: true,
+    target: bodyBtn,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sentActions.length, 4);
+  assert.deepEqual(sentActions[3].payload.patch, { x: 0.2, y: 0.2, w: 0.35, h: 0.35 });
+
+  // Modifier keys (Ctrl/Meta/Alt) are not hijacked
+  bodyBtn.dispatchEvent({
+    type: 'keydown',
+    key: '+',
+    ctrlKey: true,
+    target: bodyBtn,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sentActions.length, 4);
+
+  // Single-pointer toolbar shrink and enlarge buttons
+  shrinkBtn.dispatchEvent({ type: 'click', shiftKey: false, stopPropagation() {} });
+  assert.equal(sentActions.length, 5);
+  assert.deepEqual(sentActions[4].payload.patch, { x: 0.2, y: 0.2, w: 0.38, h: 0.38 });
+
+  enlargeBtn.dispatchEvent({ type: 'click', shiftKey: false, stopPropagation() {} });
+  assert.equal(sentActions.length, 6);
+  assert.deepEqual(sentActions[5].payload.patch, { x: 0.2, y: 0.2, w: 0.42, h: 0.42 });
+
+  // Minimum dimension clamping at 0.04
+  applyBoardItem({ ...imageItem, w: 0.05, h: 0.05 });
+  shrinkBtn.dispatchEvent({ type: 'click', shiftKey: false, stopPropagation() {} });
+  assert.equal(sentActions.length, 7);
+  assert.deepEqual(sentActions[6].payload.patch, { x: 0.2, y: 0.2, w: 0.04, h: 0.04 });
+
+  // Restore size and verify alt input Enter restores focus to bodyBtn (and ignores IME composition)
+  applyBoardItem(imageItem);
+  altInput.focus();
+  assert.equal(doc.activeElement, altInput);
+  altInput.value = 'Updated diagram';
+
+  // IME composition Enter is ignored
+  altInput.dispatchEvent({
+    type: 'keydown',
+    key: 'Enter',
+    isComposing: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(doc.activeElement, altInput);
+  assert.equal(sentActions.length, 7);
+
+  // Committed Enter updates alt text and restores focus to bodyBtn
+  altInput.dispatchEvent({
+    type: 'keydown',
+    key: 'Enter',
+    isComposing: false,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sentActions.length, 8);
+  assert.deepEqual(sentActions[7].payload.patch, { alt: 'Updated diagram' });
+  assert.equal(doc.activeElement, bodyBtn);
+
+  // Korean locale labels update on re-render
+  setLocale('ko');
+  applyBoardItem(imageItem);
+  assert.equal(shrinkBtn.getAttribute('aria-label'), t('meeting.boardImageResizeSmallerAria'));
+  assert.equal(enlargeBtn.getAttribute('aria-label'), t('meeting.boardImageResizeLargerAria'));
+  setLocale('en');
+
+  // Presenter lock hides image bar & resize handles and blocks keyboard resizing
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: CONSEJO.id,
+    presenterId: 'peer-b',
+    presenterName: 'Bob',
+  });
+  assert.equal(getImageBar(), undefined);
+  assert.equal(
+    getImageGroup().children.filter((c) => c.className === 'meeting-board-resize-handle').length,
+    0,
+  );
+  bodyBtn.dispatchEvent({
+    type: 'keydown',
+    key: '+',
+    target: bodyBtn,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sentActions.length, 8);
+});

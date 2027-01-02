@@ -241,6 +241,8 @@ export const MESSAGES_KO_MEETING = {
   'meeting.boardImageInputAria': '화이트보드 이미지 업로드',
   'meeting.boardImageAltAria': '이미지 대체 텍스트',
   'meeting.boardImageAltPlaceholder': '이미지 설명(대체 텍스트)…',
+  'meeting.boardImageResizeSmallerAria': '선택한 이미지 축소',
+  'meeting.boardImageResizeLargerAria': '선택한 이미지 확대',
   'meeting.boardImageDeleteAria': '선택한 이미지 삭제',
   'meeting.boardImageUploading': '이미지 업로드 중…',
   'meeting.boardImageUploadFailed': '화이트보드 이미지를 업로드하지 못했습니다.',
