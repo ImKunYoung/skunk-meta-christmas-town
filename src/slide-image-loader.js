@@ -348,4 +348,29 @@ export function createSlideImageLoader({
   };
 }
 
+export function resolveSlideImageLoader({
+  slideImageLoader,
+  getSessionToken,
+  fetchFn,
+  createObjectURL,
+  revokeObjectURL,
+} = {}) {
+  const hasCustomImageLoaderOpts =
+    typeof getSessionToken === 'function' ||
+    typeof fetchFn === 'function' ||
+    typeof createObjectURL === 'function' ||
+    typeof revokeObjectURL === 'function';
+  return (
+    slideImageLoader ??
+    (hasCustomImageLoaderOpts
+      ? createSlideImageLoader({
+          getSessionToken,
+          fetchFn,
+          createObjectURL,
+          revokeObjectURL,
+        })
+      : createSlideImageLoader())
+  );
+}
+
 export const sharedSlideImageLoader = createSlideImageLoader();
