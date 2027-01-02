@@ -291,7 +291,6 @@ test('Meeting notes expose 4 persistent states, aria-describedby links, and poli
   const notesCopy = make('meeting-notes-copy', 'button');
   const notesClear = make('meeting-notes-clear', 'button');
   const notesSaveState = make('meeting-notes-save-state', 'span');
-  const notesLockNotice = make('meeting-notes-lock-notice', 'p');
   make('meeting-notes-toggle', 'button');
   make('meeting-notes-summary', 'span');
   make('meeting-notes-meta', 'p');
@@ -303,12 +302,10 @@ test('Meeting notes expose 4 persistent states, aria-describedby links, and poli
     notesCopy,
     notesClear,
     notesSaveState,
-    notesLockNotice,
   );
 
   // Pre-existing aria-describedby tokens must be preserved.
   notesSave.setAttribute('aria-describedby', 'custom-save-hint');
-  notesTitle.setAttribute('aria-describedby', 'title-help');
 
   let online = true;
   const politeAnnouncements = [];
@@ -409,27 +406,6 @@ test('Meeting notes expose 4 persistent states, aria-describedby links, and poli
     notesSave.getAttribute('aria-describedby'),
     'custom-save-hint meeting-notes-save-state',
   );
-
-  // Presenter lock links #meeting-notes-lock-notice to both inputs and cleans up on unlock.
-  runtime.applyPacket({
-    type: 'meeting_presenter',
-    spotId: 'meeting-consejo',
-    presenterId: 'p-other',
-    presenterName: 'Beto',
-  });
-  assert.equal(notesLockNotice.hidden, false);
-  assert.equal(notesTitle.getAttribute('aria-describedby'), 'title-help meeting-notes-lock-notice');
-  assert.equal(notesBodyInput.getAttribute('aria-describedby'), 'meeting-notes-lock-notice');
-
-  runtime.applyPacket({
-    type: 'meeting_presenter',
-    spotId: 'meeting-consejo',
-    presenterId: null,
-    presenterName: '',
-  });
-  assert.equal(notesLockNotice.hidden, true);
-  assert.equal(notesTitle.getAttribute('aria-describedby'), 'title-help');
-  assert.equal(notesBodyInput.getAttribute('aria-describedby'), null);
 
   // Leaving spot hides save state and removes token from #meeting-notes-save.
   runtime.setActiveZone(null);

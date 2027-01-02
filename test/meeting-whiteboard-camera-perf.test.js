@@ -86,7 +86,6 @@ function createCameraPerfHarness({ withRaf = true } = {}) {
   for (const id of [
     'meeting-board-toggle',
     'meeting-board-summary',
-    'meeting-board-lock-notice',
     'meeting-board-tool-select',
     'meeting-board-tool-hand',
     'meeting-board-tool-pen',
