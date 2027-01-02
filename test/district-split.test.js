@@ -279,6 +279,22 @@ test('loadDistrictArrival, loadDistrictNav, and loadDistrictNpcs clear cached pr
       await mod.loadDistrictNpcs();
       assert.equal(npcsAttempts, 2);
       assert.equal(mod.npcs.length, district.npcs.length);
+      for (const expectedNpc of district.npcs) {
+        const hydrated = mod.npcs.find((n) => n.id === expectedNpc.id);
+        assert.ok(hydrated, `expected hydrated NPC ${expectedNpc.id}`);
+        if (Number.isFinite(expectedNpc.facingYaw)) {
+          assert.ok(
+            Math.abs(hydrated.facingYaw - expectedNpc.facingYaw) <= 0.01,
+            `expected facingYaw to round-trip within 0.01 rad for ${expectedNpc.id}, got ${hydrated.facingYaw} vs ${expectedNpc.facingYaw}`,
+          );
+        } else {
+          assert.equal(
+            hydrated.facingYaw,
+            undefined,
+            `expected facingYaw to remain omitted for ${expectedNpc.id}`,
+          );
+        }
+      }
     } finally {
       globalThis.fetch = prevFetch;
     }

@@ -4241,13 +4241,13 @@ test('matchesNpcSearch indexes all 6 musical instruments and EN/KO performer key
     const expectedCounts = [
       ['guitar', 15],
       ['maracas', 9],
-      ['violin', 8],
+      ['violin', 9],
       ['trumpet', 5],
       ['accordion', 5],
       ['singer', 4],
-      ['performer', 46],
-      ['바이올린', 8],
-      ['음악가', 46],
+      ['performer', 47],
+      ['바이올린', 9],
+      ['음악가', 47],
     ];
     for (const [query, expected] of expectedCounts) {
       const matches = enriched.filter((npc) => matchesNpcSearch(npc, query));
@@ -4320,14 +4320,14 @@ test('Residents Performers filter, grouped district dropdown, and met resident q
     performersCheckbox.checked = true;
     performersCheckbox.dispatchEvent({ type: 'change' });
     const performerRows = byId.get('journal-list').querySelectorAll('.journal-item-btn');
-    assert.equal(performerRows.length, 46, 'Performers toggle must show exactly 46 performers');
+    assert.equal(performerRows.length, 47, 'Performers toggle must show exactly 47 performers');
 
-    // Combines cleanly with Undiscovered (Héctor is met, so 45 remain)
+    // Combines cleanly with Undiscovered (Héctor is met, so 46 remain)
     undiscoveredCheckbox.checked = true;
     undiscoveredCheckbox.dispatchEvent({ type: 'change' });
     assert.equal(
       byId.get('journal-list').querySelectorAll('.journal-item-btn').length,
-      45,
+      46,
       'Performers + Undiscovered must exclude met Héctor',
     );
 

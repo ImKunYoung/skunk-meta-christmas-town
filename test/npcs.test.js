@@ -1494,8 +1494,8 @@ test('co-located musician ensembles cluster by path centroid, share rhythmPhase,
 
     assert.equal(
       clusters.length,
-      5,
-      `expected 5 centroid ensemble clusters, got ${clusters.length}`,
+      6,
+      `expected 6 centroid ensemble clusters, got ${clusters.length}`,
     );
 
     // Plaza de la Musica ensemble must include npc-fiesta-dancer alongside the band
@@ -4381,7 +4381,7 @@ test('clustered musical ensembles expose stable ensembleId and ensembleCentroid 
       }
     }
 
-    assert.equal(ensembles.size, 5, `expected 5 distinct ensembles, got ${ensembles.size}`);
+    assert.equal(ensembles.size, 6, `expected 6 distinct ensembles, got ${ensembles.size}`);
     for (const [ensembleId, members] of ensembles) {
       assert.ok(members.length >= 2, `ensemble ${ensembleId} must have >= 2 members`);
       const sharedCentroid = members[0].ensembleCentroid;
@@ -5790,12 +5790,13 @@ test('ensemble clustering enforces enclosure/room boundaries and caches musical 
         ensembleCounts.set(agent.ensembleId, (ensembleCounts.get(agent.ensembleId) ?? 0) + 1);
       }
     }
-    assert.equal(ensembleCounts.size, 5, 'expected all 5 district ensembles to remain intact');
+    assert.equal(ensembleCounts.size, 6, 'expected all 6 district ensembles to remain intact');
     assert.equal(ensembleCounts.get('ensemble-npc-mariachi-1'), 4);
     assert.equal(ensembleCounts.get('ensemble-npc-palacio-host'), 2);
     assert.equal(ensembleCounts.get('ensemble-npc-panteon-violin'), 2);
     assert.equal(ensembleCounts.get('ensemble-npc-fiesta-star'), 4);
     assert.equal(ensembleCounts.get('ensemble-npc-panteon-bridge'), 2);
+    assert.equal(ensembleCounts.get('ensemble-npc-wizarding-plaza-guitar'), 2);
     districtSys.dispose();
 
     // 2. Synthetic performers separated by enclosure boundary or distinct indoor rooms do not cluster
@@ -6531,7 +6532,7 @@ test('all 95 prop-carrying and accordion NPCs route waves to empty left arm, hol
       expectedRightOnly,
       `expected ${expectedRightOnly} right-only prop carriers`,
     );
-    assert.equal(violinists.length, 8, 'expected 8 violinists');
+    assert.equal(violinists.length, 9, 'expected 9 violinists');
     assert.equal(maracasPlayers.length, 3, 'expected 3 maracas players');
     assert.equal(accordionPlayers.length, 5, 'expected 5 accordionists');
 
@@ -8165,6 +8166,201 @@ test('seated NPCs yield bench slot to local player or remote visitor within 0.45
     assert.ok(
       Math.hypot(a1.x - bistroPose.x, a1.north - bistroPose.north) < 0.05,
       '1-slot NPC must return to bistro slot pose',
+    );
+
+    sys.dispose();
+  });
+});
+
+test('explicit facingYaw orients stationary Gothic and Wizarding NPCs before and after navigation indexing', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, {
+      isIndexed: () => true,
+      canStand,
+      floorAt,
+      moveFloor,
+      regionAt,
+      findStandableOffset,
+    });
+
+    const agentsById = new Map(sys.getAgents().map((a) => [a.id, a]));
+    const stationaryExpansion = district.npcs.filter(
+      (n) =>
+        (n.id.startsWith('npc-wizarding-') || n.id.startsWith('npc-gothic-')) &&
+        !(Array.isArray(n.path) && n.path.length >= 2 && (n.speed ?? 0) > 0.05),
+    );
+    assert.ok(stationaryExpansion.length >= 8, 'expected >= 8 stationary expansion NPCs');
+
+    const angleDiff = (a, b) => {
+      let d = a - b;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return Math.abs(d);
+    };
+
+    // Before stepNavigationInit()
+    for (const def of stationaryExpansion) {
+      assert.ok(
+        Number.isFinite(def.facingYaw),
+        `expected explicit facingYaw on stationary expansion NPC ${def.id}`,
+      );
+      const agent = agentsById.get(def.id);
+      assert.ok(agent, `expected agent ${def.id}`);
+      assert.ok(
+        angleDiff(agent.baseYaw, def.facingYaw) < 1e-4,
+        `${def.id} pre-index baseYaw ${agent.baseYaw} must match facingYaw ${def.facingYaw}`,
+      );
+      assert.ok(
+        angleDiff(agent.yaw, def.facingYaw) < 1e-4,
+        `${def.id} pre-index yaw ${agent.yaw} must match facingYaw ${def.facingYaw}`,
+      );
+    }
+
+    const guitarBefore = agentsById.get('npc-wizarding-plaza-guitar');
+    assert.ok(
+      angleDiff(guitarBefore.baseYaw, 0.98) <= 0.05,
+      `npc-wizarding-plaza-guitar pre-index baseYaw ${guitarBefore.baseYaw} must face cauldron (~0.98 rad)`,
+    );
+
+    // Run update ticks so stepNavigationInit() completes for every agent
+    const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 1400);
+    camera.position.set(-298, 12, -232);
+    camera.lookAt(-298, 8.1, -232);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+    for (let i = 0; i < 60; i++) {
+      sys.update(i * 0.05, 0.05, camera, 1280, 720, null, 0.05, null, false);
+    }
+
+    // After stepNavigationInit()
+    for (const def of stationaryExpansion) {
+      const agent = agentsById.get(def.id);
+      assert.ok(
+        angleDiff(agent.baseYaw, def.facingYaw) < 1e-4,
+        `${def.id} post-index baseYaw ${agent.baseYaw} must honor facingYaw ${def.facingYaw}`,
+      );
+    }
+    assert.ok(
+      angleDiff(guitarBefore.baseYaw, 0.98) <= 0.05,
+      `npc-wizarding-plaza-guitar post-index baseYaw ${guitarBefore.baseYaw} must face cauldron (~0.98 rad)`,
+    );
+
+    sys.dispose();
+  });
+});
+
+test('West Wizarding Village has 10 NPCs, 1 cauldron ensemble sharing sparkGroup 11 (37/48 total), <= 8m square shop coverage, and >= 6 greetable pairs', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = sys.getAgents();
+
+    const wizardingAgents = agents.filter((a) => a.id.startsWith('npc-wizarding-'));
+    assert.equal(wizardingAgents.length, 10, 'expected 10 West Wizarding Village NPCs');
+
+    // Ensemble & sparkGroup budget
+    const guitar = wizardingAgents.find((a) => a.id === 'npc-wizarding-plaza-guitar');
+    const violin = wizardingAgents.find((a) => a.id === 'npc-wizarding-plaza-violin');
+    assert.ok(guitar && violin, 'expected plaza guitar and violin NPCs');
+    assert.equal(guitar.ensembleId, 'ensemble-npc-wizarding-plaza-guitar');
+    assert.equal(violin.ensembleId, 'ensemble-npc-wizarding-plaza-guitar');
+    assert.equal(guitar.sparkGroup, 11, 'expected plaza guitar sparkGroup === 11');
+    assert.equal(violin.sparkGroup, 11, 'expected plaza violin to share sparkGroup === 11');
+
+    const distinctSparkGroups = new Set(
+      agents.filter((a) => a.sparkGroup >= 0).map((a) => a.sparkGroup),
+    );
+    assert.equal(
+      distinctSparkGroups.size,
+      37,
+      `expected 37 / 48 total spark groups used, got ${distinctSparkGroups.size}`,
+    );
+
+    // Every square perimeter shop sits within 8m of a wizarding NPC waypoint or stationary position
+    const squareShopIds = [
+      'wizarding-square-shop-west',
+      'wizarding-square-shop-north',
+      'wizarding-square-shop-south',
+    ];
+    for (const shopId of squareShopIds) {
+      const shop = district.wizardingModules.find((m) => m.id === shopId);
+      assert.ok(shop, `expected ${shopId} in wizardingModules`);
+      let minDist = Infinity;
+      for (const a of wizardingAgents) {
+        for (const wp of a.def.path) {
+          const d = Math.hypot(wp[0] - shop.x, wp[1] - shop.north);
+          if (d < minDist) minDist = d;
+        }
+      }
+      assert.ok(
+        minDist <= 8.0,
+        `expected ${shopId} within 8.0m of an NPC, got ${minDist.toFixed(2)}m`,
+      );
+    }
+
+    // Pairwise path distance analysis: >= 6 greetable wizarding pairs within GREET_DIST (3.2m)
+    const ptSegDist = (px, pn, ax, an, bx, bn) => {
+      const dx = bx - ax;
+      const dn = bn - an;
+      const lenSq = dx * dx + dn * dn;
+      const t =
+        lenSq > 1e-9 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pn - an) * dn) / lenSq)) : 0;
+      return Math.hypot(px - (ax + dx * t), pn - (an + dn * t));
+    };
+    const pathMinDist = (pA, pB) => {
+      const segsA =
+        pA.length >= 2 ? pA.map((pt, i) => [pt, pA[(i + 1) % pA.length]]) : [[pA[0], pA[0]]];
+      const segsB =
+        pB.length >= 2 ? pB.map((pt, i) => [pt, pB[(i + 1) % pB.length]]) : [[pB[0], pB[0]]];
+      let best = Infinity;
+      for (const [a0, a1] of segsA) {
+        for (const [b0, b1] of segsB) {
+          for (let s = 0; s <= 10; s++) {
+            const u = s / 10;
+            const px = a0[0] + (a1[0] - a0[0]) * u;
+            const pn = a0[1] + (a1[1] - a0[1]) * u;
+            const d = ptSegDist(px, pn, b0[0], b0[1], b1[0], b1[1]);
+            if (d < best) best = d;
+          }
+        }
+      }
+      return best;
+    };
+
+    const greetablePairs = [];
+    for (let i = 0; i < wizardingAgents.length; i++) {
+      for (let j = i + 1; j < wizardingAgents.length; j++) {
+        const a = wizardingAgents[i];
+        const b = wizardingAgents[j];
+        if (!a.isMoving && !b.isMoving) continue;
+        const dist = pathMinDist(a.def.path, b.def.path);
+        if (dist <= 3.2) {
+          greetablePairs.push([a.id, b.id, Number(dist.toFixed(2))]);
+        }
+      }
+    }
+    assert.ok(
+      greetablePairs.length >= 6,
+      `expected >= 6 greetable wizarding NPC pairs within 3.2m, got ${greetablePairs.length}: ${JSON.stringify(greetablePairs)}`,
+    );
+    assert.ok(
+      greetablePairs.some(
+        ([a, b]) =>
+          (a === 'npc-wizarding-alley-merchant' && b === 'npc-wizarding-alley-chandler') ||
+          (b === 'npc-wizarding-alley-merchant' && a === 'npc-wizarding-alley-chandler'),
+      ),
+      'expected mid-alley greetable pair (alley-merchant <-> alley-chandler)',
+    );
+    assert.ok(
+      greetablePairs.some(
+        ([a, b]) =>
+          (a === 'npc-wizarding-alley-merchant' &&
+            (b === 'npc-wizarding-plaza-violin' || b === 'npc-wizarding-square-courier')) ||
+          (b === 'npc-wizarding-alley-merchant' &&
+            (a === 'npc-wizarding-plaza-violin' || a === 'npc-wizarding-square-courier')),
+      ),
+      'expected alley-to-plaza greetable pair',
     );
 
     sys.dispose();

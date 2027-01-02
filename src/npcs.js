@@ -637,7 +637,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     );
     const start = def.path[0] ?? [0, 0, def.floor];
     const isMoving = canMoveDef(def);
-    const initialBaseYaw = isMoving ? 0 : (findNearestSpotYaw(start[0], start[1], start[2]) ?? 0);
+    const explicitFacingYaw = Number.isFinite(def.facingYaw)
+      ? shortestAngleDiff(def.facingYaw, 0)
+      : null;
+    const initialBaseYaw = isMoving
+      ? 0
+      : (explicitFacingYaw ?? findNearestSpotYaw(start[0], start[1], start[2]) ?? 0);
 
     let seatBench = null;
     let seatSlotPoses = null;
@@ -1186,24 +1191,28 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       if (a.seatBench !== null) {
         [a.homeX, a.homeNorth, a.homeFloor] = sp0;
         const { homeX: hx, homeNorth: hn, homeFloor: hf } = a;
-        const spotYaw = findNearestSpotYaw(hx, hn, hf);
-        let bestYaw = spotYaw ?? 0;
-        if (spotYaw === null || dirClearance(hx, hn, hf, spotYaw, 1.5) < 1.5) {
-          let bestScore = -Infinity;
-          for (let k = 0; k < 16; k++) {
-            const yaw = (k * PI) / 8;
-            const bonus = spotYaw !== null ? cos(shortestAngleDiff(yaw, spotYaw)) * 0.5 : 0;
-            if (5 + bonus <= bestScore) continue;
-            const clr = dirClearance(hx, hn, hf, yaw);
-            if (clr < 1.5) continue;
-            const score = clr + bonus;
-            if (score > bestScore) {
-              bestScore = score;
-              bestYaw = yaw;
+        if (Number.isFinite(a.def.facingYaw)) {
+          a.homeBaseYaw = shortestAngleDiff(a.def.facingYaw, 0);
+        } else {
+          const spotYaw = findNearestSpotYaw(hx, hn, hf);
+          let bestYaw = spotYaw ?? 0;
+          if (spotYaw === null || dirClearance(hx, hn, hf, spotYaw, 1.5) < 1.5) {
+            let bestScore = -Infinity;
+            for (let k = 0; k < 16; k++) {
+              const yaw = (k * PI) / 8;
+              const bonus = spotYaw !== null ? cos(shortestAngleDiff(yaw, spotYaw)) * 0.5 : 0;
+              if (5 + bonus <= bestScore) continue;
+              const clr = dirClearance(hx, hn, hf, yaw);
+              if (clr < 1.5) continue;
+              const score = clr + bonus;
+              if (score > bestScore) {
+                bestScore = score;
+                bestYaw = yaw;
+              }
             }
           }
+          a.homeBaseYaw = shortestAngleDiff(bestYaw, 0);
         }
-        a.homeBaseYaw = shortestAngleDiff(bestYaw, 0);
         if (a.seatState === 'standing-home') {
           a.baseYaw = a.homeBaseYaw;
           if (a.talkTimer <= 0 && a.greetTimer <= 0) a.yaw = a.baseYaw;
@@ -1224,25 +1233,29 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       }
       syncAgentRegion(a);
       if (!a.isMoving) {
-        const { x, north, floor } = a;
-        const spotYaw = findNearestSpotYaw(x, north, floor);
-        let bestYaw = spotYaw ?? 0;
-        if (spotYaw === null || dirClearance(x, north, floor, spotYaw, 1.5) < 1.5) {
-          let bestScore = -Infinity;
-          for (let k = 0; k < 16; k++) {
-            const yaw = (k * PI) / 8;
-            const bonus = spotYaw !== null ? cos(shortestAngleDiff(yaw, spotYaw)) * 0.5 : 0;
-            if (5 + bonus <= bestScore) continue;
-            const clr = dirClearance(x, north, floor, yaw);
-            if (clr < 1.5) continue;
-            const score = clr + bonus;
-            if (score > bestScore) {
-              bestScore = score;
-              bestYaw = yaw;
+        if (Number.isFinite(a.def.facingYaw)) {
+          a.baseYaw = shortestAngleDiff(a.def.facingYaw, 0);
+        } else {
+          const { x, north, floor } = a;
+          const spotYaw = findNearestSpotYaw(x, north, floor);
+          let bestYaw = spotYaw ?? 0;
+          if (spotYaw === null || dirClearance(x, north, floor, spotYaw, 1.5) < 1.5) {
+            let bestScore = -Infinity;
+            for (let k = 0; k < 16; k++) {
+              const yaw = (k * PI) / 8;
+              const bonus = spotYaw !== null ? cos(shortestAngleDiff(yaw, spotYaw)) * 0.5 : 0;
+              if (5 + bonus <= bestScore) continue;
+              const clr = dirClearance(x, north, floor, yaw);
+              if (clr < 1.5) continue;
+              const score = clr + bonus;
+              if (score > bestScore) {
+                bestScore = score;
+                bestYaw = yaw;
+              }
             }
           }
+          a.baseYaw = shortestAngleDiff(bestYaw, 0);
         }
-        a.baseYaw = shortestAngleDiff(bestYaw, 0);
         if (a.talkTimer <= 0 && a.greetTimer <= 0) a.yaw = a.baseYaw;
         continue;
       }

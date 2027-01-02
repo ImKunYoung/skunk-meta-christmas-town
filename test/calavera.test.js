@@ -2016,11 +2016,11 @@ test('batched nameplate projection executes 92 uncached NPCs in 1 forced reflow 
     const agents = npcSys.getAgents();
     assert.equal(agents.length, worldCounts.npcs, `expected ${worldCounts.npcs} NPC agents`);
 
-    // Place all 57 NPCs stationary within 15m in front of camera
+    // Place all NPCs stationary within 15m in front of camera
     for (let i = 0; i < agents.length; i++) {
       agents[i].def = { ...agents[i].def, speed: 0 };
-      agents[i].x = (i % 10) * 0.4 - 2;
-      agents[i].north = 5 + Math.floor(i / 10) * 0.4;
+      agents[i].x = (i % 16) * 0.3 - 2.25;
+      agents[i].north = 5 + Math.floor(i / 16) * 0.3;
       agents[i].floor = 0;
     }
 
@@ -2141,8 +2141,8 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
     const agents = npcSys.getAgents();
     for (let i = 0; i < agents.length; i++) {
       agents[i].def = { ...agents[i].def, speed: 0 };
-      agents[i].x = (i % 10) * 0.4 - 2;
-      agents[i].north = 5 + Math.floor(i / 10) * 0.4;
+      agents[i].x = (i % 16) * 0.3 - 2.25;
+      agents[i].north = 5 + Math.floor(i / 16) * 0.3;
       agents[i].floor = 0;
     }
 
@@ -2237,8 +2237,8 @@ test('beginNameplateFrame batches concurrent chat bubbles and emoji reactions ac
     const agents = npcSys.getAgents();
     for (let i = 0; i < agents.length; i++) {
       agents[i].def = { ...agents[i].def, speed: 0 };
-      agents[i].x = (i % 10) * 0.4 - 2;
-      agents[i].north = 5 + Math.floor(i / 10) * 0.4;
+      agents[i].x = (i % 16) * 0.3 - 2.25;
+      agents[i].north = 5 + Math.floor(i / 16) * 0.3;
       agents[i].floor = 0;
     }
 

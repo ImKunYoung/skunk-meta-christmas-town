@@ -372,7 +372,7 @@ class Layout:
         self.events.append(rec)
 
     def add_npc(self, npc_id, name, role, color, hat, prop, path, floor, speed=1.35, sound=None,
-                seat_bench_id=None, seat_slot_index=None):
+                seat_bench_id=None, seat_slot_index=None, facing_yaw=None):
         rec = {
             'id': npc_id,
             'name': name,
@@ -390,6 +390,8 @@ class Layout:
             rec['seatBenchId'] = seat_bench_id
         if seat_slot_index is not None:
             rec['seatSlotIndex'] = int(seat_slot_index)
+        if facing_yaw is not None:
+            rec['facingYaw'] = round(float(facing_yaw), 4)
         self.npcs.append(rec)
 
     def add_speaker(self, speaker_id, name, theme, x, y, z, radius=7.0, ref_dist=1.5, volume=1.0):
