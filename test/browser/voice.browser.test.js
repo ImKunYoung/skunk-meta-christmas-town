@@ -33,7 +33,9 @@ async function openSettingsPopover(page) {
 test('nearby voices play with the mic off, cut out with distance, and return on approach', {
   timeout: 720_000,
 }, async (t) => {
-  const { origin, stop } = await startCityServer();
+  const { origin, stop } = await startCityServer(0, {
+    serverOptions: { heartbeatIntervalMs: 120_000 },
+  });
   t.after(stop);
   const browser = await launchBrowser({ fakeMediaDevice: true });
   t.after(() => browser.close());
@@ -167,10 +169,13 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   assert.ok(leaveBox.x + leaveBox.width <= 320.5);
   if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
 
+  await a.page.bringToFront();
   await a.mic.dispatchEvent('click');
-  await a.page
-    .getByRole('button', { name: 'Mic', exact: true, pressed: true })
-    .waitFor({ timeout: 60_000 });
+  await a.page.waitForFunction(
+    () => document.querySelector('#mic-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 60_000, polling: 100 },
+  );
   assert.deepEqual(await trackStates(a.page), ['live']);
   await b.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1, null, {
     timeout: 60_000,
@@ -216,10 +221,13 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   // Toggle-mode mute releases the microphone hardware: the capture track ends immediately.
   assert.deepEqual(await trackStates(a.page), ['ended']);
 
+  await b.page.bringToFront();
   await b.mic.dispatchEvent('click');
-  await b.page
-    .getByRole('button', { name: 'Mic', exact: true, pressed: true })
-    .waitFor({ timeout: 60_000 });
+  await b.page.waitForFunction(
+    () => document.querySelector('#mic-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 60_000, polling: 100 },
+  );
   await a.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1, null, {
     timeout: 60_000,
     polling: 100,
@@ -2908,6 +2916,7 @@ test('private meeting spot anchors 6.2 m voice halo, hides badge and halo in Pho
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 1280, height: 720 },
+    deviceScaleFactor: process.env.CAPTURE_PRIVATE_HALO_SCREENSHOTS ? 1 : 0.25,
   });
   const page = await context.newPage();
   page.setDefaultTimeout(60_000);

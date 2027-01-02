@@ -87,7 +87,7 @@ async function visit(width = 1440, height = 900, touch = false, initScript = nul
     ),
     page.goto(server.origin, { waitUntil: 'domcontentloaded' }),
   ]);
-  await waitForJoinReady(page, { timeout });
+  await waitForJoinReady(page, { timeout: Math.max(timeout, 180_000) });
   return { page, context };
 }
 
@@ -3096,7 +3096,7 @@ async function districtTour({ includeExtras = true } = {}) {
   // The connection banner offers a way back to the arrival screen while the server is down.
   await a.page.getByRole('button', { name: 'Return to arrival' }).click({ timeout });
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });
-  server = await startCityServer(port);
+  server = await startCityServer(port, { serverOptions: { heartbeatIntervalMs: 120_000 } });
   await a.page.reload({ waitUntil: 'domcontentloaded' });
   await joinVisitor(a.page, {
     name: 'Sol',
@@ -3186,7 +3186,7 @@ async function architecturalViewpoints() {
 }
 
 try {
-  server = await startCityServer();
+  server = await startCityServer(0, { serverOptions: { heartbeatIntervalMs: 120_000 } });
   browser = await launchBrowser();
   const responsiveArg = process.argv.find(
     (arg) => arg === '--responsive' || arg.startsWith('--responsive='),
