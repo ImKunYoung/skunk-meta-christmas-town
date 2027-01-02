@@ -671,6 +671,12 @@ function buildCrookedStorefront(def, { geometries, materials }) {
     rotation: [0, yaw, 0],
     color: 0x625b6e,
   });
+  // Front cobblestone apron bridging the setback between plinth and street/plaza slab (top 6 mm below floor)
+  const [apronX, apronZ] = toWorldXZ(0, depth * 0.5 + 0.44);
+  collector.pushBox([apronX, floor - 0.226, apronZ], [width + 0.16, 0.44, 0.8], stoneMat, {
+    rotation: [0, yaw, 0],
+    color: 0x6c6578,
+  });
   if (foundationBase !== null) {
     const fH = floor - foundationBase;
     collector.pushBox(
@@ -963,10 +969,10 @@ function buildVillageSquare(def, { geometries, materials }) {
   const halfD = depth * 0.5;
   const [cx, cz] = toWorldXZ(0, 0);
 
-  // Main cobblestone plaza slab
+  // Main cobblestone plaza slab (extended 10 mm past parapet outer faces to clear lowered parapet bases)
   collector.pushBox(
     [cx, floor - 0.28, cz],
-    [width + wallT * 2, 0.56, depth + wallT * 2],
+    [width + wallT * 2 + 0.02, 0.56, depth + wallT * 2 + 0.02],
     stoneMat,
     {
       rotation: [0, yaw, 0],
@@ -1029,10 +1035,17 @@ function buildVillageSquare(def, { geometries, materials }) {
       const [wx, wz] = axis === 'x' ? toWorldXZ(mid, fixedCoord) : toWorldXZ(fixedCoord, mid);
       const sx = axis === 'x' ? segLen : wallT;
       const sz = axis === 'x' ? wallT : segLen;
-      collector.pushBox([wx, floor + parapetH * 0.5, wz], [sx, parapetH, sz], stoneMat, {
-        rotation: [0, yaw, 0],
-        color: 0x625b6e,
-      });
+      const parapetBaseOffset = 0.03;
+      const parapetBodyH = parapetH + parapetBaseOffset;
+      collector.pushBox(
+        [wx, floor + parapetH - parapetBodyH * 0.5, wz],
+        [sx, parapetBodyH, sz],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+          color: 0x625b6e,
+        },
+      );
       collector.pushBox(
         [wx, floor + parapetH + 0.06, wz],
         [sx + 0.08, 0.12, sz + 0.08],
