@@ -2908,6 +2908,7 @@ test('private meeting spot anchors 6.2 m voice halo, hides badge and halo in Pho
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 1280, height: 720 },
+    deviceScaleFactor: process.env.CAPTURE_PRIVATE_HALO_SCREENSHOTS ? 1 : 0.25,
   });
   const page = await context.newPage();
   page.setDefaultTimeout(60_000);
