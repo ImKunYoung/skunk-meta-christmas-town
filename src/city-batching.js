@@ -15,6 +15,7 @@ import { applyPbrWorldSpaceShader } from './city-pbr.js';
 import {
   applyCityTriplanarShader,
   CITY_TRIPLANAR_CACHE_KEY,
+  CITY_TRIPLANAR_MIN_ROUGHNESS,
   CITY_TRIPLANAR_QUALITY,
   disposeCityTriplanarLuts,
   getCityTriplanarLuts,
@@ -31,6 +32,7 @@ import { scaleParticleCount } from './graphics.js';
 export {
   applyCityTriplanarShader,
   CITY_TRIPLANAR_CACHE_KEY,
+  CITY_TRIPLANAR_MIN_ROUGHNESS,
   CITY_TRIPLANAR_QUALITY,
   disposeCityTriplanarLuts,
   getCityTriplanarLuts,

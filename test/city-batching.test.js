@@ -24,6 +24,7 @@ import district from '../shared/district.json' with { type: 'json' };
 import {
   applyAltitudeFogToCity,
   CITY_TRIPLANAR_CACHE_KEY,
+  CITY_TRIPLANAR_MIN_ROUGHNESS,
   CITY_TRIPLANAR_QUALITY,
   createCityFarLodController,
   disposeCityTriplanarLuts,
@@ -3575,15 +3576,50 @@ test('optimizeInstancingAsync gates triplanar shader to untextured non-emissive 
     metalness: 0,
   });
 
-  // Standalone untextured non-emissive opaque material -> eligible
+  // Standalone untextured non-emissive opaque matte stone material -> eligible
   const singleUntextured = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_PBR_Front_r78_m0',
+    color: 0xffffff,
+    roughness: 0.78,
+    metalness: 0,
+    vertexColors: true,
+  });
+  singleUntextured.userData = { offlineVertexColor: true };
+
+  // Glossy / smooth and non-stone organic/statue materials -> must skip triplanar
+  const glossyWindow = new THREE.MeshStandardMaterial({
+    name: 'Coco | navy',
+    color: 0x101828,
+    roughness: 0.18,
+    metalness: 0,
+  });
+  const polishedMarble = new THREE.MeshStandardMaterial({
     name: 'Coco | VCol_PBR_Front_r36_m0',
     color: 0xffffff,
     roughness: 0.36,
     metalness: 0,
     vertexColors: true,
   });
-  singleUntextured.userData = { offlineVertexColor: true };
+  polishedMarble.userData = { offlineVertexColor: true };
+  const waxyLeaf = new THREE.MeshStandardMaterial({
+    name: 'Coco | leaf',
+    color: 0x2f5e36,
+    roughness: 0.58,
+    metalness: 0,
+  });
+  const statueEye = new THREE.MeshStandardMaterial({
+    name: 'Coco | eye',
+    color: 0x222222,
+    roughness: 0.58,
+    metalness: 0,
+  });
+  const organicPatched = new THREE.MeshStandardMaterial({
+    name: 'organic-patched-fallback',
+    color: 0x3b6e3c,
+    roughness: 0.72,
+    metalness: 0,
+  });
+  organicPatched.userData = { organicFoliageShaderApplied: true };
 
   // PBR-mapped material -> must skip triplanar
   const dummyTex = new THREE.Texture();
@@ -3643,8 +3679,68 @@ test('optimizeInstancingAsync gates triplanar shader to untextured non-emissive 
   });
 
   // Direct unit checks on isEligibleTriplanarMaterial
+  assert.equal(CITY_TRIPLANAR_MIN_ROUGHNESS, 0.5);
   assert.equal(isEligibleTriplanarMaterial(stoneA), true);
   assert.equal(isEligibleTriplanarMaterial(singleUntextured), true);
+  assert.equal(
+    isEligibleTriplanarMaterial(
+      new THREE.MeshStandardMaterial({ name: 'stone-floor', roughness: 0.5 }),
+    ),
+    true,
+    'matte stone at exact CITY_TRIPLANAR_MIN_ROUGHNESS (0.5) remains eligible',
+  );
+  assert.equal(
+    isEligibleTriplanarMaterial(
+      new THREE.MeshStandardMaterial({ name: 'Merged_PBR_Front_r80', roughness: 0.8 }),
+    ),
+    true,
+    'Merged_PBR_Front_r80 matte stone fallback remains eligible',
+  );
+  assert.equal(
+    isEligibleTriplanarMaterial(glossyWindow),
+    false,
+    'Coco | navy (r=0.18) must skip triplanar',
+  );
+  assert.equal(
+    isEligibleTriplanarMaterial(polishedMarble),
+    false,
+    'Coco | VCol_PBR_Front_r36_m0 (r=0.36) must skip triplanar',
+  );
+  assert.equal(
+    isEligibleTriplanarMaterial(
+      new THREE.MeshStandardMaterial({ name: 'smooth-stone', roughness: 0.49 }),
+    ),
+    false,
+    'roughness below CITY_TRIPLANAR_MIN_ROUGHNESS must skip triplanar',
+  );
+  const nonFiniteRoughness = new THREE.MeshStandardMaterial({ name: 'nan-roughness' });
+  nonFiniteRoughness.roughness = Number.NaN;
+  assert.equal(
+    isEligibleTriplanarMaterial(nonFiniteRoughness),
+    false,
+    'non-finite roughness must skip triplanar',
+  );
+  assert.equal(isEligibleTriplanarMaterial(waxyLeaf), false, 'Coco | leaf must skip triplanar');
+  assert.equal(isEligibleTriplanarMaterial(statueEye), false, 'Coco | eye must skip triplanar');
+  assert.equal(
+    isEligibleTriplanarMaterial(
+      new THREE.MeshStandardMaterial({ name: 'Merged_PBR_Front_r58', roughness: 0.58 }),
+    ),
+    false,
+    'Merged_PBR_Front_r58 must skip triplanar',
+  );
+  assert.equal(
+    isEligibleTriplanarMaterial(
+      new THREE.MeshStandardMaterial({ name: 'Coco | petal0', roughness: 0.58 }),
+    ),
+    false,
+    'Coco | petal* must skip triplanar',
+  );
+  assert.equal(
+    isEligibleTriplanarMaterial(organicPatched),
+    false,
+    'organicFoliageShaderApplied materials must skip triplanar',
+  );
   assert.equal(isEligibleTriplanarMaterial(pbrMapped), false);
   assert.equal(isEligibleTriplanarMaterial(lampA), false);
   assert.equal(isEligibleTriplanarMaterial(singleVColEmissive), false);
@@ -3682,6 +3778,11 @@ test('optimizeInstancingAsync gates triplanar shader to untextured non-emissive 
     new THREE.Mesh(boxGeo, stoneA),
     new THREE.Mesh(boxGeo, stoneB),
     new THREE.Mesh(boxGeo, singleUntextured),
+    new THREE.Mesh(boxGeo, glossyWindow),
+    new THREE.Mesh(boxGeo, polishedMarble),
+    new THREE.Mesh(boxGeo, waxyLeaf),
+    new THREE.Mesh(boxGeo, statueEye),
+    new THREE.Mesh(boxGeo, organicPatched),
     new THREE.Mesh(boxGeo, pbrMapped),
     new THREE.Mesh(boxGeo, lampA),
     new THREE.Mesh(boxGeo, lampB),
@@ -3695,10 +3796,14 @@ test('optimizeInstancingAsync gates triplanar shader to untextured non-emissive 
   root.traverse((obj) => {
     if (obj.isBatchedMesh) batches.push(obj);
   });
-  assert.equal(batches.length, 6, `expected 6 batches, got ${batches.length}`);
+  assert.equal(batches.length, 10, `expected 10 batches, got ${batches.length}`);
 
-  const mergedDiffuse = batches.find((b) => b.name.includes('Merged_PBR_Front'));
+  const mergedDiffuse = batches.find((b) => b.name.includes('Merged_PBR_Front_r80'));
+  const mergedOrganic = batches.find((b) => b.name.includes('Merged_PBR_Front_r58'));
   const singleUntexturedBatch = batches.find((b) => b.material === singleUntextured);
+  const glossyWindowBatch = batches.find((b) => b.material === glossyWindow);
+  const polishedMarbleBatch = batches.find((b) => b.material === polishedMarble);
+  const organicPatchedBatch = batches.find((b) => b.material === organicPatched);
   const pbrBatch = batches.find((b) => b.material === pbrMapped);
   const mergedEmissive = batches.find((b) => b.name.includes('Merged_Emissive_Front'));
   const singleEmissive = batches.find((b) => b.material === singleVColEmissive);
@@ -3706,15 +3811,28 @@ test('optimizeInstancingAsync gates triplanar shader to untextured non-emissive 
 
   assert.ok(
     mergedDiffuse &&
+      mergedOrganic &&
       singleUntexturedBatch &&
+      glossyWindowBatch &&
+      polishedMarbleBatch &&
+      organicPatchedBatch &&
       pbrBatch &&
       mergedEmissive &&
       singleEmissive &&
       glassBatch,
   );
 
-  // PBR-mapped, emissive, and transparent batches stay untouched by triplanar hook
-  for (const skipped of [pbrBatch, mergedEmissive, singleEmissive, glassBatch]) {
+  // Glossy, organic, statue eye, PBR-mapped, emissive, and transparent batches stay untouched by triplanar hook
+  for (const skipped of [
+    mergedOrganic,
+    glossyWindowBatch,
+    polishedMarbleBatch,
+    organicPatchedBatch,
+    pbrBatch,
+    mergedEmissive,
+    singleEmissive,
+    glassBatch,
+  ]) {
     assert.equal(
       skipped.material.userData?.cityTriplanarShaderApplied,
       undefined,
@@ -3844,7 +3962,7 @@ test('optimizeInstancingAsync gates triplanar shader to untextured non-emissive 
   });
 });
 
-test('optimizeInstancingAsync after cityPbr.applyToScene on ciudad.glb gates triplanar to only the 2 untextured non-emissive materials', async () => {
+test('optimizeInstancingAsync after cityPbr.applyToScene on ciudad.glb excludes glossy and organic untextured materials from triplanar', async () => {
   const { city } = reconstructCiudadScene();
   const pbr = createCityPbrManager({
     renderer: { capabilities: { getMaxAnisotropy: () => 8 } },
@@ -3901,6 +4019,7 @@ test('optimizeInstancingAsync after cityPbr.applyToScene on ciudad.glb gates tri
   });
 
   const triplanarApplied = [];
+  const skippedUntextured = [];
   for (const mat of materials) {
     const applied = Boolean(mat.userData?.cityTriplanarShaderApplied);
     const isPbr = Boolean(mat.userData?.pbrSet || resolveMaterialPbrSet(mat));
@@ -3915,12 +4034,20 @@ test('optimizeInstancingAsync after cityPbr.applyToScene on ciudad.glb gates tri
     } else if (isEmissive) {
       assert.equal(applied, false, `emissive material "${mat.name}" must skip triplanar`);
     } else {
-      assert.equal(applied, true, `untextured non-emissive "${mat.name}" must receive triplanar`);
+      assert.equal(
+        applied,
+        false,
+        `glossy/organic non-stone material "${mat.name}" must skip triplanar`,
+      );
+      skippedUntextured.push(mat.name);
+    }
+    if (applied) {
       triplanarApplied.push(mat.name);
     }
   }
 
-  assert.deepEqual([...new Set(triplanarApplied)].sort(), [
+  assert.deepEqual(triplanarApplied, []);
+  assert.deepEqual([...new Set(skippedUntextured)].sort(), [
     'Coco | VCol_PBR_Front_r36_m0',
     'Coco | eye',
     'Coco | navy',
@@ -4580,9 +4707,13 @@ test('optimizeInstancingAsync yields LUT baking and shares world-position varyin
   });
   applyAltitudeFogToCity(city, { value: 1 });
 
-  assert.equal(hasCachedCityTriplanarLuts(), true);
+  assert.equal(
+    hasCachedCityTriplanarLuts(),
+    false,
+    'ciudad.glb has no eligible matte stone triplanar groups and must skip LUT allocation',
+  );
   assert.ok(
-    yieldCount >= 2,
+    yieldCount >= 1,
     `expected multi-slice yielding during optimizeInstancingAsync, got ${yieldCount}`,
   );
 
@@ -4670,13 +4801,58 @@ test('optimizeInstancingAsync yields LUT baking and shares world-position varyin
   assert.ok(pbrBatchCount > 100, `expected >100 PBR batches on ciudad.glb, got ${pbrBatchCount}`);
   assert.equal(
     triplanarBatchCount,
-    5,
-    `expected 5 triplanar batches on ciudad.glb, got ${triplanarBatchCount}`,
+    0,
+    `expected 0 triplanar batches on ciudad.glb, got ${triplanarBatchCount}`,
   );
   assert.ok(
     standaloneFogBatchCount > 0,
     `expected standalone fog batches on ciudad.glb, got ${standaloneFogBatchCount}`,
   );
+
+  // Verify yielded LUT baking and shared vTriWorldPos varying when an eligible matte stone fallback is present
+  const fallbackRoot = new THREE.Group();
+  const fallbackGeo = new THREE.BoxGeometry(2, 2, 2);
+  const fallbackStone = new THREE.MeshStandardMaterial({
+    name: 'matte-stone-fallback',
+    color: 0xb8a890,
+    roughness: 0.78,
+    metalness: 0,
+  });
+  fallbackRoot.add(new THREE.Mesh(fallbackGeo, fallbackStone));
+  let fallbackYieldCount = 0;
+  await optimizeInstancingAsync(fallbackRoot, {
+    frameBudgetMs: 0,
+    graphicsPreset: 'high',
+    yieldFrame: () => {
+      fallbackYieldCount++;
+      return new Promise((resolve) => setTimeout(resolve, 0));
+    },
+  });
+  applyAltitudeFogToCity(fallbackRoot, { value: 1 });
+  assert.equal(hasCachedCityTriplanarLuts(), true);
+  assert.ok(
+    fallbackYieldCount >= 2,
+    `expected yielded LUT baking for eligible matte stone fallback, got ${fallbackYieldCount}`,
+  );
+  let fallbackTriplanarCount = 0;
+  fallbackRoot.traverse((obj) => {
+    if (!obj.isBatchedMesh || !obj.material?.userData?.cityTriplanarShaderApplied) return;
+    fallbackTriplanarCount++;
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    obj.material.onBeforeCompile(shader, null);
+    assert.equal((shader.vertexShader.match(/batchingMatrix \*/g) ?? []).length, 1);
+    assert.equal(/varying vec3 vTriWorldPos;/.test(shader.vertexShader), true);
+    assert.equal(/varying float vFogWorldY;/.test(shader.vertexShader), false);
+    assert.ok(shader.fragmentShader.includes('float fogWorldY = vTriWorldPos.y;'));
+    assert.ok(shader.fragmentShader.includes('smoothstep( 14.0, 62.0, fogWorldY )'));
+  });
+  assert.equal(fallbackTriplanarCount, 1);
+  fallbackGeo.dispose();
+  fallbackStone.dispose();
 
   pbr.dispose();
 });

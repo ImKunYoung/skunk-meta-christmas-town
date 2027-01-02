@@ -5,8 +5,16 @@ import { parseGraphicsPreset } from './graphics.js';
 
 export const CITY_TRIPLANAR_LUT_SIZE = 256;
 export const CITY_TRIPLANAR_CACHE_KEY = 'city-triplanar-lut-v1';
+export const CITY_TRIPLANAR_MIN_ROUGHNESS = 0.5;
 const DEFAULT_TRIPLANAR_FRAME_BUDGET_MS = 12;
 const DEFAULT_TRIPLANAR_ROW_BAND_SIZE = 4;
+
+const TRIPLANAR_NON_STONE_NAME_PATTERNS = [
+  /^Coco \| leaf$/,
+  /^Coco \| eye$/,
+  /^Merged_PBR_Front_r58$/,
+  /^Coco \| petal/,
+];
 
 const nextPaint = () =>
   typeof globalThis.requestAnimationFrame === 'function'
@@ -431,7 +439,9 @@ export function isEligibleTriplanarMaterial(material) {
     !material?.isMeshStandardMaterial ||
     material.transparent ||
     material.opacity !== 1 ||
-    material.alphaTest > 0
+    material.alphaTest > 0 ||
+    !Number.isFinite(material.roughness) ||
+    material.roughness < CITY_TRIPLANAR_MIN_ROUGHNESS
   ) {
     return false;
   }
@@ -440,6 +450,7 @@ export function isEligibleTriplanarMaterial(material) {
     ud?.pbrSet ||
     ud?.pbrWorldSpaceShaderApplied ||
     ud?.pbrMacroShaderApplied ||
+    ud?.organicFoliageShaderApplied ||
     ud?.emissiveVColor ||
     material.map ||
     material.normalMap
@@ -452,6 +463,14 @@ export function isEligibleTriplanarMaterial(material) {
     (material.emissive.r > 0 || material.emissive.g > 0 || material.emissive.b > 0)
   ) {
     return false;
+  }
+  const name = typeof material.name === 'string' ? material.name : '';
+  if (name) {
+    for (let i = 0; i < TRIPLANAR_NON_STONE_NAME_PATTERNS.length; i++) {
+      if (TRIPLANAR_NON_STONE_NAME_PATTERNS[i].test(name)) {
+        return false;
+      }
+    }
   }
   return true;
 }
