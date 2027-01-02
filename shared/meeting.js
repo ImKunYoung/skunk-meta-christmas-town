@@ -1427,16 +1427,101 @@ export const MEETING_WATCH_DRIFT_THRESHOLD_SEC = 1.5;
 export const MEETING_WATCH_MAX_POSITION_SEC = 86_400;
 export const MEETING_WATCH_TITLE_MAX_LENGTH = 140;
 export const MEETING_WATCH_ACTIONS = Object.freeze(['load', 'play', 'pause', 'seek', 'clear']);
-export const MEETING_WATCH_STATUSES = Object.freeze(['idle', 'playing', 'paused']);
+export const MEETING_WATCH_STATUSES = Object.freeze(['idle', 'playing', 'paused', 'interactive']);
+export const MEETING_WATCH_MODES = Object.freeze(['video', 'interactive']);
+export const MEETING_WATCH_PROVIDERS = Object.freeze([
+  'youtube',
+  'vimeo',
+  'loom',
+  'figma',
+  'miro',
+  'google_docs',
+]);
+export const MEETING_WATCH_IFRAME_SANDBOX =
+  'allow-scripts allow-same-origin allow-presentation allow-popups allow-forms';
+
+export const MEETING_WATCH_PROVIDER_CONFIG = Object.freeze({
+  youtube: Object.freeze({
+    id: 'youtube',
+    label: 'YouTube',
+    mode: 'video',
+    embedOrigin: 'https://www.youtube-nocookie.com',
+    supportsTransportSync: true,
+  }),
+  vimeo: Object.freeze({
+    id: 'vimeo',
+    label: 'Vimeo',
+    mode: 'video',
+    embedOrigin: 'https://player.vimeo.com',
+    supportsTransportSync: true,
+  }),
+  loom: Object.freeze({
+    id: 'loom',
+    label: 'Loom',
+    mode: 'video',
+    embedOrigin: 'https://www.loom.com',
+    supportsTransportSync: false,
+  }),
+  figma: Object.freeze({
+    id: 'figma',
+    label: 'Figma',
+    mode: 'interactive',
+    embedOrigin: 'https://www.figma.com',
+    supportsTransportSync: false,
+  }),
+  miro: Object.freeze({
+    id: 'miro',
+    label: 'Miro',
+    mode: 'interactive',
+    embedOrigin: 'https://miro.com',
+    supportsTransportSync: false,
+  }),
+  google_docs: Object.freeze({
+    id: 'google_docs',
+    label: 'Google Docs',
+    mode: 'interactive',
+    embedOrigin: 'https://docs.google.com',
+    supportsTransportSync: false,
+  }),
+});
+
+export const MEETING_WATCH_EMBED_ORIGINS = Object.freeze(
+  MEETING_WATCH_PROVIDERS.map(
+    (providerId) => MEETING_WATCH_PROVIDER_CONFIG[providerId].embedOrigin,
+  ),
+);
 
 const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const YOUTUBE_WATCH_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com']);
 const YOUTUBE_SHORT_HOSTS = new Set(['youtu.be', 'www.youtu.be']);
 const YOUTUBE_NOCOOKIE_HOSTS = new Set(['youtube-nocookie.com', 'www.youtube-nocookie.com']);
+const VIMEO_HOSTS = new Set(['vimeo.com', 'www.vimeo.com']);
+const VIMEO_PLAYER_HOSTS = new Set(['player.vimeo.com']);
+const VIMEO_VIDEO_ID_RE = /^\d{1,15}$/;
+const VIMEO_HASH_RE = /^[A-Za-z0-9]{6,32}$/;
+const LOOM_HOSTS = new Set(['loom.com', 'www.loom.com']);
+const LOOM_VIDEO_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const FIGMA_HOSTS = new Set(['figma.com', 'www.figma.com']);
+const FIGMA_TYPES = new Set(['file', 'design', 'proto', 'board', 'slides', 'deck']);
+const FIGMA_KEY_RE = /^[A-Za-z0-9_-]{4,128}$/;
+const FIGMA_SLUG_RE = /^[A-Za-z0-9._~%-]{1,128}$/;
+const FIGMA_NODE_ID_RE = /^[A-Za-z0-9:%_-]{1,64}$/;
+const MIRO_HOSTS = new Set(['miro.com', 'www.miro.com']);
+const MIRO_BOARD_ID_RE = /^[A-Za-z0-9_=-]{4,128}$/;
+const GOOGLE_DOCS_HOSTS = new Set(['docs.google.com']);
+const GOOGLE_DOCS_TYPES = new Set(['document', 'spreadsheets', 'presentation']);
+const GOOGLE_DOCS_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 const MEETING_WATCH_ACTION_SET = new Set(MEETING_WATCH_ACTIONS);
+const MEETING_WATCH_PROVIDER_SET = new Set(MEETING_WATCH_PROVIDERS);
+const MEETING_WATCH_MAX_URL_LENGTH = 1024;
 
 export function isValidYouTubeVideoId(value) {
   return typeof value === 'string' && YOUTUBE_VIDEO_ID_RE.test(value);
+}
+
+export function getMeetingWatchProviderConfig(provider) {
+  if (typeof provider !== 'string' || !MEETING_WATCH_PROVIDER_SET.has(provider)) return null;
+  return MEETING_WATCH_PROVIDER_CONFIG[provider];
 }
 
 export function parseYouTubeVideoId(input) {
@@ -1510,6 +1595,259 @@ export function buildYouTubeEmbedUrl(videoId, { origin = null } = {}) {
   return `${MEETING_WATCH_ORIGIN}/embed/${videoId}?${params.toString()}`;
 }
 
+function parseFigmaUrl(url, allowEmbedUnwrap = true) {
+  const host = url.hostname.toLowerCase();
+  if (!FIGMA_HOSTS.has(host) || url.protocol !== 'https:' || url.username || url.password) {
+    return null;
+  }
+  const segments = url.pathname.split('/').filter(Boolean);
+  if (allowEmbedUnwrap && segments.length === 1 && segments[0] === 'embed') {
+    const innerRaw = url.searchParams.get('url');
+    if (!innerRaw || innerRaw.length > MEETING_WATCH_MAX_URL_LENGTH) return null;
+    let innerUrl;
+    try {
+      innerUrl = new URL(innerRaw);
+    } catch {
+      return null;
+    }
+    return parseFigmaUrl(innerUrl, false);
+  }
+  if (segments.length < 2 || segments.length > 3) return null;
+  const [kind, key, slug] = segments;
+  if (!FIGMA_TYPES.has(kind) || !FIGMA_KEY_RE.test(key)) return null;
+  if (slug !== undefined && !FIGMA_SLUG_RE.test(slug)) return null;
+
+  let canonicalUrl = `https://www.figma.com/${kind}/${key}`;
+  if (slug) canonicalUrl += `/${slug}`;
+  const nodeId = url.searchParams.get('node-id');
+  if (nodeId && FIGMA_NODE_ID_RE.test(nodeId)) {
+    canonicalUrl += `?node-id=${encodeURIComponent(nodeId)}`;
+  }
+  const embedParams = new URLSearchParams({
+    embed_host: 'coco',
+    url: canonicalUrl,
+  });
+  return {
+    ok: true,
+    provider: 'figma',
+    mode: 'interactive',
+    resourceId: key,
+    videoId: null,
+    canonicalUrl,
+    embedUrl: `https://www.figma.com/embed?${embedParams.toString()}`,
+  };
+}
+
+export function parseMeetingWatchUrl(input) {
+  if (typeof input !== 'string') {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.length > MEETING_WATCH_MAX_URL_LENGTH) {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+
+  const yt = parseYouTubeVideoId(trimmed);
+  if (yt.ok) {
+    return {
+      ok: true,
+      provider: 'youtube',
+      mode: 'video',
+      resourceId: yt.videoId,
+      videoId: yt.videoId,
+      canonicalUrl: yt.canonicalUrl,
+      embedUrl: buildYouTubeEmbedUrl(yt.videoId),
+    };
+  }
+
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+  if (url.protocol !== 'https:') {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+  if (url.username || url.password) {
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+
+  const host = url.hostname.toLowerCase();
+  const segments = url.pathname.split('/').filter(Boolean);
+
+  if (VIMEO_HOSTS.has(host) || VIMEO_PLAYER_HOSTS.has(host)) {
+    let vimeoId = null;
+    let hash = null;
+    if (VIMEO_PLAYER_HOSTS.has(host)) {
+      if (segments.length === 2 && segments[0] === 'video' && VIMEO_VIDEO_ID_RE.test(segments[1])) {
+        vimeoId = segments[1];
+        const queryHash = url.searchParams.get('h');
+        if (queryHash && VIMEO_HASH_RE.test(queryHash)) hash = queryHash;
+      }
+    } else if (segments.length === 1 && VIMEO_VIDEO_ID_RE.test(segments[0])) {
+      vimeoId = segments[0];
+    } else if (
+      segments.length === 2 &&
+      VIMEO_VIDEO_ID_RE.test(segments[0]) &&
+      VIMEO_HASH_RE.test(segments[1])
+    ) {
+      vimeoId = segments[0];
+      hash = segments[1];
+    } else if (
+      segments.length === 3 &&
+      segments[0] === 'channels' &&
+      VIMEO_VIDEO_ID_RE.test(segments[2])
+    ) {
+      vimeoId = segments[2];
+    } else if (
+      segments.length === 3 &&
+      segments[0] === 'manage' &&
+      segments[1] === 'videos' &&
+      VIMEO_VIDEO_ID_RE.test(segments[2])
+    ) {
+      vimeoId = segments[2];
+    } else if (
+      segments.length === 4 &&
+      segments[0] === 'groups' &&
+      segments[2] === 'videos' &&
+      VIMEO_VIDEO_ID_RE.test(segments[3])
+    ) {
+      vimeoId = segments[3];
+    }
+    if (!vimeoId) return { ok: false, error: 'watch_url_invalid' };
+    const embedParams = new URLSearchParams({ dnt: '1' });
+    if (hash) embedParams.set('h', hash);
+    return {
+      ok: true,
+      provider: 'vimeo',
+      mode: 'video',
+      resourceId: vimeoId,
+      videoId: null,
+      canonicalUrl: hash ? `https://vimeo.com/${vimeoId}/${hash}` : `https://vimeo.com/${vimeoId}`,
+      embedUrl: `https://player.vimeo.com/video/${vimeoId}?${embedParams.toString()}`,
+    };
+  }
+
+  if (LOOM_HOSTS.has(host)) {
+    if (
+      segments.length === 2 &&
+      (segments[0] === 'share' || segments[0] === 'embed') &&
+      LOOM_VIDEO_ID_RE.test(segments[1])
+    ) {
+      const loomId = segments[1];
+      return {
+        ok: true,
+        provider: 'loom',
+        mode: 'video',
+        resourceId: loomId,
+        videoId: null,
+        canonicalUrl: `https://www.loom.com/share/${loomId}`,
+        embedUrl: `https://www.loom.com/embed/${loomId}`,
+      };
+    }
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+
+  if (FIGMA_HOSTS.has(host)) {
+    const parsedFigma = parseFigmaUrl(url, true);
+    if (parsedFigma) return parsedFigma;
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+
+  if (MIRO_HOSTS.has(host)) {
+    if (
+      segments.length === 3 &&
+      segments[0] === 'app' &&
+      (segments[1] === 'board' || segments[1] === 'live-embed') &&
+      MIRO_BOARD_ID_RE.test(segments[2])
+    ) {
+      const boardId = segments[2];
+      return {
+        ok: true,
+        provider: 'miro',
+        mode: 'interactive',
+        resourceId: boardId,
+        videoId: null,
+        canonicalUrl: `https://miro.com/app/board/${boardId}/`,
+        embedUrl: `https://miro.com/app/live-embed/${boardId}/`,
+      };
+    }
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+
+  if (GOOGLE_DOCS_HOSTS.has(host)) {
+    if (
+      segments.length >= 3 &&
+      GOOGLE_DOCS_TYPES.has(segments[0]) &&
+      segments[1] === 'd' &&
+      GOOGLE_DOCS_ID_RE.test(segments[2])
+    ) {
+      const docType = segments[0];
+      const docId = segments[2];
+      const embedSuffix = docType === 'presentation' ? 'embed' : 'preview';
+      return {
+        ok: true,
+        provider: 'google_docs',
+        mode: 'interactive',
+        resourceId: `${docType}/${docId}`,
+        videoId: null,
+        canonicalUrl: `https://docs.google.com/${docType}/d/${docId}/edit`,
+        embedUrl: `https://docs.google.com/${docType}/d/${docId}/${embedSuffix}`,
+      };
+    }
+    return { ok: false, error: 'watch_url_invalid' };
+  }
+
+  return { ok: false, error: 'watch_url_invalid' };
+}
+
+export function isAllowedMeetingWatchEmbedUrl(rawUrl, provider = null) {
+  if (
+    typeof rawUrl !== 'string' ||
+    !rawUrl.trim() ||
+    rawUrl.length > MEETING_WATCH_MAX_URL_LENGTH
+  ) {
+    return false;
+  }
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    return false;
+  }
+  if (provider) {
+    const config = getMeetingWatchProviderConfig(provider);
+    return Boolean(config && url.origin === config.embedOrigin);
+  }
+  return MEETING_WATCH_EMBED_ORIGINS.includes(url.origin);
+}
+
+export function buildMeetingWatchEmbedUrl(watch, { origin = null } = {}) {
+  if (!watch || typeof watch !== 'object') return null;
+  const provider = watch.provider ?? (isValidYouTubeVideoId(watch.videoId) ? 'youtube' : null);
+  if (provider === 'youtube') {
+    const videoId = watch.videoId ?? watch.resourceId;
+    return buildYouTubeEmbedUrl(videoId, { origin });
+  }
+  if (
+    typeof watch.embedUrl === 'string' &&
+    isAllowedMeetingWatchEmbedUrl(watch.embedUrl, provider)
+  ) {
+    return watch.embedUrl;
+  }
+  if (typeof watch.canonicalUrl === 'string') {
+    const parsed = parseMeetingWatchUrl(watch.canonicalUrl);
+    if (parsed.ok && parsed.provider === provider) {
+      return parsed.embedUrl;
+    }
+  }
+  return null;
+}
+
 export function clampMeetingWatchPositionSec(value, maxSec = MEETING_WATCH_MAX_POSITION_SEC) {
   const num = Number(value);
   if (!Number.isFinite(num) || num < 0) return null;
@@ -1527,6 +1865,11 @@ export function normalizeMeetingWatchTitle(value) {
 export function createIdleMeetingWatch() {
   return {
     status: 'idle',
+    provider: null,
+    mode: null,
+    resourceId: null,
+    embedUrl: null,
+    canonicalUrl: null,
     videoId: null,
     title: '',
     positionSec: 0,
@@ -1538,7 +1881,14 @@ export function createIdleMeetingWatch() {
 }
 
 export function computeMeetingWatchPositionSec(watch, nowMs = Date.now()) {
-  if (!watch || watch.status === 'idle' || !isValidYouTubeVideoId(watch.videoId)) {
+  if (!watch || watch.status === 'idle' || watch.mode === 'interactive') {
+    return 0;
+  }
+  const hasResource = Boolean(
+    (typeof watch.resourceId === 'string' && watch.resourceId) ||
+      isValidYouTubeVideoId(watch.videoId),
+  );
+  if (!hasResource) {
     return 0;
   }
   const basePos = clampMeetingWatchPositionSec(watch.positionSec) ?? 0;
@@ -1564,16 +1914,69 @@ export function formatMeetingWatchTime(seconds) {
 }
 
 export function normalizeMeetingWatch(raw, { serverNow = null, localNow = Date.now() } = {}) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.status === 'idle') {
     return createIdleMeetingWatch();
   }
-  const videoId = isValidYouTubeVideoId(raw.videoId) ? raw.videoId : null;
-  if (!videoId || raw.status === 'idle') {
+
+  let provider = getMeetingWatchProviderConfig(raw.provider)?.id ?? null;
+  let resourceId =
+    typeof raw.resourceId === 'string' && raw.resourceId.trim().length > 0
+      ? raw.resourceId.trim()
+      : null;
+  let videoId = isValidYouTubeVideoId(raw.videoId) ? raw.videoId : null;
+  let embedUrl = null;
+  let canonicalUrl = null;
+
+  if (!provider && videoId) {
+    provider = 'youtube';
+    resourceId = videoId;
+  }
+
+  if (typeof raw.canonicalUrl === 'string' && raw.canonicalUrl.trim()) {
+    const parsedCanonical = parseMeetingWatchUrl(raw.canonicalUrl);
+    if (parsedCanonical.ok && (!provider || parsedCanonical.provider === provider)) {
+      provider = parsedCanonical.provider;
+      resourceId = parsedCanonical.resourceId;
+      videoId = parsedCanonical.videoId;
+      canonicalUrl = parsedCanonical.canonicalUrl;
+      embedUrl = parsedCanonical.embedUrl;
+    }
+  }
+
+  const config = getMeetingWatchProviderConfig(provider);
+  if (!config) {
     return createIdleMeetingWatch();
   }
-  const status = raw.status === 'playing' ? 'playing' : 'paused';
-  const positionSec = clampMeetingWatchPositionSec(raw.positionSec) ?? 0;
-  const durationSec = clampMeetingWatchPositionSec(raw.durationSec) ?? 0;
+
+  if (provider === 'youtube') {
+    const ytId = isValidYouTubeVideoId(videoId)
+      ? videoId
+      : isValidYouTubeVideoId(resourceId)
+        ? resourceId
+        : null;
+    if (!ytId) return createIdleMeetingWatch();
+    videoId = ytId;
+    resourceId = ytId;
+    canonicalUrl = canonicalUrl ?? `https://youtu.be/${ytId}`;
+    embedUrl = buildYouTubeEmbedUrl(ytId);
+  } else {
+    if (!resourceId) return createIdleMeetingWatch();
+    if (!embedUrl && isAllowedMeetingWatchEmbedUrl(raw.embedUrl, provider)) {
+      embedUrl = raw.embedUrl.trim();
+    }
+    if (!embedUrl) {
+      return createIdleMeetingWatch();
+    }
+    videoId = null;
+  }
+
+  const mode = config.mode;
+  const status =
+    mode === 'interactive' ? 'interactive' : raw.status === 'playing' ? 'playing' : 'paused';
+  const positionSec =
+    mode === 'interactive' ? 0 : (clampMeetingWatchPositionSec(raw.positionSec) ?? 0);
+  const durationSec =
+    mode === 'interactive' ? 0 : (clampMeetingWatchPositionSec(raw.durationSec) ?? 0);
   const clockOffset =
     Number.isFinite(serverNow) && Number.isFinite(localNow) ? localNow - serverNow : 0;
   const updatedAtMs = Number.isFinite(raw.updatedAtMs)
@@ -1581,6 +1984,11 @@ export function normalizeMeetingWatch(raw, { serverNow = null, localNow = Date.n
     : localNow;
   return {
     status,
+    provider,
+    mode,
+    resourceId,
+    embedUrl,
+    canonicalUrl,
     videoId,
     title: normalizeMeetingWatchTitle(raw.title),
     positionSec,
@@ -1605,7 +2013,7 @@ export function validateMeetingWatchAction(message) {
   if (action === 'load') {
     const rawInput =
       typeof message.url === 'string' && message.url.trim() ? message.url : message.videoId;
-    const parsed = parseYouTubeVideoId(rawInput);
+    const parsed = parseMeetingWatchUrl(rawInput);
     if (!parsed.ok) {
       return { ok: false, error: 'watch_url_invalid' };
     }
@@ -1613,19 +2021,23 @@ export function validateMeetingWatchAction(message) {
     if (message.positionSec !== undefined) {
       const clamped = clampMeetingWatchPositionSec(message.positionSec);
       if (clamped === null) return { ok: false, error: 'watch_position_invalid' };
-      positionSec = clamped;
+      positionSec = parsed.mode === 'interactive' ? 0 : clamped;
     }
     let durationSec = 0;
     if (message.durationSec !== undefined) {
       const clampedDuration = clampMeetingWatchPositionSec(message.durationSec);
       if (clampedDuration === null) return { ok: false, error: 'watch_duration_invalid' };
-      durationSec = clampedDuration;
+      durationSec = parsed.mode === 'interactive' ? 0 : clampedDuration;
     }
     return {
       ok: true,
       action: 'load',
+      provider: parsed.provider,
+      mode: parsed.mode,
+      resourceId: parsed.resourceId,
       videoId: parsed.videoId,
       canonicalUrl: parsed.canonicalUrl,
+      embedUrl: parsed.embedUrl,
       title: normalizeMeetingWatchTitle(message.title),
       positionSec,
       durationSec,

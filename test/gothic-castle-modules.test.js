@@ -3711,6 +3711,156 @@ test('deriveClockAstronomyTower and buildClockAstronomyTower support multi-tier 
     Math.abs(farSpire.box.min.y - (45.0 + 3.4 + 0.24)) < 0.02,
     `expected far spire base at 48.64 m, got ${farSpire.box.min.y.toFixed(3)}`,
   );
+
+  // Wrought-iron stanchions bridge stone balustrades and iron handrails on every sloped flight
+  // and on the upper stairwell guardrail across all four entrySide orientations, non-zero yaw,
+  // all lastWall orientations (0..3), and custom parapetHeight values.
+  const verifyBelfryStanchions = (cfg, label) => {
+    const builtParts = buildSingleModuleParts(cfg);
+    const cfgYaw = cfg.yaw ?? 0;
+    const cosY = Math.cos(cfgYaw);
+    const sinY = Math.sin(cfgYaw);
+    const toLocal = (wx, wz) => {
+      const dx = wx - cfg.x;
+      const dn = -wz - cfg.north;
+      return [dx * cosY + dn * sinY, -dx * sinY + dn * cosY];
+    };
+
+    const wallT = cfg.wallThickness ?? 0.52;
+    const halfW = cfg.width * 0.5;
+    const innerHalf = Math.max(1.4, halfW - wallT);
+    const parapetH = cfg.parapetHeight ?? GOTHIC_CLEARANCE.PARAPET_HEIGHT;
+    const deckFloor = cfg.floor + cfg.shaftHeight;
+    const upperDeckFloor = deckFloor + cfg.upperDeckHeight;
+    const stairW = Math.max(GOTHIC_CLEARANCE.MIN_STAIR_WIDTH, Math.min(2.0, innerHalf * 0.45));
+    const atriumHalf = Math.max(0.5, innerHalf - stairW);
+    const flightRun = atriumHalf * 2;
+    const flightCount = Math.max(4, Math.ceil(cfg.upperDeckHeight / (flightRun * 0.65)));
+    const risePerFlight = cfg.upperDeckHeight / flightCount;
+    const startWall = cfg.entrySide === 'west' ? 2 : 0;
+    const innerRailT = 0.24;
+    const innerRailOffset = atriumHalf - innerRailT * 0.5;
+    const expectedFlightStanchions = Math.max(3, Math.min(10, Math.round(flightRun / 1.1)));
+    const guardSpan = innerHalf + atriumHalf;
+    const expectedGuardStanchions = Math.max(2, Math.min(10, Math.round(guardSpan / 1.1)));
+    const expectedStanchionH = parapetH * 0.5;
+
+    const stanchions = builtParts.filter(
+      (p) =>
+        p.geoKey === 'unit-box' &&
+        p.matKey === 'wrought-iron' &&
+        p.center.y >= deckFloor &&
+        p.center.y <= upperDeckFloor + parapetH + 0.1 &&
+        Math.abs(p.box.max.y - p.box.min.y - expectedStanchionH) < 0.01 &&
+        p.box.max.x - p.box.min.x < 0.12 &&
+        p.box.max.z - p.box.min.z < 0.12,
+    );
+
+    const guardStanchions = stanchions.filter(
+      (p) => Math.abs(p.center.y - (upperDeckFloor + parapetH * 0.75)) < 0.01,
+    );
+    const flightStanchions = stanchions.filter(
+      (p) => Math.abs(p.center.y - (upperDeckFloor + parapetH * 0.75)) >= 0.01,
+    );
+
+    assert.equal(
+      flightStanchions.length,
+      flightCount * expectedFlightStanchions,
+      `${label}: expected ${flightCount * expectedFlightStanchions} sloped flight stanchions, got ${flightStanchions.length}`,
+    );
+    assert.equal(
+      guardStanchions.length,
+      expectedGuardStanchions,
+      `${label}: expected ${expectedGuardStanchions} upper guardrail stanchions, got ${guardStanchions.length}`,
+    );
+
+    for (let i = 0; i < flightCount; i++) {
+      const wallIdx = (startWall + i) % 4;
+      const y0 = deckFloor + i * risePerFlight;
+      const y1 = i === flightCount - 1 ? upperDeckFloor : deckFloor + (i + 1) * risePerFlight;
+      const perFlight = flightStanchions.filter((p) => {
+        const [lx, ln] = toLocal(p.center.x, p.center.z);
+        const onCenterline =
+          (wallIdx === 0 && Math.abs(lx + innerRailOffset) < 0.02) ||
+          (wallIdx === 1 && Math.abs(ln - innerRailOffset) < 0.02) ||
+          (wallIdx === 2 && Math.abs(lx - innerRailOffset) < 0.02) ||
+          (wallIdx === 3 && Math.abs(ln + innerRailOffset) < 0.02);
+        return onCenterline && p.center.y >= y0 + parapetH * 0.5 && p.center.y <= y1 + parapetH;
+      });
+      assert.equal(
+        perFlight.length,
+        expectedFlightStanchions,
+        `${label}: flight ${i} (wallIdx=${wallIdx}) expected ${expectedFlightStanchions} stanchions, got ${perFlight.length}`,
+      );
+      for (const st of perFlight) {
+        const [lx, ln] = toLocal(st.center.x, st.center.z);
+        const along = wallIdx === 0 ? ln : wallIdx === 1 ? lx : wallIdx === 2 ? -ln : -lx;
+        const t = (along + atriumHalf) / flightRun;
+        const stairY = y0 + t * (y1 - y0);
+        assert.ok(
+          st.box.min.y <= stairY + parapetH * 0.64 + 1e-4,
+          `${label}: flight ${i} stanchion bottom (${st.box.min.y.toFixed(3)}) must embed in stone balustrade`,
+        );
+        assert.ok(
+          st.box.max.y >= stairY + parapetH - 0.05 - 1e-4 &&
+            st.box.max.y <= stairY + parapetH + 0.05 + 1e-4,
+          `${label}: flight ${i} stanchion top (${st.box.max.y.toFixed(3)}) must embed in iron handrail`,
+        );
+      }
+    }
+
+    const lastWall = (startWall + flightCount - 1) % 4;
+    for (const st of guardStanchions) {
+      const [lx, ln] = toLocal(st.center.x, st.center.z);
+      if (lastWall === 0) {
+        assert.ok(
+          Math.abs(lx + innerRailOffset) < 0.02 && ln >= -innerHalf && ln <= atriumHalf,
+          `${label}: lastWall=0 guardrail stanchion off centerline (${lx.toFixed(3)}, ${ln.toFixed(3)})`,
+        );
+      } else if (lastWall === 1) {
+        assert.ok(
+          Math.abs(ln - innerRailOffset) < 0.02 && lx >= -innerHalf && lx <= atriumHalf,
+          `${label}: lastWall=1 guardrail stanchion off centerline (${lx.toFixed(3)}, ${ln.toFixed(3)})`,
+        );
+      } else if (lastWall === 2) {
+        assert.ok(
+          Math.abs(lx - innerRailOffset) < 0.02 && ln >= -atriumHalf && ln <= innerHalf,
+          `${label}: lastWall=2 guardrail stanchion off centerline (${lx.toFixed(3)}, ${ln.toFixed(3)})`,
+        );
+      } else {
+        assert.ok(
+          Math.abs(ln + innerRailOffset) < 0.02 && lx >= -atriumHalf && lx <= innerHalf,
+          `${label}: lastWall=3 guardrail stanchion off centerline (${lx.toFixed(3)}, ${ln.toFixed(3)})`,
+        );
+      }
+      assert.ok(
+        st.box.min.y <= upperDeckFloor + parapetH * 0.7 + 1e-4,
+        `${label}: upper guardrail stanchion bottom must embed in stone curb`,
+      );
+      assert.ok(
+        st.box.max.y >= upperDeckFloor + parapetH - 0.05 - 1e-4 &&
+          st.box.max.y <= upperDeckFloor + parapetH + 0.05 + 1e-4,
+        `${label}: upper guardrail stanchion top must embed in iron handrail`,
+      );
+    }
+  };
+
+  for (const entrySide of ['south', 'north', 'east', 'west']) {
+    verifyBelfryStanchions({ ...towerDef, entrySide }, `entrySide=${entrySide}`);
+    verifyBelfryStanchions(
+      { ...towerDef, entrySide, yaw: Math.PI / 5 },
+      `entrySide=${entrySide},yaw=PI/5`,
+    );
+  }
+  // 4-flight towers exercise lastWall=3 (south) and lastWall=1 (west), plus custom parapetHeight.
+  verifyBelfryStanchions(
+    { ...towerDef, entrySide: 'south', upperDeckHeight: 12.0, parapetHeight: 0.9, yaw: -0.35 },
+    'lastWall=3,parapetH=0.9',
+  );
+  verifyBelfryStanchions(
+    { ...towerDef, entrySide: 'west', upperDeckHeight: 12.0, parapetHeight: 1.4, yaw: 0.6 },
+    'lastWall=1,parapetH=1.4',
+  );
 });
 
 test('live shared/district.json 1.0 m grid flood-fill reaches 45.00 m clock tower belfry and all four corner turret decks within budgets', () => {

@@ -10,6 +10,7 @@ import {
   formatMeetingPollMarkdown,
   formatMeetingTimerClock,
   formatMeetingWatchTime,
+  getMeetingWatchProviderConfig,
   isAllowedMeetingDeckImageMime,
   MEETING_DECK_MAX_IMAGE_HEIGHT,
   MEETING_DECK_MAX_IMAGE_WIDTH,
@@ -30,7 +31,7 @@ import {
   normalizeMeetingSlideText,
   normalizeMeetingWatch,
   parseMarkdownSlideDeck,
-  parseYouTubeVideoId,
+  parseMeetingWatchUrl,
   validateMeetingNotesDraft,
   validateMeetingPointerCoords,
   validatePollDraft,
@@ -360,19 +361,27 @@ export function createPrivateZoneHudController({
   watchUrlInputEl = null,
   watchLoadBtnEl = null,
   watchClearBtnEl = null,
+  watchProviderChipEls = null,
   watchErrorEl = null,
   watchStageEl = null,
   watchEmptyEl = null,
   watchOverlayTopEl = null,
   watchTitlePillEl = null,
+  watchProviderBadgeEl = null,
+  watchTitleTextEl = null,
   watchStatusPillEl = null,
   watchStatusLabelEl = null,
   watchAutoplayPromptEl = null,
+  watchTransportEl = null,
   watchPlayBtnEl = null,
   watchTimeEl = null,
   watchSeekEl = null,
   watchMuteBtnEl = null,
   watchVolumeEl = null,
+  watchSourceEl = null,
+  watchInteractiveBarEl = null,
+  watchInteractiveSourceEl = null,
+  watchOpenLinkEl = null,
   getWatch = null,
   getWatchViewerCount = null,
   getWatchPlayerSnapshot = null,
@@ -470,7 +479,7 @@ export function createPrivateZoneHudController({
   let screenExpanded = false;
   let watchExpanded = false;
   let watchErrorMessage = '';
-  let lastRenderedWatchVideoId = null;
+  let lastRenderedWatchKey = null;
   let whiteboardHud = initialWhiteboardHud;
   let screenHud = initialScreenHud;
   let onBoardCollapsed = initialOnBoardCollapsed;
@@ -892,7 +901,7 @@ export function createPrivateZoneHudController({
 
   function renderWatch(zone) {
     if (!zone) {
-      lastRenderedWatchVideoId = null;
+      lastRenderedWatchKey = null;
       setWatchError('', { announce: false });
       onSyncWatchPlayer?.(createIdleMeetingWatch());
       if (watchToggleEl?.dataset) watchToggleEl.dataset.watchState = 'idle';
@@ -900,85 +909,138 @@ export function createPrivateZoneHudController({
         watchSummaryEl.textContent = translate('meeting.watchSummaryIdle');
         if (watchSummaryEl.dataset) watchSummaryEl.dataset.state = 'idle';
       }
+      if (watchProviderChipEls) {
+        for (const chipEl of watchProviderChipEls) {
+          if (chipEl?.dataset) chipEl.dataset.active = 'false';
+        }
+      }
       return null;
     }
     const watch = getWatch?.(zone.id) ?? createIdleMeetingWatch();
     const { isLockedByOther, canHostUnlock } = getPresenterLockState(zone);
     const controlsRestricted = Boolean(isLockedByOther && !canHostUnlock);
-    const hasVideo = Boolean(watch.videoId && watch.status !== 'idle');
-    const isPlaying = hasVideo && watch.status === 'playing';
+    const activeResourceId = watch.resourceId ?? watch.videoId ?? null;
+    const hasItem = Boolean(activeResourceId && watch.status !== 'idle');
+    const providerId = hasItem ? (watch.provider ?? (watch.videoId ? 'youtube' : null)) : null;
+    const providerConfig = getMeetingWatchProviderConfig(providerId);
+    const providerLabel = providerConfig?.label ?? '';
+    const isInteractive =
+      hasItem && (watch.mode === 'interactive' || providerConfig?.mode === 'interactive');
+    const isVideo = hasItem && !isInteractive;
+    const isPlaying = isVideo && watch.status === 'playing';
     const nowMs = nowFn();
-    const livePosSec = hasVideo ? computeMeetingWatchPositionSec(watch, nowMs) : 0;
+    const livePosSec = isVideo ? computeMeetingWatchPositionSec(watch, nowMs) : 0;
     const playerSnap = getWatchPlayerSnapshot?.() ?? null;
-    const durationSec = Math.max(
-      Number.isFinite(playerSnap?.durationSec) ? playerSnap.durationSec : 0,
-      Number.isFinite(watch.durationSec) ? watch.durationSec : 0,
-    );
+    const durationSec = isVideo
+      ? Math.max(
+          Number.isFinite(playerSnap?.durationSec) ? playerSnap.durationSec : 0,
+          Number.isFinite(watch.durationSec) ? watch.durationSec : 0,
+        )
+      : 0;
     const viewerCount = Math.max(1, Number(getWatchViewerCount?.(zone.id)) || 1);
 
     onSyncWatchPlayer?.(watch);
 
-    const summaryState = isPlaying ? 'playing' : hasVideo ? 'paused' : 'idle';
+    const summaryState = isInteractive
+      ? 'interactive'
+      : isPlaying
+        ? 'playing'
+        : isVideo
+          ? 'paused'
+          : 'idle';
     if (watchToggleEl?.dataset) watchToggleEl.dataset.watchState = summaryState;
     if (watchSummaryEl) {
       watchSummaryEl.textContent = translate(
-        isPlaying
-          ? 'meeting.watchSummaryPlaying'
-          : hasVideo
-            ? 'meeting.watchSummaryPaused'
-            : 'meeting.watchSummaryIdle',
+        isInteractive
+          ? 'meeting.watchSummaryInteractive'
+          : isPlaying
+            ? 'meeting.watchSummaryPlaying'
+            : isVideo
+              ? 'meeting.watchSummaryPaused'
+              : 'meeting.watchSummaryIdle',
       );
       if (watchSummaryEl.dataset) watchSummaryEl.dataset.state = summaryState;
     }
 
+    if (watchProviderChipEls) {
+      for (const chipEl of watchProviderChipEls) {
+        if (chipEl?.dataset) {
+          chipEl.dataset.active =
+            hasItem && chipEl.dataset.watchProvider === providerId ? 'true' : 'false';
+        }
+      }
+    }
+
+    const itemKey = hasItem ? `${providerId ?? 'youtube'}:${activeResourceId}` : null;
     if (watchUrlInputEl) {
       setElementDisabled(watchUrlInputEl, controlsRestricted, {
-        doc: resolveDoc(watchUrlInputEl, watchMuteBtnEl, watchToggleEl),
-        candidates: [watchMuteBtnEl, watchToggleEl],
+        doc: resolveDoc(watchUrlInputEl, watchOpenLinkEl, watchMuteBtnEl, watchToggleEl),
+        candidates: [watchOpenLinkEl, watchMuteBtnEl, watchToggleEl],
         fallback: focusWorld,
       });
-      if (watch.videoId !== lastRenderedWatchVideoId) {
-        lastRenderedWatchVideoId = watch.videoId ?? null;
-        if (hasVideo) {
-          watchUrlInputEl.value = `https://youtu.be/${watch.videoId}`;
+      if (itemKey !== lastRenderedWatchKey) {
+        lastRenderedWatchKey = itemKey;
+        if (hasItem) {
+          watchUrlInputEl.value =
+            watch.canonicalUrl || (watch.videoId ? `https://youtu.be/${watch.videoId}` : '');
           setWatchError('', { announce: false });
         }
       }
     }
     setElementDisabled(watchLoadBtnEl, controlsRestricted, {
-      doc: resolveDoc(watchLoadBtnEl, watchMuteBtnEl, watchToggleEl),
-      candidates: [watchMuteBtnEl, watchToggleEl],
+      doc: resolveDoc(watchLoadBtnEl, watchOpenLinkEl, watchMuteBtnEl, watchToggleEl),
+      candidates: [watchOpenLinkEl, watchMuteBtnEl, watchToggleEl],
       fallback: focusWorld,
     });
-    setElementDisabled(watchClearBtnEl, controlsRestricted || !hasVideo, {
+    setElementDisabled(watchClearBtnEl, controlsRestricted || !hasItem, {
       doc: resolveDoc(
         watchClearBtnEl,
         watchUrlInputEl,
         watchLoadBtnEl,
+        watchOpenLinkEl,
         watchMuteBtnEl,
         watchToggleEl,
       ),
-      candidates: [watchUrlInputEl, watchLoadBtnEl, watchMuteBtnEl, watchToggleEl],
+      candidates: [watchUrlInputEl, watchLoadBtnEl, watchOpenLinkEl, watchMuteBtnEl, watchToggleEl],
       fallback: focusWorld,
     });
 
-    if (watchStageEl?.dataset) watchStageEl.dataset.state = summaryState;
-    if (watchEmptyEl) watchEmptyEl.hidden = hasVideo;
-    if (watchOverlayTopEl) watchOverlayTopEl.hidden = !hasVideo;
+    if (watchStageEl?.dataset) {
+      watchStageEl.dataset.state = summaryState;
+      watchStageEl.dataset.mode = hasItem ? (isInteractive ? 'interactive' : 'video') : 'idle';
+    }
+    if (watchEmptyEl) watchEmptyEl.hidden = hasItem;
+    if (watchOverlayTopEl) watchOverlayTopEl.hidden = !hasItem;
 
-    if (watchTitlePillEl) {
+    const rawTitle = playerSnap?.title || watch.title || '';
+    if (watchProviderBadgeEl) {
+      watchProviderBadgeEl.hidden = !providerLabel;
+      watchProviderBadgeEl.textContent =
+        providerLabel && rawTitle ? `${providerLabel} ·` : providerLabel;
+    }
+    if (watchTitleTextEl) {
+      watchTitleTextEl.textContent =
+        rawTitle || (providerLabel ? '' : translate('meeting.watchDefaultTitle'));
+    } else if (watchTitlePillEl) {
       const displayTitle =
-        playerSnap?.title || watch.title || translate('meeting.watchDefaultTitle');
+        providerLabel && rawTitle
+          ? `${providerLabel} · ${rawTitle}`
+          : rawTitle || providerLabel || translate('meeting.watchDefaultTitle');
       watchTitlePillEl.textContent = displayTitle;
     }
     if (watchStatusPillEl?.dataset) watchStatusPillEl.dataset.state = summaryState;
     if (watchStatusLabelEl) {
-      if (isPlaying) {
+      if (isInteractive) {
+        watchStatusLabelEl.textContent =
+          viewerCount === 1
+            ? translate('meeting.watchStatusInteractiveSingle')
+            : translate('meeting.watchStatusInteractive', { count: viewerCount });
+      } else if (isPlaying) {
         watchStatusLabelEl.textContent =
           viewerCount === 1
             ? translate('meeting.watchStatusSyncedSingle')
             : translate('meeting.watchStatusSynced', { count: viewerCount });
-      } else if (hasVideo) {
+      } else if (isVideo) {
         watchStatusLabelEl.textContent =
           viewerCount === 1
             ? translate('meeting.watchStatusPausedSingle')
@@ -990,7 +1052,7 @@ export function createPrivateZoneHudController({
 
     setElementHidden(
       watchAutoplayPromptEl,
-      !(hasVideo && isPlaying && Boolean(playerSnap?.autoplayBlocked)),
+      !(isVideo && isPlaying && Boolean(playerSnap?.autoplayBlocked)),
       {
         doc: resolveDoc(
           watchAutoplayPromptEl,
@@ -1004,16 +1066,56 @@ export function createPrivateZoneHudController({
       },
     );
 
+    setElementHidden(watchTransportEl, isInteractive, {
+      doc: resolveDoc(
+        watchTransportEl,
+        watchOpenLinkEl,
+        watchUrlInputEl,
+        watchLoadBtnEl,
+        watchToggleEl,
+      ),
+      candidates: [watchOpenLinkEl, watchUrlInputEl, watchLoadBtnEl, watchToggleEl],
+      fallback: focusWorld,
+    });
+
+    setElementHidden(watchInteractiveBarEl, !isInteractive, {
+      doc: resolveDoc(
+        watchInteractiveBarEl,
+        watchUrlInputEl,
+        watchLoadBtnEl,
+        watchMuteBtnEl,
+        watchToggleEl,
+      ),
+      candidates: [watchUrlInputEl, watchLoadBtnEl, watchMuteBtnEl, watchToggleEl],
+      fallback: focusWorld,
+    });
+
+    if (watchInteractiveSourceEl) {
+      watchInteractiveSourceEl.textContent = providerLabel;
+    }
+    if (watchOpenLinkEl) {
+      const externalUrl = isInteractive && watch.canonicalUrl ? watch.canonicalUrl : null;
+      watchOpenLinkEl.hidden = !externalUrl;
+      watchOpenLinkEl.setAttribute?.('href', externalUrl ?? '#');
+    }
+
     if (watchPlayBtnEl) {
-      setElementDisabled(watchPlayBtnEl, controlsRestricted || !hasVideo, {
+      setElementDisabled(watchPlayBtnEl, controlsRestricted || !isVideo, {
         doc: resolveDoc(
           watchPlayBtnEl,
           watchUrlInputEl,
           watchLoadBtnEl,
+          watchOpenLinkEl,
           watchMuteBtnEl,
           watchToggleEl,
         ),
-        candidates: [watchUrlInputEl, watchLoadBtnEl, watchMuteBtnEl, watchToggleEl],
+        candidates: [
+          watchUrlInputEl,
+          watchLoadBtnEl,
+          watchOpenLinkEl,
+          watchMuteBtnEl,
+          watchToggleEl,
+        ],
         fallback: focusWorld,
       });
       if (watchPlayBtnEl.dataset) watchPlayBtnEl.dataset.playing = isPlaying ? 'true' : 'false';
@@ -1032,15 +1134,22 @@ export function createPrivateZoneHudController({
         durationSec > 0 ? Math.ceil(durationSec) : Math.max(100, Math.ceil(livePosSec));
       watchSeekEl.max = String(maxVal);
       watchSeekEl.value = String(Math.min(maxVal, Math.floor(livePosSec)));
-      setElementDisabled(watchSeekEl, controlsRestricted || !hasVideo, {
+      setElementDisabled(watchSeekEl, controlsRestricted || !isVideo, {
         doc: resolveDoc(
           watchSeekEl,
           watchUrlInputEl,
           watchLoadBtnEl,
+          watchOpenLinkEl,
           watchMuteBtnEl,
           watchToggleEl,
         ),
-        candidates: [watchUrlInputEl, watchLoadBtnEl, watchMuteBtnEl, watchToggleEl],
+        candidates: [
+          watchUrlInputEl,
+          watchLoadBtnEl,
+          watchOpenLinkEl,
+          watchMuteBtnEl,
+          watchToggleEl,
+        ],
         fallback: focusWorld,
       });
     }
@@ -1057,6 +1166,9 @@ export function createPrivateZoneHudController({
       const vol = Math.round(Number(playerSnap.volume) || 0);
       watchVolumeEl.value = String(vol);
       watchVolumeEl.setAttribute?.('aria-valuetext', `${vol}%`);
+    }
+    if (watchSourceEl) {
+      watchSourceEl.textContent = providerLabel || translate('meeting.watchSourceCaption');
     }
 
     return watch;
@@ -3927,11 +4039,15 @@ export function applyMeetingWatchPacket(
       { self, others, blockedPeers, quietMode, showToast, announcer },
       (actorName) => {
         const time = formatMeetingWatchTime(computeMeetingWatchPositionSec(normalized, localNow));
+        const providerLabel = getMeetingWatchProviderConfig(normalized.provider)?.label ?? 'Watch';
         return {
           title: translate('meeting.watchLabel'),
           detail:
             action === 'load'
-              ? translate('meeting.watchLoadedToast', { name: actorName })
+              ? translate('meeting.watchLoadedToast', {
+                  name: actorName,
+                  provider: providerLabel,
+                })
               : action === 'play'
                 ? translate('meeting.watchPlayedToast', { name: actorName })
                 : action === 'pause'
@@ -4671,21 +4787,32 @@ export function createPrivateMeetingRuntime({
   const watchUrlInputEl = getElementById('meeting-watch-url-input');
   const watchLoadBtnEl = getElementById('meeting-watch-load-btn');
   const watchClearBtnEl = getElementById('meeting-watch-clear-btn');
+  const watchProvidersEl = getElementById('meeting-watch-providers');
+  const watchProviderChipEls = Array.from(
+    watchProvidersEl?.querySelectorAll?.('[data-watch-provider]') ?? [],
+  );
   const watchErrorEl = getElementById('meeting-watch-error');
   const watchStageEl = getElementById('meeting-watch-stage');
   const watchIframeEl = getElementById('meeting-watch-iframe');
   const watchEmptyEl = getElementById('meeting-watch-empty');
   const watchOverlayTopEl = getElementById('meeting-watch-overlay-top');
   const watchTitlePillEl = getElementById('meeting-watch-title-pill');
+  const watchProviderBadgeEl = getElementById('meeting-watch-provider-badge');
+  const watchTitleTextEl = getElementById('meeting-watch-title-text');
   const watchStatusPillEl = getElementById('meeting-watch-status-pill');
   const watchStatusLabelEl = getElementById('meeting-watch-status-label');
   const watchAutoplayPromptEl = getElementById('meeting-watch-autoplay-prompt');
   const watchUnmutePlayBtnEl = getElementById('meeting-watch-unmute-play-btn');
+  const watchTransportEl = getElementById('meeting-watch-transport');
   const watchPlayBtnEl = getElementById('meeting-watch-play-btn');
   const watchTimeEl = getElementById('meeting-watch-time');
   const watchSeekEl = getElementById('meeting-watch-seek');
   const watchMuteBtnEl = getElementById('meeting-watch-mute-btn');
   const watchVolumeEl = getElementById('meeting-watch-volume');
+  const watchSourceEl = getElementById('meeting-watch-source');
+  const watchInteractiveBarEl = getElementById('meeting-watch-interactive-bar');
+  const watchInteractiveSourceEl = getElementById('meeting-watch-interactive-source');
+  const watchOpenLinkEl = getElementById('meeting-watch-open-link');
   const watchPlayer = createMeetingWatchPlayer({
     iframeEl: watchIframeEl,
     nowFn,
@@ -4702,7 +4829,12 @@ export function createPrivateMeetingRuntime({
     const watch = activeZone
       ? (meetingWatches.get(activeZone.id) ?? createIdleMeetingWatch())
       : null;
-    const shouldTick = Boolean(watch && watch.status === 'playing' && watch.videoId);
+    const shouldTick = Boolean(
+      watch &&
+        watch.mode !== 'interactive' &&
+        watch.status === 'playing' &&
+        (watch.resourceId || watch.videoId),
+    );
     if (shouldTick && watchTickTimer === null) {
       watchTickTimer = setIntervalFn(() => {
         const zone = controller?.getActiveZone?.() ?? null;
@@ -4827,19 +4959,27 @@ export function createPrivateMeetingRuntime({
     watchUrlInputEl,
     watchLoadBtnEl,
     watchClearBtnEl,
+    watchProviderChipEls,
     watchErrorEl,
     watchStageEl,
     watchEmptyEl,
     watchOverlayTopEl,
     watchTitlePillEl,
+    watchProviderBadgeEl,
+    watchTitleTextEl,
     watchStatusPillEl,
     watchStatusLabelEl,
     watchAutoplayPromptEl,
+    watchTransportEl,
     watchPlayBtnEl,
     watchTimeEl,
     watchSeekEl,
     watchMuteBtnEl,
     watchVolumeEl,
+    watchSourceEl,
+    watchInteractiveBarEl,
+    watchInteractiveSourceEl,
+    watchOpenLinkEl,
     getWatch: (spotId) =>
       spotId ? (meetingWatches.get(spotId) ?? createIdleMeetingWatch()) : createIdleMeetingWatch(),
     getWatchViewerCount: (spotId) => {
@@ -6177,7 +6317,7 @@ export function createPrivateMeetingRuntime({
       const activeZone = getActiveZone();
       if (!activeZone) return;
       const rawUrl = watchUrlInputEl?.value ?? '';
-      const parsed = parseYouTubeVideoId(rawUrl);
+      const parsed = parseMeetingWatchUrl(rawUrl);
       if (!parsed.ok) {
         controller.setWatchError(translate('meeting.watchErrorInvalidUrl'));
         watchUrlInputEl?.focus?.({ preventScroll: true });
@@ -6187,7 +6327,7 @@ export function createPrivateMeetingRuntime({
       triggerMeetingWatchAction(activeZone.id, {
         action: 'load',
         url: parsed.canonicalUrl,
-        positionSec: 0,
+        ...(parsed.mode === 'video' ? { positionSec: 0 } : {}),
       });
     });
     watchClearBtnEl?.addEventListener('click', () => {
@@ -6201,7 +6341,7 @@ export function createPrivateMeetingRuntime({
       const activeZone = getActiveZone();
       if (!activeZone) return;
       const current = meetingWatches.get(activeZone.id) ?? createIdleMeetingWatch();
-      if (!current.videoId) return;
+      if ((!current.resourceId && !current.videoId) || current.mode === 'interactive') return;
       const snap = watchPlayer.getSnapshot();
       const pos =
         snap.ready && Number.isFinite(snap.currentTimeSec)
@@ -6219,7 +6359,7 @@ export function createPrivateMeetingRuntime({
       const activeZone = getActiveZone();
       if (!activeZone) return;
       const current = meetingWatches.get(activeZone.id) ?? createIdleMeetingWatch();
-      if (!current.videoId) return;
+      if ((!current.resourceId && !current.videoId) || current.mode === 'interactive') return;
       const targetSec = Number(watchSeekEl.value);
       if (!Number.isFinite(targetSec) || targetSec < 0) return;
       const snap = watchPlayer.getSnapshot();
