@@ -1,17 +1,19 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
+import { getNodeInstanceTransforms } from '../../scripts/optimize-city-glb.js';
 
 const rootDir = new URL('../../', import.meta.url);
 
 /**
  * Reconstructs the static scene graph of public/assets/ciudad.glb directly from
- * its GLB JSON chunk (preserving exact node hierarchy, transforms, unique
- * primitives, vertex/index counts, and unique materials).
+ * its GLB JSON + BIN chunks (preserving exact node hierarchy, transforms,
+ * EXT_mesh_gpu_instancing buffers, unique primitives, vertex/index counts, and unique materials).
  */
 export function reconstructCiudadScene() {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const jsonLen = buf.readUInt32LE(12);
   const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+  const binChunk = buf.subarray(20 + jsonLen + 8);
 
   const pbrSetTextures = new Map();
   function getPbrSetTextures(pbrSet) {
@@ -145,12 +147,43 @@ export function reconstructCiudadScene() {
     }),
   );
 
+  const instMat = new THREE.Matrix4();
+  const instPos = new THREE.Vector3();
+  const instQuat = new THREE.Quaternion();
+  const instScale = new THREE.Vector3();
+
+  function buildInstancedMesh(prim, transforms) {
+    const im = new THREE.InstancedMesh(prim.geometry, prim.material, transforms.length);
+    for (let i = 0; i < transforms.length; i++) {
+      const tr = transforms[i];
+      if (tr.translation) instPos.fromArray(tr.translation);
+      else instPos.set(0, 0, 0);
+      if (tr.rotation) instQuat.fromArray(tr.rotation);
+      else instQuat.set(0, 0, 0, 1);
+      if (tr.scale) instScale.fromArray(tr.scale);
+      else instScale.set(1, 1, 1);
+      im.setMatrixAt(i, instMat.compose(instPos, instQuat, instScale));
+    }
+    im.instanceMatrix.needsUpdate = true;
+    return im;
+  }
+
   function buildNode(nodeIndex) {
     const def = gltf.nodes[nodeIndex];
     let obj;
     if (def.mesh !== undefined) {
       const prims = meshPrimitives[def.mesh];
-      if (prims.length === 1) {
+      const instTransforms = getNodeInstanceTransforms(gltf, binChunk, def);
+      if (instTransforms) {
+        if (prims.length === 1) {
+          obj = buildInstancedMesh(prims[0], instTransforms);
+        } else {
+          obj = new THREE.Group();
+          for (const prim of prims) {
+            obj.add(buildInstancedMesh(prim, instTransforms));
+          }
+        }
+      } else if (prims.length === 1) {
         obj = new THREE.Mesh(prims[0].geometry, prims[0].material);
       } else {
         obj = new THREE.Group();

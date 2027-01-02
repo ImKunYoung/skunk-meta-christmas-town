@@ -2808,54 +2808,64 @@ test('all four cable cars have zero GLB triangle and district.json collider inte
     const v0 = new THREE.Vector3();
     const v1 = new THREE.Vector3();
     const v2 = new THREE.Vector3();
+    const instMat = new THREE.Matrix4();
+    const combinedMat = new THREE.Matrix4();
     root.traverse((obj) => {
       if (!obj.isMesh) return;
       const pos = obj.geometry.attributes.position;
       const idx = obj.geometry.index;
-      const mat = obj.matrixWorld;
       const triCount = idx ? idx.count / 3 : pos.count / 3;
-      for (let i = 0; i < triCount; i += 1) {
-        const i0 = idx ? idx.getX(i * 3) : i * 3;
-        const i1 = idx ? idx.getX(i * 3 + 1) : i * 3 + 1;
-        const i2 = idx ? idx.getX(i * 3 + 2) : i * 3 + 2;
-        v0.fromBufferAttribute(pos, i0).applyMatrix4(mat);
-        v1.fromBufferAttribute(pos, i1).applyMatrix4(mat);
-        v2.fromBufferAttribute(pos, i2).applyMatrix4(mat);
-        const ax = v0.x;
-        const an = -v0.z;
-        const ay = v0.y;
-        const bx = v1.x;
-        const bn = -v1.z;
-        const by = v1.y;
-        const cx = v2.x;
-        const cn = -v2.z;
-        const cy = v2.y;
-        const tri = {
-          minX: Math.min(ax, bx, cx),
-          maxX: Math.max(ax, bx, cx),
-          minN: Math.min(an, bn, cn),
-          maxN: Math.max(an, bn, cn),
-          minY: Math.min(ay, by, cy),
-          maxY: Math.max(ay, by, cy),
-          ax,
-          an,
-          ay,
-          bx,
-          bn,
-          by,
-          cx,
-          cn,
-          cy,
-        };
-        for (let gx = Math.floor(tri.minX / CELL); gx <= Math.floor(tri.maxX / CELL); gx += 1) {
-          for (let gn = Math.floor(tri.minN / CELL); gn <= Math.floor(tri.maxN / CELL); gn += 1) {
-            const key = `${gx},${gn}`;
-            let list = grid.get(key);
-            if (!list) {
-              list = [];
-              grid.set(key, list);
+      const instanceCount = obj.isInstancedMesh ? obj.count : 1;
+      for (let instIdx = 0; instIdx < instanceCount; instIdx += 1) {
+        if (obj.isInstancedMesh) {
+          obj.getMatrixAt(instIdx, instMat);
+          combinedMat.multiplyMatrices(obj.matrixWorld, instMat);
+        } else {
+          combinedMat.copy(obj.matrixWorld);
+        }
+        for (let i = 0; i < triCount; i += 1) {
+          const i0 = idx ? idx.getX(i * 3) : i * 3;
+          const i1 = idx ? idx.getX(i * 3 + 1) : i * 3 + 1;
+          const i2 = idx ? idx.getX(i * 3 + 2) : i * 3 + 2;
+          v0.fromBufferAttribute(pos, i0).applyMatrix4(combinedMat);
+          v1.fromBufferAttribute(pos, i1).applyMatrix4(combinedMat);
+          v2.fromBufferAttribute(pos, i2).applyMatrix4(combinedMat);
+          const ax = v0.x;
+          const an = -v0.z;
+          const ay = v0.y;
+          const bx = v1.x;
+          const bn = -v1.z;
+          const by = v1.y;
+          const cx = v2.x;
+          const cn = -v2.z;
+          const cy = v2.y;
+          const tri = {
+            minX: Math.min(ax, bx, cx),
+            maxX: Math.max(ax, bx, cx),
+            minN: Math.min(an, bn, cn),
+            maxN: Math.max(an, bn, cn),
+            minY: Math.min(ay, by, cy),
+            maxY: Math.max(ay, by, cy),
+            ax,
+            an,
+            ay,
+            bx,
+            bn,
+            by,
+            cx,
+            cn,
+            cy,
+          };
+          for (let gx = Math.floor(tri.minX / CELL); gx <= Math.floor(tri.maxX / CELL); gx += 1) {
+            for (let gn = Math.floor(tri.minN / CELL); gn <= Math.floor(tri.maxN / CELL); gn += 1) {
+              const key = `${gx},${gn}`;
+              let list = grid.get(key);
+              if (!list) {
+                list = [];
+                grid.set(key, list);
+              }
+              list.push(tri);
             }
-            list.push(tri);
           }
         }
       }

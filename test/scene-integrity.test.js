@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import draco3d from 'draco3dgltf';
 import * as THREE from 'three';
-import { parseGlb } from '../scripts/optimize-city-glb.js';
+import { getNodeInstanceTransforms, parseGlb } from '../scripts/optimize-city-glb.js';
 import district from '../shared/district.json' with { type: 'json' };
 import { canStand, floorAt } from '../shared/navigation.js';
 import { deriveOverlayColliders } from '../shared/overlay-colliders.js';
@@ -36,7 +36,7 @@ const WIZARDING_COPLANAR_RATCHET_MAX = 0;
 // 1. GLB integrity helpers (transforms, degenerate triangles, coplanar faces)
 // ---------------------------------------------------------------------------
 
-function auditGlbNodeTransforms(gltf, { minDeterminant = 1e-9 } = {}) {
+function auditGlbNodeTransforms(gltf, { minDeterminant = 1e-9, bin = null } = {}) {
   const issues = [];
   const nodes = gltf.nodes ?? [];
 
@@ -81,6 +81,47 @@ function auditGlbNodeTransforms(gltf, { minDeterminant = 1e-9 } = {}) {
         reason: `invalid determinant (${det})`,
         position: [Number(pos.x.toFixed(3)), Number(pos.y.toFixed(3)), Number(pos.z.toFixed(3))],
       });
+    }
+    if (bin && def.extensions?.EXT_mesh_gpu_instancing?.attributes) {
+      const instTransforms = getNodeInstanceTransforms(gltf, bin, def) ?? [];
+      const instLocal = new THREE.Matrix4();
+      const instWorld = new THREE.Matrix4();
+      const instP = new THREE.Vector3();
+      const instQ = new THREE.Quaternion();
+      const instS = new THREE.Vector3();
+      for (let k = 0; k < instTransforms.length; k += 1) {
+        const tr = instTransforms[k];
+        for (const prop of ['translation', 'rotation', 'scale']) {
+          if (tr[prop]?.some((v) => !Number.isFinite(v))) {
+            issues.push({
+              nodeIndex: nodeIdx,
+              instanceIndex: k,
+              name,
+              reason: `non-finite ${prop}`,
+            });
+          }
+        }
+        instP.fromArray(tr.translation ?? [0, 0, 0]);
+        instQ.fromArray(tr.rotation ?? [0, 0, 0, 1]);
+        instS.fromArray(tr.scale ?? [1, 1, 1]);
+        instLocal.compose(instP, instQ, instS);
+        instWorld.multiplyMatrices(world, instLocal);
+        const instDet = instWorld.determinant();
+        if (!Number.isFinite(instDet) || instDet <= minDeterminant) {
+          const pos = new THREE.Vector3().setFromMatrixPosition(instWorld);
+          issues.push({
+            nodeIndex: nodeIdx,
+            instanceIndex: k,
+            name,
+            reason: `invalid instance determinant (${instDet})`,
+            position: [
+              Number(pos.x.toFixed(3)),
+              Number(pos.y.toFixed(3)),
+              Number(pos.z.toFixed(3)),
+            ],
+          });
+        }
+      }
     }
     for (const childIdx of def.children ?? []) {
       walkNode(childIdx, world);
@@ -161,7 +202,7 @@ async function decodeGlbMeshesWithDraco(glbBuffer) {
   }));
 
   decModule.destroy(decoder);
-  return { gltf, meshes };
+  return { gltf, bin, meshes };
 }
 
 function auditDecodedMeshTriangles(
@@ -634,9 +675,9 @@ function collectLocalizedNpcLabels(locales = ['en', 'ko']) {
 
 test('ciudad.glb passes finite node transform, zero degenerate triangle, and zero coplanar different-material face audits', async () => {
   const glbBuffer = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
-  const { gltf, meshes } = await decodeGlbMeshesWithDraco(glbBuffer);
+  const { gltf, bin, meshes } = await decodeGlbMeshesWithDraco(glbBuffer);
 
-  const transformAudit = auditGlbNodeTransforms(gltf);
+  const transformAudit = auditGlbNodeTransforms(gltf, { bin });
   assert.ok(transformAudit.nodeCount > 0, 'expected ciudad.glb to contain scene nodes');
   assert.equal(
     transformAudit.issues.length,
