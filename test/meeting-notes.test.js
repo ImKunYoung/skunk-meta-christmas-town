@@ -731,8 +731,6 @@ test('createPrivateMeetingRuntime handles notes accordion, presenter lock, debou
   assert.equal(byId.get('meeting-notes-save').disabled, true);
   assert.equal(byId.get('meeting-notes-clear').disabled, true);
   assert.equal(byId.get('meeting-notes-copy').disabled, false);
-  assert.equal(byId.get('meeting-notes-lock-notice').hidden, false);
-  assert.match(byId.get('meeting-notes-lock-notice').textContent, /Alma/);
 
   // Switching to meeting-mirador shows independent empty notes.
   activeZone = mirador;
@@ -871,7 +869,6 @@ test('Meeting Notes preserves keyboard focus on save, clear, presenter lock, and
   register('meeting-notes-summary', 'span');
   register('meeting-notes-meta', 'p');
   register('meeting-notes-save-state', 'span');
-  register('meeting-notes-lock-notice', 'p');
   register('meeting-slide-toggle', 'button');
   register('meeting-slide-body', 'div');
   register('meeting-timer-toggle', 'button');
@@ -1810,7 +1807,6 @@ test('Meeting Notes conflict banner supports Load latest recovery, Copy Markdown
     presenterId: 'p-marisol',
     presenterName: 'Marisol',
   });
-  assert.equal(byId.get('meeting-notes-lock-notice').hidden, false);
   assert.equal(byId.get('meeting-notes-conflict-banner').hidden, true);
   assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'conflict');
 
@@ -1820,7 +1816,6 @@ test('Meeting Notes conflict banner supports Load latest recovery, Copy Markdown
     presenterId: null,
     presenterName: '',
   });
-  assert.equal(byId.get('meeting-notes-lock-notice').hidden, true);
   assert.equal(byId.get('meeting-notes-conflict-banner').hidden, false);
 
   // Leaving and re-entering the meeting zone while unresolved still shows Conflict badge and banner.

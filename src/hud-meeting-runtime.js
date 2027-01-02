@@ -413,7 +413,6 @@ export function createPrivateZoneHudController({
   notesSummaryEl = null,
   notesMetaEl = null,
   notesSaveStateEl = null,
-  notesLockNoticeEl = null,
   notesConflictBannerEl = null,
   notesConflictTextEl = null,
   notesLoadLatestEl = null,
@@ -1858,14 +1857,6 @@ export function createPrivateZoneHudController({
           announce: false,
         });
       }
-      if (notesLockNoticeEl) {
-        setInlineStatusState({
-          statusEl: notesLockNoticeEl,
-          controls: [notesTitleInputEl, notesBodyInputEl],
-          message: '',
-          announce: false,
-        });
-      }
       if (notesConflictBannerEl) {
         setElementHidden(notesConflictBannerEl, true, {
           doc: notesDoc,
@@ -1912,7 +1903,7 @@ export function createPrivateZoneHudController({
 
     const notes = getNotes?.(zone.id) ?? createEmptyMeetingNotes();
     const draft = getNotesDraft?.(zone.id) ?? null;
-    const { lock, isLockedByOther } = getPresenterLockState(zone);
+    const { isLockedByOther } = getPresenterLockState(zone);
     const zoneChanged = notesDraftZoneId !== zone.id;
     if (zoneChanged) {
       notesDraftZoneId = zone.id;
@@ -1969,17 +1960,6 @@ export function createPrivateZoneHudController({
         notesMetaEl.textContent = translate('meeting.notesMetaEmpty');
       }
     }
-
-    setInlineStatusState({
-      statusEl: notesLockNoticeEl,
-      controls: [notesTitleInputEl, notesBodyInputEl],
-      message: isLockedByOther
-        ? translate('meeting.notesLockedNotice', {
-            name: lock?.presenterName || '',
-          })
-        : '',
-      announce: false,
-    });
 
     const showConflictBanner = Boolean(draft?.conflict) && !isLockedByOther;
     if (notesConflictTextEl) {
@@ -3142,7 +3122,6 @@ export function createPrivateZoneHudController({
     if (elements.notesSummaryEl !== undefined) notesSummaryEl = elements.notesSummaryEl;
     if (elements.notesMetaEl !== undefined) notesMetaEl = elements.notesMetaEl;
     if (elements.notesSaveStateEl !== undefined) notesSaveStateEl = elements.notesSaveStateEl;
-    if (elements.notesLockNoticeEl !== undefined) notesLockNoticeEl = elements.notesLockNoticeEl;
     if (elements.notesConflictBannerEl !== undefined) {
       notesConflictBannerEl = elements.notesConflictBannerEl;
     }
@@ -4785,7 +4764,6 @@ export function createPrivateMeetingRuntime({
   const notesSummaryEl = getElementById('meeting-notes-summary');
   const notesMetaEl = getElementById('meeting-notes-meta');
   const notesSaveStateEl = getElementById('meeting-notes-save-state');
-  const notesLockNoticeEl = getElementById('meeting-notes-lock-notice');
   const notesConflictBannerEl = getElementById('meeting-notes-conflict-banner');
   const notesConflictTextEl = getElementById('meeting-notes-conflict-text');
   const notesLoadLatestEl = getElementById('meeting-notes-load-latest');
@@ -4923,7 +4901,6 @@ export function createPrivateMeetingRuntime({
     notesSummaryEl,
     notesMetaEl,
     notesSaveStateEl,
-    notesLockNoticeEl,
     notesConflictBannerEl,
     notesConflictTextEl,
     notesLoadLatestEl,

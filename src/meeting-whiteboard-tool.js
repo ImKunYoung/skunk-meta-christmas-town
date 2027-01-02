@@ -1963,7 +1963,6 @@ export function createMeetingWhiteboardHudController({
   boardToggleEl = null,
   boardBodyEl = null,
   boardSummaryEl = null,
-  boardLockNoticeEl = null,
   boardToolSelectEl = null,
   boardToolHandEl = null,
   boardToolPenEl = null,
@@ -3812,10 +3811,6 @@ export function createMeetingWhiteboardHudController({
       if (boardToggleEl?.dataset) {
         boardToggleEl.dataset.boardState = 'empty';
       }
-      if (boardLockNoticeEl) {
-        boardLockNoticeEl.hidden = true;
-        boardLockNoticeEl.textContent = '';
-      }
       if (boardStatusEl) {
         boardStatusEl.textContent = translate('meeting.boardStatusEmpty');
         if (boardStatusEl.dataset) boardStatusEl.dataset.state = 'synced';
@@ -4019,19 +4014,6 @@ export function createMeetingWhiteboardHudController({
     }
     if (boardToggleEl?.dataset) {
       boardToggleEl.dataset.boardState = anyPageHasContent ? 'present' : 'empty';
-    }
-
-    if (boardLockNoticeEl) {
-      if (isLockedByOther) {
-        boardLockNoticeEl.hidden = false;
-        boardLockNoticeEl.textContent = translate(
-          canHostUnlock ? 'meeting.boardLockedHostNotice' : 'meeting.boardLockedNotice',
-          { name: lock?.presenterName || '' },
-        );
-      } else {
-        boardLockNoticeEl.hidden = true;
-        boardLockNoticeEl.textContent = '';
-      }
     }
 
     if (boardCanvasEl?.dataset) {
@@ -4300,7 +4282,6 @@ export function createMeetingWhiteboardHudController({
     if (elements.boardToggleEl !== undefined) boardToggleEl = elements.boardToggleEl;
     if (elements.boardBodyEl !== undefined) boardBodyEl = elements.boardBodyEl;
     if (elements.boardSummaryEl !== undefined) boardSummaryEl = elements.boardSummaryEl;
-    if (elements.boardLockNoticeEl !== undefined) boardLockNoticeEl = elements.boardLockNoticeEl;
     if (elements.boardToolSelectEl !== undefined) boardToolSelectEl = elements.boardToolSelectEl;
     if (elements.boardToolHandEl !== undefined) boardToolHandEl = elements.boardToolHandEl;
     if (elements.boardToolPenEl !== undefined) boardToolPenEl = elements.boardToolPenEl;
@@ -4463,7 +4444,6 @@ export function createMeetingWhiteboardRuntimeTool({
 
   mountMeetingBoardBody(boardBodyEl, { getElementById, applyStaticLocale });
 
-  const boardLockNoticeEl = getElementById('meeting-board-lock-notice');
   const boardToolSelectEl = getElementById('meeting-board-tool-select');
   const boardToolHandEl = getElementById('meeting-board-tool-hand');
   const boardToolPenEl = getElementById('meeting-board-tool-pen');
@@ -4951,7 +4931,6 @@ export function createMeetingWhiteboardRuntimeTool({
     boardToggleEl,
     boardBodyEl,
     boardSummaryEl,
-    boardLockNoticeEl,
     boardToolSelectEl,
     boardToolHandEl,
     boardToolPenEl,

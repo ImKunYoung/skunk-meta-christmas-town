@@ -587,7 +587,6 @@ test('client runtime handles whiteboard drawing, downsampling, undo, clear, expo
   assert.equal(byId.get('meeting-slide-pointer-toggle').disabled, true);
   assert.equal(byId.get('meeting-board-tool-pen').disabled, true);
   assert.equal(byId.get('meeting-board-clear').disabled, true);
-  assert.equal(byId.get('meeting-board-lock-notice').hidden, false);
 
   // Elevate self to room host -> Clear becomes enabled
   isHost = true;
@@ -685,7 +684,6 @@ test('whiteboard caches committed strokes offscreen, coalesces pointermove redra
   for (const id of [
     'meeting-board-toggle',
     'meeting-board-summary',
-    'meeting-board-lock-notice',
     'meeting-board-tool-pen',
     'meeting-board-tool-eraser',
     'meeting-board-undo',
