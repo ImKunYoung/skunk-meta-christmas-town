@@ -8,7 +8,7 @@ import {
   GOTHIC_MODULE_KINDS,
 } from '../shared/gothic-colliders.js';
 import * as serverNav from '../shared/navigation.js';
-import { createNavigation } from '../shared/navigation-core.js';
+import { createNavigation, resolveSlidingStep } from '../shared/navigation-core.js';
 import { clearGothicCastleCorridor } from '../src/city-batching.js';
 import {
   buildGothicCastleModules,
@@ -764,10 +764,24 @@ test('tower observation decks support flush-docked staircase entry, aligned turr
         entrySide: closedSide,
       },
     ]);
-    assert.equal(closedTurret.boxes.length, 8, '4 closed parapets + 4 canopy posts');
-    const expectedInner = 2.8 * 0.96 - GOTHIC_CLEARANCE.PARAPET_THICKNESS * 0.5;
-    for (const bound of closedTurret.walks[0].slice(1, 5)) {
-      assert.ok(Math.abs(Math.abs(bound) - expectedInner) < 1e-6);
+    assert.equal(closedTurret.boxes.length, 4, '4 canopy posts');
+    assert.equal(closedTurret.obbs.length, 8, '8 closed octagonal parapets');
+    assert.equal(closedTurret.quads.length, 4, '4 inscribed octagonal deck quads');
+    const expectedInnerApothem =
+      2.8 * 0.96 * Math.cos(Math.PI / 8) - GOTHIC_CLEARANCE.PARAPET_THICKNESS * 0.5;
+    for (const q of closedTurret.quads) {
+      for (let vi = 1; vi <= 7; vi += 2) {
+        const vx = q[vi];
+        const vn = q[vi + 1];
+        for (let fi = 0; fi < 8; fi++) {
+          const fa = ((fi + 0.5) * Math.PI * 2) / 8;
+          const proj = vx * Math.sin(fa) + vn * Math.cos(fa);
+          assert.ok(
+            proj <= expectedInnerApothem + 1e-6,
+            `closed turret deck quad vertex (${vx.toFixed(3)}, ${vn.toFixed(3)}) must stay inside innerApothem`,
+          );
+        }
+      }
     }
   }
 
@@ -1883,18 +1897,20 @@ test('buildConicalTurret seats merlon coping caps flush, adds octagonal breastwo
 
     if (def.walkableDeck !== false) {
       const derived = deriveGothicColliders([def]);
-      const parapetBoxes = derived.boxes.filter(
-        (b) => Math.abs(b[4] - deckFloor) < 0.01 && Math.abs(b[5] - (deckFloor + parapetH)) < 0.01,
+      const parapetObbs = derived.obbs.filter(
+        (o) => Math.abs(o[6] - deckFloor) < 0.01 && Math.abs(o[7] - (deckFloor + parapetH)) < 0.01,
       );
-      assert.equal(parapetBoxes.length, 3, `${def.id}: expected 3 non-entry parapet colliders`);
-      const visualRingR = radius * 0.96;
-      for (const box of parapetBoxes) {
-        const cx = (box[0] + box[1]) * 0.5;
-        const cn = (box[2] + box[3]) * 0.5;
-        const radialOffset = Math.hypot(cx, cn);
+      assert.equal(
+        parapetObbs.length,
+        6,
+        `${def.id}: expected 6 non-entry octagonal breastwork OBB colliders`,
+      );
+      const visualSegR = radius * 0.96 * Math.cos(Math.PI / 8);
+      for (const obb of parapetObbs) {
+        const radialOffset = Math.hypot(obb[0], obb[1]);
         assert.ok(
-          Math.abs(radialOffset - visualRingR) <= 0.05,
-          `${def.id}: parapet collider center (${radialOffset.toFixed(3)}) must align within 0.05m of visual parapet ring (${visualRingR.toFixed(3)})`,
+          Math.abs(radialOffset - visualSegR) <= 0.02,
+          `${def.id}: parapet OBB center (${radialOffset.toFixed(3)}) must align within 0.02m of visual breastwork segR (${visualSegR.toFixed(3)})`,
         );
       }
     }
@@ -3846,18 +3862,28 @@ test('conical-turret opt-in entryWidth and entryOffset split entry parapet colli
 
   const baseCol = deriveGothicColliders([baseDef]);
   const splitCol = deriveGothicColliders([splitDef]);
-  // Default omits entry-side split parapet; split adds 2 flank boxes.
-  assert.equal(splitCol.boxes.length, baseCol.boxes.length + 2);
+  // Default omits entry-side split parapet; split adds 2 angled octagonal flank OBBs.
+  assert.equal(splitCol.obbs.length, baseCol.obbs.length + 2);
 
-  const wallOffset = baseDef.radius * 0.96;
-  const entryFlankBoxes = splitCol.boxes.filter(
-    (b) => Math.abs((b[0] + b[1]) * 0.5 - wallOffset) < 1e-3 && b[4] === 20,
-  );
-  assert.equal(entryFlankBoxes.length, 2, 'expected 2 entry-side flank collider boxes');
-  entryFlankBoxes.sort((a, b) => a[2] - b[2]);
+  const segR = baseDef.radius * 0.96 * Math.cos(Math.PI / 8);
+  const entryFlankObbs = splitCol.obbs.slice(baseCol.obbs.length);
+  assert.equal(entryFlankObbs.length, 2, 'expected 2 entry-side octagonal flank OBBs');
+  entryFlankObbs.sort((a, b) => a[1] - b[1]);
   // Opening centered at north = 100 + 0.4 = 100.4 with width 2 -> [99.4, 101.4] clear.
-  assert.ok(Math.abs(entryFlankBoxes[0][3] - 99.4) < 1e-4, 'south flank must end at 99.4');
-  assert.ok(Math.abs(entryFlankBoxes[1][2] - 101.4) < 1e-4, 'north flank must start at 101.4');
+  for (const obb of entryFlankObbs) {
+    const [cx, cn, halfW, halfD, c, s] = obb;
+    const radialDist = Math.hypot(cx, cn - 100);
+    assert.ok(
+      radialDist <= baseDef.radius * 1.12 * Math.cos(Math.PI / 8),
+      `flank OBB center (${radialDist.toFixed(3)}) must sit inside octagonal corbel`,
+    );
+    const minN = cn - (Math.abs(s) * halfW + Math.abs(c) * halfD);
+    const maxN = cn + (Math.abs(s) * halfW + Math.abs(c) * halfD);
+    assert.ok(
+      maxN <= 99.4 + 1e-3 || minN >= 101.4 - 1e-3,
+      `flank OBB north span [${minN.toFixed(3)}, ${maxN.toFixed(3)}] must not intrude into opening [99.4, 101.4]`,
+    );
+  }
 
   const baseParts = buildSingleModuleParts(baseDef);
   const splitParts = buildSingleModuleParts(splitDef);
@@ -3869,8 +3895,8 @@ test('conical-turret opt-in entryWidth and entryOffset split entry parapet colli
     const minN = -p.box.max.z;
     const maxN = -p.box.min.z;
     return (
-      p.box.max.x > wallOffset - 0.15 &&
-      p.box.min.x < wallOffset + 0.15 &&
+      p.box.max.x > segR - 0.15 &&
+      p.box.min.x < baseDef.radius * 0.96 + 0.15 &&
       p.box.max.y > 20.35 &&
       p.box.min.y < 21.05 &&
       maxN > 99.45 &&
@@ -3958,7 +3984,7 @@ test('live shared/district.json guards all 16 turret entry flanks and switchback
   const probeWaist = (px, pn, floorY) => {
     const yMin = floorY + 0.35;
     const yMax = floorY + 1.05;
-    const hasCol = derived.boxes.some(
+    const hasBoxCol = derived.boxes.some(
       (b) =>
         b[0] - tol <= px &&
         px <= b[1] + tol &&
@@ -3967,6 +3993,15 @@ test('live shared/district.json guards all 16 turret entry flanks and switchback
         b[4] <= yMax &&
         b[5] >= yMin,
     );
+    const hasObbCol = derived.obbs.some((o) => {
+      if (o[6] > yMax || o[7] < yMin) return false;
+      const dx = px - o[0];
+      const dn = pn - o[1];
+      const lx = dx * o[4] + dn * o[5];
+      const ln = -dx * o[5] + dn * o[4];
+      return Math.abs(lx) <= o[2] + tol && Math.abs(ln) <= o[3] + tol;
+    });
+    const hasCol = hasBoxCol || hasObbCol;
     const hasVis = allParts.some(
       (p) =>
         p.box.min.x - tol <= px &&
@@ -3979,87 +4014,87 @@ test('live shared/district.json guards all 16 turret entry flanks and switchback
     return { hasCol, hasVis };
   };
 
-  // 16 guarded edges: 8 turret entry flanks + 8 elevated switchback bottom-landing outer edges.
+  // 16 guarded edges: 8 octagonal turret entry flanks + 8 elevated switchback bottom-landing outer edges.
   const guardedEdges = [
-    // 8 turret entry flanks (south and north of each 2.00 m opening)
+    // 8 octagonal turret entry flanks (south and north of each 2.00 m opening)
     {
       label: 'gothic-turret-sw south flank',
-      px: -15.728,
-      pn: 545.2,
+      px: -16.334,
+      pn: 545.538,
       floorY: 32.9,
-      fromX: -16.4,
-      fromN: 545.2,
-      toX: -15.0,
+      fromX: -17.0,
+      fromN: 545.8,
+      toX: -15.6,
       toN: 545.2,
     },
     {
       label: 'gothic-turret-sw north flank',
-      px: -15.728,
-      pn: 549.2,
+      px: -16.499,
+      pn: 548.862,
       floorY: 32.9,
-      fromX: -16.4,
-      fromN: 549.2,
-      toX: -15.0,
+      fromX: -17.1,
+      fromN: 548.5,
+      toX: -15.8,
       toN: 549.2,
     },
     {
       label: 'gothic-turret-se south flank',
-      px: 15.728,
-      pn: 545.2,
+      px: 16.334,
+      pn: 545.538,
       floorY: 32.9,
-      fromX: 16.4,
-      fromN: 545.2,
-      toX: 15.0,
+      fromX: 17.0,
+      fromN: 545.8,
+      toX: 15.6,
       toN: 545.2,
     },
     {
       label: 'gothic-turret-se north flank',
-      px: 15.728,
-      pn: 549.2,
+      px: 16.499,
+      pn: 548.862,
       floorY: 32.9,
-      fromX: 16.4,
-      fromN: 549.2,
-      toX: 15.0,
+      fromX: 17.1,
+      fromN: 548.5,
+      toX: 15.8,
       toN: 549.2,
     },
     {
       label: 'gothic-turret-nw south flank',
-      px: -15.536,
-      pn: 611.8,
+      px: -16.05,
+      pn: 612.14,
       floorY: 35.4,
-      fromX: -16.3,
-      fromN: 611.8,
-      toX: -14.8,
+      fromX: -16.8,
+      fromN: 612.4,
+      toX: -15.3,
       toN: 611.8,
     },
     {
       label: 'gothic-turret-nw north flank',
-      px: -15.536,
-      pn: 616.0,
+      px: -16.456,
+      pn: 615.6,
       floorY: 35.4,
-      fromX: -16.3,
-      fromN: 616.0,
-      toX: -14.8,
+      fromX: -17.1,
+      fromN: 615.3,
+      toX: -15.8,
       toN: 616.0,
     },
     {
       label: 'gothic-turret-ne south flank',
-      px: 15.536,
-      pn: 611.8,
+      px: 16.05,
+      pn: 612.14,
       floorY: 35.4,
-      fromX: 16.3,
-      fromN: 611.8,
-      toX: 14.8,
+      fromX: 16.8,
+      fromN: 612.4,
+      toX: 15.3,
       toN: 611.8,
     },
     {
       label: 'gothic-turret-ne north flank',
-      px: 15.536,
-      pn: 616.0,
+      px: 16.456,
+      pn: 615.6,
       floorY: 35.4,
-      fromX: 16.3,
-      fromN: 616.0,
-      toX: 14.8,
+      fromX: 17.1,
+      fromN: 615.3,
+      toX: 15.8,
       toN: 616.0,
     },
     // 8 elevated switchback bottom-landing outer edges
@@ -4232,5 +4267,105 @@ test('live shared/district.json guards all 16 turret entry flanks and switchback
     const sf = serverNav.moveFloor(t.fromX, t.fromN, t.toX, t.toN, t.floorY);
     assert.ok(cf !== undefined, `client must allow unobstructed step across ${t.label}`);
     assert.equal(cf, sf, `client/server moveFloor parity on ${t.label}`);
+  }
+});
+
+test('live shared/district.json unlocked turrets enforce octagonal diagonal corner containment, zero battlement clipping, and OBB/quad parity', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const clientNav = createNavigation(district);
+  const turrets = district.gothicModules.filter(
+    (m) => m.kind === 'conical-turret' && m.walkableDeck !== false,
+  );
+  assert.equal(turrets.length, 4, 'expected 4 unlocked Gothic corner turrets');
+
+  const octDist = (lx, ln) => {
+    let maxD = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      const a = ((i + 0.5) * Math.PI * 2) / 8;
+      const proj = lx * Math.sin(a) + ln * Math.cos(a);
+      if (proj > maxD) maxD = proj;
+    }
+    return maxD;
+  };
+
+  for (const turret of turrets) {
+    const deckY = turret.floor + turret.shaftHeight;
+    const ringR = turret.radius * 0.96;
+    const segR = ringR * Math.cos(Math.PI / 8);
+    const innerApothem = segR - GOTHIC_CLEARANCE.PARAPET_THICKNESS * 0.5;
+    const corbelApothem = turret.radius * 1.12 * Math.cos(Math.PI / 8);
+    const sign = turret.entrySide === 'east' ? 1 : -1;
+    const openStart = turret.entryOffset - turret.entryWidth * 0.5;
+    const openEnd = turret.entryOffset + turret.entryWidth * 0.5;
+
+    // 1. OBB & quad collider structure parity per turret.
+    const single = deriveGothicColliders([turret]);
+    assert.equal(single.quads.length, 4, `${turret.id}: expected 4 octagonal deck quads`);
+    assert.equal(single.walks.length, 1, `${turret.id}: expected 1 doorway threshold walk strip`);
+    assert.equal(
+      single.obbs.length,
+      8,
+      `${turret.id}: expected 6 non-entry breastwork + 2 clipped entry-flank OBBs`,
+    );
+
+    // 2. 0.25 m walk-surface grid: 0 clipping standable points and 0 off-flat-deck points.
+    let clippingCount = 0;
+    let offDeckCount = 0;
+    for (let lx = -turret.radius - 0.5; lx <= turret.radius + 0.5; lx += 0.25) {
+      for (let ln = -turret.radius - 0.5; ln <= turret.radius + 0.5; ln += 0.25) {
+        const wx = turret.x + lx;
+        const wn = turret.north + ln;
+        if (!clientNav.canStand(wx, wn, deckY)) continue;
+        const f = clientNav.floorAt(wx, wn, deckY);
+        if (f === undefined || Math.abs(f - deckY) > 0.05) continue;
+        // Exclude points already on the connecting staircase landing outside the turret radius.
+        if (lx * sign >= turret.radius - 1e-6 && ln >= openStart - 0.05 && ln <= openEnd + 0.05) {
+          continue;
+        }
+        const od = octDist(lx, ln);
+        if (od > corbelApothem) offDeckCount++;
+        const inDoorway = lx * sign > 0 && ln >= openStart && ln <= openEnd;
+        if (od > innerApothem && !inDoorway) clippingCount++;
+      }
+    }
+    assert.equal(clippingCount, 0, `${turret.id}: expected 0 battlement-clipping standable points`);
+    assert.equal(offDeckCount, 0, `${turret.id}: expected 0 off-flat-deck standable points`);
+
+    // 3. resolveSlidingStep cannot push a player through any octagonal battlement or diagonal corner.
+    for (let k = 0; k < 16; k++) {
+      const ang = (k * Math.PI * 2) / 16;
+      const clientStep = resolveSlidingStep(
+        turret.x,
+        turret.north,
+        deckY,
+        ang,
+        6.0,
+        clientNav.moveFloor,
+      );
+      const serverStep = resolveSlidingStep(
+        turret.x,
+        turret.north,
+        deckY,
+        ang,
+        6.0,
+        serverNav.moveFloor,
+      );
+      if (!clientStep) {
+        assert.equal(serverStep, null, `${turret.id}: client/server sliding parity at dir ${k}`);
+        continue;
+      }
+      assert.ok(serverStep, `${turret.id}: server sliding step must match client at dir ${k}`);
+      const lx = clientStep.x - turret.x;
+      const ln = clientStep.north - turret.north;
+      const inDoorway = lx * sign > 0 && ln >= openStart && ln <= openEnd;
+      if (!inDoorway) {
+        assert.ok(
+          octDist(lx, ln) <= innerApothem + 1e-3,
+          `${turret.id}: resolveSlidingStep dir ${k} breached octagonal battlement (octDist=${octDist(lx, ln).toFixed(3)} > ${innerApothem.toFixed(3)})`,
+        );
+      }
+    }
   }
 });

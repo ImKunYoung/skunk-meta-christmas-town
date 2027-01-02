@@ -7,6 +7,7 @@ import {
   positiveOr,
   pushLocalBox,
   pushLocalWalkSurface,
+  pushRotatedBox,
   pushSplitPerimeterWall,
   regionNameFor,
   toWorldXN,
@@ -129,6 +130,251 @@ function pushTowerDeckAndParapets(
   }
 }
 
+const OCT_SEGMENTS = 8;
+const OCT_HALF_ANGLE = Math.PI / OCT_SEGMENTS;
+const OCT_COS_HALF = Math.cos(OCT_HALF_ANGLE);
+const OCT_SIN_HALF = Math.sin(OCT_HALF_ANGLE);
+const OCT_TAN_HALF = Math.tan(OCT_HALF_ANGLE);
+const OCT_PLAYER_RADIUS = 0.32;
+
+function getOctagonalEntryIndex(entrySide) {
+  if (entrySide === 'south') return 0;
+  if (entrySide === 'east') return 2;
+  if (entrySide === 'north') return 4;
+  if (entrySide === 'west') return 6;
+  return null;
+}
+
+function collectOctagonalEntryFlanks(entryIdx, axis, ringR, entryWidth, entryOffset, wallT) {
+  const edgeLen = 2 * ringR * OCT_SIN_HALF;
+  const openStart = entryOffset - entryWidth * 0.5;
+  const openEnd = entryOffset + entryWidth * 0.5;
+  const merlonExt = 0.09 / edgeLen;
+  const jambInset = (wallT * 0.5 * OCT_TAN_HALF) / edgeLen;
+  const prevEdge = (entryIdx + OCT_SEGMENTS - 1) % OCT_SEGMENTS;
+  const flanks = [];
+
+  for (const edgeIdx of [prevEdge, entryIdx]) {
+    const aAngle = (edgeIdx * Math.PI * 2) / OCT_SEGMENTS;
+    const bAngle = (((edgeIdx + 1) % OCT_SEGMENTS) * Math.PI * 2) / OCT_SEGMENTS;
+    const ax = Math.sin(aAngle) * ringR;
+    const an = -Math.cos(aAngle) * ringR;
+    const bx = Math.sin(bAngle) * ringR;
+    const bn = -Math.cos(bAngle) * ringR;
+    const uA = axis === 'x' ? ax : an;
+    const uB = axis === 'x' ? bx : bn;
+    const tA = (openStart - uA) / (uB - uA);
+    const tB = (openEnd - uA) / (uB - uA);
+    const tOpen0 = Math.min(tA, tB);
+    const tOpen1 = Math.max(tA, tB);
+
+    const parts = [
+      [0, Math.min(1, tOpen0), false, tOpen0 > 0 && tOpen0 < 1],
+      [Math.max(0, tOpen1), 1, tOpen1 > 0 && tOpen1 < 1, false],
+    ];
+    const localSegA = ((edgeIdx + 0.5) * Math.PI * 2) / OCT_SEGMENTS;
+
+    for (const [rawS0, rawS1, clipStart, clipEnd] of parts) {
+      if (rawS1 <= rawS0) continue;
+      let s0 = rawS0;
+      let s1 = rawS1;
+      if (edgeIdx === prevEdge && s0 === 0) s0 -= merlonExt;
+      if (edgeIdx === entryIdx && s1 === 1) s1 += merlonExt;
+      if (clipStart) s0 += jambInset;
+      if (clipEnd) s1 -= jambInset;
+      const segLen = (s1 - s0) * edgeLen;
+      if (segLen <= 0.1) continue;
+      const sMid = (s0 + s1) * 0.5;
+      flanks.push({
+        midLx: ax + sMid * (bx - ax),
+        midLn: an + sMid * (bn - an),
+        segLen,
+        localSegA,
+      });
+    }
+  }
+
+  return flanks;
+}
+
+function pushOctagonalTurretDeckAndParapets(
+  out,
+  region,
+  x,
+  north,
+  yaw,
+  cosY,
+  sinY,
+  radius,
+  entrySide,
+  entryWidth,
+  entryOffset,
+  wallT,
+  deckFloor,
+  parapetH,
+) {
+  const ringR = radius * 0.96;
+  const segR = ringR * OCT_COS_HALF;
+  const segLen = 2 * ringR * OCT_SIN_HALF + 0.18;
+  const innerApothem = Math.max(1.0, segR - wallT * 0.5);
+  const corbelApothem = radius * 1.12 * OCT_COS_HALF;
+  const parapetTop = deckFloor + parapetH;
+  const entryIdx = getOctagonalEntryIndex(entrySide);
+
+  // Decompose the regular inner octagon exactly into 4 inscribed rectangles.
+  const rectHalfW = innerApothem * OCT_TAN_HALF;
+  for (let k = 0; k < 4; k++) {
+    const angle = yaw + ((k + 0.5) * Math.PI * 2) / OCT_SEGMENTS;
+    pushLocalWalkSurface(
+      out.walks,
+      out.quads,
+      region,
+      x,
+      north,
+      Math.cos(angle),
+      Math.sin(angle),
+      -rectHalfW,
+      rectHalfW,
+      -innerApothem,
+      innerApothem,
+      deckFloor,
+    );
+  }
+
+  // Doorway threshold walk surface bridging the octagonal deck to the stair landing.
+  if (entryIdx !== null) {
+    const octHalfEdge = ringR * Math.SQRT1_2;
+    const maxCorbelSpan = (corbelApothem - ringR * OCT_COS_HALF) / OCT_SIN_HALF + OCT_PLAYER_RADIUS;
+    let threshStart;
+    let threshEnd;
+    if (entryWidth > 0) {
+      const openStart = Math.max(-octHalfEdge, entryOffset - entryWidth * 0.5);
+      const openEnd = Math.min(octHalfEdge, entryOffset + entryWidth * 0.5);
+      threshStart = Math.max(openStart, -maxCorbelSpan);
+      threshEnd = Math.min(openEnd, maxCorbelSpan);
+    } else {
+      const threshHalf = Math.min(octHalfEdge, maxCorbelSpan);
+      threshStart = -threshHalf;
+      threshEnd = threshHalf;
+    }
+
+    const innerStart = innerApothem * 0.5;
+    if (threshEnd > threshStart) {
+      if (entrySide === 'east') {
+        pushLocalWalkSurface(
+          out.walks,
+          out.quads,
+          region,
+          x,
+          north,
+          cosY,
+          sinY,
+          innerStart,
+          radius,
+          threshStart,
+          threshEnd,
+          deckFloor,
+        );
+      } else if (entrySide === 'west') {
+        pushLocalWalkSurface(
+          out.walks,
+          out.quads,
+          region,
+          x,
+          north,
+          cosY,
+          sinY,
+          -radius,
+          -innerStart,
+          threshStart,
+          threshEnd,
+          deckFloor,
+        );
+      } else if (entrySide === 'north') {
+        pushLocalWalkSurface(
+          out.walks,
+          out.quads,
+          region,
+          x,
+          north,
+          cosY,
+          sinY,
+          threshStart,
+          threshEnd,
+          innerStart,
+          radius,
+          deckFloor,
+        );
+      } else if (entrySide === 'south') {
+        pushLocalWalkSurface(
+          out.walks,
+          out.quads,
+          region,
+          x,
+          north,
+          cosY,
+          sinY,
+          threshStart,
+          threshEnd,
+          -radius,
+          -innerStart,
+          deckFloor,
+        );
+      }
+    }
+  }
+
+  // Oriented perimeter wall colliders along the non-entry octagonal breastwork faces at segR.
+  const prevEntryEdge = entryIdx !== null ? (entryIdx + OCT_SEGMENTS - 1) % OCT_SEGMENTS : -1;
+  for (let i = 0; i < OCT_SEGMENTS; i++) {
+    if (entryIdx !== null && (i === entryIdx || i === prevEntryEdge)) continue;
+    const segA = yaw + ((i + 0.5) * Math.PI * 2) / OCT_SEGMENTS;
+    const bx = x + Math.sin(segA) * segR;
+    const bn = north - Math.cos(segA) * segR;
+    pushRotatedBox(
+      out.boxes,
+      out.obbs,
+      bx,
+      bn,
+      segLen * 0.5,
+      wallT * 0.5,
+      Math.cos(segA),
+      Math.sin(segA),
+      deckFloor,
+      parapetTop,
+    );
+  }
+
+  // Clipped entry-flank wall colliders along the two entry-adjacent octagonal edges.
+  if (entryIdx !== null && entryWidth > 0) {
+    const axis = entrySide === 'north' || entrySide === 'south' ? 'x' : 'n';
+    const flanks = collectOctagonalEntryFlanks(
+      entryIdx,
+      axis,
+      ringR,
+      entryWidth,
+      entryOffset,
+      wallT,
+    );
+    for (const flank of flanks) {
+      const [wx, wn] = toWorldXN(x, north, cosY, sinY, flank.midLx, flank.midLn);
+      const segA = yaw + flank.localSegA;
+      pushRotatedBox(
+        out.boxes,
+        out.obbs,
+        wx,
+        wn,
+        flank.segLen * 0.5,
+        wallT * 0.5,
+        Math.cos(segA),
+        Math.sin(segA),
+        deckFloor,
+        parapetTop,
+      );
+    }
+  }
+}
+
 function deriveConicalTurret(def, out) {
   const x = finiteOr(def.x, 0);
   const north = finiteOr(def.north, 0);
@@ -144,73 +390,31 @@ function deriveConicalTurret(def, out) {
   // players standing on deckFloor are not blocked by the shaft beneath them).
   out.circles.push([x, north, radius * 1.04, floor, deckFloor]);
 
-  // Optional elevated walkable tower observation deck + perimeter battlements.
+  // Optional elevated walkable tower observation deck + octagonal perimeter battlements.
   if (def.walkableDeck !== false && radius >= 1.8) {
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
     const wallT = GOTHIC_CLEARANCE.PARAPET_THICKNESS;
-    const wallOffset = radius * 0.96;
-    const innerHalf = Math.max(1.0, wallOffset - wallT * 0.5);
-    const parapetHalfSpan = wallOffset + wallT * 0.5;
     const entrySide = def.entrySide ?? 'south';
     const entryWidth = Math.max(0, finiteOr(def.entryWidth, 0));
     const entryOffset = finiteOr(def.entryOffset, 0);
 
-    pushTowerDeckAndParapets(
+    pushOctagonalTurretDeckAndParapets(
       out,
       region,
       x,
       north,
+      yaw,
       cosY,
       sinY,
-      entrySide,
       radius,
-      innerHalf,
-      wallOffset,
-      parapetHalfSpan,
+      entrySide,
+      entryWidth,
+      entryOffset,
       wallT,
       deckFloor,
       parapetH,
     );
-
-    if (entryWidth > 0) {
-      const parapetTop = deckFloor + parapetH;
-      if (entrySide === 'north' || entrySide === 'south') {
-        pushSplitPerimeterWall(
-          out,
-          x,
-          north,
-          cosY,
-          sinY,
-          'x',
-          entrySide === 'north' ? wallOffset : -wallOffset,
-          parapetHalfSpan,
-          entryWidth,
-          wallT,
-          deckFloor,
-          parapetTop,
-          0.4,
-          entryOffset,
-        );
-      } else if (entrySide === 'east' || entrySide === 'west') {
-        pushSplitPerimeterWall(
-          out,
-          x,
-          north,
-          cosY,
-          sinY,
-          'n',
-          entrySide === 'east' ? wallOffset : -wallOffset,
-          parapetHalfSpan,
-          entryWidth,
-          wallT,
-          deckFloor,
-          parapetTop,
-          0.4,
-          entryOffset,
-        );
-      }
-    }
 
     // Four iron canopy corner posts matching buildConicalTurret visual posts.
     const postCoord = radius * 0.86 * 0.7;
