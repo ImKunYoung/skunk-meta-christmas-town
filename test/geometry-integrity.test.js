@@ -11,7 +11,10 @@ import {
 } from '../shared/overlay-colliders.js';
 import { clearWizardingGatewayCorridor } from '../src/city-batching.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
-import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
+import {
+  buildGothicCastleModules,
+  createGothicCastleRegistry,
+} from '../src/gothic-castle-modules.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { createGroundRing } from '../src/ground-ring.js';
 import { createVoiceRangeHalo } from '../src/voice-range-halo.js';
@@ -395,6 +398,74 @@ test('Gothic castle and Wizarding village modules pass finite vertex, degenerate
     } finally {
       built.dispose();
     }
+  }
+});
+
+test('Gothic castle far-LOD silhouettes have zero degenerate triangles, zero cross-chunk coplanar pairs, and cover all 35 modules', () => {
+  const scene = new THREE.Scene();
+  const built = buildGothicCastleModules(scene, district.gothicModules);
+  try {
+    const farMeshes = extractBatchedGroupMeshes(built.group, {
+      label: 'gothic-castle-modules-far',
+      lod: 'far',
+      groupByChunk: true,
+    });
+    const farAudit = auditTriangleMeshesCoplanar(farMeshes, {
+      normalDotThreshold: 0.99,
+      planeTolerance: 0.004,
+      minOverlapArea: 0.05,
+    });
+    assert.ok(
+      farAudit.totalTriangles > 0,
+      `expected non-empty Gothic far-LOD geometry, got ${farAudit.totalTriangles} triangles`,
+    );
+    assert.equal(
+      farAudit.nonFiniteTriangles.length,
+      0,
+      `gothic-castle-modules-far has non-finite triangles: ${JSON.stringify(farAudit.nonFiniteTriangles)}`,
+    );
+    assert.equal(
+      farAudit.degenerateTriangles.length,
+      0,
+      `gothic-castle-modules-far has degenerate triangles: ${JSON.stringify(farAudit.degenerateTriangles)}`,
+    );
+    assert.equal(
+      farAudit.coplanarDiffMaterialPairCount,
+      0,
+      `gothic-castle-modules-far has ${farAudit.coplanarDiffMaterialPairCount} cross-chunk/material coplanar pairs: ${JSON.stringify(farAudit.coplanarDiffMaterialFaces.slice(0, 5))}`,
+    );
+  } finally {
+    built.dispose();
+  }
+
+  const registry = createGothicCastleRegistry();
+  const geoPool = new Map();
+  const matPool = new Map();
+  const geometries = {
+    get(key, factory) {
+      if (!geoPool.has(key)) geoPool.set(key, factory());
+      return geoPool.get(key);
+    },
+  };
+  const materials = {
+    get(key, opts) {
+      if (!matPool.has(key)) matPool.set(key, new THREE.MeshStandardMaterial(opts));
+      return matPool.get(key);
+    },
+  };
+  try {
+    for (const def of district.gothicModules) {
+      const builder = registry.get(def.kind);
+      assert.ok(builder, `missing builder for gothic module kind "${def.kind}"`);
+      const result = builder(def, { geometries, materials });
+      assert.ok(
+        Array.isArray(result.farInstances) && result.farInstances.length > 0,
+        `expected non-empty farInstances for ${def.id} (${def.kind})`,
+      );
+    }
+  } finally {
+    for (const geo of geoPool.values()) geo.dispose();
+    for (const mat of matPool.values()) mat.dispose();
   }
 });
 

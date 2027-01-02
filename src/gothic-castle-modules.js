@@ -771,13 +771,14 @@ function buildRibbedCorridor(def, { geometries, materials }) {
       );
     }
     if (def.openArcade) {
-      const colH = springY - floor;
+      const colBaseY = floor + wallH;
+      const colH = Math.max(0.1, springY - colBaseY);
       const colW = 0.44;
       for (let i = 0; i <= bayCount; i++) {
         const colLn = -halfL + colInset + (i / bayCount) * (length - colInset * 2);
         for (const side of [-1, 1]) {
           const [px, pz] = toWorldXZ(side * (halfW + wallThickness * 0.25), colLn);
-          far.pushBox([px, floor + colH * 0.5, pz], [colW, colH, colW], stoneMat, {
+          far.pushBox([px, colBaseY + colH * 0.5, pz], [colW, colH, colW], stoneMat, {
             rotation: [0, yaw, 0],
           });
         }
@@ -1745,6 +1746,8 @@ function buildGothicStaircase(def, { geometries, materials }) {
   const hasPierBase = typeof def.pierBase === 'number' && Number.isFinite(def.pierBase);
   const basePierW = Math.min(0.44, railThickness + 0.16);
   const groundedPierW = Math.max(basePierW, 0.68);
+  let bottomPierSpec = null;
+  let topPierSpec = null;
   if (bottomLandingDepth > 0) {
     const [bx, bz] = toWorldXZ(0, -halfRun - bottomLandingDepth * 0.5);
     collector.pushBox(
@@ -1768,6 +1771,12 @@ function buildGothicStaircase(def, { geometries, materials }) {
       const bottomPierH = floor + deckOffset - 0.32 - bottomPierBase;
       const bottomFootH = Math.min(1.8, bottomPierH * 0.5);
       const bottomPierLn = -halfRun - bottomLandingDepth + bottomGroundedPierD * 0.5;
+      bottomPierSpec = {
+        baseY: bottomPierBase,
+        height: bottomPierH,
+        depth: bottomGroundedPierD,
+        ln: bottomPierLn,
+      };
       for (const side of [-1, 1]) {
         const [px, pz] = toWorldXZ(side * (halfW + railThickness * 0.5), bottomPierLn);
         collector.pushBox(
@@ -1809,6 +1818,14 @@ function buildGothicStaircase(def, { geometries, materials }) {
       const pierD = isTopGrounded ? topGroundedPierD : topBasePierD;
       const pierLn = halfRun + topLandingDepth - pierD * 0.5;
       const footH = isTopGrounded ? Math.min(1.8, pierH * 0.5) : 0;
+      if (isTopGrounded) {
+        topPierSpec = {
+          baseY: topPierBase,
+          height: pierH,
+          depth: pierD,
+          ln: pierLn,
+        };
+      }
       for (const side of [-1, 1]) {
         const [px, pz] = toWorldXZ(side * (halfW + railThickness * 0.5), pierLn);
         const stonePierMinY = isTopGrounded ? topPierBase + 0.01 : topPierBase;
@@ -2067,11 +2084,67 @@ function buildGothicStaircase(def, { geometries, materials }) {
     }
   }
 
-  return {
+  const out = {
     id: def.id ?? 'gothic-staircase',
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
+  if (def.farLod !== false) {
+    const far = createInstanceCollector(boxGeo);
+    const totalW = width + railThickness * 2;
+    const rampThick = Math.max(0.32, treadThick);
+    const [rx, rz] = toWorldXZ(0, 0);
+    far.pushBox([rx, midY - rampThick * 0.5, rz], [totalW, rampThick, slopeLen], stoneMat, {
+      rotation: [pitch, yaw, 0],
+      order: 'YXZ',
+    });
+    if (bottomLandingDepth > 0) {
+      const [bx, bz] = toWorldXZ(0, -halfRun - bottomLandingDepth * 0.5);
+      far.pushBox(
+        [bx, floor + deckOffset - 0.16, bz],
+        [totalW, 0.32, bottomLandingDepth],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+      if (bottomPierSpec) {
+        const [px, pz] = toWorldXZ(0, bottomPierSpec.ln);
+        far.pushBox(
+          [px, bottomPierSpec.baseY + bottomPierSpec.height * 0.5, pz],
+          [Math.max(groundedPierW, width * 0.72), bottomPierSpec.height, bottomPierSpec.depth],
+          stoneMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
+      }
+    }
+    if (topLandingDepth > 0) {
+      const [tx, tz] = toWorldXZ(0, halfRun + topLandingDepth * 0.5);
+      far.pushBox(
+        [tx, topFloor + deckOffset - 0.16, tz],
+        [totalW, 0.32, topLandingDepth],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+      if (topPierSpec) {
+        const [px, pz] = toWorldXZ(0, topPierSpec.ln);
+        far.pushBox(
+          [px, topPierSpec.baseY + topPierSpec.height * 0.5, pz],
+          [Math.max(groundedPierW, width * 0.72), topPierSpec.height, topPierSpec.depth],
+          stoneMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
+      }
+    }
+    out.farInstances = far.instances;
+  }
+  return out;
 }
 
 function buildGothicBalcony(def, { geometries, materials }) {
@@ -2229,11 +2302,39 @@ function buildGothicBalcony(def, { geometries, materials }) {
     });
   }
 
-  return {
+  const out = {
     id: def.id ?? 'gothic-balcony',
     instances: collector.instances,
     instanceCount: collector.instances.length,
   };
+  if (def.farLod !== false) {
+    const far = createInstanceCollector(boxGeo);
+    far.pushBox(
+      [x, floor + deckOffset - slabThick * 0.5, z],
+      [width + railThickness * 2, slabThick, depth + railThickness],
+      stoneMat,
+      { rotation: [0, yaw, 0] },
+    );
+    const farParapetH = Math.max(0.1, railHeight - deckOffset);
+    far.pushBox(
+      [fx, floor + deckOffset + farParapetH * 0.5, fz],
+      [width + railThickness * 2, farParapetH, railThickness],
+      slateMat,
+      { rotation: [0, yaw, 0] },
+    );
+    if (pierBase !== null) {
+      const farPierTopY = floor - 0.36;
+      const farPierH = farPierTopY - pierBase;
+      const pierW = width * 0.82;
+      const pierD = Math.min(1.0, depth * 0.38);
+      const [px, pz] = toWorldXZ(0, -halfD + pierD * 0.5);
+      far.pushBox([px, pierBase + farPierH * 0.5, pz], [pierW, farPierH, pierD], stoneMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
+    out.farInstances = far.instances;
+  }
+  return out;
 }
 
 function buildArchedViaduct(def, { geometries, materials }) {
