@@ -24,9 +24,12 @@ import {
   createPrivateMeetingRuntime,
 } from '../src/hud-meeting-runtime.js';
 import {
+  clampScreenViewport,
   clientPointToVideoNormalized,
+  computeAnchoredScreenViewport,
   computeVideoContentRect,
   createScreenAnnotationStore,
+  formatScreenVideoTransform,
   renderScreenAnnotationCanvas,
   renderScreenPointersLayer,
 } from '../src/meeting-screen-annotation.js';
@@ -3007,4 +3010,578 @@ test('fullscreen screen toolbar markup and CSS use shared reflow primitives for 
     /@media\s*\(max-width:\s*480px\)\s*\{[\s\S]*\.meeting-screen-fs-divider\s*\{\s*display:\s*none;/,
     'Expected @media (max-width: 480px) rule hiding decorative .meeting-screen-fs-divider',
   );
+});
+
+test('clampScreenViewport and computeAnchoredScreenViewport clamp zoom/pan bounds and preserve cursor anchor', () => {
+  // 1. Zoom clamps to [1, 4] and resets pan to (0, 0) at 1x
+  assert.deepEqual(clampScreenViewport({ zoom: 0.5, panX: 50, panY: -40 }, 800, 450, 1920, 1080), {
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+  });
+  assert.deepEqual(
+    clampScreenViewport({ zoom: 6, panX: 9999, panY: -9999 }, 800, 450, 1920, 1080),
+    {
+      zoom: 4,
+      panX: 1200,
+      panY: -675,
+    },
+  );
+
+  // 2. 16:9 video in 800x450 stage at 2x -> scaled size 1600x900 -> maxPanX=400, maxPanY=225
+  assert.deepEqual(clampScreenViewport({ zoom: 2, panX: 500, panY: -300 }, 800, 450, 1920, 1080), {
+    zoom: 2,
+    panX: 400,
+    panY: -225,
+  });
+
+  // 3. Pillarboxed 4:3 video in 1920x1080 stage -> base 1440x1080.
+  // At 1.25x, scaled width is 1800 <= 1920 so maxPanX = 0; scaled height is 1350 -> maxPanY = 135.
+  assert.deepEqual(
+    clampScreenViewport({ zoom: 1.25, panX: 200, panY: 200 }, 1920, 1080, 1200, 900),
+    { zoom: 1.25, panX: 0, panY: 135 },
+  );
+
+  // 4. Cursor-anchored zoom from 1x to 2x at (600, 112.5) on 800x450 stage (normalized 0.75, 0.25)
+  const anchored = computeAnchoredScreenViewport(
+    { zoom: 1, panX: 0, panY: 0 },
+    2,
+    600,
+    112.5,
+    800,
+    450,
+    1920,
+    1080,
+  );
+  assert.deepEqual(anchored, { zoom: 2, panX: -200, panY: 112.5 });
+  // The video point under (600, 112.5) must still map to normalized (0.75, 0.25) after zoom
+  const stageRect = { left: 100, top: 50, width: 800, height: 450 };
+  assert.deepEqual(
+    clientPointToVideoNormalized(100 + 600, 50 + 112.5, stageRect, 1920, 1080, {
+      viewport: anchored,
+    }),
+    { x: 0.75, y: 0.25 },
+  );
+
+  // 5. Transform string formatting
+  assert.equal(formatScreenVideoTransform({ zoom: 1, panX: 0, panY: 0 }), '');
+  assert.equal(
+    formatScreenVideoTransform({ zoom: 2, panX: -200, panY: 112.5 }),
+    'translate3d(-200px, 112.5px, 0) scale(2)',
+  );
+});
+
+test('computeVideoContentRect, clientPointToVideoNormalized, renderScreenAnnotationCanvas, and renderScreenPointersLayer project accurately at 200% and 400% zoom', () => {
+  const stageRect = { left: 0, top: 0, width: 800, height: 450 };
+  const vp2x = { zoom: 2, panX: -200, panY: 100 };
+  const rect2x = computeVideoContentRect(800, 450, 1920, 1080, vp2x);
+  assert.deepEqual(rect2x, { left: -600, top: -125, width: 1600, height: 900 });
+
+  // Normalized point (0.5, 0.5) is at stage x = -600 + 800 = 200, y = -125 + 450 = 325
+  assert.deepEqual(
+    clientPointToVideoNormalized(200, 325, stageRect, 1920, 1080, { viewport: vp2x }),
+    { x: 0.5, y: 0.5 },
+  );
+
+  // At 400% zoom panned to top-left edge (panX = +1200, panY = +675 -> left=0, top=0, width=3200, height=1800)
+  const vp4x = { zoom: 4, panX: 1200, panY: 675 };
+  assert.deepEqual(
+    clientPointToVideoNormalized(400, 225, stageRect, 1920, 1080, { viewport: vp4x }),
+    { x: 0.125, y: 0.125 },
+  );
+
+  // Canvas backing store stays bounded to visible stage * DPR at 400% zoom while projecting stroke pixels accurately
+  const drawCalls = [];
+  const fakeCtx = {
+    setTransform() {},
+    clearRect() {},
+    save() {},
+    restore() {},
+    scale(sx, sy) {
+      drawCalls.push({ op: 'scale', sx, sy });
+    },
+    beginPath() {},
+    moveTo(x, y) {
+      drawCalls.push({ op: 'moveTo', x, y });
+    },
+    lineTo(x, y) {
+      drawCalls.push({ op: 'lineTo', x, y });
+    },
+    stroke() {},
+    measureText: (txt) => ({ width: txt.length * 7 }),
+    quadraticCurveTo() {},
+    closePath() {},
+    fill() {},
+    fillText() {},
+  };
+  const fakeCanvas = {
+    width: 0,
+    height: 0,
+    style: {},
+    getContext: () => fakeCtx,
+  };
+  const rect4x = computeVideoContentRect(800, 450, 1920, 1080, vp4x);
+  renderScreenAnnotationCanvas(
+    fakeCanvas,
+    [
+      {
+        id: 's1',
+        authorId: 'p1',
+        authorName: 'Maya',
+        color: '#3ce8c9',
+        width: 2.5,
+        points: [
+          [0.125, 0.125],
+          [0.25, 0.25],
+        ],
+        completedAt: null,
+      },
+    ],
+    rect4x,
+    1_000,
+    { dpr: 2, stageRect },
+  );
+  assert.equal(fakeCanvas.width, 1600, 'Canvas width must stay bounded to stageWidth * dpr');
+  assert.equal(fakeCanvas.height, 900, 'Canvas height must stay bounded to stageHeight * dpr');
+  assert.deepEqual(
+    drawCalls.find((c) => c.op === 'moveTo'),
+    { op: 'moveTo', x: 400, y: 225 },
+  );
+  assert.deepEqual(
+    drawCalls.find((c) => c.op === 'lineTo'),
+    { op: 'lineTo', x: 800, y: 450 },
+  );
+
+  // Pointers layer shows visible pointer at projected stage coordinates and hides offscreen pointer when zoomed
+  const createdNodes = [];
+  const fakeDoc = {
+    createElement(tag) {
+      const node = {
+        tagName: tag.toUpperCase(),
+        className: '',
+        dataset: {},
+        hidden: false,
+        textContent: '',
+        offsetWidth: 40,
+        children: [],
+        style: {
+          setProperty(k, v) {
+            this[k] = v;
+          },
+        },
+        appendChild(child) {
+          this.children.push(child);
+          return child;
+        },
+        remove() {},
+      };
+      createdNodes.push(node);
+      return node;
+    },
+  };
+  const fakeLayer = {
+    style: {},
+    children: [],
+    ownerDocument: fakeDoc,
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    },
+  };
+  renderScreenPointersLayer(
+    fakeLayer,
+    [
+      { authorId: 'visible', authorName: 'Maya', x: 0.125, y: 0.125, color: '#fabc45' },
+      { authorId: 'offscreen', authorName: 'Alex', x: 0.9, y: 0.9, color: '#3ce8c9' },
+    ],
+    rect4x,
+    { doc: fakeDoc, stageRect },
+  );
+  const visibleNode = fakeLayer.children.find((n) => n.dataset.authorId === 'visible');
+  const offscreenNode = fakeLayer.children.find((n) => n.dataset.authorId === 'offscreen');
+  assert.ok(visibleNode);
+  assert.ok(offscreenNode);
+  assert.equal(visibleNode.hidden, false);
+  assert.match(visibleNode.style.transform, /translate3d\(400px, 225px, 0\)/);
+  assert.equal(offscreenNode.hidden, true, 'Offscreen pointer must be hidden when zoomed in');
+});
+
+test('screen runtime tool wires zoom buttons, wheel zoom, drag-pan, Space+drag, double-click, keyboard pan, and sharer-switch reset', () => {
+  // Verify zoom markup exists in both embedded view actions and fullscreen toolbar
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-screen-zoom-out-btn"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-screen-zoom-reset-btn"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-screen-zoom-in-btn"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-screen-fs-zoom-out-btn"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-screen-fs-zoom-readout-btn"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-screen-fs-zoom-in-btn"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-screen-fs-zoom-reset-btn"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-screen-fs-status-pill"'));
+
+  const listenersMap = new Map();
+  const docListeners = new Map();
+  let stageWidth = 800;
+  let stageHeight = 450;
+  const fakeDoc = {
+    fullscreenElement: null,
+    activeElement: null,
+    body: { tagName: 'BODY' },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchEvent(type, ev = {}) {
+      for (const fn of docListeners.get(type) ?? []) fn(ev);
+    },
+  };
+
+  function makeEl(id, tagName = 'BUTTON') {
+    const attrs = new Map();
+    const listeners = new Map();
+    listenersMap.set(id, listeners);
+    return {
+      id,
+      tagName,
+      disabled: false,
+      hidden: false,
+      textContent: '',
+      dataset: {},
+      style: {
+        transform: '',
+        setProperty(k, v) {
+          this[k] = v;
+        },
+      },
+      ownerDocument: fakeDoc,
+      children: [],
+      videoWidth: 1920,
+      videoHeight: 1080,
+      srcObject: null,
+      muted: true,
+      play: () => Promise.resolve(),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: stageWidth, height: stageHeight }),
+      getContext: () => ({
+        setTransform() {},
+        clearRect() {},
+        save() {},
+        restore() {},
+        scale() {},
+        beginPath() {},
+        moveTo() {},
+        lineTo() {},
+        quadraticCurveTo() {},
+        closePath() {},
+        arc() {},
+        stroke() {},
+        fill() {},
+        fillText() {},
+        measureText: (txt) => ({ width: String(txt).length * 7 }),
+      }),
+      setPointerCapture() {},
+      releasePointerCapture() {},
+      closest: () => null,
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        for (const fn of listeners.get(type) ?? []) fn(ev);
+      },
+      querySelector: () => null,
+    };
+  }
+
+  const els = new Map();
+  const ids = [
+    ['meeting-screen-toggle', 'BUTTON'],
+    ['meeting-screen-body', 'DIV'],
+    ['meeting-screen-summary', 'SPAN'],
+    ['meeting-screen-stage', 'DIV'],
+    ['meeting-screen-video', 'VIDEO'],
+    ['meeting-screen-annotation-canvas', 'CANVAS'],
+    ['meeting-screen-pointers-layer', 'DIV'],
+    ['meeting-screen-fs-status-pill', 'DIV'],
+    ['meeting-screen-fs-status-label', 'SPAN'],
+    ['meeting-screen-fs-toolbar', 'DIV'],
+    ['meeting-screen-annotate-off', 'BUTTON'],
+    ['meeting-screen-annotate-pointer', 'BUTTON'],
+    ['meeting-screen-annotate-draw', 'BUTTON'],
+    ['meeting-screen-fs-annotate-off', 'BUTTON'],
+    ['meeting-screen-fs-annotate-pointer', 'BUTTON'],
+    ['meeting-screen-fs-annotate-draw', 'BUTTON'],
+    ['meeting-screen-zoom-out-btn', 'BUTTON'],
+    ['meeting-screen-zoom-reset-btn', 'BUTTON'],
+    ['meeting-screen-zoom-in-btn', 'BUTTON'],
+    ['meeting-screen-fs-zoom-out-btn', 'BUTTON'],
+    ['meeting-screen-fs-zoom-readout-btn', 'BUTTON'],
+    ['meeting-screen-fs-zoom-in-btn', 'BUTTON'],
+    ['meeting-screen-fs-zoom-reset-btn', 'BUTTON'],
+    ['meeting-screen-fs-exit-btn', 'BUTTON'],
+    ['meeting-screen-fullscreen-btn', 'BUTTON'],
+    ['meeting-screen-pip-btn', 'BUTTON'],
+  ];
+  for (const [id, tag] of ids) {
+    els.set(id, makeEl(id, tag));
+  }
+
+  const sentAnnotations = [];
+  const activeZone = CONSEJO;
+  let screenHud = null;
+  const fakeController = {
+    attachScreenHud(hud) {
+      screenHud = hud;
+    },
+    syncScreen() {
+      screenHud?.renderScreen(activeZone, { announce: false });
+    },
+    getPresenterLockState: () => ({ lock: null, isLockedByOther: false }),
+    getActiveZone: () => activeZone,
+    setScreenExpanded: () => {},
+  };
+
+  const origRtcDesc = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection');
+  let lastPc = null;
+  class FakePeerConnection {
+    constructor() {
+      this.connectionState = 'new';
+      this.iceConnectionState = 'new';
+      this.ontrack = null;
+      this.onicecandidate = null;
+      this.onconnectionstatechange = null;
+      lastPc = this;
+    }
+    addTransceiver() {}
+    setRemoteDescription() {
+      return Promise.resolve();
+    }
+    createAnswer() {
+      return Promise.resolve({ type: 'answer', sdp: 'v=0' });
+    }
+    setLocalDescription() {
+      return Promise.resolve();
+    }
+    addIceCandidate() {
+      return Promise.resolve();
+    }
+    close() {}
+  }
+  Object.defineProperty(globalThis, 'RTCPeerConnection', {
+    value: FakePeerConnection,
+    configurable: true,
+    writable: true,
+  });
+
+  let tool = null;
+  try {
+    tool = screenToolModule.createMeetingScreenRuntimeTool({
+      controller: fakeController,
+      getElementById: (id) => els.get(id) ?? null,
+      getActiveZone: () => activeZone,
+      getSelf: () => ({ id: 'viewer-1', name: 'Maya' }),
+      triggerMeetingScreenAction: () => true,
+      triggerMeetingScreenSignal: () => true,
+      triggerMeetingScreenAnnotation: (_spotId, payload) => {
+        sentAnnotations.push(payload);
+        return true;
+      },
+      requestAnimationFrameFn: () => null,
+      cancelAnimationFrameFn: () => {},
+      setTimeoutFn: () => 1,
+      clearTimeoutFn: () => {},
+      setIntervalFn: () => 1,
+      clearIntervalFn: () => {},
+    });
+
+    const stageEl = els.get('meeting-screen-stage');
+    const videoEl = els.get('meeting-screen-video');
+    const canvasEl = els.get('meeting-screen-annotation-canvas');
+    const zoomInBtn = els.get('meeting-screen-zoom-in-btn');
+    const zoomOutBtn = els.get('meeting-screen-zoom-out-btn');
+    const zoomResetBtn = els.get('meeting-screen-zoom-reset-btn');
+    const fsZoomInBtn = els.get('meeting-screen-fs-zoom-in-btn');
+    const fsZoomReadoutBtn = els.get('meeting-screen-fs-zoom-readout-btn');
+    const fsZoomResetBtn = els.get('meeting-screen-fs-zoom-reset-btn');
+    const fsStatusPill = els.get('meeting-screen-fs-status-pill');
+    const fsStatusLabel = els.get('meeting-screen-fs-status-label');
+    const drawBtn = els.get('meeting-screen-annotate-draw');
+
+    // 1. Before any stream is active, zoom controls stay disabled
+    fakeController.syncScreen();
+    assert.equal(zoomInBtn.disabled, true);
+    assert.equal(zoomOutBtn.disabled, true);
+    assert.equal(zoomResetBtn.disabled, true);
+    assert.equal(fsZoomInBtn.disabled, true);
+
+    // 2. Start remote screen share and deliver track -> stream becomes live
+    tool.applyPacket(
+      {
+        type: 'meeting_screen',
+        action: 'start',
+        spotId: CONSEJO.id,
+        screen: {
+          sessionId: 'sess-a',
+          presenterId: 'presenter-1',
+          presenterName: 'Alex',
+          hasAudio: false,
+          fps: 30,
+        },
+        shares: [
+          {
+            sessionId: 'sess-a',
+            presenterId: 'presenter-1',
+            presenterName: 'Alex',
+            hasAudio: false,
+            fps: 30,
+          },
+        ],
+      },
+      { allowFeedback: false },
+    );
+    tool.applyPacket({
+      type: 'meeting_screen_signal',
+      spotId: CONSEJO.id,
+      sessionId: 'sess-a',
+      fromId: 'presenter-1',
+      signalType: 'offer',
+      sdp: { type: 'offer', sdp: 'v=0' },
+    });
+    const fakeStream = { getAudioTracks: () => [], getVideoTracks: () => [{ kind: 'video' }] };
+    lastPc.ontrack?.({ streams: [fakeStream], track: { kind: 'video' } });
+    fakeController.syncScreen();
+
+    assert.equal(zoomInBtn.disabled, false);
+    assert.equal(zoomOutBtn.disabled, true);
+    assert.equal(zoomResetBtn.disabled, true);
+    assert.equal(zoomResetBtn.textContent, '100%');
+
+    // 3. Button zoom in -> 125% -> 150% -> 200%
+    for (let i = 0; i < 4; i += 1) {
+      zoomInBtn.dispatch('click');
+    }
+    assert.equal(zoomResetBtn.textContent, '200%');
+    assert.equal(zoomOutBtn.disabled, false);
+    assert.equal(zoomResetBtn.disabled, false);
+    assert.equal(stageEl.dataset.zoomed, 'true');
+    assert.equal(videoEl.style.transform, 'translate3d(0px, 0px, 0) scale(2)');
+
+    // 4. Fullscreen status pill shows Live · 200% and toolbar zoom controls activate
+    fakeDoc.fullscreenElement = stageEl;
+    fakeDoc.dispatchEvent('fullscreenchange');
+    assert.equal(fsStatusPill.hidden, false);
+    assert.equal(fsStatusLabel.textContent, 'Live · 200%');
+    assert.equal(fsZoomReadoutBtn.textContent, '200%');
+    assert.equal(fsZoomResetBtn.disabled, false);
+
+    // 5. Drag-pan when annotation mode is off clamps to bounds and toggles data-panning
+    stageEl.dispatch('pointerdown', { button: 0, pointerId: 1, clientX: 400, clientY: 225 });
+    assert.equal(stageEl.dataset.panning, 'true');
+    stageEl.dispatch('pointermove', { pointerId: 1, clientX: 900, clientY: 600 });
+    // At 2x on 800x450, maxPanX=400, maxPanY=225
+    assert.equal(videoEl.style.transform, 'translate3d(400px, 225px, 0) scale(2)');
+    stageEl.dispatch('pointerup', { pointerId: 1 });
+    assert.equal(stageEl.dataset.panning, 'false');
+
+    // 6. Drawing while zoomed to 200% (panX=400, panY=225 -> left=0, top=0, width=1600, height=900)
+    // maps client (400, 225) to normalized video (0.25, 0.25)
+    drawBtn.dispatch('click');
+    canvasEl.dispatch('pointerdown', { button: 0, pointerId: 2, clientX: 400, clientY: 225 });
+    canvasEl.dispatch('pointerup', { pointerId: 2 });
+    const strokePayload = sentAnnotations.find((a) => a.action === 'stroke');
+    assert.ok(strokePayload);
+    assert.deepEqual(strokePayload.stroke.points[0], [0.25, 0.25]);
+
+    // 7. Middle-mouse drag while in Draw mode pans without starting a new stroke
+    const strokesBeforePan = sentAnnotations.filter((a) => a.action === 'stroke').length;
+    canvasEl.dispatch('pointerdown', { button: 1, pointerId: 3, clientX: 400, clientY: 225 });
+    assert.equal(stageEl.dataset.panning, 'true');
+    canvasEl.dispatch('pointermove', { pointerId: 3, clientX: 300, clientY: 175 });
+    canvasEl.dispatch('pointerup', { pointerId: 3 });
+    assert.equal(stageEl.dataset.panning, 'false');
+    assert.equal(videoEl.style.transform, 'translate3d(300px, 175px, 0) scale(2)');
+    assert.equal(sentAnnotations.filter((a) => a.action === 'stroke').length, strokesBeforePan);
+
+    // 8. Space+drag while in Draw mode also pans without starting a stroke
+    stageEl.dispatch('keydown', { key: ' ', target: stageEl });
+    assert.equal(stageEl.dataset.spacePan, 'true');
+    canvasEl.dispatch('pointerdown', { button: 0, pointerId: 4, clientX: 300, clientY: 200 });
+    canvasEl.dispatch('pointermove', { pointerId: 4, clientX: 250, clientY: 200 });
+    canvasEl.dispatch('pointerup', { pointerId: 4 });
+    stageEl.dispatch('keyup', { key: ' ', target: stageEl });
+    assert.equal(videoEl.style.transform, 'translate3d(250px, 175px, 0) scale(2)');
+    assert.equal(sentAnnotations.filter((a) => a.action === 'stroke').length, strokesBeforePan);
+
+    // 9. Keyboard zoom (0 reset, + zoom in, ArrowRight pan, Tab ignored)
+    els.get('meeting-screen-annotate-off').dispatch('click');
+    let prevented = false;
+    stageEl.dispatch('keydown', {
+      key: '0',
+      target: stageEl,
+      preventDefault() {
+        prevented = true;
+      },
+      stopPropagation() {},
+    });
+    assert.equal(prevented, true);
+    assert.equal(zoomResetBtn.textContent, '100%');
+    assert.equal(videoEl.style.transform, '');
+
+    // Double-click toggles 1x -> 2x anchored at click point (600, 112.5)
+    stageEl.dispatch('dblclick', { clientX: 600, clientY: 112.5 });
+    assert.equal(zoomResetBtn.textContent, '200%');
+    assert.equal(videoEl.style.transform, 'translate3d(-200px, 112.5px, 0) scale(2)');
+
+    // ArrowRight shifts view right (panX decreases by 60)
+    stageEl.dispatch('keydown', { key: 'ArrowRight', target: stageEl });
+    assert.equal(videoEl.style.transform, 'translate3d(-260px, 112.5px, 0) scale(2)');
+
+    // Wheel zoom prevents default and scales up
+    let wheelPrevented = false;
+    stageEl.dispatch('wheel', {
+      deltaY: -120,
+      clientX: 400,
+      clientY: 225,
+      preventDefault() {
+        wheelPrevented = true;
+      },
+      stopPropagation() {},
+    });
+    assert.equal(wheelPrevented, true);
+    assert.ok(Number.parseInt(zoomResetBtn.textContent, 10) > 200);
+
+    // Stage resize shrinks dimensions -> pan bounds reclamp cleanly
+    stageWidth = 400;
+    stageHeight = 225;
+    fakeDoc.fullscreenElement = null;
+    fakeDoc.dispatchEvent('fullscreenchange');
+    assert.ok(videoEl.style.transform.includes('scale('));
+
+    // 10. Stopping share resets zoom to 100% and clears pan
+    tool.applyPacket(
+      {
+        type: 'meeting_screen',
+        action: 'stop',
+        spotId: CONSEJO.id,
+        sessionId: 'sess-a',
+      },
+      { allowFeedback: false },
+    );
+    assert.equal(zoomResetBtn.textContent, '100%');
+    assert.equal(videoEl.style.transform, '');
+    assert.equal(zoomInBtn.disabled, true);
+  } finally {
+    tool?.reset();
+    if (origRtcDesc) {
+      Object.defineProperty(globalThis, 'RTCPeerConnection', origRtcDesc);
+    } else {
+      delete globalThis.RTCPeerConnection;
+    }
+  }
 });
