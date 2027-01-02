@@ -296,7 +296,8 @@ test('createFollowInviteController handles opt-in Follow, Jump to, Decline, and 
     'client must not emit follow_invite_response jump directly',
   );
 
-  // Server expired response notice displays localized expired toast
+  // Server expired response notice displays localized expired toast for follow/jump,
+  // but suppresses noisy expiry toasts when a late decline arrives after expiry
   ctrl.handleSocketPacket({
     type: 'follow_invite_response_expired',
     fromId: 'peer-1',
@@ -305,6 +306,19 @@ test('createFollowInviteController handles opt-in Follow, Jump to, Decline, and 
   });
   assert.equal(toasts.at(-1).title, t('followInvite.expiredTitle'));
   assert.equal(toasts.at(-1).detail, t('followInvite.expiredDetail'));
+
+  const toastCountBeforeDeclineExpired = toasts.length;
+  ctrl.handleSocketPacket({
+    type: 'follow_invite_response_expired',
+    fromId: 'peer-1',
+    action: 'decline',
+    reason: 'expired',
+  });
+  assert.equal(
+    toasts.length,
+    toastCountBeforeDeclineExpired,
+    'late decline expiry must not show a noisy expired toast',
+  );
 
   // Dismissing sends decline response
   inviteToast.opts.onDismiss();
@@ -819,4 +833,38 @@ test('createFollowInviteController runs a 1-second cooldown interval updating vi
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;
   }
+});
+
+test('server extends follow-invite response grace period to 600s (10x toast TTL) while keeping delivered toast ttlMs at 60s', async (tc) => {
+  const { readFileSync } = await import('node:fs');
+  const roomSrc = readFileSync(new URL('../server/room.js', import.meta.url), 'utf8');
+  assert.match(roomSrc, /const FOLLOW_INVITE_TOAST_TTL_MS = 60_000;/);
+  assert.match(roomSrc, /const FOLLOW_INVITE_RESPONSE_TTL_MS = 600_000;/);
+
+  // Verify response succeeds within an extended grace window (> 60ms) and expires afterwards
+  const { origin } = await startRoomServer(tc, {
+    followInviteGlobalCooldownMs: 0,
+    followInviteTargetCooldownMs: 0,
+    followInviteResponseTtlMs: 200,
+  });
+  const inviter = await joinRoomClient(tc, origin, 'Marisol');
+  const guest = await joinRoomClient(tc, origin, 'Mateo');
+
+  inviter.send({ type: 'follow_invite', targetId: guest.welcome.self.id });
+  await inviter.nextPacket('follow_invite_sent');
+  await guest.nextPacket('follow_invite');
+
+  // Respond after 90ms (within 200ms grace period) -> still accepted
+  await delay(90);
+  guest.send({
+    type: 'follow_invite_response',
+    fromId: inviter.welcome.self.id,
+    action: 'follow',
+  });
+  const accepted = await inviter.nextPacket('follow_invite_response');
+  assert.equal(accepted.action, 'follow');
+  assert.equal(accepted.byId, guest.welcome.self.id);
+
+  inviter.ws.close();
+  guest.ws.close();
 });

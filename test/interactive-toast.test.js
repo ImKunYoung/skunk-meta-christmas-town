@@ -1398,5 +1398,134 @@ test('dismissToast (Escape) invokes onDismiss once, while dismissByKey, action c
     key: 'ring:sol',
   });
   assert.equal(fx.interactiveToast.querySelector('.event-toast-progress'), null);
+  assert.equal(fx.interactiveToast.querySelector('.event-toast-keep-open'), null);
   assert.equal(fx.timers.size, 0);
+});
+
+test('timed interactive toasts pause on hover/focus with remaining time, offer localized keep-open toggle, and expose reduced-motion CSS rules', () => {
+  // 1. Keep-open i18n keys exist in EN and KO and satisfy WCAG 2.5.3 Label in Name
+  for (const [labelKey, ariaKey] of [
+    ['toast.keepOpen', 'toast.keepOpenAria'],
+    ['toast.keptOpen', 'toast.keptOpenAria'],
+  ]) {
+    assert.ok(MESSAGES_EN_HUD[labelKey], `Missing EN key: ${labelKey}`);
+    assert.ok(MESSAGES_EN_HUD[ariaKey], `Missing EN key: ${ariaKey}`);
+    assert.ok(MESSAGES_KO_HUD[labelKey], `Missing KO key: ${labelKey}`);
+    assert.ok(MESSAGES_KO_HUD[ariaKey], `Missing KO key: ${ariaKey}`);
+    assert.ok(
+      MESSAGES_EN_HUD[ariaKey].toLowerCase().startsWith(MESSAGES_EN_HUD[labelKey].toLowerCase()),
+      `EN ${ariaKey} must start with visible ${labelKey} (WCAG 2.5.3)`,
+    );
+    assert.ok(
+      MESSAGES_KO_HUD[ariaKey].startsWith(MESSAGES_KO_HUD[labelKey]),
+      `KO ${ariaKey} must start with visible ${labelKey} (WCAG 2.5.3)`,
+    );
+  }
+
+  // 2. Hover and keyboard focus pause countdown and resume remaining time accurately
+  setLocale('en');
+  let now = 10_000;
+  const fx = createToastControllerHarness({ nowFn: () => now });
+  fx.controller.showToast('Mateo invited you to follow', 'At Plaza', {
+    actions: [
+      { label: 'Follow', onAction: () => {} },
+      { label: 'Jump to', onAction: () => {}, secondary: true },
+    ],
+    durationMs: 60_000,
+    autoDismiss: true,
+    key: 'follow-invite:mateo',
+  });
+
+  // Tab order: action buttons -> keep-open -> dismiss
+  const actionsWrap = fx.interactiveToast.querySelector('.event-toast-actions');
+  assert.ok(actionsWrap, 'expected .event-toast-actions container');
+  assert.deepEqual(
+    actionsWrap.children.map((el) => el.className),
+    [
+      'event-toast-action',
+      'event-toast-action event-toast-action-secondary',
+      'event-toast-keep-open',
+      'event-toast-dismiss',
+    ],
+  );
+  assert.equal(fx.interactiveToast.getAttribute('data-timer-paused'), null);
+  assert.equal(fx.timers.size, 1);
+  assert.equal([...fx.timers.values()][0].ms, 60_000);
+
+  // Advance 15s, then hover -> pauses timer with 45s remaining and sets data-timer-paused="true"
+  now += 15_000;
+  fx.interactiveToast.dispatch('mouseenter');
+  assert.equal(fx.interactiveToast.getAttribute('data-timer-paused'), 'true');
+  assert.equal(fx.timers.size, 0);
+
+  // Time passing while hovered does not consume remaining time
+  now += 20_000;
+  fx.interactiveToast.dispatch('mouseleave');
+  assert.equal(fx.interactiveToast.getAttribute('data-timer-paused'), null);
+  assert.equal(fx.timers.size, 1);
+  assert.equal([...fx.timers.values()][0].ms, 45_000);
+
+  // Advance 10s, then focus inside toast -> pauses with 35s remaining
+  now += 10_000;
+  const followBtn = fx.interactiveToast.querySelectorAll('.event-toast-action')[0];
+  const keepOpenBtn = fx.interactiveToast.querySelector('.event-toast-keep-open');
+  fx.interactiveToast.dispatch('focusin', { relatedTarget: fx.inviteBtn });
+  assert.equal(fx.interactiveToast.getAttribute('data-timer-paused'), 'true');
+  assert.equal(fx.timers.size, 0);
+
+  // Moving focus between buttons inside #interactive-toast keeps timer paused
+  fx.interactiveToast.dispatch('focusout', { relatedTarget: keepOpenBtn });
+  assert.equal(fx.interactiveToast.getAttribute('data-timer-paused'), 'true');
+  assert.equal(fx.timers.size, 0);
+
+  // Leaving focus to outside element resumes timer with 35s remaining
+  now += 25_000;
+  fx.interactiveToast.dispatch('focusout', { relatedTarget: fx.inviteBtn });
+  assert.equal(fx.interactiveToast.getAttribute('data-timer-paused'), null);
+  assert.equal(fx.timers.size, 1);
+  assert.equal([...fx.timers.values()][0].ms, 35_000);
+
+  // 3. Keep-open button turns off auto-dismiss, removes progress bar, and updates locale
+  assert.equal(keepOpenBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(keepOpenBtn.textContent, 'Keep open');
+  assert.equal(keepOpenBtn.getAttribute('aria-label'), 'Keep open: Mateo invited you to follow');
+
+  keepOpenBtn.dispatch('click');
+  assert.equal(keepOpenBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(keepOpenBtn.textContent, 'Kept open');
+  assert.equal(keepOpenBtn.getAttribute('aria-label'), 'Kept open: Mateo invited you to follow');
+  assert.equal(fx.timers.size, 0);
+  assert.equal(fx.interactiveToast.querySelector('.event-toast-progress'), null);
+  assert.equal(fx.interactiveToast.getAttribute('data-timer-paused'), null);
+
+  // Refreshing locale updates keep-open button text & aria-label in KO and back to EN
+  setLocale('ko');
+  fx.controller.refreshInteractiveLocale();
+  assert.equal(keepOpenBtn.textContent, '계속 표시 중');
+  assert.equal(keepOpenBtn.getAttribute('aria-label'), '계속 표시 중: Mateo invited you to follow');
+
+  // Toggling keep-open back off restores progress bar and timer
+  setLocale('en');
+  fx.controller.refreshInteractiveLocale();
+  keepOpenBtn.dispatch('click');
+  assert.equal(keepOpenBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(keepOpenBtn.textContent, 'Keep open');
+  assert.ok(fx.interactiveToast.querySelector('.event-toast-progress-bar'));
+  assert.equal(fx.timers.size, 1);
+  assert.ok(followBtn);
+
+  // 4. CSS rules pause progress bar on data-timer-paused and disable animation under reduced/paused motion
+  const toastsCss = readFileSync(new URL('../src/hud-toasts.css', import.meta.url), 'utf8');
+  assert.match(
+    toastsCss,
+    /#interactive-toast\[data-timer-paused="true"\]\s+\.event-toast-progress-bar\s*\{[^}]*animation-play-state:\s*paused;/,
+  );
+  assert.match(
+    toastsCss,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.event-toast-progress-bar\s*\{[^}]*animation:\s*none;/,
+  );
+  assert.match(
+    toastsCss,
+    /html\[data-motion="paused"\]\s+\.event-toast-progress-bar\s*\{[^}]*animation:\s*none;/,
+  );
 });

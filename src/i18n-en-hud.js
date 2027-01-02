@@ -104,7 +104,7 @@ export const MESSAGES_EN_HUD = {
   'presence.awayJoinMicTitle': 'Mic stayed muted while Away',
   'presence.awayJoinMicDetail': 'Your status is Away, so your microphone stayed off on join.',
   'presence.awayJoinUnmuteAction': 'Go Active & Unmute',
-  'presence.awayJoinUnmuteAria': 'Switch status to Active and unmute microphone',
+  'presence.awayJoinUnmuteAria': 'Go Active & Unmute microphone',
   'hud.desktopAlerts': 'Desktop alerts',
   'hud.desktopAlertsOnTitle': 'Desktop alerts on',
   'hud.desktopAlertsOffTitle': 'Desktop alerts off',
