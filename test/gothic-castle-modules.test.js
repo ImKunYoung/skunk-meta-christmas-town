@@ -985,21 +985,9 @@ test('live shared/district.json Gothic castle & viaduct provide continuous multi
   }
 });
 
-test('landmark and structural Gothic builders emit farInstances while ground-level props omit them', () => {
+test('all Gothic builders emit lightweight farInstances by default and omit them when farLod is false', () => {
   const registry = createGothicCastleRegistry();
   const defs = createSampleCastleDistrict();
-  const landmarkKinds = new Set([
-    'conical-turret',
-    'pointed-archway',
-    'ribbed-corridor',
-    'crenellated-parapet',
-    'stained-glass-window',
-    'clock-astronomy-tower',
-    'arched-viaduct',
-    'castle-courtyard',
-    'candlelit-hall',
-  ]);
-  const groundPropKinds = new Set(['gothic-staircase', 'gothic-balcony']);
 
   const geoPool = new Map();
   const matPool = new Map();
@@ -1020,22 +1008,20 @@ test('landmark and structural Gothic builders emit farInstances while ground-lev
     for (const def of defs) {
       const builder = registry.get(def.kind);
       const built = builder(def, { geometries, materials });
-      if (landmarkKinds.has(def.kind)) {
-        assert.ok(
-          Array.isArray(built.farInstances) && built.farInstances.length > 0,
-          `expected non-empty farInstances for ${def.kind}`,
-        );
-        assert.ok(
-          built.farInstances.length < built.instances.length,
-          `expected fewer farInstances (${built.farInstances.length}) than near instances (${built.instances.length}) for ${def.kind}`,
-        );
-      } else if (groundPropKinds.has(def.kind)) {
-        assert.equal(
-          built.farInstances,
-          undefined,
-          `expected ground-level prop ${def.kind} to omit farInstances`,
-        );
-      }
+      assert.ok(
+        Array.isArray(built.farInstances) && built.farInstances.length > 0,
+        `expected non-empty farInstances for ${def.kind}`,
+      );
+      assert.ok(
+        built.farInstances.length < built.instances.length,
+        `expected fewer farInstances (${built.farInstances.length}) than near instances (${built.instances.length}) for ${def.kind}`,
+      );
+      const disabledFar = builder({ ...def, farLod: false }, { geometries, materials });
+      assert.equal(
+        disabledFar.farInstances,
+        undefined,
+        `expected ${def.kind} with farLod: false to omit farInstances`,
+      );
     }
     assert.ok(
       matPool.size <= GOTHIC_MATERIAL_CEILING,
@@ -1150,7 +1136,7 @@ test('updateLod transitions Gothic modules near -> far -> culled -> near across 
     built.dispose();
   }
 
-  // Near-only cell (ground props without farInstances) still culls early at overlayCullDistance.
+  // Near-only cell (modules with farLod: false) still culls early at overlayCullDistance.
   const propScene = new THREE.Scene();
   const propOnly = buildGothicCastleModules(propScene, [
     {
@@ -1163,6 +1149,7 @@ test('updateLod transitions Gothic modules near -> far -> culled -> near across 
       run: 7.2,
       rise: 3.6,
       landingDepth: 1.6,
+      farLod: false,
     },
     {
       id: 'isolated-balcony',
@@ -1172,6 +1159,7 @@ test('updateLod transitions Gothic modules near -> far -> culled -> near across 
       floor: 3.6,
       width: 5.4,
       depth: 2.8,
+      farLod: false,
     },
   ]);
   try {
@@ -2067,7 +2055,16 @@ test('opt-in pierBase grounds ribbed-corridor, crenellated-parapet, gothic-stair
     landingDepth: 2.8,
   };
   const stairDefault = buildSingleModuleWithFar(stairBase);
-  assert.equal(stairDefault.farParts, null, 'gothic-staircase must remain a near-only ground prop');
+  assert.ok(
+    Array.isArray(stairDefault.farParts) &&
+      stairDefault.farParts.length > 0 &&
+      stairDefault.farParts.length < stairDefault.parts.length,
+    'gothic-staircase should emit lightweight far-LOD silhouette parts',
+  );
+  assert.ok(
+    stairDefault.farParts.every((p) => p.box.min.y >= 23.7 - 1.0),
+    'gothic-staircase far-LOD without pierBase must not descend into abyss below stringer soffit',
+  );
   assert.ok(
     stairDefault.parts.every((p) => p.box.min.y >= 23.7 - 1.0),
     'gothic-staircase without pierBase must not descend into abyss below stringer soffit',
@@ -2125,7 +2122,16 @@ test('opt-in pierBase grounds ribbed-corridor, crenellated-parapet, gothic-stair
     depth: 3.2,
   };
   const balconyDefault = buildSingleModuleWithFar(balconyBase);
-  assert.equal(balconyDefault.farParts, null, 'gothic-balcony must remain a near-only ground prop');
+  assert.ok(
+    Array.isArray(balconyDefault.farParts) &&
+      balconyDefault.farParts.length > 0 &&
+      balconyDefault.farParts.length < balconyDefault.parts.length,
+    'gothic-balcony should emit lightweight far-LOD silhouette parts',
+  );
+  assert.ok(
+    balconyDefault.farParts.every((p) => p.box.min.y >= 23.7 - 0.95),
+    'gothic-balcony far-LOD without pierBase must not emit geometry below corbels',
+  );
   assert.ok(
     balconyDefault.parts.every((p) => p.box.min.y >= 23.7 - 0.95),
     'gothic-balcony without pierBase must not emit geometry below corbels',
@@ -2678,18 +2684,19 @@ test('far-LOD Gothic builders ground Clock Tower spire, openArcade gallery roofs
       `${galleryId}: farParts (${built.farParts.length}) must stay below near parts (${built.parts.length})`,
     );
     const springY = def.floor + def.height * 0.65;
+    const colBaseY = def.floor + 1.1;
     const bayCount = Math.max(2, Math.min(8, Math.round(def.length / 3.6)));
     const farBayCols = built.farParts.filter(
       (p) =>
         p.geoKey === 'unit-box' &&
         p.matKey === 'weathered-stone' &&
-        Math.abs(p.box.min.y - def.floor) < 0.02 &&
+        Math.abs(p.box.min.y - colBaseY) < 0.02 &&
         Math.abs(p.box.max.y - springY) < 0.02,
     );
     assert.equal(
       farBayCols.length,
       (bayCount + 1) * 2,
-      `${galleryId}: expected ${(bayCount + 1) * 2} far-LOD bay columns bridging floor to springY`,
+      `${galleryId}: expected ${(bayCount + 1) * 2} far-LOD bay columns bridging parapet top to springY`,
     );
     const farRoofs = built.farParts.filter((p) => p.matKey === 'dark-slate');
     assert.equal(farRoofs.length, 2, `${galleryId}: expected 2 far-LOD pitched roof planes`);

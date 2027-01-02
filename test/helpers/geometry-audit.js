@@ -1095,7 +1095,15 @@ export function auditTriangleMeshesCoplanar(
   };
 }
 
-export function extractBatchedGroupMeshes(group, { label = 'batched-group' } = {}) {
+export function extractBatchedGroupMeshes(
+  group,
+  {
+    label = 'batched-group',
+    lod = 'near',
+    includeHidden = lod === 'far',
+    groupByChunk = false,
+  } = {},
+) {
   group.updateMatrixWorld(true);
   const byMaterial = new Map();
   const instMat = new THREE.Matrix4();
@@ -1105,15 +1113,19 @@ export function extractBatchedGroupMeshes(group, { label = 'batched-group' } = {
   const vc = new THREE.Vector3();
 
   group.traverse((obj) => {
-    if (!obj.isBatchedMesh || !obj.visible) return;
-    if (obj.name.endsWith('_far') || obj.name.endsWith(':far')) return;
+    if (!obj.isBatchedMesh) return;
+    if (!includeHidden && !obj.visible) return;
+    const isFar = obj.name.endsWith('_far') || obj.name.endsWith(':far');
+    if (lod === 'far' ? !isFar : isFar) return;
 
-    const matKey = obj.material?.uuid ?? 'unassigned';
+    const matId = obj.material?.uuid ?? 'unassigned';
+    const matKey = groupByChunk ? `${obj.name || obj.uuid}::${matId}` : matId;
     let bucket = byMaterial.get(matKey);
     if (!bucket) {
+      const baseMatName = obj.material?.name || `${label}-mat-${byMaterial.size}`;
       bucket = {
         materialIndex: byMaterial.size,
-        materialName: obj.material?.name || `${label}-mat-${byMaterial.size}`,
+        materialName: groupByChunk && obj.name ? `${obj.name}:${baseMatName}` : baseMatName,
         positions: [],
         indices: [],
       };
