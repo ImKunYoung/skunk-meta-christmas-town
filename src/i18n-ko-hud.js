@@ -452,6 +452,8 @@ export const MESSAGES_KO_HUD = {
     '메시지는 최대 {max}자까지 보낼 수 있습니다(탭은 공백 2칸). 1자를 줄여 주세요.',
   'chat.textTooLong':
     '메시지는 최대 {max}자까지 보낼 수 있습니다(탭은 공백 2칸). {excess}자를 줄여 주세요.',
+  'chat.codeBlockAria': '코드 블록',
+  'chat.codeBlockLangAria': '{lang} 코드 블록',
   'chat.codeCopy': '복사',
   'chat.codeCopyAria': '코드 블록 복사',
   'chat.codeCopied': '복사됨',

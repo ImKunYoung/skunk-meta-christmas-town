@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sanitizeChatText } from '../server/room.js';
+import { createAnnouncer } from '../src/announcer.js';
 import {
   CHAT_CHAR_COUNTER_THRESHOLD,
   CHAT_CODE_BLOCK_COLLAPSE_LINES,
@@ -12,6 +13,7 @@ import {
   refreshChatLogLocale,
   renderChatTokens,
   syncAutoGrowTextarea,
+  syncChatComposerBudget,
   tokenizeChatText,
 } from '../src/chat-format.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
@@ -134,6 +136,20 @@ test('renderChatTokens renders copyable fenced code block safely via text nodes 
   const langSpan = block.querySelectorAll('.chat-code-lang')[0];
   assert.equal(collectText(langSpan), 'bash');
 
+  const pre = block.querySelectorAll('.chat-code-pre')[0];
+  assert.equal(pre.getAttribute('tabindex'), '0');
+  assert.equal(pre.getAttribute('role'), 'region');
+  assert.equal(pre.getAttribute('aria-label'), 'bash code block');
+
+  const plainFrag = renderChatTokens(tokenizeChatText('```\nplain line\n```').tokens, doc, {
+    t: realT,
+  });
+  const plainBlock = plainFrag.children[0];
+  const plainPre = plainBlock.querySelectorAll('.chat-code-pre')[0];
+  assert.equal(plainPre.getAttribute('tabindex'), '0');
+  assert.equal(plainPre.getAttribute('role'), 'region');
+  assert.equal(plainPre.getAttribute('aria-label'), 'Code block');
+
   const previewSpan = block.querySelectorAll('.chat-code-preview')[0];
   const extraSpan = block.querySelectorAll('.chat-code-extra')[0];
   assert.equal(extraSpan.hidden, true);
@@ -167,17 +183,238 @@ test('renderChatTokens renders copyable fenced code block safely via text nodes 
   assert.equal(announcements.length, 1);
   assert.equal(announcements[0].msg, 'Code copied to clipboard.');
 
-  // Locale refresh updates code block controls
+  // Locale refresh updates code block controls and region labels
   const prevLocale = getLocale();
   try {
     setLocale('ko');
     const log = doc.createElement('ol');
-    log.append(block);
+    log.append(block, plainBlock);
     refreshChatLogLocale(log, { t: realT });
     assert.equal(toggleBtn.textContent, '더 보기 (2줄)');
+    assert.equal(pre.getAttribute('aria-label'), 'bash 코드 블록');
+    assert.equal(plainPre.getAttribute('aria-label'), '코드 블록');
+
+    setLocale('en');
+    refreshChatLogLocale(log, { t: realT });
+    assert.equal(pre.getAttribute('aria-label'), 'bash code block');
+    assert.equal(plainPre.getAttribute('aria-label'), 'Code block');
   } finally {
     setLocale(prevLocale);
   }
+});
+
+test('syncChatComposerBudget links aria-describedby and announces only on budget state transitions', () => {
+  const doc = createChatFakeDom();
+  const chatInput = doc.createElement('textarea');
+  chatInput.setAttribute('maxlength', String(CHAT_MAX_LENGTH));
+  const chatCharCount = doc.createElement('p');
+  chatCharCount.id = 'chat-char-count';
+  chatCharCount.hidden = true;
+
+  const announcements = [];
+  const politeEl = { textContent: '' };
+  const baseAnnouncer = createAnnouncer({
+    politeEl,
+    scheduleFrame: (fn) => {
+      fn();
+      return 1;
+    },
+    cancelFrame: () => {},
+  });
+  const resetKeys = [];
+  const announcer = {
+    announcePolite: (msg, opts) => {
+      const ok = baseAnnouncer.announcePolite(msg, opts);
+      if (ok) announcements.push({ msg, opts });
+      return ok;
+    },
+    resetKey: (key) => {
+      resetKeys.push(key);
+      baseAnnouncer.resetKey(key);
+    },
+  };
+
+  let state = 'normal';
+
+  // Below threshold: counter stays hidden, no aria-describedby, no announcement
+  chatInput.value = 'a'.repeat(500);
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: true,
+  });
+  assert.equal(state, 'normal');
+  assert.equal(chatCharCount.hidden, true);
+  assert.equal(chatInput.getAttribute('aria-describedby'), null);
+  assert.equal(announcements.length, 0);
+  assert.deepEqual(resetKeys, ['chat-composer-budget']);
+
+  // Enter counting state (>800 chars): aria-describedby linked, single polite announcement
+  chatInput.value = 'a'.repeat(801);
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: true,
+  });
+  assert.equal(state, 'counting');
+  assert.equal(chatCharCount.hidden, false);
+  assert.equal(chatCharCount.textContent, '801 / 1000');
+  assert.equal(chatInput.getAttribute('aria-describedby'), 'chat-char-count');
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0].msg, '801 / 1000');
+  assert.deepEqual(announcements[0].opts, { dedupeKey: 'chat-composer-budget' });
+
+  // Additional typing within counting state stays quiet
+  chatInput.value = 'a'.repeat(850);
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: true,
+  });
+  assert.equal(state, 'counting');
+  assert.equal(chatCharCount.textContent, '850 / 1000');
+  assert.equal(announcements.length, 1);
+
+  // Enter near state (>=950 chars): announces once
+  chatInput.value = 'a'.repeat(950);
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: true,
+  });
+  assert.equal(state, 'near');
+  assert.equal(chatCharCount.classList.contains('is-near-limit'), true);
+  assert.equal(announcements.length, 2);
+  assert.equal(announcements[1].msg, '950 / 1000');
+
+  // Enter over state (>1000 chars): sets aria-invalid and announces once
+  chatInput.value = 'a'.repeat(1001);
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: true,
+  });
+  assert.equal(state, 'over');
+  assert.equal(chatInput.getAttribute('aria-invalid'), 'true');
+  assert.equal(chatCharCount.classList.contains('is-over-limit'), true);
+  assert.equal(announcements.length, 3);
+  assert.match(announcements[2].msg, /1000/);
+
+  // Non-editing sync (e.g. locale switch or reset) stays silent
+  const prevLocale = getLocale();
+  try {
+    setLocale('ko');
+    state = syncChatComposerBudget({
+      chatInput,
+      chatCharCount,
+      t: realT,
+      announcer,
+      previousState: state,
+      announce: false,
+    });
+    assert.equal(state, 'over');
+    assert.equal(chatCharCount.textContent, '1001 / 1000자');
+    assert.equal(announcements.length, 3);
+  } finally {
+    setLocale(prevLocale);
+  }
+
+  // Clearing input on send hides counter, removes aria-describedby, resets dedupe key silently
+  chatInput.value = '';
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: false,
+  });
+  assert.equal(state, 'normal');
+  assert.equal(chatCharCount.hidden, true);
+  assert.equal(chatInput.getAttribute('aria-describedby'), null);
+  assert.equal(chatInput.getAttribute('aria-invalid'), null);
+  assert.equal(announcements.length, 3);
+  assert.equal(resetKeys.at(-1), 'chat-composer-budget');
+
+  // Re-entering counting with the exact same count re-announces because key was reset
+  chatInput.value = 'a'.repeat(801);
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: true,
+  });
+  assert.equal(state, 'counting');
+  assert.equal(announcements.length, 4);
+  assert.equal(announcements[3].msg, '801 / 1000');
+
+  // Line-count thresholds also drive counting -> near -> over transitions
+  chatInput.value = '';
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: false,
+  });
+  chatInput.value = Array.from({ length: 9 }, (_, i) => `L${i + 1}`).join('\n');
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: true,
+  });
+  assert.equal(state, 'counting');
+  assert.equal(chatInput.getAttribute('aria-describedby'), 'chat-char-count');
+  assert.equal(announcements.length, 5);
+  assert.match(announcements[4].msg, /9 \/ 12 lines/);
+
+  chatInput.value = Array.from({ length: 11 }, (_, i) => `L${i + 1}`).join('\n');
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: true,
+  });
+  assert.equal(state, 'near');
+  assert.equal(announcements.length, 6);
+  assert.match(announcements[5].msg, /11 \/ 12 lines/);
+
+  chatInput.value = Array.from({ length: 13 }, (_, i) => `L${i + 1}`).join('\n');
+  state = syncChatComposerBudget({
+    chatInput,
+    chatCharCount,
+    t: realT,
+    announcer,
+    previousState: state,
+    announce: true,
+  });
+  assert.equal(state, 'over');
+  assert.equal(chatInput.getAttribute('aria-invalid'), 'true');
+  assert.equal(announcements.length, 7);
+  assert.match(announcements[6].msg, /12 lines/);
 });
 
 test('inline edit uses auto-growing textarea with Shift+Enter newline, Enter save, and Escape cancel', () => {
