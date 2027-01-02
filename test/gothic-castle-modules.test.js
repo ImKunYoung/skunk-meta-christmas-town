@@ -3810,3 +3810,427 @@ test('live shared/district.json 1.0 m grid flood-fill reaches 45.00 m clock towe
     built.dispose();
   }
 });
+
+test('conical-turret opt-in entryWidth and entryOffset split entry parapet colliders and visuals with backward-compatible default', () => {
+  const baseDef = {
+    id: 'test-turret-base',
+    kind: 'conical-turret',
+    x: 0,
+    north: 100,
+    floor: 10,
+    radius: 3.2,
+    shaftHeight: 10,
+    spireHeight: 8,
+    walkableDeck: true,
+    entrySide: 'east',
+  };
+  const splitDef = {
+    ...baseDef,
+    id: 'test-turret-split',
+    entryWidth: 2,
+    entryOffset: 0.4,
+  };
+
+  assert.deepEqual(validateGothicModule(baseDef), []);
+  assert.deepEqual(validateGothicModule(splitDef), []);
+  assert.ok(
+    validateGothicModule({ ...baseDef, entryWidth: -1 }).some((e) => e.includes('entryWidth')),
+    'negative entryWidth must fail validation',
+  );
+  assert.ok(
+    validateGothicModule({ ...baseDef, entryOffset: Number.NaN }).some((e) =>
+      e.includes('entryOffset'),
+    ),
+    'non-finite entryOffset must fail validation',
+  );
+
+  const baseCol = deriveGothicColliders([baseDef]);
+  const splitCol = deriveGothicColliders([splitDef]);
+  // Default omits entry-side split parapet; split adds 2 flank boxes.
+  assert.equal(splitCol.boxes.length, baseCol.boxes.length + 2);
+
+  const wallOffset = baseDef.radius * 0.96;
+  const entryFlankBoxes = splitCol.boxes.filter(
+    (b) => Math.abs((b[0] + b[1]) * 0.5 - wallOffset) < 1e-3 && b[4] === 20,
+  );
+  assert.equal(entryFlankBoxes.length, 2, 'expected 2 entry-side flank collider boxes');
+  entryFlankBoxes.sort((a, b) => a[2] - b[2]);
+  // Opening centered at north = 100 + 0.4 = 100.4 with width 2 -> [99.4, 101.4] clear.
+  assert.ok(Math.abs(entryFlankBoxes[0][3] - 99.4) < 1e-4, 'south flank must end at 99.4');
+  assert.ok(Math.abs(entryFlankBoxes[1][2] - 101.4) < 1e-4, 'north flank must start at 101.4');
+
+  const baseParts = buildSingleModuleParts(baseDef);
+  const splitParts = buildSingleModuleParts(splitDef);
+  // Each split flank emits 1 weathered-stone wall + 1 dark-slate coping = 4 extra box instances.
+  assert.equal(splitParts.length, baseParts.length + 4);
+
+  // Confirm visual masonry is clear across the 2.00 m opening [99.4, 101.4] at waist height.
+  const openingClips = splitParts.filter((p) => {
+    const minN = -p.box.max.z;
+    const maxN = -p.box.min.z;
+    return (
+      p.box.max.x > wallOffset - 0.15 &&
+      p.box.min.x < wallOffset + 0.15 &&
+      p.box.max.y > 20.35 &&
+      p.box.min.y < 21.05 &&
+      maxN > 99.45 &&
+      minN < 101.35
+    );
+  });
+  assert.equal(openingClips.length, 0, 'entry opening must have zero waist-height visual clips');
+});
+
+test('gothic-staircase opt-in bottomLandingRailSides trims walk surface and emits matching colliders and visuals with backward-compatible default', () => {
+  const baseDef = {
+    id: 'test-stair-base',
+    kind: 'gothic-staircase',
+    x: 0,
+    north: 100,
+    floor: 20,
+    yaw: 0,
+    width: 2.0,
+    run: 6.0,
+    rise: 4.0,
+    bottomLandingDepth: 2.0,
+    topLandingDepth: 0.6,
+  };
+  const railedDef = {
+    ...baseDef,
+    id: 'test-stair-railed',
+    bottomLandingRailSides: ['left', 'back'],
+  };
+
+  assert.deepEqual(validateGothicModule(baseDef), []);
+  assert.deepEqual(validateGothicModule(railedDef), []);
+  assert.ok(
+    validateGothicModule({ ...baseDef, bottomLandingRailSides: 'left' }).some((e) =>
+      e.includes('bottomLandingRailSides'),
+    ),
+    'non-array bottomLandingRailSides must fail validation',
+  );
+  assert.ok(
+    validateGothicModule({ ...baseDef, bottomLandingRailSides: ['front'] }).some((e) =>
+      e.includes('bottomLandingRailSides'),
+    ),
+    'invalid bottomLandingRailSides entry must fail validation',
+  );
+
+  const baseCol = deriveGothicColliders([baseDef]);
+  const railedCol = deriveGothicColliders([railedDef]);
+  assert.equal(railedCol.boxes.length, baseCol.boxes.length + 2);
+
+  // Default bottom landing walk spans [-1.28, +1.28] x [95.0, 97.0].
+  const baseWalk = baseCol.walks.find((w) => Math.abs(w[5] - 20) < 1e-3);
+  const railedWalk = railedCol.walks.find((w) => Math.abs(w[5] - 20) < 1e-3);
+  assert.ok(baseWalk && railedWalk);
+  assert.ok(Math.abs(baseWalk[1] - -1.28) < 1e-4 && Math.abs(baseWalk[2] - 1.28) < 1e-4);
+  assert.ok(Math.abs(baseWalk[3] - 95.0) < 1e-4 && Math.abs(baseWalk[4] - 97.0) < 1e-4);
+  // Railed ['left', 'back'] trims left inward to -1.0 and back inward to 95.28, leaving right +1.28 open.
+  assert.ok(Math.abs(railedWalk[1] - -1.0) < 1e-4, 'left rail must trim walkLx0 to -halfW');
+  assert.ok(Math.abs(railedWalk[2] - 1.28) < 1e-4, 'unrailed right edge must stay at +bottomHalfW');
+  assert.ok(Math.abs(railedWalk[3] - 95.28) < 1e-4, 'back rail must trim walkLn0 by railThickness');
+
+  const baseParts = buildSingleModuleParts(baseDef);
+  const railedParts = buildSingleModuleParts(railedDef);
+  assert.ok(
+    railedParts.length > baseParts.length,
+    'railed bottom landing must emit stone balustrade, iron handrail, stanchions, and slate posts',
+  );
+  // Verify exact default preservation when bottomLandingRailSides is empty array.
+  const emptyParts = buildSingleModuleParts({ ...baseDef, bottomLandingRailSides: [] });
+  assert.equal(emptyParts.length, baseParts.length);
+});
+
+test('live shared/district.json guards all 16 turret entry flanks and switchback bottom-landing edges with collider, visual, and client/server navigation parity', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const clientNav = createNavigation(district);
+  const derived = deriveGothicColliders(district.gothicModules);
+  const allParts = [];
+  for (const mod of district.gothicModules) {
+    for (const part of buildSingleModuleParts(mod)) {
+      allParts.push(part);
+    }
+  }
+
+  const tol = 0.05;
+  const probeWaist = (px, pn, floorY) => {
+    const yMin = floorY + 0.35;
+    const yMax = floorY + 1.05;
+    const hasCol = derived.boxes.some(
+      (b) =>
+        b[0] - tol <= px &&
+        px <= b[1] + tol &&
+        b[2] - tol <= pn &&
+        pn <= b[3] + tol &&
+        b[4] <= yMax &&
+        b[5] >= yMin,
+    );
+    const hasVis = allParts.some(
+      (p) =>
+        p.box.min.x - tol <= px &&
+        px <= p.box.max.x + tol &&
+        -p.box.max.z - tol <= pn &&
+        pn <= -p.box.min.z + tol &&
+        p.box.min.y <= yMax &&
+        p.box.max.y >= yMin,
+    );
+    return { hasCol, hasVis };
+  };
+
+  // 16 guarded edges: 8 turret entry flanks + 8 elevated switchback bottom-landing outer edges.
+  const guardedEdges = [
+    // 8 turret entry flanks (south and north of each 2.00 m opening)
+    {
+      label: 'gothic-turret-sw south flank',
+      px: -15.728,
+      pn: 545.2,
+      floorY: 32.9,
+      fromX: -16.4,
+      fromN: 545.2,
+      toX: -15.0,
+      toN: 545.2,
+    },
+    {
+      label: 'gothic-turret-sw north flank',
+      px: -15.728,
+      pn: 549.2,
+      floorY: 32.9,
+      fromX: -16.4,
+      fromN: 549.2,
+      toX: -15.0,
+      toN: 549.2,
+    },
+    {
+      label: 'gothic-turret-se south flank',
+      px: 15.728,
+      pn: 545.2,
+      floorY: 32.9,
+      fromX: 16.4,
+      fromN: 545.2,
+      toX: 15.0,
+      toN: 545.2,
+    },
+    {
+      label: 'gothic-turret-se north flank',
+      px: 15.728,
+      pn: 549.2,
+      floorY: 32.9,
+      fromX: 16.4,
+      fromN: 549.2,
+      toX: 15.0,
+      toN: 549.2,
+    },
+    {
+      label: 'gothic-turret-nw south flank',
+      px: -15.536,
+      pn: 611.8,
+      floorY: 35.4,
+      fromX: -16.3,
+      fromN: 611.8,
+      toX: -14.8,
+      toN: 611.8,
+    },
+    {
+      label: 'gothic-turret-nw north flank',
+      px: -15.536,
+      pn: 616.0,
+      floorY: 35.4,
+      fromX: -16.3,
+      fromN: 616.0,
+      toX: -14.8,
+      toN: 616.0,
+    },
+    {
+      label: 'gothic-turret-ne south flank',
+      px: 15.536,
+      pn: 611.8,
+      floorY: 35.4,
+      fromX: 16.3,
+      fromN: 611.8,
+      toX: 14.8,
+      toN: 611.8,
+    },
+    {
+      label: 'gothic-turret-ne north flank',
+      px: 15.536,
+      pn: 616.0,
+      floorY: 35.4,
+      fromX: 16.3,
+      fromN: 616.0,
+      toX: 14.8,
+      toN: 616.0,
+    },
+    // 8 elevated switchback bottom-landing outer edges
+    {
+      label: 'gothic-stair-turret-sw-2 left (south)',
+      px: -9.8,
+      pn: 546.26,
+      floorY: 29.8,
+      fromX: -9.8,
+      fromN: 547.2,
+      toX: -9.8,
+      toN: 545.6,
+    },
+    {
+      label: 'gothic-stair-turret-sw-2 back (east)',
+      px: -8.94,
+      pn: 547.4,
+      floorY: 29.8,
+      fromX: -9.8,
+      fromN: 547.4,
+      toX: -8.2,
+      toN: 547.4,
+    },
+    {
+      label: 'gothic-stair-turret-se-2 right (south)',
+      px: 9.8,
+      pn: 546.26,
+      floorY: 29.8,
+      fromX: 9.8,
+      fromN: 547.2,
+      toX: 9.8,
+      toN: 545.6,
+    },
+    {
+      label: 'gothic-stair-turret-se-2 back (west)',
+      px: 8.94,
+      pn: 547.4,
+      floorY: 29.8,
+      fromX: 9.8,
+      fromN: 547.4,
+      toX: 8.2,
+      toN: 547.4,
+    },
+    {
+      label: 'gothic-stair-turret-nw-1 left (north)',
+      px: -13.5,
+      pn: 612.9,
+      floorY: 23.7,
+      fromX: -13.5,
+      fromN: 611.8,
+      toX: -13.5,
+      toN: 613.5,
+    },
+    {
+      label: 'gothic-stair-turret-nw-1 back (west)',
+      px: -14.46,
+      pn: 611.76,
+      floorY: 23.7,
+      fromX: -13.5,
+      fromN: 611.76,
+      toX: -15.2,
+      toN: 611.76,
+    },
+    {
+      label: 'gothic-stair-turret-ne-1 right (north)',
+      px: 13.5,
+      pn: 612.9,
+      floorY: 23.7,
+      fromX: 13.5,
+      fromN: 611.8,
+      toX: 13.5,
+      toN: 613.5,
+    },
+    {
+      label: 'gothic-stair-turret-ne-1 back (east)',
+      px: 14.46,
+      pn: 611.76,
+      floorY: 23.7,
+      fromX: 13.5,
+      fromN: 611.76,
+      toX: 15.2,
+      toN: 611.76,
+    },
+  ];
+
+  for (const edge of guardedEdges) {
+    const { hasCol, hasVis } = probeWaist(edge.px, edge.pn, edge.floorY);
+    assert.equal(hasCol, true, `${edge.label} must have waist-height obstacle collider`);
+    assert.equal(hasVis, true, `${edge.label} must have waist-height visual masonry`);
+
+    const cf = clientNav.moveFloor(edge.fromX, edge.fromN, edge.toX, edge.toN, edge.floorY);
+    const sf = serverNav.moveFloor(edge.fromX, edge.fromN, edge.toX, edge.toN, edge.floorY);
+    assert.equal(cf, undefined, `client must block stepping off ${edge.label}`);
+    assert.equal(sf, undefined, `server must block stepping off ${edge.label}`);
+  }
+
+  // Confirm all four 2.00 m turret entry openings and switchback landing approaches stay open
+  // with identical client and server moveFloor results.
+  const openTransitions = [
+    // Turret entry openings
+    {
+      label: 'gothic-turret-sw entry',
+      fromX: -15.2,
+      fromN: 547.4,
+      toX: -16.8,
+      toN: 547.4,
+      floorY: 32.9,
+    },
+    {
+      label: 'gothic-turret-se entry',
+      fromX: 15.2,
+      fromN: 547.4,
+      toX: 16.8,
+      toN: 547.4,
+      floorY: 32.9,
+    },
+    {
+      label: 'gothic-turret-nw entry',
+      fromX: -14.8,
+      fromN: 614.36,
+      toX: -16.8,
+      toN: 614.36,
+      floorY: 35.4,
+    },
+    {
+      label: 'gothic-turret-ne entry',
+      fromX: 14.8,
+      fromN: 614.36,
+      toX: 16.8,
+      toN: 614.36,
+      floorY: 35.4,
+    },
+    // Switchback bottom-landing open approach sides
+    {
+      label: 'gothic-stair-turret-sw-2 approach',
+      fromX: -9.8,
+      fromN: 549.0,
+      toX: -9.8,
+      toN: 547.4,
+      floorY: 29.8,
+    },
+    {
+      label: 'gothic-stair-turret-se-2 approach',
+      fromX: 9.8,
+      fromN: 549.0,
+      toX: 9.8,
+      toN: 547.4,
+      floorY: 29.8,
+    },
+    {
+      label: 'gothic-stair-turret-nw-1 approach',
+      fromX: -13.5,
+      fromN: 609.6,
+      toX: -13.5,
+      toN: 611.76,
+      floorY: 23.7,
+    },
+    {
+      label: 'gothic-stair-turret-ne-1 approach',
+      fromX: 13.5,
+      fromN: 609.6,
+      toX: 13.5,
+      toN: 611.76,
+      floorY: 23.7,
+    },
+  ];
+
+  for (const t of openTransitions) {
+    const cf = clientNav.moveFloor(t.fromX, t.fromN, t.toX, t.toN, t.floorY);
+    const sf = serverNav.moveFloor(t.fromX, t.fromN, t.toX, t.toN, t.floorY);
+    assert.ok(cf !== undefined, `client must allow unobstructed step across ${t.label}`);
+    assert.equal(cf, sf, `client/server moveFloor parity on ${t.label}`);
+  }
+});

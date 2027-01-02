@@ -404,6 +404,46 @@ function buildConicalTurret(def, { geometries, materials }) {
     }
   }
 
+  const entryWidth = Math.max(0, finiteOr(def.entryWidth, 0));
+  const entryOffset = finiteOr(def.entryOffset, 0);
+  if (def.walkableDeck !== false && entryWidth > 0) {
+    const wallT = GOTHIC_CLEARANCE.PARAPET_THICKNESS;
+    const parapetHalfSpan = ringR + wallT * 0.5;
+    if (entrySide === 'north' || entrySide === 'south') {
+      pushVisualSplitParapet(
+        collector,
+        toWorldXZ,
+        yaw,
+        'x',
+        entrySide === 'north' ? ringR : -ringR,
+        parapetHalfSpan,
+        entryWidth,
+        wallT,
+        deckFloor,
+        parapetH,
+        stoneMat,
+        slateMat,
+        entryOffset,
+      );
+    } else if (entrySide === 'east' || entrySide === 'west') {
+      pushVisualSplitParapet(
+        collector,
+        toWorldXZ,
+        yaw,
+        'n',
+        entrySide === 'east' ? ringR : -ringR,
+        parapetHalfSpan,
+        entryWidth,
+        wallT,
+        deckFloor,
+        parapetH,
+        stoneMat,
+        slateMat,
+        entryOffset,
+      );
+    }
+  }
+
   // Elevated conical dark-slate roof canopy supported by slender iron corner posts when walkable.
   const spireBaseY = def.walkableDeck !== false ? deckFloor + 3.0 : deckFloor + parapetH * 0.5;
   if (def.walkableDeck !== false) {
@@ -1819,6 +1859,16 @@ function buildGothicStaircase(def, { geometries, materials }) {
   const stanchionCount = Math.max(3, Math.min(10, Math.round(run / 1.1)));
   const landingStanchions =
     topLandingDepth > 0 ? Math.max(1, Math.min(4, Math.round(topLandingDepth / 0.8))) : 0;
+  const bottomRailSides = new Set(
+    Array.isArray(def.bottomLandingRailSides) ? def.bottomLandingRailSides : [],
+  );
+  const hasBottomLeftRail = bottomRailSides.has('left');
+  const hasBottomRightRail = bottomRailSides.has('right');
+  const hasBottomBackRail = bottomRailSides.has('back');
+  const bottomLandingStanchions =
+    bottomLandingDepth > 0 ? Math.max(1, Math.min(4, Math.round(bottomLandingDepth / 0.8))) : 0;
+  const endPostH = railHeight + 0.1;
+  const endPostSize = railThickness + 0.06;
 
   for (const side of [-1, 1]) {
     // Sloped stone stringer beam inset 0.02 m inward from tread ends along each outer edge.
@@ -1864,10 +1914,59 @@ function buildGothicStaircase(def, { geometries, materials }) {
       );
     }
 
+    // Opt-in side railings along the bottom landing depth.
+    if (
+      bottomLandingDepth > 0 &&
+      ((side === -1 && hasBottomLeftRail) || (side === 1 && hasBottomRightRail))
+    ) {
+      const landingRailLen = Math.max(0.05, bottomLandingDepth - endPostSize * 0.5);
+      const landingMidLn = -halfRun - landingRailLen * 0.5;
+      const [lx, lz] = toWorldXZ(side * railOffset, landingMidLn);
+      collector.pushBox(
+        [lx, floor + railHeight * 0.35, lz],
+        [railThickness, railHeight * 0.7, landingRailLen],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+      collector.pushBox(
+        [lx, floor + railHeight, lz],
+        [railThickness * 0.65, 0.1, landingRailLen],
+        ironMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+      for (let i = 0; i < bottomLandingStanchions; i++) {
+        const t = (i + 0.5) / bottomLandingStanchions;
+        const ln = -halfRun - t * landingRailLen;
+        const [stx, stz] = toWorldXZ(side * railOffset, ln);
+        collector.pushBox(
+          [stx, floor + railHeight * 0.75, stz],
+          [0.07, railHeight * 0.5, 0.07],
+          ironMat,
+          {
+            rotation: [0, yaw, 0],
+          },
+        );
+      }
+      const [ex, ez] = toWorldXZ(
+        side * railOffset,
+        -halfRun - bottomLandingDepth + endPostSize * 0.5,
+      );
+      collector.pushBox(
+        [ex, floor + endPostH * 0.5, ez],
+        [endPostSize, endPostH, endPostSize],
+        slateMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    }
+
     // Extended side railings along the elevated top landing depth.
     if (topLandingDepth > 0) {
-      const endPostH = railHeight + 0.1;
-      const endPostSize = railThickness + 0.06;
       const landingRailLen = Math.max(0.05, topLandingDepth - endPostSize * 0.5);
       const landingMidLn = halfRun + landingRailLen * 0.5;
       const [lx, lz] = toWorldXZ(side * railOffset, landingMidLn);
@@ -1929,6 +2028,57 @@ function buildGothicStaircase(def, { geometries, materials }) {
         scale: [1, 1.25, 1],
         color: lanternColor,
       });
+    }
+  }
+
+  // Opt-in back railing along the outer edge of the bottom landing.
+  if (bottomLandingDepth > 0 && hasBottomBackRail) {
+    const postLn = -halfRun - bottomLandingDepth + endPostSize * 0.5;
+    const backRailLen = Math.max(0.05, railOffset * 2 - endPostSize);
+    const backStanchions = Math.max(1, Math.min(4, Math.round(backRailLen / 0.8)));
+    const [bx, bz] = toWorldXZ(0, postLn);
+    collector.pushBox(
+      [bx, floor + railHeight * 0.35, bz],
+      [backRailLen, railHeight * 0.7, railThickness],
+      stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+    collector.pushBox(
+      [bx, floor + railHeight, bz],
+      [backRailLen, 0.1, railThickness * 0.65],
+      ironMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+    for (let i = 0; i < backStanchions; i++) {
+      const t = (i + 0.5) / backStanchions;
+      const lx = -backRailLen * 0.5 + t * backRailLen;
+      const [stx, stz] = toWorldXZ(lx, postLn);
+      collector.pushBox(
+        [stx, floor + railHeight * 0.75, stz],
+        [0.07, railHeight * 0.5, 0.07],
+        ironMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    }
+    for (const side of [-1, 1]) {
+      if ((side === -1 && hasBottomLeftRail) || (side === 1 && hasBottomRightRail)) {
+        continue;
+      }
+      const [ex, ez] = toWorldXZ(side * railOffset, postLn);
+      collector.pushBox(
+        [ex, floor + endPostH * 0.5, ez],
+        [endPostSize, endPostH, endPostSize],
+        slateMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
     }
   }
 
@@ -2299,15 +2449,21 @@ function pushVisualSplitParapet(
   parapetH,
   stoneMat,
   slateMat,
+  openingOffset = 0,
 ) {
+  const offset = finiteOr(openingOffset, 0);
   const halfOpen = opening > 0 ? Math.min(spanHalf - 0.4, opening * 0.5) : 0;
-  const segments =
-    halfOpen > 0
-      ? [
-          [-spanHalf, -halfOpen],
-          [halfOpen, spanHalf],
-        ]
-      : [[-spanHalf, spanHalf]];
+  let segments;
+  if (halfOpen > 0) {
+    const openStart = Math.max(-spanHalf, Math.min(spanHalf, offset - halfOpen));
+    const openEnd = Math.max(-spanHalf, Math.min(spanHalf, offset + halfOpen));
+    segments = [
+      [-spanHalf, openStart],
+      [openEnd, spanHalf],
+    ];
+  } else {
+    segments = [[-spanHalf, spanHalf]];
+  }
 
   const copingH = 0.14;
   const wallH = Math.max(0.1, parapetH - copingH * 0.5);
