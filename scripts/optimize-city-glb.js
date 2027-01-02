@@ -11,6 +11,7 @@ const GLB_VERSION = 2;
 const CHUNK_JSON = 0x4e4f534a; // 'JSON'
 const CHUNK_BIN = 0x004e4942; // 'BIN\0'
 const DRACO_EXT = 'KHR_draco_mesh_compression';
+const GPU_INSTANCING_EXT = 'EXT_mesh_gpu_instancing';
 const DEFAULT_GLB_PATH = fileURLToPath(new URL('../public/assets/ciudad.glb', import.meta.url));
 
 const DRACO_POSITION_QUANTIZATION = 13;
@@ -66,6 +67,7 @@ const DEFAULT_BAKE_MIN_INSTANCES = 4;
 const DEFAULT_BAKE_MAX_MESH_VERTICES = 160;
 const DEFAULT_MAX_SKYLINE_SPIRE_ARCHETYPES = 6;
 const MIN_PRESERVED_RAIL_POST_ARCHETYPES = 2;
+const DEFAULT_GPU_INSTANCING_MIN_INSTANCES = 4;
 
 export const PROTECTED_ARCHETYPE_NAMES = Object.freeze([
   'City_Static_Consolidated',
@@ -449,12 +451,115 @@ export function buildGlb(gltf, binBuffer) {
   return out;
 }
 
+export function getNodeInstanceCount(gltf, nodeDef) {
+  const attrs = nodeDef?.extensions?.[GPU_INSTANCING_EXT]?.attributes;
+  if (!attrs) return 1;
+  for (const key of ['TRANSLATION', 'ROTATION', 'SCALE']) {
+    const accIdx = attrs[key];
+    if (accIdx !== undefined) {
+      return gltf.accessors?.[accIdx]?.count ?? 0;
+    }
+  }
+  for (const accIdx of Object.values(attrs)) {
+    if (accIdx !== undefined) {
+      return gltf.accessors?.[accIdx]?.count ?? 0;
+    }
+  }
+  return 0;
+}
+
+const ACCESSOR_TYPE_COMPONENTS = Object.freeze({
+  SCALAR: 1,
+  VEC2: 2,
+  VEC3: 3,
+  VEC4: 4,
+});
+
+function readAccessorValues(gltf, bin, accessorIndex) {
+  const acc = gltf.accessors?.[accessorIndex];
+  if (!acc || acc.bufferView === undefined) return null;
+  const bv = gltf.bufferViews?.[acc.bufferView];
+  if (!bv) return null;
+  const components = ACCESSOR_TYPE_COMPONENTS[acc.type] ?? 0;
+  if (components === 0) return null;
+
+  const baseOffset = (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+  const componentBytes =
+    acc.componentType === 5126
+      ? 4
+      : acc.componentType === 5122 || acc.componentType === 5123
+        ? 2
+        : acc.componentType === 5120 || acc.componentType === 5121
+          ? 1
+          : 0;
+  if (componentBytes === 0) return null;
+
+  const stride = bv.byteStride ?? components * componentBytes;
+  const out = new Float64Array(acc.count * components);
+  const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+
+  for (let i = 0; i < acc.count; i++) {
+    const elemOffset = baseOffset + i * stride;
+    for (let c = 0; c < components; c++) {
+      const off = elemOffset + c * componentBytes;
+      let val;
+      if (acc.componentType === 5126) {
+        val = dv.getFloat32(off, true);
+      } else if (acc.componentType === 5122) {
+        const raw = dv.getInt16(off, true);
+        val = acc.normalized ? Math.max(raw / 32767, -1) : raw;
+      } else if (acc.componentType === 5123) {
+        const raw = dv.getUint16(off, true);
+        val = acc.normalized ? raw / 65535 : raw;
+      } else if (acc.componentType === 5120) {
+        const raw = dv.getInt8(off);
+        val = acc.normalized ? Math.max(raw / 127, -1) : raw;
+      } else {
+        const raw = dv.getUint8(off);
+        val = acc.normalized ? raw / 255 : raw;
+      }
+      out[i * components + c] = val;
+    }
+  }
+  return { count: acc.count, components, values: out };
+}
+
+export function getNodeInstanceTransforms(gltf, bin, nodeDef) {
+  const attrs = nodeDef?.extensions?.[GPU_INSTANCING_EXT]?.attributes;
+  if (!attrs) return null;
+  const count = getNodeInstanceCount(gltf, nodeDef);
+  const trans =
+    attrs.TRANSLATION !== undefined ? readAccessorValues(gltf, bin, attrs.TRANSLATION) : null;
+  const rot = attrs.ROTATION !== undefined ? readAccessorValues(gltf, bin, attrs.ROTATION) : null;
+  const scl = attrs.SCALE !== undefined ? readAccessorValues(gltf, bin, attrs.SCALE) : null;
+
+  const transforms = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const entry = {};
+    if (trans) {
+      const b = i * 3;
+      entry.translation = [trans.values[b], trans.values[b + 1], trans.values[b + 2]];
+    }
+    if (rot) {
+      const b = i * 4;
+      entry.rotation = [rot.values[b], rot.values[b + 1], rot.values[b + 2], rot.values[b + 3]];
+    }
+    if (scl) {
+      const b = i * 3;
+      entry.scale = [scl.values[b], scl.values[b + 1], scl.values[b + 2]];
+    }
+    transforms[i] = entry;
+  }
+  return transforms;
+}
+
 export function inspectGlb(buffer) {
   const { gltf, bin, jsonLen, binLen } = parseGlb(buffer);
   const meshUseCount = new Map();
   for (const node of gltf.nodes ?? []) {
     if (node.mesh !== undefined) {
-      meshUseCount.set(node.mesh, (meshUseCount.get(node.mesh) ?? 0) + 1);
+      const count = getNodeInstanceCount(gltf, node);
+      meshUseCount.set(node.mesh, (meshUseCount.get(node.mesh) ?? 0) + count);
     }
   }
 
@@ -2307,13 +2412,104 @@ export async function optimizeCityGlbBuffer(
     protectedArchetypePrefixes = PROTECTED_ARCHETYPE_PREFIXES,
     maxSkylineSpireArchetypes = DEFAULT_MAX_SKYLINE_SPIRE_ARCHETYPES,
     stripNonSemanticArchetypeNames = true,
+    gpuInstancingMinInstances = DEFAULT_GPU_INSTANCING_MIN_INSTANCES,
   } = {},
 ) {
-  const { gltf, bin } = parseGlb(inputBuffer);
+  const { gltf: rawGltf, bin } = parseGlb(inputBuffer);
   const [decModule, encModule] = await Promise.all([
     draco3d.createDecoderModule({}),
     draco3d.createEncoderModule({}),
   ]);
+
+  // Unpack any existing EXT_mesh_gpu_instancing nodes into flat leaf nodes so that
+  // spire consolidation, static baking, and re-packing are completely idempotent.
+  let gltf = rawGltf;
+  const hasInputGpuInstancing = (rawGltf.nodes ?? []).some(
+    (n) => n.mesh !== undefined && n.extensions?.[GPU_INSTANCING_EXT]?.attributes,
+  );
+  if (hasInputGpuInstancing) {
+    const srcNodes = rawGltf.nodes ?? [];
+    const expandedNodes = [];
+    const oldToNewIndices = new Map();
+    const tmpLocal = new THREE.Matrix4();
+    const tmpInst = new THREE.Matrix4();
+    const tmpCombined = new THREE.Matrix4();
+    const tmpP = new THREE.Vector3();
+    const tmpQ = new THREE.Quaternion();
+    const tmpS = new THREE.Vector3();
+
+    for (let i = 0; i < srcNodes.length; i++) {
+      const node = srcNodes[i];
+      const instTransforms =
+        node.mesh !== undefined && node.extensions?.[GPU_INSTANCING_EXT]?.attributes
+          ? getNodeInstanceTransforms(rawGltf, bin, node)
+          : null;
+      if (!instTransforms) {
+        const newIdx = expandedNodes.length;
+        expandedNodes.push({ ...node });
+        oldToNewIndices.set(i, [newIdx]);
+        continue;
+      }
+
+      const hasNodeTransform = Boolean(
+        node.matrix || node.translation || node.rotation || node.scale,
+      );
+      if (hasNodeTransform) {
+        tmpLocal.copy(getLocalMatrix(node));
+      }
+      const mapped = [];
+      for (const inst of instTransforms) {
+        const expanded = { mesh: node.mesh };
+        if (hasNodeTransform) {
+          tmpP.fromArray(inst.translation ?? [0, 0, 0]);
+          tmpQ.fromArray(inst.rotation ?? [0, 0, 0, 1]);
+          tmpS.fromArray(inst.scale ?? [1, 1, 1]);
+          tmpInst.compose(tmpP, tmpQ, tmpS);
+          tmpCombined.multiplyMatrices(tmpLocal, tmpInst);
+          tmpCombined.decompose(tmpP, tmpQ, tmpS);
+          expanded.translation = [
+            roundNodeFloat(tmpP.x),
+            roundNodeFloat(tmpP.y),
+            roundNodeFloat(tmpP.z),
+          ];
+          expanded.rotation = [tmpQ.x, tmpQ.y, tmpQ.z, tmpQ.w];
+          expanded.scale = [roundNodeFloat(tmpS.x), roundNodeFloat(tmpS.y), roundNodeFloat(tmpS.z)];
+        } else {
+          if (inst.translation) {
+            expanded.translation = [
+              roundNodeFloat(inst.translation[0]),
+              roundNodeFloat(inst.translation[1]),
+              roundNodeFloat(inst.translation[2]),
+            ];
+          }
+          if (inst.rotation) {
+            expanded.rotation = inst.rotation;
+          }
+          if (inst.scale) {
+            expanded.scale = [
+              roundNodeFloat(inst.scale[0]),
+              roundNodeFloat(inst.scale[1]),
+              roundNodeFloat(inst.scale[2]),
+            ];
+          }
+        }
+        mapped.push(expandedNodes.length);
+        expandedNodes.push(expanded);
+      }
+      oldToNewIndices.set(i, mapped);
+    }
+
+    for (const node of expandedNodes) {
+      if (node.children?.length) {
+        node.children = node.children.flatMap((c) => oldToNewIndices.get(c) ?? []);
+      }
+    }
+    const expandedScenes = (rawGltf.scenes ?? []).map((sc) => ({
+      ...sc,
+      nodes: (sc.nodes ?? []).flatMap((n) => oldToNewIndices.get(n) ?? []),
+    }));
+    gltf = { ...rawGltf, nodes: expandedNodes, scenes: expandedScenes };
+  }
 
   const nodes = gltf.nodes ?? [];
   const meshes = gltf.meshes ?? [];
@@ -3895,13 +4091,48 @@ export async function optimizeCityGlbBuffer(
     }
   }
 
-  // 3. Rebuild scene nodes: keep all non-single-use reachable nodes (with remapped mesh indices)
-  //    plus 1 identity node for the consolidated static mesh.
+  // 3. Rebuild scene nodes: pack high-count leaf instanced groups (>= gpuInstancingMinInstances)
+  //    into EXT_mesh_gpu_instancing binary buffers, keep low-count / hierarchical nodes as JSON,
+  //    and append 1 identity node for the consolidated static mesh.
+  const gpuInstancingCandidates = new Map(); // newMeshIdx -> oldNodeIdx[]
+  if (gpuInstancingMinInstances > 0) {
+    for (let i = 0; i < nodes.length; i++) {
+      if (!reachableNodes.has(i) || singleUseNodeSet.has(i)) continue;
+      const oldNode = nodes[i];
+      if (oldNode.mesh === undefined) continue;
+      if (parentOf[i] !== -1) continue;
+      if ((oldNode.children?.length ?? 0) > 0) continue;
+      if (oldNode.matrix) continue;
+      const effectiveOldMesh = remappedNodeMesh.get(i) ?? oldNode.mesh;
+      const newMeshIdx = oldMeshToNewMesh.get(effectiveOldMesh);
+      if (newMeshIdx === undefined) continue;
+      let list = gpuInstancingCandidates.get(newMeshIdx);
+      if (!list) {
+        list = [];
+        gpuInstancingCandidates.set(newMeshIdx, list);
+      }
+      list.push(i);
+    }
+  }
+
+  const gpuInstancedOldNodeSet = new Set();
+  const gpuInstancedGroups = [];
+  for (const [newMeshIdx, oldNodeIndices] of [...gpuInstancingCandidates.entries()].sort(
+    (a, b) => a[0] - b[0],
+  )) {
+    if (oldNodeIndices.length < gpuInstancingMinInstances) continue;
+    for (const oldIdx of oldNodeIndices) {
+      gpuInstancedOldNodeSet.add(oldIdx);
+    }
+    gpuInstancedGroups.push({ newMeshIdx, oldNodeIndices });
+  }
+
   const oldNodeToNewNode = new Map();
   const keptOldNodes = [];
   for (let i = 0; i < nodes.length; i++) {
     if (!reachableNodes.has(i)) continue;
     if (singleUseNodeSet.has(i)) continue;
+    if (gpuInstancedOldNodeSet.has(i)) continue;
     oldNodeToNewNode.set(i, keptOldNodes.length);
     keptOldNodes.push(i);
   }
@@ -3938,6 +4169,111 @@ export async function optimizeCityGlbBuffer(
     .filter((n) => oldNodeToNewNode.has(n))
     .map((n) => oldNodeToNewNode.get(n));
 
+  for (const { newMeshIdx, oldNodeIndices } of gpuInstancedGroups) {
+    const count = oldNodeIndices.length;
+    const translations = new Array(count);
+    const rotations = new Array(count);
+    const scales = new Array(count);
+    let hasTranslation = false;
+    let hasRotation = false;
+    let hasScale = false;
+
+    for (let i = 0; i < count; i++) {
+      const oldIdx = oldNodeIndices[i];
+      const oldNode = nodes[oldIdx];
+      const t = compactTranslation(oldNode.translation);
+      if (t) hasTranslation = true;
+      translations[i] = t;
+
+      const r = remappedNodeRotation.has(oldIdx)
+        ? remappedNodeRotation.get(oldIdx)
+        : compactRotation(oldNode.rotation);
+      if (r) hasRotation = true;
+      rotations[i] = r;
+
+      const s = compactScale(oldNode.scale);
+      if (s) hasScale = true;
+      scales[i] = s;
+    }
+
+    const attributes = {};
+    if (hasTranslation || (!hasRotation && !hasScale)) {
+      const arr = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const t = translations[i];
+        if (t) {
+          arr[i * 3] = t[0];
+          arr[i * 3 + 1] = t[1];
+          arr[i * 3 + 2] = t[2];
+        }
+      }
+      const bvIdx = internBufferView(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength));
+      attributes.TRANSLATION = internAccessor({
+        bufferView: bvIdx,
+        componentType: 5126,
+        count,
+        type: 'VEC3',
+      });
+    }
+
+    if (hasRotation) {
+      const arr = new Int16Array(count * 4);
+      for (let i = 0; i < count; i++) {
+        const r = rotations[i];
+        if (r) {
+          arr[i * 4] = Math.round(Math.max(-1, Math.min(1, r[0])) * 32767);
+          arr[i * 4 + 1] = Math.round(Math.max(-1, Math.min(1, r[1])) * 32767);
+          arr[i * 4 + 2] = Math.round(Math.max(-1, Math.min(1, r[2])) * 32767);
+          arr[i * 4 + 3] = Math.round(Math.max(-1, Math.min(1, r[3])) * 32767);
+        } else {
+          arr[i * 4 + 3] = 32767;
+        }
+      }
+      const bvIdx = internBufferView(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength));
+      attributes.ROTATION = internAccessor({
+        bufferView: bvIdx,
+        componentType: 5122,
+        normalized: true,
+        count,
+        type: 'VEC4',
+      });
+    }
+
+    if (hasScale) {
+      const arr = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const s = scales[i];
+        if (s) {
+          arr[i * 3] = s[0];
+          arr[i * 3 + 1] = s[1];
+          arr[i * 3 + 2] = s[2];
+        } else {
+          arr[i * 3] = 1;
+          arr[i * 3 + 1] = 1;
+          arr[i * 3 + 2] = 1;
+        }
+      }
+      const bvIdx = internBufferView(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength));
+      attributes.SCALE = internAccessor({
+        bufferView: bvIdx,
+        componentType: 5126,
+        count,
+        type: 'VEC3',
+      });
+    }
+
+    const gpuNodeIdx = outNodes.length;
+    outNodes.push({
+      mesh: newMeshIdx,
+      extensions: {
+        [GPU_INSTANCING_EXT]: {
+          attributes,
+        },
+      },
+    });
+    outSceneNodes.push(gpuNodeIdx);
+  }
+
   if (consolidatedMeshIndex !== -1) {
     const consolidatedNodeIdx = outNodes.length;
     outNodes.push({
@@ -3947,10 +4283,17 @@ export async function optimizeCityGlbBuffer(
     outSceneNodes.push(consolidatedNodeIdx);
   }
 
-  // Safety check: ensure no parent-child link was orphaned unexpectedly.
-  void parentOf;
-
-  const extensionsUsed = [...(gltf.extensionsUsed ?? [DRACO_EXT])];
+  const emittedGpuInstancing = gpuInstancedGroups.length > 0;
+  const extensionsUsed = [...(gltf.extensionsUsed ?? [DRACO_EXT])].filter(
+    (ext) => ext !== GPU_INSTANCING_EXT,
+  );
+  const extensionsRequired = [...(gltf.extensionsRequired ?? [DRACO_EXT])].filter(
+    (ext) => ext !== GPU_INSTANCING_EXT,
+  );
+  if (emittedGpuInstancing) {
+    extensionsUsed.push(GPU_INSTANCING_EXT);
+    extensionsRequired.push(GPU_INSTANCING_EXT);
+  }
   const usesEmissiveStrength = outMaterials.some(
     (m) => m.extensions?.KHR_materials_emissive_strength !== undefined,
   );
@@ -3978,7 +4321,7 @@ export async function optimizeCityGlbBuffer(
       version: '2.0',
     },
     extensionsUsed,
-    extensionsRequired: gltf.extensionsRequired ?? [DRACO_EXT],
+    extensionsRequired,
     scene: 0,
     scenes: [
       {

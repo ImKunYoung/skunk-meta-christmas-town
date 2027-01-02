@@ -9,6 +9,8 @@ import {
   calibrateCityGlbEmissives,
   classifyGltfMaterial,
   DEFAULT_STATIC_WELD_GRID_STEP,
+  getNodeInstanceCount,
+  getNodeInstanceTransforms,
   getStaticWeldGridStep,
   inspectGlb,
   isFlatShadedPrimitive,
@@ -27,6 +29,8 @@ import {
   CITY_TRIPLANAR_CACHE_KEY,
   CITY_TRIPLANAR_MIN_ROUGHNESS,
   CITY_TRIPLANAR_QUALITY,
+  clearGothicCastleCorridor,
+  clearWizardingGatewayCorridor,
   createCityFarLodController,
   disposeCityTriplanarLuts,
   getCityTriplanarLuts,
@@ -75,15 +79,15 @@ test('optimizeInstancingAsync + freezeStaticMatrices spatially batch ciudad.glb 
   let initialMeshes = 0;
   city.traverse((obj) => {
     initialNodes++;
-    if (obj.isMesh) initialMeshes++;
+    if (obj.isMesh) initialMeshes += obj.isInstancedMesh ? obj.count : 1;
   });
   assert.ok(
     initialMeshes >= 7_000,
     `expected at least 7,000 static mesh instances in ciudad.glb, got ${initialMeshes}`,
   );
   assert.ok(
-    initialNodes > 8_000,
-    `expected >8,000 static nodes before batching, got ${initialNodes}`,
+    initialNodes > 200 && gltf.nodes.length < 130,
+    `expected compact GPU-instanced gltf.nodes (<130, got ${gltf.nodes.length}) and >200 scene objects before batching (got ${initialNodes})`,
   );
 
   await optimizeInstancingAsync(city);
@@ -688,8 +692,8 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
     'expected all primitives in ciudad.glb to use KHR_draco_mesh_compression',
   );
   assert.ok(
-    stats.rawBytes < 1_680_000,
-    `expected raw GLB size under 1,680,000 B (world-space PBR without TEXCOORD_0), got ${stats.rawBytes} B`,
+    stats.rawBytes < 1_480_000,
+    `expected raw GLB size under 1,480,000 B (EXT_mesh_gpu_instancing + world-space PBR), got ${stats.rawBytes} B`,
   );
   assert.ok(
     stats.jsonBytes < 813_152,
@@ -719,30 +723,71 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
   );
 });
 
-test('public/assets/ciudad.glb omits instanced node names, rounds translation/scale to 3 decimals and rotation to 4 decimals, omits identity TRS, and keeps unit quaternions', () => {
+test('public/assets/ciudad.glb encodes repeated meshes with EXT_mesh_gpu_instancing, omits instanced node names, rounds TRS, omits identity TRS, and keeps unit quaternions', () => {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const stats = inspectGlb(buf);
-  const { gltf } = parseGlb(buf);
+  const { gltf, bin } = parseGlb(buf);
 
   assert.ok(
-    stats.rawBytes < 1_680_000,
-    `expected compact world-space PBR ciudad.glb raw size < 1,680,000 B, got ${stats.rawBytes} B`,
+    stats.rawBytes < 1_480_000,
+    `expected compact EXT_mesh_gpu_instancing ciudad.glb raw size < 1,480,000 B, got ${stats.rawBytes} B`,
+  );
+  assert.ok(
+    (gltf.nodes ?? []).length < 130,
+    `expected gltf.nodes < 130 with EXT_mesh_gpu_instancing, got ${(gltf.nodes ?? []).length}`,
+  );
+  assert.ok(
+    (gltf.extensionsRequired ?? []).includes('EXT_mesh_gpu_instancing'),
+    'expected EXT_mesh_gpu_instancing in gltf.extensionsRequired',
+  );
+  assert.ok(
+    (gltf.extensionsUsed ?? []).includes('EXT_mesh_gpu_instancing'),
+    'expected EXT_mesh_gpu_instancing in gltf.extensionsUsed',
   );
 
   const consolidatedNodes = [];
   let instancedNodeCount = 0;
+  let gpuInstancedNodeCount = 0;
   let rotationCount = 0;
 
   for (const node of gltf.nodes ?? []) {
     if (node.name === 'City_Static_Consolidated') {
       consolidatedNodes.push(node);
     } else if (node.mesh !== undefined) {
-      instancedNodeCount += 1;
+      instancedNodeCount += getNodeInstanceCount(gltf, node);
       assert.equal(
         node.name,
         undefined,
         `expected instanced node for mesh ${node.mesh} to omit name, got ${JSON.stringify(node.name)}`,
       );
+    }
+
+    const gpuInst = node.extensions?.EXT_mesh_gpu_instancing;
+    if (gpuInst) {
+      gpuInstancedNodeCount += 1;
+      const transforms = getNodeInstanceTransforms(gltf, bin, node);
+      assert.ok(
+        transforms && transforms.length >= 4,
+        `expected >= 4 instances in EXT_mesh_gpu_instancing node for mesh ${node.mesh}`,
+      );
+      if (gpuInst.attributes.ROTATION !== undefined) {
+        const rotAcc = gltf.accessors[gpuInst.attributes.ROTATION];
+        assert.equal(rotAcc.type, 'VEC4');
+        assert.ok(
+          rotAcc.componentType === 5122 && rotAcc.normalized === true,
+          'expected INT16 normalized ROTATION accessor',
+        );
+        for (const tr of transforms) {
+          rotationCount += 1;
+          const [x, y, z, w] = tr.rotation;
+          const norm = Math.hypot(x, y, z, w);
+          assert.ok(
+            Math.abs(norm - 1) <= 1e-4,
+            `expected unit-length GPU-instanced quaternion within 1e-4, got norm=${norm}`,
+          );
+        }
+      }
+      continue;
     }
 
     for (const field of ['translation', 'rotation', 'scale']) {
@@ -791,8 +836,15 @@ test('public/assets/ciudad.glb omits instanced node names, rounds translation/sc
     1,
     `expected exactly 1 City_Static_Consolidated node, got ${consolidatedNodes.length}`,
   );
-  assert.ok(instancedNodeCount > 0, 'expected instanced mesh nodes in ciudad.glb');
-  assert.ok(rotationCount > 0, 'expected rotated instanced nodes in ciudad.glb');
+  assert.ok(
+    gpuInstancedNodeCount >= 80,
+    `expected >= 80 GPU-instanced nodes, got ${gpuInstancedNodeCount}`,
+  );
+  assert.ok(
+    instancedNodeCount >= 4_400,
+    `expected >= 4,400 instanced placements, got ${instancedNodeCount}`,
+  );
+  assert.ok(rotationCount > 0, 'expected rotated instanced placements in ciudad.glb');
 });
 
 test('public/assets/ciudad.glb omits TEXCOORD_0, tags pbrSet metadata, retains NORMAL on smooth curved architectural and emissive primitives, and strips NORMAL from flat primitives', async () => {
@@ -1561,14 +1613,15 @@ test('ciudad.glb runtime backface culling and PBR batch merging reduce draw call
   ]);
 
   const { city } = reconstructCiudadScene();
-  const originalByMesh = [];
+  let expectedOpenSheetInstances = 0;
+  let expectedClosedSolidInstances = 0;
   city.traverse((obj) => {
     if (obj.isMesh) {
-      originalByMesh.push({
-        name: obj.material.name,
-        isOpenSheet:
-          openSheetAllowlist.has(obj.material.name) || obj.material.userData?.openSheet === true,
-      });
+      const count = obj.isInstancedMesh ? obj.count : 1;
+      const isOpenSheet =
+        openSheetAllowlist.has(obj.material.name) || obj.material.userData?.openSheet === true;
+      if (isOpenSheet) expectedOpenSheetInstances += count;
+      else expectedClosedSolidInstances += count;
     }
   });
 
@@ -1606,8 +1659,6 @@ test('ciudad.glb runtime backface culling and PBR batch merging reduce draw call
 
   // Every open-sheet mesh instance must end up in a DoubleSide batch, and every closed-solid
   // mesh instance must end up in a FrontSide batch.
-  const expectedOpenSheetInstances = originalByMesh.filter((m) => m.isOpenSheet).length;
-  const expectedClosedSolidInstances = originalByMesh.length - expectedOpenSheetInstances;
   const actualDoubleInstances = doubleSideBatches.reduce((sum, b) => sum + b.instanceCount, 0);
   const actualFrontInstances = frontSideBatches.reduce((sum, b) => sum + b.instanceCount, 0);
 
@@ -4247,7 +4298,7 @@ test('getStaticWeldGridStep protects thin trim materials and ciudad.glb instance
   for (const node of gltf.nodes ?? []) {
     if (node.mesh !== undefined) {
       const name = gltf.meshes[node.mesh]?.name ?? '';
-      counts.set(name, (counts.get(name) ?? 0) + 1);
+      counts.set(name, (counts.get(name) ?? 0) + getNodeInstanceCount(gltf, node));
     }
   }
   assert.equal(
@@ -4313,7 +4364,10 @@ test('public/assets/ciudad.glb splits matte PBR buckets into plaster, paving, an
   const meshInstCount = new Map();
   for (const node of gltf.nodes ?? []) {
     if (node.mesh !== undefined) {
-      meshInstCount.set(node.mesh, (meshInstCount.get(node.mesh) ?? 0) + 1);
+      meshInstCount.set(
+        node.mesh,
+        (meshInstCount.get(node.mesh) ?? 0) + getNodeInstanceCount(gltf, node),
+      );
     }
   }
 
@@ -4499,12 +4553,12 @@ test('optimizeCityGlbBuffer bakes low-vertex high-count archetypes within vertex
   assert.equal(gltf.meshes.length, 8, `expected 8 output meshes, got ${gltf.meshes.length}`);
 });
 
-test('public/assets/ciudad.glb stays under 1,680,000 B with smooth curved normals and art scripts instance station gallery rails with 6 CocoSpire archetypes', () => {
+test('public/assets/ciudad.glb stays under 1,480,000 B with EXT_mesh_gpu_instancing, smooth curved normals, and 6 CocoSpire archetypes', () => {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const stats = inspectGlb(buf);
   assert.ok(
-    stats.rawBytes < 1_680_000,
-    `expected public/assets/ciudad.glb rawBytes < 1,680,000 B, got ${stats.rawBytes} B`,
+    stats.rawBytes < 1_480_000,
+    `expected public/assets/ciudad.glb rawBytes < 1,480,000 B, got ${stats.rawBytes} B`,
   );
   assert.ok(
     stats.brotliBytes < 1_150_000,
@@ -5384,4 +5438,107 @@ test('applyOrganicFoliageShaders handles dedicated Coco | leaf, legacy VCol/Merg
   ]) {
     mat.dispose();
   }
+});
+
+test('optimizeInstancingAsync ingests THREE.InstancedMesh (single and multi-primitive) into spatial BatchedMesh buckets and detaches source InstancedMesh once', async () => {
+  const root = new THREE.Group();
+  const geoA = new THREE.BoxGeometry(2, 2, 2);
+  const geoB = new THREE.BoxGeometry(1, 3, 1);
+  const matA = new THREE.MeshStandardMaterial({ name: 'Coco | basalt', roughness: 0.85 });
+  const matB = new THREE.MeshStandardMaterial({
+    name: 'Coco | iron',
+    roughness: 0.4,
+    metalness: 0.85,
+  });
+
+  // Multi-primitive group of InstancedMesh children (as produced by GLTFLoader EXT_mesh_gpu_instancing)
+  const instGroup = new THREE.Group();
+  const imA = new THREE.InstancedMesh(geoA, matA, 5);
+  const imB = new THREE.InstancedMesh(geoB, matB, 5);
+  const m = new THREE.Matrix4();
+  const expectedPositions = [];
+  for (let i = 0; i < 5; i++) {
+    const x = i * 10 - 20;
+    const z = i * 5;
+    expectedPositions.push([x, 1, z]);
+    m.makeTranslation(x, 1, z);
+    imA.setMatrixAt(i, m);
+    imB.setMatrixAt(i, m);
+  }
+  instGroup.add(imA, imB);
+  root.add(instGroup);
+
+  await optimizeInstancingAsync(root);
+
+  const batches = [];
+  let remainingInstanced = 0;
+  root.traverse((obj) => {
+    if (obj.isBatchedMesh) batches.push(obj);
+    if (obj.isInstancedMesh) remainingInstanced += 1;
+  });
+
+  assert.equal(
+    remainingInstanced,
+    0,
+    'source InstancedMesh objects must be detached after batching',
+  );
+  assert.equal(
+    batches.length,
+    2,
+    `expected 2 BatchedMesh buckets (one per material), got ${batches.length}`,
+  );
+  assert.equal(batches[0].instanceCount + batches[1].instanceCount, 10);
+
+  const pos = new THREE.Vector3();
+  const actualA = [];
+  for (let i = 0; i < batches[0].instanceCount; i++) {
+    batches[0].getMatrixAt(i, m);
+    pos.setFromMatrixPosition(m);
+    actualA.push([pos.x, pos.y, pos.z]);
+  }
+  assert.deepEqual(actualA, expectedPositions);
+
+  for (const b of batches) b.dispose();
+  matA.dispose();
+  matB.dispose();
+});
+
+test('clearWizardingGatewayCorridor and clearGothicCastleCorridor filter and trim THREE.InstancedMesh instances idempotently', () => {
+  const city = new THREE.Group();
+  const railGeo = new THREE.BoxGeometry(0.2, 1.0, 4.0);
+  const spireGeo = new THREE.BoxGeometry(2.0, 40.0, 2.0);
+  const mat = new THREE.MeshStandardMaterial({ name: 'Coco | iron' });
+
+  // West Mirador railing instances: 1 inside gateway [-223.20, -218.80], 1 outside
+  const westRailIm = new THREE.InstancedMesh(railGeo, mat, 2);
+  const m = new THREE.Matrix4();
+  m.makeTranslation(-215.96, 8.1, -221.0); // blocks wizarding gateway
+  westRailIm.setMatrixAt(0, m);
+  m.makeTranslation(-215.96, 8.1, -200.0); // safe outside gateway
+  westRailIm.setMatrixAt(1, m);
+  city.add(westRailIm);
+
+  // Northern CocoSpire instances: 1 inside castle corridor (z <= -505), 1 outside
+  const spireIm = new THREE.InstancedMesh(spireGeo, mat, 2);
+  m.makeTranslation(0, -20, -540); // blocks Gothic castle corridor
+  spireIm.setMatrixAt(0, m);
+  m.makeTranslation(150, -20, -540); // safe outside corridor
+  spireIm.setMatrixAt(1, m);
+  city.add(spireIm);
+
+  const wiz1 = clearWizardingGatewayCorridor(city);
+  assert.equal(wiz1.removedRails, 1, 'must remove 1 blocking Mirador west railing instance');
+  assert.equal(westRailIm.count, 1, 'westRailIm.count must compact to 1');
+  const wiz2 = clearWizardingGatewayCorridor(city);
+  assert.equal(wiz2.removedRails, 0, 'second clearWizardingGatewayCorridor pass must be a no-op');
+
+  const goth1 = clearGothicCastleCorridor(city);
+  assert.equal(goth1.clearedSpires, 1, 'must remove 1 blocking northern CocoSpire instance');
+  assert.equal(spireIm.count, 1, 'spireIm.count must compact to 1');
+  const goth2 = clearGothicCastleCorridor(city);
+  assert.equal(goth2.clearedSpires, 0, 'second clearGothicCastleCorridor pass must be a no-op');
+
+  railGeo.dispose();
+  spireGeo.dispose();
+  mat.dispose();
 });

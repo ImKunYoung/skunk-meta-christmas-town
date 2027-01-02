@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import draco3d from 'draco3dgltf';
 import * as THREE from 'three';
+import { getNodeInstanceTransforms } from '../scripts/optimize-city-glb.js';
 import district from '../shared/district.json' with { type: 'json' };
 import { buildExpansionOverlays } from '../src/expansion-overlays.js';
 
@@ -69,6 +70,11 @@ async function decodeCiudadSceneForRaycast({ excludeBenchMesh = true } = {}) {
   const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
   const root = new THREE.Group();
 
+  const instMat = new THREE.Matrix4();
+  const instPos = new THREE.Vector3();
+  const instQuat = new THREE.Quaternion();
+  const instScale = new THREE.Vector3();
+
   function addNode(idx, parent) {
     const def = gltf.nodes[idx];
     const obj = new THREE.Group();
@@ -80,10 +86,30 @@ async function decodeCiudadSceneForRaycast({ excludeBenchMesh = true } = {}) {
       if (def.scale) obj.scale.fromArray(def.scale);
     }
     if (def.mesh !== undefined && !(excludeBenchMesh && def.mesh === 6)) {
-      for (const geo of meshGeos[def.mesh]) {
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.userData.meshIdx = def.mesh;
-        obj.add(mesh);
+      const instTransforms = getNodeInstanceTransforms(gltf, binChunk, def);
+      if (instTransforms) {
+        for (const geo of meshGeos[def.mesh]) {
+          const mesh = new THREE.InstancedMesh(geo, mat, instTransforms.length);
+          mesh.userData.meshIdx = def.mesh;
+          for (let i = 0; i < instTransforms.length; i += 1) {
+            const tr = instTransforms[i];
+            if (tr.translation) instPos.fromArray(tr.translation);
+            else instPos.set(0, 0, 0);
+            if (tr.rotation) instQuat.fromArray(tr.rotation);
+            else instQuat.set(0, 0, 0, 1);
+            if (tr.scale) instScale.fromArray(tr.scale);
+            else instScale.set(1, 1, 1);
+            mesh.setMatrixAt(i, instMat.compose(instPos, instQuat, instScale));
+          }
+          mesh.instanceMatrix.needsUpdate = true;
+          obj.add(mesh);
+        }
+      } else {
+        for (const geo of meshGeos[def.mesh]) {
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.userData.meshIdx = def.mesh;
+          obj.add(mesh);
+        }
       }
     }
     for (const childIdx of def.children ?? []) {

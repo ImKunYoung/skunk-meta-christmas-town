@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { parseGlb } from '../scripts/optimize-city-glb.js';
+import { getNodeInstanceCount, parseGlb } from '../scripts/optimize-city-glb.js';
 
 const rootDir = new URL('../', import.meta.url);
 const cocoGeomSrc = readFileSync(new URL('art/coco_geom.py', rootDir), 'utf8');
@@ -42,7 +42,10 @@ test('ciudad.glb preserves instanced Corbel, RailPost_*, and RailRun* archetypes
   const meshInstanceCounts = new Map();
   for (const node of gltf.nodes ?? []) {
     if (node.mesh !== undefined) {
-      meshInstanceCounts.set(node.mesh, (meshInstanceCounts.get(node.mesh) ?? 0) + 1);
+      meshInstanceCounts.set(
+        node.mesh,
+        (meshInstanceCounts.get(node.mesh) ?? 0) + getNodeInstanceCount(gltf, node),
+      );
     }
   }
 
@@ -201,7 +204,10 @@ test('Marigold Bridge piers, Teleferico gantries, station sign portals, alley fo
   for (const node of gltf.nodes ?? []) {
     if (node.mesh === undefined) continue;
     const meshName = gltf.meshes?.[node.mesh]?.name ?? '';
-    instanceCounts.set(meshName, (instanceCounts.get(meshName) ?? 0) + 1);
+    instanceCounts.set(
+      meshName,
+      (instanceCounts.get(meshName) ?? 0) + getNodeInstanceCount(gltf, node),
+    );
   }
   assert.ok(
     (instanceCounts.get('Archetype | PierPlinth_basalt') ?? 0) >= 460,
@@ -374,7 +380,9 @@ test('grand_central_station uses a Y-extruded clock bezel, grounded stained-glas
   const gltf = loadCiudadGltf();
   const corbelIdx = gltf.meshes.findIndex((m) => m.name === 'Archetype | Corbel');
   assert.ok(corbelIdx >= 0, 'expected Archetype | Corbel mesh in ciudad.glb');
-  const corbelInstances = (gltf.nodes ?? []).filter((n) => n.mesh === corbelIdx).length;
+  const corbelInstances = (gltf.nodes ?? [])
+    .filter((n) => n.mesh === corbelIdx)
+    .reduce((sum, n) => sum + getNodeInstanceCount(gltf, n), 0);
   assert.ok(
     corbelInstances >= 354,
     `expected >= 354 Archetype | Corbel instances including 3 station west cornice corbels, got ${corbelInstances}`,

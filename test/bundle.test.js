@@ -1338,7 +1338,7 @@ test('runtime src/ modules import i18n-core.js instead of the full i18n.js compa
 });
 
 const PUBLIC_ASSETS_ALLOWLIST = ['ciudad.glb'];
-const PUBLIC_ASSETS_BYTE_CEILING = 1_680_000;
+const PUBLIC_ASSETS_BYTE_CEILING = 1_480_000;
 
 async function collectFilesRecursive(dir, baseDir = dir) {
   const entries = await readdir(dir, { withFileTypes: true });

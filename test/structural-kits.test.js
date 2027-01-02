@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { parseGlb } from '../scripts/optimize-city-glb.js';
+import {
+  getNodeInstanceCount,
+  getNodeInstanceTransforms,
+  parseGlb,
+} from '../scripts/optimize-city-glb.js';
 
 const rootDir = new URL('../', import.meta.url);
 
@@ -14,7 +18,10 @@ test('public/assets/ciudad.glb includes instanced structural archetypes for brid
   for (const node of gltf.nodes ?? []) {
     if (node.mesh === undefined) continue;
     const meshName = gltf.meshes?.[node.mesh]?.name ?? '';
-    instanceCounts.set(meshName, (instanceCounts.get(meshName) ?? 0) + 1);
+    instanceCounts.set(
+      meshName,
+      (instanceCounts.get(meshName) ?? 0) + getNodeInstanceCount(gltf, node),
+    );
   }
 
   const expectedMinimums = [
@@ -41,7 +48,7 @@ test('public/assets/ciudad.glb includes instanced structural archetypes for brid
 
 test('public/assets/ciudad.glb grounds all canyon PierPlinth_basalt and PierPlinth_wine nodes at canyon floor elevation (y <= -19.95)', () => {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
-  const { gltf } = parseGlb(buf);
+  const { gltf, bin } = parseGlb(buf);
 
   const plinthArchetypes = new Set([
     'Archetype | PierPlinth_basalt',
@@ -58,15 +65,19 @@ test('public/assets/ciudad.glb grounds all canyon PierPlinth_basalt and PierPlin
     const meshName = gltf.meshes?.[node.mesh]?.name ?? '';
     if (!plinthArchetypes.has(meshName)) continue;
 
-    const y = node.translation?.[1] ?? 0;
-    // Deck/stage/signpost plinths placed via place_pier_plinth() sit on elevated decks (y >= 0).
-    // All canyon aqueduct and hillside pier plinths (y < 0) must seat on the abyss floor at y = -20.
-    if (y >= 0) continue;
+    const instTransforms = getNodeInstanceTransforms(gltf, bin, node);
+    const placements = instTransforms ?? [node];
+    for (let instIdx = 0; instIdx < placements.length; instIdx += 1) {
+      const y = placements[instIdx].translation?.[1] ?? 0;
+      // Deck/stage/signpost plinths placed via place_pier_plinth() sit on elevated decks (y >= 0).
+      // All canyon aqueduct and hillside pier plinths (y < 0) must seat on the abyss floor at y = -20.
+      if (y >= 0) continue;
 
-    if (y <= -19.95) {
-      groundedCounts.set(meshName, (groundedCounts.get(meshName) ?? 0) + 1);
-    } else {
-      floatingCanyonPlinths.push({ nodeIndex, meshName, y });
+      if (y <= -19.95) {
+        groundedCounts.set(meshName, (groundedCounts.get(meshName) ?? 0) + 1);
+      } else {
+        floatingCanyonPlinths.push({ nodeIndex, instIdx, meshName, y });
+      }
     }
   }
 

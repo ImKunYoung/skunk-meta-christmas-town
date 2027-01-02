@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { getNodeInstanceTransforms } from '../scripts/optimize-city-glb.js';
 import district from '../shared/district.json' with { type: 'json' };
 import { canStand, floorAt, surfaceNormalAt } from '../shared/navigation.js';
 import {
@@ -101,6 +102,7 @@ test('every walkable Archetype | ArchCol_* node in ciudad.glb is covered by a me
   const glbBuffer = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const jsonLen = glbBuffer.readUInt32LE(12);
   const gltf = JSON.parse(glbBuffer.subarray(20, 20 + jsonLen).toString('utf8'));
+  const binChunk = glbBuffer.subarray(20 + jsonLen + 8);
 
   const archColMeshes = new Map();
   for (let i = 0; i < (gltf.meshes?.length ?? 0); i += 1) {
@@ -165,30 +167,42 @@ test('every walkable Archetype | ArchCol_* node in ciudad.glb is covered by a me
     const worldMat = parentMat.clone().multiply(localMat);
 
     if (def.mesh !== undefined && archColMeshes.has(def.mesh)) {
-      const worldPos = new THREE.Vector3();
-      const worldQuat = new THREE.Quaternion();
-      const worldScale = new THREE.Vector3();
-      worldMat.decompose(worldPos, worldQuat, worldScale);
+      const instTransforms = getNodeInstanceTransforms(gltf, binChunk, def);
+      const instanceMatrices = instTransforms
+        ? instTransforms.map((tr) => {
+            pos.fromArray(tr.translation ?? [0, 0, 0]);
+            quat.fromArray(tr.rotation ?? [0, 0, 0, 1]);
+            scl.fromArray(tr.scale ?? [1, 1, 1]);
+            return worldMat.clone().multiply(new THREE.Matrix4().compose(pos, quat, scl));
+          })
+        : [worldMat];
 
-      const navX = worldPos.x;
-      const navNorth = -worldPos.z;
-      const navFloor = worldPos.y;
-      const height = Math.abs(worldScale.y);
-      const resolvedFloor = floorAt(navX, navNorth, navFloor);
-      if (resolvedFloor !== undefined && Math.abs(resolvedFloor - navFloor) <= 0.25) {
-        const entry = {
-          nodeIdx,
-          mesh: archColMeshes.get(def.mesh),
-          x: Number(navX.toFixed(3)),
-          north: Number(navNorth.toFixed(3)),
-          floor: Number(resolvedFloor.toFixed(3)),
-        };
-        walkableColumns.push(entry);
-        if (!pointInsideCollider(navX, navNorth, navFloor, navFloor + height)) {
-          uncollided.push(entry);
-        }
-        if (canStand(navX, navNorth, resolvedFloor)) {
-          standableCenters.push(entry);
+      for (const instWorldMat of instanceMatrices) {
+        const worldPos = new THREE.Vector3();
+        const worldQuat = new THREE.Quaternion();
+        const worldScale = new THREE.Vector3();
+        instWorldMat.decompose(worldPos, worldQuat, worldScale);
+
+        const navX = worldPos.x;
+        const navNorth = -worldPos.z;
+        const navFloor = worldPos.y;
+        const height = Math.abs(worldScale.y);
+        const resolvedFloor = floorAt(navX, navNorth, navFloor);
+        if (resolvedFloor !== undefined && Math.abs(resolvedFloor - navFloor) <= 0.25) {
+          const entry = {
+            nodeIdx,
+            mesh: archColMeshes.get(def.mesh),
+            x: Number(navX.toFixed(3)),
+            north: Number(navNorth.toFixed(3)),
+            floor: Number(resolvedFloor.toFixed(3)),
+          };
+          walkableColumns.push(entry);
+          if (!pointInsideCollider(navX, navNorth, navFloor, navFloor + height)) {
+            uncollided.push(entry);
+          }
+          if (canStand(navX, navNorth, resolvedFloor)) {
+            standableCenters.push(entry);
+          }
         }
       }
     }
@@ -797,60 +811,72 @@ test('Mirador del Café Oeste west railing cutout clears wizarding-gateway-east 
       const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
       const seamPositions = [];
       const seamIndices = [];
+      const instanceCount = obj.isInstancedMesh ? obj.count : 1;
+      const instMat = new THREE.Matrix4();
+      const combinedMat = new THREE.Matrix4();
 
-      for (let t = 0; t < triCount; t += 1) {
-        const i0 = idx ? idx.getX(t * 3) : t * 3;
-        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
-        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
-        v.fromBufferAttribute(pos, i0).applyMatrix4(obj.matrixWorld);
-        const ax = v.x;
-        const ay = v.y;
-        const az = v.z;
-        v.fromBufferAttribute(pos, i1).applyMatrix4(obj.matrixWorld);
-        const bx = v.x;
-        const by = v.y;
-        const bz = v.z;
-        v.fromBufferAttribute(pos, i2).applyMatrix4(obj.matrixWorld);
-        const cx = v.x;
-        const cy = v.y;
-        const cz = v.z;
-
-        const minX = Math.min(ax, bx, cx);
-        const maxX = Math.max(ax, bx, cx);
-        const minY = Math.min(ay, by, cy);
-        const maxY = Math.max(ay, by, cy);
-        const minZ = Math.min(az, bz, cz);
-        const maxZ = Math.max(az, bz, cz);
-
-        // Check for any railing geometry still intersecting the 4.40 m gateway archway.
-        if (
-          maxX >= -216.25 &&
-          minX <= -215.65 &&
-          maxY >= 8.2 &&
-          minY <= 9.5 &&
-          maxZ > openingMinZ &&
-          minZ < openingMaxZ
-        ) {
-          railingHits.push({
-            mesh: obj.name || obj.parent?.name || 'unnamed',
-            x: [Number(minX.toFixed(3)), Number(maxX.toFixed(3))],
-            y: [Number(minY.toFixed(3)), Number(maxY.toFixed(3))],
-            z: [Number(minZ.toFixed(3)), Number(maxZ.toFixed(3))],
-          });
+      for (let instIdx = 0; instIdx < instanceCount; instIdx += 1) {
+        if (obj.isInstancedMesh) {
+          obj.getMatrixAt(instIdx, instMat);
+          combinedMat.multiplyMatrices(obj.matrixWorld, instMat);
+        } else {
+          combinedMat.copy(obj.matrixWorld);
         }
 
-        // Collect Mirador deck region triangles near the gateway seam for cross-asset coplanar audit.
-        if (
-          maxX >= -219.5 &&
-          minX <= -214.0 &&
-          maxY >= 7.5 &&
-          minY <= 8.6 &&
-          maxZ >= -225.5 &&
-          minZ <= -216.5
-        ) {
-          const base = seamPositions.length / 3;
-          seamPositions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-          seamIndices.push(base, base + 1, base + 2);
+        for (let t = 0; t < triCount; t += 1) {
+          const i0 = idx ? idx.getX(t * 3) : t * 3;
+          const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+          const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+          v.fromBufferAttribute(pos, i0).applyMatrix4(combinedMat);
+          const ax = v.x;
+          const ay = v.y;
+          const az = v.z;
+          v.fromBufferAttribute(pos, i1).applyMatrix4(combinedMat);
+          const bx = v.x;
+          const by = v.y;
+          const bz = v.z;
+          v.fromBufferAttribute(pos, i2).applyMatrix4(combinedMat);
+          const cx = v.x;
+          const cy = v.y;
+          const cz = v.z;
+
+          const minX = Math.min(ax, bx, cx);
+          const maxX = Math.max(ax, bx, cx);
+          const minY = Math.min(ay, by, cy);
+          const maxY = Math.max(ay, by, cy);
+          const minZ = Math.min(az, bz, cz);
+          const maxZ = Math.max(az, bz, cz);
+
+          // Check for any railing geometry still intersecting the 4.40 m gateway archway.
+          if (
+            maxX >= -216.25 &&
+            minX <= -215.65 &&
+            maxY >= 8.2 &&
+            minY <= 9.5 &&
+            maxZ > openingMinZ &&
+            minZ < openingMaxZ
+          ) {
+            railingHits.push({
+              mesh: obj.name || obj.parent?.name || 'unnamed',
+              x: [Number(minX.toFixed(3)), Number(maxX.toFixed(3))],
+              y: [Number(minY.toFixed(3)), Number(maxY.toFixed(3))],
+              z: [Number(minZ.toFixed(3)), Number(maxZ.toFixed(3))],
+            });
+          }
+
+          // Collect Mirador deck region triangles near the gateway seam for cross-asset coplanar audit.
+          if (
+            maxX >= -219.5 &&
+            minX <= -214.0 &&
+            maxY >= 7.5 &&
+            minY <= 8.6 &&
+            maxZ >= -225.5 &&
+            minZ <= -216.5
+          ) {
+            const base = seamPositions.length / 3;
+            seamPositions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+            seamIndices.push(base, base + 1, base + 2);
+          }
         }
       }
 

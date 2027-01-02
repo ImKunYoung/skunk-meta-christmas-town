@@ -67,7 +67,7 @@ function collectStaticMeshes(node, out) {
   if (!node.visible) return;
   if (node.isMesh) {
     if (
-      !node.isInstancedMesh &&
+      (!node.isInstancedMesh || node.count > 0) &&
       !node.isBatchedMesh &&
       !node.isSkinnedMesh &&
       !node.morphTargetInfluences &&
@@ -383,6 +383,7 @@ function createInstancingBucketContext(
       isTriplanarEnabledForPreset(graphicsPreset, { softwareRenderer }),
     triplanarLuts: null,
     meshBox: new THREE.Box3(),
+    instanceMatrix: new THREE.Matrix4(),
     signatureCache: new Map(),
     materialCache: new Map(),
     materialGroups: new Map(),
@@ -399,8 +400,48 @@ function hasEligibleTriplanarGroup(materialGroups) {
   return false;
 }
 
+function bucketMeshPlacement(entry, geo, tris, group, ctx) {
+  const { cellSize, maxCellSpan, meshBox } = ctx;
+  group.totalTris += tris;
+  group.allMeshes.push(entry);
+
+  if (cellSize > 0 && geo.boundingBox && !geo.boundingBox.isEmpty()) {
+    meshBox.copy(geo.boundingBox).applyMatrix4(entry.matrixWorld);
+    group.bounds.union(meshBox);
+    const spanX = meshBox.max.x - meshBox.min.x;
+    const spanZ = meshBox.max.z - meshBox.min.z;
+    if (maxCellSpan > 0 && (spanX > maxCellSpan || spanZ > maxCellSpan)) {
+      group.oversized.bounds.union(meshBox);
+      group.oversized.meshes.push(entry);
+    } else {
+      const cx = (meshBox.min.x + meshBox.max.x) * 0.5;
+      const cz = (meshBox.min.z + meshBox.max.z) * 0.5;
+      const gx = Math.floor(cx / cellSize);
+      const gz = Math.floor(cz / cellSize);
+      const cellKey = `${gx},${gz}`;
+      let cell = group.cells.get(cellKey);
+      if (!cell) {
+        cell = { gx, gz, tris: 0, meshes: [], bounds: new THREE.Box3().makeEmpty() };
+        group.cells.set(cellKey, cell);
+      }
+      cell.bounds.union(meshBox);
+      cell.tris += tris;
+      cell.meshes.push(entry);
+    }
+  } else {
+    let cell = group.cells.get('all');
+    if (!cell) {
+      cell = { gx: 0, gz: 0, tris: 0, meshes: [], fallback: true };
+      group.cells.set('all', cell);
+    }
+    cell.tris += tris;
+    cell.meshes.push(entry);
+  }
+}
+
 function bucketStaticMesh(mesh, ctx) {
-  const { cellSize, maxCellSpan, meshBox, signatureCache, materialCache, materialGroups } = ctx;
+  const { instanceMatrix, signatureCache, materialCache, materialGroups } = ctx;
+  if (mesh.isInstancedMesh && mesh.count <= 0) return;
   const geo = mesh.geometry;
   let sig = signatureCache.get(geo.uuid);
   if (sig === undefined) {
@@ -427,41 +468,28 @@ function bucketStaticMesh(mesh, ctx) {
     materialGroups.set(matKey, group);
   }
   group.sourceMaterials.add(mesh.material);
-  group.totalTris += tris;
-  group.allMeshes.push(mesh);
 
-  if (cellSize > 0 && geo.boundingBox && !geo.boundingBox.isEmpty()) {
-    meshBox.copy(geo.boundingBox).applyMatrix4(mesh.matrixWorld);
-    group.bounds.union(meshBox);
-    const spanX = meshBox.max.x - meshBox.min.x;
-    const spanZ = meshBox.max.z - meshBox.min.z;
-    if (maxCellSpan > 0 && (spanX > maxCellSpan || spanZ > maxCellSpan)) {
-      group.oversized.bounds.union(meshBox);
-      group.oversized.meshes.push(mesh);
-    } else {
-      const cx = (meshBox.min.x + meshBox.max.x) * 0.5;
-      const cz = (meshBox.min.z + meshBox.max.z) * 0.5;
-      const gx = Math.floor(cx / cellSize);
-      const gz = Math.floor(cz / cellSize);
-      const cellKey = `${gx},${gz}`;
-      let cell = group.cells.get(cellKey);
-      if (!cell) {
-        cell = { gx, gz, tris: 0, meshes: [], bounds: new THREE.Box3().makeEmpty() };
-        group.cells.set(cellKey, cell);
-      }
-      cell.bounds.union(meshBox);
-      cell.tris += tris;
-      cell.meshes.push(mesh);
+  if (mesh.isInstancedMesh) {
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, instanceMatrix);
+      const worldMatrix = new THREE.Matrix4().multiplyMatrices(mesh.matrixWorld, instanceMatrix);
+      bucketMeshPlacement(
+        {
+          geometry: geo,
+          material: mesh.material,
+          matrixWorld: worldMatrix,
+          sourceMesh: mesh,
+        },
+        geo,
+        tris,
+        group,
+        ctx,
+      );
     }
-  } else {
-    let cell = group.cells.get('all');
-    if (!cell) {
-      cell = { gx: 0, gz: 0, tris: 0, meshes: [], fallback: true };
-      group.cells.set('all', cell);
-    }
-    cell.tris += tris;
-    cell.meshes.push(mesh);
+    return;
   }
+
+  bucketMeshPlacement(mesh, geo, tris, group, ctx);
 }
 
 function finalizeInstancingBuckets(root, ctx) {
@@ -597,7 +625,7 @@ function finalizeInstancingBuckets(root, ctx) {
   const tempMatrix = invRootMatrix ? new THREE.Matrix4() : null;
   const tempBox = new THREE.Box3();
   const tempColor4 = new THREE.Vector4();
-  const replaced = [];
+  const replaced = new Set();
 
   return {
     buckets,
@@ -662,7 +690,7 @@ function buildMaterialBatch(bucket, root, state) {
         }
       : null,
     onInstance: (i) => {
-      replaced.push(list[i]);
+      replaced.add(list[i].sourceMesh ?? list[i]);
     },
   });
 
@@ -802,8 +830,9 @@ export async function optimizeInstancingAsync(
   });
 
   const candidateGeometries = new Set();
-  for (let i = 0; i < replaced.length; i++) {
-    const mesh = replaced[i];
+  const replacedList = [...replaced];
+  for (let i = 0; i < replacedList.length; i++) {
+    const mesh = replacedList[i];
     detachReplacedMesh(mesh, root);
     if (mesh.geometry) {
       candidateGeometries.add(mesh.geometry);
@@ -812,7 +841,7 @@ export async function optimizeInstancingAsync(
     if (mesh.material) {
       decRef(matRefCounts, mesh.material);
     }
-    if ((i & 511) === 511 && i + 1 < replaced.length && now() - sliceStart >= budget) {
+    if ((i & 511) === 511 && i + 1 < replacedList.length && now() - sliceStart >= budget) {
       await yieldFrame();
       sliceStart = now();
     }
@@ -1273,6 +1302,78 @@ function splitMiradorNorthRailBarGeometry(geometry, portalHalfW) {
   return spanningTris.length;
 }
 
+function isInstancedMeshGroup(node) {
+  return node.isGroup && node.children.length > 0 && node.children.every((c) => c.isInstancedMesh);
+}
+
+function computeInstancedGroupLocalBounds(groupMeshes, targetBox) {
+  targetBox.makeEmpty();
+  for (let i = 0; i < groupMeshes.length; i++) {
+    const geo = groupMeshes[i].geometry;
+    if (!geo) continue;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    if (geo.boundingBox && !geo.boundingBox.isEmpty()) {
+      targetBox.union(geo.boundingBox);
+    }
+  }
+  return targetBox;
+}
+
+function removeInstancedEntries(containerNode, groupMeshes, removedIndices) {
+  const count = groupMeshes[0]?.count ?? 0;
+  const keepCount = count - removedIndices.size;
+  if (keepCount <= 0) {
+    for (let m = 0; m < groupMeshes.length; m++) {
+      groupMeshes[m].count = 0;
+      groupMeshes[m].instanceMatrix.needsUpdate = true;
+    }
+    if (containerNode.parent) {
+      containerNode.parent.remove(containerNode);
+    }
+    return;
+  }
+  const tmpMat = new THREE.Matrix4();
+  for (let m = 0; m < groupMeshes.length; m++) {
+    const im = groupMeshes[m];
+    let writeIdx = 0;
+    for (let i = 0; i < count; i++) {
+      if (removedIndices.has(i)) continue;
+      if (writeIdx !== i) {
+        im.getMatrixAt(i, tmpMat);
+        im.setMatrixAt(writeIdx, tmpMat);
+      }
+      writeIdx += 1;
+    }
+    im.count = keepCount;
+    im.instanceMatrix.needsUpdate = true;
+  }
+}
+
+function scaleRailEntryX(entry, anchorX, ratio) {
+  if (!entry.groupMeshes) {
+    const { node } = entry;
+    node.position.x = anchorX + (node.position.x - anchorX) * ratio;
+    node.scale.x *= ratio;
+    node.updateMatrix();
+    return;
+  }
+  const { groupMeshes, instanceIndex } = entry;
+  const instMat = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  for (let m = 0; m < groupMeshes.length; m++) {
+    const im = groupMeshes[m];
+    im.getMatrixAt(instanceIndex, instMat);
+    instMat.decompose(pos, quat, scale);
+    pos.x = anchorX + (pos.x - anchorX) * ratio;
+    scale.x *= ratio;
+    instMat.compose(pos, quat, scale);
+    im.setMatrixAt(instanceIndex, instMat);
+    im.instanceMatrix.needsUpdate = true;
+  }
+}
+
 /**
  * Opens the centered north portal (x in [-3.88, +3.88]) in the Mirador de las
  * Estrellas railing to match gothic-viaduct-north outer parapets, closes any
@@ -1288,11 +1389,60 @@ export function clearGothicCastleCorridor(city) {
 
   city.updateMatrixWorld(true);
   const blockingSpires = [];
+  const blockingInstancedSpires = [];
   const railNodes = [];
   const bounds = new THREE.Box3();
+  const localBox = new THREE.Box3();
+  const instMat = new THREE.Matrix4();
+  const worldMat = new THREE.Matrix4();
+  const worldPos = new THREE.Vector3();
+  const handledInstanced = new Set();
 
   city.traverse((node) => {
     if (node === city || !node.visible) return;
+    if (handledInstanced.has(node)) return;
+
+    if (isInstancedMeshGroup(node) || node.isInstancedMesh) {
+      const groupMeshes = node.isGroup ? node.children : [node];
+      for (let m = 0; m < groupMeshes.length; m++) handledInstanced.add(groupMeshes[m]);
+      const count = groupMeshes[0]?.count ?? 0;
+      if (count <= 0) return;
+
+      computeInstancedGroupLocalBounds(groupMeshes, localBox);
+      const removedSpires = new Set();
+      for (let i = 0; i < count; i++) {
+        groupMeshes[0].getMatrixAt(i, instMat);
+        worldMat.multiplyMatrices(node.matrixWorld, instMat);
+        worldPos.setFromMatrixPosition(worldMat);
+        const { x, y, z } = worldPos;
+
+        if (Math.abs(y - MIRADOR_DECK_Y) < 0.25 && Math.abs(z - MIRADOR_NORTH_Z) < 0.5) {
+          if (!localBox.isEmpty()) {
+            bounds.copy(localBox).applyMatrix4(worldMat);
+            const minX = bounds.min.x;
+            const maxX = bounds.max.x;
+            const span = maxX - minX;
+            if (span > 0.05) {
+              railNodes.push({ groupMeshes, instanceIndex: i, minX, maxX, span });
+            }
+          }
+          continue;
+        }
+
+        if (
+          Math.abs(y - -20) < 1.0 &&
+          z <= CASTLE_CORRIDOR_NORTH_Z &&
+          Math.abs(x) <= CASTLE_CORRIDOR_HALF_X
+        ) {
+          removedSpires.add(i);
+        }
+      }
+      if (removedSpires.size > 0) {
+        blockingInstancedSpires.push({ node, groupMeshes, removedSpires });
+      }
+      return;
+    }
+
     const { x, y, z } = node.position;
 
     // 1. Collect Mirador de las Estrellas north railing run nodes for bounds-aware trimming.
@@ -1337,24 +1487,18 @@ export function clearGothicCastleCorridor(city) {
   let closestWest = null;
   let closestEast = null;
   for (const entry of railNodes) {
-    const { node, minX, maxX, span } = entry;
+    const { minX, maxX, span } = entry;
     const overlapsPortal =
       maxX > -MIRADOR_PORTAL_HALF_W + 1e-4 && minX < MIRADOR_PORTAL_HALF_W - 1e-4;
     if (overlapsPortal) {
       if ((minX + maxX) * 0.5 < 0) {
         const targetSpan = Math.max(0.5, -MIRADOR_PORTAL_HALF_W - minX);
-        const ratio = targetSpan / span;
-        node.position.x = minX + (node.position.x - minX) * ratio;
-        node.scale.x *= ratio;
-        node.updateMatrix();
+        scaleRailEntryX(entry, minX, targetSpan / span);
         trimmedRails += 1;
         trimmedWest = true;
       } else {
         const targetSpan = Math.max(0.5, maxX - MIRADOR_PORTAL_HALF_W);
-        const ratio = targetSpan / span;
-        node.position.x = maxX - (maxX - node.position.x) * ratio;
-        node.scale.x *= ratio;
-        node.updateMatrix();
+        scaleRailEntryX(entry, maxX, targetSpan / span);
         trimmedRails += 1;
         trimmedEast = true;
       }
@@ -1380,12 +1524,9 @@ export function clearGothicCastleCorridor(city) {
     closestWest.gap > MIRADOR_FLANK_GAP_EPS &&
     closestWest.gap <= MIRADOR_FLANK_GAP_MAX
   ) {
-    const { node, minX, span } = closestWest;
+    const { minX, span } = closestWest;
     const targetSpan = -MIRADOR_PORTAL_HALF_W - minX;
-    const ratio = targetSpan / span;
-    node.position.x = minX + (node.position.x - minX) * ratio;
-    node.scale.x *= ratio;
-    node.updateMatrix();
+    scaleRailEntryX(closestWest, minX, targetSpan / span);
     trimmedRails += 1;
   }
   if (
@@ -1394,12 +1535,9 @@ export function clearGothicCastleCorridor(city) {
     closestEast.gap > MIRADOR_FLANK_GAP_EPS &&
     closestEast.gap <= MIRADOR_FLANK_GAP_MAX
   ) {
-    const { node, maxX, span } = closestEast;
+    const { maxX, span } = closestEast;
     const targetSpan = maxX - MIRADOR_PORTAL_HALF_W;
-    const ratio = targetSpan / span;
-    node.position.x = maxX - (maxX - node.position.x) * ratio;
-    node.scale.x *= ratio;
-    node.updateMatrix();
+    scaleRailEntryX(closestEast, maxX, targetSpan / span);
     trimmedRails += 1;
   }
 
@@ -1408,6 +1546,10 @@ export function clearGothicCastleCorridor(city) {
     if (!parent) continue;
     parent.remove(node);
     clearedSpires += 1;
+  }
+  for (const { node, groupMeshes, removedSpires } of blockingInstancedSpires) {
+    removeInstancedEntries(node, groupMeshes, removedSpires);
+    clearedSpires += removedSpires.size;
   }
 
   if (trimmedRails > 0 || clearedSpires > 0 || splitRailTris > 0) {
@@ -1536,12 +1678,51 @@ export function clearWizardingGatewayCorridor(city) {
 
   city.updateMatrixWorld(true);
   const blockingRails = [];
+  const blockingInstancedRails = [];
   const bounds = new THREE.Box3();
+  const localBox = new THREE.Box3();
+  const instMat = new THREE.Matrix4();
+  const worldMat = new THREE.Matrix4();
+  const worldPos = new THREE.Vector3();
+  const handledInstanced = new Set();
   const interiorNorthZ = WIZARDING_GATEWAY_NORTH_Z + WIZARDING_GATEWAY_INTERIOR_MARGIN;
   const interiorSouthZ = WIZARDING_GATEWAY_SOUTH_Z - WIZARDING_GATEWAY_INTERIOR_MARGIN;
 
   city.traverse((node) => {
     if (node === city || !node.visible) return;
+    if (handledInstanced.has(node)) return;
+
+    if (isInstancedMeshGroup(node) || node.isInstancedMesh) {
+      const groupMeshes = node.isGroup ? node.children : [node];
+      for (let m = 0; m < groupMeshes.length; m++) handledInstanced.add(groupMeshes[m]);
+      const count = groupMeshes[0]?.count ?? 0;
+      if (count <= 0) return;
+
+      computeInstancedGroupLocalBounds(groupMeshes, localBox);
+      const removedIndices = new Set();
+      for (let i = 0; i < count; i++) {
+        groupMeshes[0].getMatrixAt(i, instMat);
+        worldMat.multiplyMatrices(node.matrixWorld, instMat);
+        worldPos.setFromMatrixPosition(worldMat);
+        const { x, y, z } = worldPos;
+
+        if (Math.abs(x - MIRADOR_WEST_X) < 0.5 && Math.abs(y - MIRADOR_WEST_DECK_Y) < 0.25) {
+          if (!localBox.isEmpty()) {
+            bounds.copy(localBox).applyMatrix4(worldMat);
+            if (bounds.min.z < interiorSouthZ && bounds.max.z > interiorNorthZ) {
+              removedIndices.add(i);
+            }
+          } else if (z > interiorNorthZ && z < -216.0) {
+            removedIndices.add(i);
+          }
+        }
+      }
+      if (removedIndices.size > 0) {
+        blockingInstancedRails.push({ node, groupMeshes, removedIndices });
+      }
+      return;
+    }
+
     const { x, y, z } = node.position;
 
     // 1. Remove west-edge Mirador railing run instances intersecting the gateway opening interior.
@@ -1577,6 +1758,10 @@ export function clearWizardingGatewayCorridor(city) {
     if (!parent) continue;
     parent.remove(node);
     removedRails += 1;
+  }
+  for (const { node, groupMeshes, removedIndices } of blockingInstancedRails) {
+    removeInstancedEntries(node, groupMeshes, removedIndices);
+    removedRails += removedIndices.size;
   }
 
   if (removedRails > 0 || splitRailTris > 0) {
