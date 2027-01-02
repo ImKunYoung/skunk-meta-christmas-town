@@ -4376,3 +4376,333 @@ test('live shared/district.json unlocked turrets enforce octagonal diagonal corn
     }
   }
 });
+
+test('deriveGothicStaircase emits stepped under-flight colliders blocking low headroom while preserving climbing, >= 2.0 m headroom, rotation, and negative/near-zero rise', () => {
+  // 1. Standard axis-aligned staircase above a continuous courtyard floor.
+  const stairDef = {
+    id: 'under-stair-standard',
+    kind: 'gothic-staircase',
+    x: 0,
+    north: 10,
+    floor: 0,
+    width: 2.4,
+    run: 12.0,
+    rise: 8.4,
+    bottomLandingDepth: 1.6,
+    topLandingDepth: 1.6,
+  };
+  const nav = createNavigation({
+    walks: [['courtyard', -12, 12, 0, 24, 0]],
+    quads: [],
+    boxes: [],
+    obbs: [],
+    circles: [],
+    gothicModules: [stairDef],
+  });
+
+  // Low-clearance section beneath the rising flight (d = 1.0 m..3.0 m, stair surface 0.7 m..2.1 m) must block.
+  for (const n of [5.0, 5.5, 6.0, 6.5, 7.0]) {
+    assert.equal(
+      nav.canStand(0, n, 0),
+      false,
+      `low-clearance point under stair at north=${n} must be blocked`,
+    );
+  }
+  // Pass-through from high end (north=15) toward foot (north=3) at floor=0 must be blocked.
+  assert.equal(
+    nav.moveFloor(0, 15.0, 0, 3.0, 0),
+    undefined,
+    'walking under staircase through low-clearance masonry must be blocked',
+  );
+  // High-clearance section (>= 2.0 m clear headroom beneath underside) must stay open.
+  for (const n of [10.0, 12.0, 14.0]) {
+    assert.equal(
+      nav.canStand(0, n, 0),
+      true,
+      `high-clearance point under stair at north=${n} must remain walkable`,
+    );
+  }
+  assert.equal(
+    nav.moveFloor(0, 15.0, 0, 10.0, 0),
+    0,
+    'walking beneath high-clearance (>= 2.0 m headroom) flight section must succeed',
+  );
+
+  // Continuous climbing from bottom landing across lowest tread to top landing, then descending back.
+  let curN = 2.8;
+  let curF = 0;
+  for (let s = 0; s < 48; s++) {
+    const nextN = Math.min(17.2, curN + 0.3);
+    const nextF = nav.moveFloor(0, curN, 0, nextN, curF);
+    assert.ok(nextF !== undefined, `upward climb blocked at north=${nextN.toFixed(2)}`);
+    curN = nextN;
+    curF = nextF;
+  }
+  assert.ok(Math.abs(curF - 8.4) < 1e-3, `expected top landing floor 8.4, got ${curF}`);
+  for (let s = 0; s < 48; s++) {
+    const nextN = Math.max(2.8, curN - 0.3);
+    const nextF = nav.moveFloor(0, curN, 0, nextN, curF);
+    assert.ok(nextF !== undefined, `downward descent blocked at north=${nextN.toFixed(2)}`);
+    curN = nextN;
+    curF = nextF;
+  }
+  assert.ok(Math.abs(curF - 0) < 1e-3, `expected bottom landing floor 0, got ${curF}`);
+
+  // 2. Rotated staircase (yaw not a multiple of pi / 2) emits OBBs via pushLocalBox.
+  const yaw = Math.PI / 6;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const rotatedDef = {
+    id: 'under-stair-rotated',
+    kind: 'gothic-staircase',
+    x: 0,
+    north: 0,
+    floor: 0,
+    yaw,
+    width: 2.4,
+    run: 10.0,
+    rise: 7.0,
+    bottomLandingDepth: 1.6,
+    topLandingDepth: 1.6,
+  };
+  const rotatedCol = deriveGothicColliders([rotatedDef]);
+  assert.equal(rotatedCol.boxes.length, 0, 'rotated staircase must emit OBBs rather than AABBs');
+  assert.ok(
+    rotatedCol.obbs.length > 4,
+    `rotated staircase must emit stepped under-flight OBBs, got ${rotatedCol.obbs.length}`,
+  );
+  const rotNav = createNavigation({
+    walks: [['rot-courtyard', -20, 20, -20, 20, 0]],
+    quads: [],
+    boxes: [],
+    obbs: [],
+    circles: [],
+    gothicModules: [rotatedDef],
+  });
+  const toWorld = (lx, ln) => [lx * cosY - ln * sinY, lx * sinY + ln * cosY];
+  const [lowX, lowN] = toWorld(0, -3.5);
+  assert.equal(rotNav.canStand(lowX, lowN, 0), false, 'rotated low-clearance point must block');
+  const [highX, highN] = toWorld(0, 3.0);
+  assert.equal(rotNav.canStand(highX, highN, 0), true, 'rotated >= 2.0 m headroom must stay open');
+  let rotLn = -6.0;
+  let rotF = 0;
+  while (rotLn < 6.0) {
+    const nextLn = Math.min(6.0, rotLn + 0.3);
+    const [x0, n0] = toWorld(0, rotLn);
+    const [x1, n1] = toWorld(0, nextLn);
+    const nf = rotNav.moveFloor(x0, n0, x1, n1, rotF);
+    assert.ok(nf !== undefined, `rotated climb blocked at ln=${nextLn.toFixed(2)}`);
+    rotLn = nextLn;
+    rotF = nf;
+  }
+  assert.ok(Math.abs(rotF - 7.0) < 1e-3, `rotated climb should reach 7.0, got ${rotF}`);
+
+  // 3. Negative rise staircase (descending in +ln from floor=6.0 to topFloor=0.0).
+  const negDef = {
+    id: 'under-stair-negative-rise',
+    kind: 'gothic-staircase',
+    x: 0,
+    north: 10,
+    floor: 6.0,
+    width: 2.4,
+    run: 8.0,
+    rise: -6.0,
+    bottomLandingDepth: 1.4,
+    topLandingDepth: 1.4,
+  };
+  const negNav = createNavigation({
+    walks: [['neg-courtyard', -12, 12, 0, 22, 0]],
+    quads: [],
+    boxes: [],
+    obbs: [],
+    circles: [],
+    gothicModules: [negDef],
+  });
+  // Low end is at north = 14 (topFloor = 0); north = 12.5 has stair surface at 1.125 m -> blocked.
+  assert.equal(
+    negNav.canStand(0, 12.5, 0),
+    false,
+    'negative-rise low-clearance point must be blocked',
+  );
+  // High end is at north = 6 (floor = 6.0); north = 7.5 has stair surface at 4.875 m -> open.
+  assert.equal(
+    negNav.canStand(0, 7.5, 0),
+    true,
+    'negative-rise high-clearance point must stay open',
+  );
+  // Climb up from north=15.0 (floor=0) to north=5.0 (floor=6.0).
+  let negN = 15.0;
+  let negF = 0;
+  while (negN > 5.0) {
+    const nextN = Math.max(5.0, negN - 0.3);
+    const nf = negNav.moveFloor(0, negN, 0, nextN, negF);
+    assert.ok(nf !== undefined, `negative-rise upward climb blocked at north=${nextN.toFixed(2)}`);
+    negN = nextN;
+    negF = nf;
+  }
+  assert.ok(Math.abs(negF - 6.0) < 1e-3, `negative-rise climb should reach 6.0, got ${negF}`);
+
+  // 4. Near-zero / zero rise emits zero under-flight obstacle boxes (only the 2 flight balustrades).
+  for (const rise of [0, 0.05, -0.05]) {
+    const flatCol = deriveGothicColliders([
+      {
+        id: `stair-flat-${rise}`,
+        kind: 'gothic-staircase',
+        x: 0,
+        north: 0,
+        floor: 2.0,
+        run: 6.0,
+        rise,
+        bottomLandingDepth: 0,
+        topLandingDepth: 0,
+      },
+    ]);
+    assert.equal(
+      flatCol.boxes.length,
+      2,
+      `near-zero rise (${rise}) must emit only the 2 side balustrade boxes`,
+    );
+  }
+});
+
+test('live shared/district.json blocks under-stair pass-through on Patio del Castillo while keeping all 11 Gothic staircases climbable and >= 2.0 m headroom open', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const clientNav = createNavigation(district);
+  const stairs = district.gothicModules.filter((m) => m.kind === 'gothic-staircase');
+  assert.equal(stairs.length, 11, 'expected 11 gothic-staircase modules in shared/district.json');
+
+  // 1. Patio del Castillo under-stair audit for gothic-stair-turret-sw-1 and gothic-stair-turret-se-1.
+  for (const id of ['gothic-stair-turret-sw-1', 'gothic-stair-turret-se-1']) {
+    const st = stairs.find((m) => m.id === id);
+    assert.ok(st, `expected ${id} in shared/district.json`);
+    const courtyardFloor = st.floor; // 18.9
+    const halfRun = st.run * 0.5;
+    const footN = st.north + halfRun; // yaw = pi -> bottom is at north + halfRun
+    const steps = Math.max(6, Math.min(24, Math.round(st.run / 0.42)));
+    const treadThick = Math.max(0.14, Math.abs(st.rise) / steps + 0.08);
+    const cosPitch = st.run / Math.hypot(st.run, st.rise);
+    const underThick = Math.max(treadThick, treadThick * 0.5 + 0.14 + 0.17 / cosPitch);
+
+    // 0.25 m grid under low-clearance masonry (past the 0.30 m step-on zone): 0 standable points.
+    let clippedPoints = 0;
+    for (let x = st.x - st.width * 0.5; x <= st.x + st.width * 0.5; x += 0.25) {
+      for (let n = st.north - halfRun; n <= footN; n += 0.25) {
+        const d = footN - n;
+        if (d <= 0.3 || d > st.run) continue;
+        const undersideY = courtyardFloor + (d / st.run) * st.rise - underThick;
+        if (undersideY >= courtyardFloor + 1.76) continue;
+        if (clientNav.canStand(x, n, courtyardFloor) || serverNav.canStand(x, n, courtyardFloor)) {
+          clippedPoints += 1;
+        }
+      }
+    }
+    assert.equal(clippedPoints, 0, `${id}: expected 0 clipped low-headroom courtyard points`);
+
+    // Direct moveFloor pass-through from south (north=547) to north (north=565) at f=18.9 must fail.
+    assert.equal(
+      clientNav.moveFloor(st.x, 547, st.x, 565, courtyardFloor),
+      undefined,
+      `${id}: client moveFloor must block S->N under-stair pass-through`,
+    );
+    assert.equal(
+      serverNav.moveFloor(st.x, 547, st.x, 565, courtyardFloor),
+      undefined,
+      `${id}: server moveFloor must block S->N under-stair pass-through`,
+    );
+
+    // Iterative resolveSlidingStep walking north (angle=0) from north=547 at f=18.9 must stop
+    // before entering low-clearance masonry (never reaching footN).
+    for (const [label, moveFn] of [
+      ['client', clientNav.moveFloor],
+      ['server', serverNav.moveFloor],
+    ]) {
+      let curX = st.x;
+      let curN = 547.0;
+      let curF = courtyardFloor;
+      for (let iter = 0; iter < 40; iter++) {
+        const step = resolveSlidingStep(curX, curN, curF, 0, 0.5, moveFn);
+        if (!step || (Math.abs(step.x - curX) < 1e-4 && Math.abs(step.north - curN) < 1e-4)) break;
+        curX = step.x;
+        curN = step.north;
+        curF = step.floor;
+      }
+      assert.ok(
+        curN < footN - 2.0,
+        `${id} (${label}): resolveSlidingStep must stop before low-clearance masonry, reached north=${curN.toFixed(2)}`,
+      );
+    }
+
+    // Elevated sections with >= 2.0 m clear headroom beneath underside must remain open on Patio del Castillo.
+    for (const n of [550.0, 553.0, 556.0, 558.0]) {
+      assert.equal(
+        clientNav.canStand(st.x, n, courtyardFloor),
+        true,
+        `${id}: client must allow standing under >= 2.0 m headroom at north=${n}`,
+      );
+      assert.equal(
+        serverNav.canStand(st.x, n, courtyardFloor),
+        true,
+        `${id}: server must allow standing under >= 2.0 m headroom at north=${n}`,
+      );
+    }
+    assert.equal(
+      clientNav.moveFloor(st.x, 547.0, st.x, 558.0, courtyardFloor),
+      courtyardFloor,
+      `${id}: client must allow walking under >= 2.0 m headroom section`,
+    );
+    assert.equal(
+      serverNav.moveFloor(st.x, 547.0, st.x, 558.0, courtyardFloor),
+      courtyardFloor,
+      `${id}: server must allow walking under >= 2.0 m headroom section`,
+    );
+  }
+
+  // 2. All 11 Gothic staircases in shared/district.json remain smoothly climbable and descendable.
+  for (const st of stairs) {
+    const yaw = st.yaw ?? 0;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const halfRun = st.run * 0.5;
+    const toWorld = (lx, ln) => [st.x + lx * cosY - ln * sinY, st.north + lx * sinY + ln * cosY];
+    const startLn = -halfRun + 0.05;
+    const endLn = halfRun - 0.05;
+    const startF = st.floor + ((startLn + halfRun) / st.run) * st.rise;
+
+    let ln = startLn;
+    let cf = startF;
+    let sf = startF;
+    while (ln < endLn) {
+      const nextLn = Math.min(endLn, ln + 0.25);
+      const [x0, n0] = toWorld(0, ln);
+      const [x1, n1] = toWorld(0, nextLn);
+      cf = clientNav.moveFloor(x0, n0, x1, n1, cf);
+      sf = serverNav.moveFloor(x0, n0, x1, n1, sf);
+      assert.ok(cf !== undefined, `${st.id}: client climb blocked at ln=${nextLn.toFixed(2)}`);
+      assert.equal(cf, sf, `${st.id}: client/server climb parity at ln=${nextLn.toFixed(2)}`);
+      ln = nextLn;
+    }
+    const expectedTop = st.floor + ((endLn + halfRun) / st.run) * st.rise;
+    assert.ok(
+      Math.abs(cf - expectedTop) < 0.05,
+      `${st.id}: expected climb to reach ${expectedTop.toFixed(2)}, got ${cf.toFixed(2)}`,
+    );
+
+    // Descend back down to the bottom of the flight.
+    while (ln > startLn) {
+      const nextLn = Math.max(startLn, ln - 0.25);
+      const [x0, n0] = toWorld(0, ln);
+      const [x1, n1] = toWorld(0, nextLn);
+      cf = clientNav.moveFloor(x0, n0, x1, n1, cf);
+      sf = serverNav.moveFloor(x0, n0, x1, n1, sf);
+      assert.ok(cf !== undefined, `${st.id}: client descent blocked at ln=${nextLn.toFixed(2)}`);
+      assert.equal(cf, sf, `${st.id}: client/server descent parity at ln=${nextLn.toFixed(2)}`);
+      ln = nextLn;
+    }
+    assert.ok(
+      Math.abs(cf - startF) < 0.05,
+      `${st.id}: expected descent to reach ${startF.toFixed(2)}, got ${cf.toFixed(2)}`,
+    );
+  }
+});
