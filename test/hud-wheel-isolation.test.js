@@ -313,6 +313,7 @@ test('static guard: every scrollable CSS surface in src/ is accounted for by whe
     'hud-meeting-reader.css :: .meeting-timer-body, .meeting-poll-body, .meeting-notes-body',
     'meeting-whiteboard-tool.css :: .meeting-board-body',
     'meeting-whiteboard-tool.css :: .meeting-board-item-editor',
+    'meeting-whiteboard-tool.css :: .meeting-board-templates-popover',
     'live-captions-hud.css :: .voice-transcript-list',
     // Full-screen modals & overlayManager-registered popovers
     'controls-help-modal.css :: .help-modal-body',

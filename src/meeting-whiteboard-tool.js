@@ -1,6 +1,7 @@
 import {
   createEmptyMeetingWhiteboard,
   createMeetingWhiteboardPage,
+  getMeetingWhiteboardTemplate,
   isAllowedMeetingDeckImageMime,
   isAllowedMeetingWhiteboardColor,
   MEETING_WHITEBOARD_CURSOR_IDLE_MS,
@@ -86,10 +87,11 @@ export const MEETING_BOARD_BODY_INNER_HTML = `    <div class="meeting-board-tool
       </div>
       <div class="meeting-board-actions" role="group" aria-label="Whiteboard actions" data-i18n-aria-label="meeting.boardActionsAria">
         <button id="meeting-board-add-center" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardAddAtCenter" aria-label="Add at center of whiteboard" data-i18n-aria-label="meeting.boardAddAtCenterAria">Add at center</button>
+        <button id="meeting-board-templates" type="button" class="meeting-tool-btn meeting-board-templates-btn target-min reflow-btn" aria-expanded="false" aria-controls="meeting-board-templates-popover" aria-haspopup="dialog" data-i18n="meeting.boardTemplates">Templates</button>
         <button id="meeting-board-undo" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardUndo" disabled>Undo</button>
         <button id="meeting-board-redo" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardRedo" disabled>Redo</button>
         <button id="meeting-board-clear" type="button" class="meeting-tool-btn meeting-board-clear-btn target-min reflow-btn" aria-expanded="false" aria-controls="meeting-board-clear-confirm" data-i18n="meeting.boardClear" disabled>Clear</button>
-        <button id="meeting-board-export" type="button" class="meeting-tool-btn meeting-board-export-btn target-min reflow-btn" data-i18n="meeting.boardExportPng">Export PNG</button>
+        <button id="meeting-board-export" type="button" class="meeting-tool-btn meeting-board-export-btn target-min reflow-btn" aria-expanded="false" aria-controls="meeting-board-export-menu" aria-haspopup="menu" data-i18n="meeting.boardExportMenu">Export ▾</button>
       </div>
     </div>
     <div id="meeting-board-clear-confirm" class="meeting-board-clear-confirm reflow-row" role="group" aria-label="Confirm board clear" data-i18n-aria-label="meeting.boardClearBarAria" hidden>
@@ -134,6 +136,63 @@ export const MEETING_BOARD_BODY_INNER_HTML = `    <div class="meeting-board-tool
       </div>
       <div id="meeting-board-minimap" class="meeting-board-minimap" role="region" aria-label="Whiteboard minimap" data-i18n-aria-label="meeting.boardMinimapAria">
         <canvas id="meeting-board-minimap-canvas" class="meeting-board-minimap-canvas" width="160" height="96" tabindex="0" role="img" aria-label="Whiteboard minimap viewport navigator" data-i18n-aria-label="meeting.boardMinimapCanvasAria" aria-describedby="meeting-board-hint"></canvas>
+      </div>
+      <div id="meeting-board-templates-popover" class="meeting-board-templates-popover" role="dialog" aria-label="Workshop templates" data-i18n-aria-label="meeting.boardTemplatesAria" data-world-wheel-ignore="true" hidden>
+        <div class="meeting-board-templates-header">
+          <span class="meeting-board-templates-title" data-i18n="meeting.boardTemplatesTitle">Workshop templates</span>
+          <div class="meeting-board-template-mode" role="group" aria-label="Template target page" data-i18n-aria-label="meeting.boardTemplateTargetAria">
+            <button id="meeting-board-template-mode-new" type="button" class="meeting-board-template-mode-btn target-min" data-template-mode="new_page" aria-pressed="true" data-i18n="meeting.boardTemplateModeNew">New page</button>
+            <button id="meeting-board-template-mode-current" type="button" class="meeting-board-template-mode-btn target-min" data-template-mode="current_page" aria-pressed="false" data-i18n="meeting.boardTemplateModeCurrent">Current page</button>
+          </div>
+        </div>
+        <div id="meeting-board-template-existing-prompt" class="meeting-board-template-existing-prompt" role="group" aria-label="Template target confirmation" hidden>
+          <span id="meeting-board-template-existing-label" class="meeting-board-template-existing-label" data-i18n="meeting.boardTemplateExistingPrompt">Current page already has content. Add on a new page or append here?</span>
+          <div class="meeting-board-template-existing-actions">
+            <button id="meeting-board-template-existing-new" type="button" class="meeting-tool-btn target-min" data-i18n="meeting.boardTemplateExistingNewPage">Add on new page</button>
+            <button id="meeting-board-template-existing-append" type="button" class="meeting-tool-btn target-min" data-i18n="meeting.boardTemplateExistingAppend">Append to current page</button>
+            <button id="meeting-board-template-existing-cancel" type="button" class="meeting-tool-btn target-min" data-i18n="meeting.boardTemplateExistingCancel">Cancel</button>
+          </div>
+        </div>
+        <div class="meeting-board-templates-grid">
+          <button id="meeting-board-template-retro" type="button" class="meeting-board-template-card" data-board-template="retro">
+            <span class="meeting-board-template-preview meeting-board-template-preview-retro" aria-hidden="true">
+              <span class="mb-tp-col mb-tp-mint"></span>
+              <span class="mb-tp-col mb-tp-amber"></span>
+              <span class="mb-tp-col mb-tp-coral"></span>
+            </span>
+            <span class="meeting-board-template-name" data-i18n="meeting.boardTemplateRetro">Retro</span>
+          </button>
+          <button id="meeting-board-template-kanban" type="button" class="meeting-board-template-card" data-board-template="kanban">
+            <span class="meeting-board-template-preview meeting-board-template-preview-kanban" aria-hidden="true">
+              <span class="mb-tp-lane"><span class="mb-tp-bar"></span><span class="mb-tp-card"></span></span>
+              <span class="mb-tp-lane"><span class="mb-tp-bar"></span><span class="mb-tp-card mb-tp-card-tall"></span></span>
+              <span class="mb-tp-lane"><span class="mb-tp-bar"></span><span class="mb-tp-card mb-tp-card-short"></span></span>
+            </span>
+            <span class="meeting-board-template-name" data-i18n="meeting.boardTemplateKanban">Kanban</span>
+          </button>
+          <button id="meeting-board-template-brainstorm" type="button" class="meeting-board-template-card" data-board-template="brainstorm">
+            <span class="meeting-board-template-preview meeting-board-template-preview-brainstorm" aria-hidden="true">
+              <span class="mb-tp-hub"></span>
+              <span class="mb-tp-node mb-tp-node-tl"></span>
+              <span class="mb-tp-node mb-tp-node-br"></span>
+            </span>
+            <span class="meeting-board-template-name" data-i18n="meeting.boardTemplateBrainstorm">Brainstorm</span>
+          </button>
+          <button id="meeting-board-template-matrix" type="button" class="meeting-board-template-card" data-board-template="matrix_2x2">
+            <span class="meeting-board-template-preview meeting-board-template-preview-matrix" aria-hidden="true">
+              <span class="mb-tp-quad"></span>
+              <span class="mb-tp-quad"></span>
+              <span class="mb-tp-quad"></span>
+              <span class="mb-tp-quad"></span>
+            </span>
+            <span class="meeting-board-template-name" data-i18n="meeting.boardTemplateMatrix">2x2 Matrix</span>
+          </button>
+        </div>
+      </div>
+      <div id="meeting-board-export-menu" class="meeting-board-export-menu" role="menu" aria-label="Export whiteboard options" data-i18n-aria-label="meeting.boardExportMenuAria" hidden>
+        <button id="meeting-board-export-current-png" type="button" class="meeting-board-export-menu-item target-min" role="menuitem" data-i18n="meeting.boardExportCurrentPng">Current page (PNG)</button>
+        <button id="meeting-board-export-all-png" type="button" class="meeting-board-export-menu-item target-min" role="menuitem" data-i18n="meeting.boardExportAllPng">All pages stitched (PNG)</button>
+        <button id="meeting-board-export-all-pdf" type="button" class="meeting-board-export-menu-item target-min" role="menuitem" data-i18n="meeting.boardExportAllPdf">All pages (PDF)</button>
       </div>
     </div>
     <div class="meeting-board-footer reflow-row">
@@ -240,6 +299,9 @@ const WHITEBOARD_EXPORT_WIDTH = 960;
 const WHITEBOARD_EXPORT_HEIGHT = 540;
 const WHITEBOARD_EXPORT_MAX_WIDTH = 2560;
 const WHITEBOARD_EXPORT_MAX_HEIGHT = 1440;
+const WHITEBOARD_EXPORT_HEADER_HEIGHT = 36;
+const WHITEBOARD_STITCH_MAX_HEIGHT = 8192;
+const WHITEBOARD_STITCH_MAX_PIXELS = 16_777_216;
 const WHITEBOARD_GRID_BASE_STEP = 20;
 const WHITEBOARD_BG_COLOR = '#0a0c21';
 const WHITEBOARD_DOT_COLOR = 'rgba(60, 232, 201, 0.18)';
@@ -694,7 +756,7 @@ function resolveWhiteboardCanvasSize(canvas, { rect = null, dpr = null } = {}) {
   };
 }
 
-export function formatWhiteboardExportFilename(spotId, pageTitle = '') {
+export function formatWhiteboardExportFilename(spotId, pageTitle = '', extension = 'png') {
   const cleanSpot =
     String(spotId || 'board')
       .toLowerCase()
@@ -705,9 +767,26 @@ export function formatWhiteboardExportFilename(spotId, pageTitle = '') {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 32);
+  const cleanExt =
+    String(extension || 'png')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '') || 'png';
   return cleanPage
-    ? `meeting-board-${cleanSpot}-${cleanPage}.png`
-    : `meeting-board-${cleanSpot}.png`;
+    ? `meeting-board-${cleanSpot}-${cleanPage}.${cleanExt}`
+    : `meeting-board-${cleanSpot}.${cleanExt}`;
+}
+
+export function formatWhiteboardMultiPageExportFilename(spotId, extension = 'png') {
+  const cleanSpot =
+    String(spotId || 'board')
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'board';
+  const cleanExt =
+    String(extension || 'png')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '') || 'png';
+  return `meeting-board-${cleanSpot}-all-pages.${cleanExt}`;
 }
 
 function drawWhiteboardKeyboardCursor(ctx, cursor, width, height) {
@@ -1325,12 +1404,7 @@ export function computeAspectPreservingImageResize(corner, orig, dx, dy) {
   };
 }
 
-export function exportWhiteboardToPngDataUrl(
-  strokesOrBoard,
-  doc = null,
-  itemsArg = null,
-  options = null,
-) {
+function renderWhiteboardPageToCanvas(strokesOrBoard, doc = null, itemsArg = null, options = null) {
   const targetDoc = doc ?? (typeof document !== 'undefined' ? document : null);
   if (!targetDoc || typeof targetDoc.createElement !== 'function') return null;
   const strokes = Array.isArray(strokesOrBoard)
@@ -1383,14 +1457,38 @@ export function exportWhiteboardToPngDataUrl(
     }
   }
 
+  const headerTitle =
+    typeof options?.headerTitle === 'string' && options.headerTitle.trim()
+      ? options.headerTitle.trim()
+      : '';
+  const headerHeight = headerTitle ? WHITEBOARD_EXPORT_HEADER_HEIGHT : 0;
+  const totalHeight = exportHeight + headerHeight;
+
   const bgCanvas = targetDoc.createElement('canvas');
   bgCanvas.width = exportWidth;
-  bgCanvas.height = exportHeight;
+  bgCanvas.height = totalHeight;
   const bgCtx = bgCanvas.getContext?.('2d');
   if (!bgCtx) return null;
 
   bgCtx.fillStyle = WHITEBOARD_BG_COLOR;
-  bgCtx.fillRect(0, 0, exportWidth, exportHeight);
+  bgCtx.fillRect(0, 0, exportWidth, totalHeight);
+
+  if (headerHeight > 0) {
+    bgCtx.fillStyle = '#14182b';
+    bgCtx.fillRect(0, 0, exportWidth, headerHeight);
+    bgCtx.fillStyle = 'rgba(68, 226, 205, 0.28)';
+    bgCtx.fillRect(0, headerHeight - 1, exportWidth, 1);
+    bgCtx.fillStyle = '#bacac4';
+    bgCtx.font = '600 14px system-ui, -apple-system, sans-serif';
+    bgCtx.textBaseline = 'middle';
+    bgCtx.textAlign = 'left';
+    bgCtx.fillText?.(headerTitle, 16, Math.round(headerHeight / 2));
+  }
+
+  bgCtx.save?.();
+  if (headerHeight > 0) {
+    bgCtx.translate?.(0, headerHeight);
+  }
   bgCtx.fillStyle = WHITEBOARD_DOT_COLOR;
   const step = 24;
   for (let y = step / 2; y < exportHeight; y += step) {
@@ -1439,7 +1537,284 @@ export function exportWhiteboardToPngDataUrl(
     if (item?.type === 'image') continue;
     drawWhiteboardItem(bgCtx, item, exportWidth, exportHeight, exportCamera);
   }
-  return typeof bgCanvas.toDataURL === 'function' ? bgCanvas.toDataURL('image/png') : null;
+  bgCtx.restore?.();
+  return { canvas: bgCanvas, width: exportWidth, height: totalHeight };
+}
+
+export function exportWhiteboardToPngDataUrl(
+  strokesOrBoard,
+  doc = null,
+  itemsArg = null,
+  options = null,
+) {
+  const rendered = renderWhiteboardPageToCanvas(strokesOrBoard, doc, itemsArg, options);
+  if (!rendered) return null;
+  return typeof rendered.canvas.toDataURL === 'function'
+    ? rendered.canvas.toDataURL('image/png')
+    : null;
+}
+
+export function exportWhiteboardAllPagesToPngDataUrl(pages, doc = null, options = null) {
+  const targetDoc = doc ?? (typeof document !== 'undefined' ? document : null);
+  if (!targetDoc || typeof targetDoc.createElement !== 'function') return null;
+  const pageList =
+    Array.isArray(pages) && pages.length > 0 ? pages.slice(0, MEETING_WHITEBOARD_MAX_PAGES) : [];
+  if (pageList.length === 0) return null;
+
+  const renderedPages = [];
+  for (let i = 0; i < pageList.length; i += 1) {
+    const page = pageList[i];
+    const title = normalizeMeetingWhiteboardPageTitle(page?.title, i);
+    const rendered = renderWhiteboardPageToCanvas(
+      page?.strokes ?? [],
+      targetDoc,
+      page?.items ?? [],
+      {
+        ...options,
+        headerTitle: `${i + 1}. ${title}`,
+      },
+    );
+    if (!rendered) return null;
+    renderedPages.push(rendered);
+  }
+
+  const maxHeight =
+    Number.isFinite(options?.maxHeight) && options.maxHeight > 0
+      ? options.maxHeight
+      : WHITEBOARD_STITCH_MAX_HEIGHT;
+  const maxPixels =
+    Number.isFinite(options?.maxPixels) && options.maxPixels > 0
+      ? options.maxPixels
+      : WHITEBOARD_STITCH_MAX_PIXELS;
+
+  const rawWidth = renderedPages.reduce((acc, entry) => Math.max(acc, entry.width), 1);
+  const rawHeight = renderedPages.reduce((acc, entry) => acc + entry.height, 0);
+  const heightScale = rawHeight > maxHeight ? maxHeight / rawHeight : 1;
+  const pixelScale =
+    rawWidth * rawHeight > maxPixels ? Math.sqrt(maxPixels / (rawWidth * rawHeight)) : 1;
+  const scale = Math.min(1, heightScale, pixelScale);
+  const downscaled = scale < 1;
+
+  const stitchedWidth = Math.max(1, Math.round(rawWidth * scale));
+  const scaledHeights = renderedPages.map((entry) => Math.max(1, Math.round(entry.height * scale)));
+  const stitchedHeight = Math.min(
+    maxHeight,
+    scaledHeights.reduce((sum, h) => sum + h, 0),
+  );
+
+  const stitchedCanvas = targetDoc.createElement('canvas');
+  stitchedCanvas.width = stitchedWidth;
+  stitchedCanvas.height = stitchedHeight;
+  const stitchedCtx = stitchedCanvas.getContext?.('2d');
+  if (!stitchedCtx) return null;
+
+  stitchedCtx.fillStyle = WHITEBOARD_BG_COLOR;
+  stitchedCtx.fillRect(0, 0, stitchedWidth, stitchedHeight);
+
+  let offsetY = 0;
+  for (let i = 0; i < renderedPages.length; i += 1) {
+    const entry = renderedPages[i];
+    const drawW = Math.max(1, Math.round(entry.width * scale));
+    const drawH = scaledHeights[i];
+    const drawX = Math.floor((stitchedWidth - drawW) / 2);
+    stitchedCtx.drawImage?.(entry.canvas, drawX, offsetY, drawW, drawH);
+    offsetY += drawH;
+  }
+
+  let dataUrl = null;
+  try {
+    dataUrl =
+      typeof stitchedCanvas.toDataURL === 'function' ? stitchedCanvas.toDataURL('image/png') : null;
+  } catch {
+    dataUrl = null;
+  }
+  if (!dataUrl) return null;
+  return {
+    dataUrl,
+    width: stitchedWidth,
+    height: stitchedHeight,
+    pageCount: renderedPages.length,
+    downscaled,
+  };
+}
+
+function decodeBase64ToBytes(base64) {
+  if (typeof atob === 'function') {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+  if (typeof Buffer !== 'undefined') {
+    return new Uint8Array(Buffer.from(base64, 'base64'));
+  }
+  return null;
+}
+
+function encodeBytesToBase64(bytes) {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  if (typeof btoa === 'function') {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+  return null;
+}
+
+function asciiToBytes(text) {
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i += 1) {
+    bytes[i] = text.charCodeAt(i) & 0xff;
+  }
+  return bytes;
+}
+
+export function buildMultiPagePdfFromJpegs(pageEntries) {
+  if (!Array.isArray(pageEntries) || pageEntries.length === 0) return null;
+  const validEntries = [];
+  for (const entry of pageEntries) {
+    if (
+      !entry ||
+      !(entry.jpegBytes instanceof Uint8Array) ||
+      entry.jpegBytes.length === 0 ||
+      !Number.isFinite(entry.width) ||
+      !Number.isFinite(entry.height) ||
+      entry.width <= 0 ||
+      entry.height <= 0
+    ) {
+      return null;
+    }
+    validEntries.push(entry);
+  }
+
+  const chunks = [];
+  let byteLength = 0;
+  const pushBytes = (bytes) => {
+    chunks.push(bytes);
+    byteLength += bytes.length;
+  };
+  const pushAscii = (str) => {
+    pushBytes(asciiToBytes(str));
+  };
+
+  pushAscii('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n');
+
+  const pageCount = validEntries.length;
+  // Object numbering:
+  // 1: Catalog
+  // 2: Pages
+  // For page i (0-indexed):
+  //   pageObj = 3 + i * 3
+  //   contentObj = 4 + i * 3
+  //   imageObj = 5 + i * 3
+  const totalObjects = 2 + pageCount * 3;
+  const offsets = new Array(totalObjects + 1).fill(0);
+
+  const pageKidsRefs = [];
+  for (let i = 0; i < pageCount; i += 1) {
+    pageKidsRefs.push(`${3 + i * 3} 0 R`);
+  }
+
+  // 1: Catalog
+  offsets[1] = byteLength;
+  pushAscii('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+  // 2: Pages
+  offsets[2] = byteLength;
+  pushAscii(
+    `2 0 obj\n<< /Type /Pages /Kids [${pageKidsRefs.join(' ')}] /Count ${pageCount} >>\nendobj\n`,
+  );
+
+  for (let i = 0; i < pageCount; i += 1) {
+    const entry = validEntries[i];
+    const pageObjId = 3 + i * 3;
+    const contentObjId = 4 + i * 3;
+    const imageObjId = 5 + i * 3;
+    const widthPt = 720;
+    const heightPt = Math.max(1, Math.round((entry.height / entry.width) * widthPt * 100) / 100);
+    const contentStream = `q\n${widthPt} 0 0 ${heightPt} 0 0 cm\n/Im0 Do\nQ\n`;
+    const contentBytes = asciiToBytes(contentStream);
+
+    // Page object
+    offsets[pageObjId] = byteLength;
+    pushAscii(
+      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${widthPt} ${heightPt}] /Resources << /XObject << /Im0 ${imageObjId} 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`,
+    );
+
+    // Content stream object
+    offsets[contentObjId] = byteLength;
+    pushAscii(`${contentObjId} 0 obj\n<< /Length ${contentBytes.length} >>\nstream\n`);
+    pushBytes(contentBytes);
+    pushAscii('endstream\nendobj\n');
+
+    // Image XObject
+    offsets[imageObjId] = byteLength;
+    pushAscii(
+      `${imageObjId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${Math.round(entry.width)} /Height ${Math.round(entry.height)} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${entry.jpegBytes.length} >>\nstream\n`,
+    );
+    pushBytes(entry.jpegBytes);
+    pushAscii('\nendstream\nendobj\n');
+  }
+
+  const xrefOffset = byteLength;
+  pushAscii(`xref\n0 ${totalObjects + 1}\n`);
+  pushAscii('0000000000 65535 f \n');
+  for (let objId = 1; objId <= totalObjects; objId += 1) {
+    pushAscii(`${String(offsets[objId]).padStart(10, '0')} 00000 n \n`);
+  }
+  pushAscii(
+    `trailer\n<< /Size ${totalObjects + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`,
+  );
+
+  const output = new Uint8Array(byteLength);
+  let cursor = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, cursor);
+    cursor += chunk.length;
+  }
+  return output;
+}
+
+export function exportWhiteboardAllPagesToPdfBytes(pages, doc = null, options = null) {
+  const targetDoc = doc ?? (typeof document !== 'undefined' ? document : null);
+  if (!targetDoc || typeof targetDoc.createElement !== 'function') return null;
+  const pageList =
+    Array.isArray(pages) && pages.length > 0 ? pages.slice(0, MEETING_WHITEBOARD_MAX_PAGES) : [];
+  if (pageList.length === 0) return null;
+
+  const entries = [];
+  for (let i = 0; i < pageList.length; i += 1) {
+    const page = pageList[i];
+    const title = normalizeMeetingWhiteboardPageTitle(page?.title, i);
+    const rendered = renderWhiteboardPageToCanvas(
+      page?.strokes ?? [],
+      targetDoc,
+      page?.items ?? [],
+      {
+        ...options,
+        headerTitle: `${i + 1}. ${title}`,
+      },
+    );
+    if (!rendered || typeof rendered.canvas.toDataURL !== 'function') return null;
+    const jpegDataUrl = rendered.canvas.toDataURL('image/jpeg', 0.92);
+    if (typeof jpegDataUrl !== 'string' || !jpegDataUrl.includes(',')) return null;
+    const base64 = jpegDataUrl.slice(jpegDataUrl.indexOf(',') + 1);
+    const jpegBytes = decodeBase64ToBytes(base64);
+    if (!jpegBytes || jpegBytes.length === 0) return null;
+    entries.push({
+      jpegBytes,
+      width: rendered.width,
+      height: rendered.height,
+    });
+  }
+  return buildMultiPagePdfFromJpegs(entries);
 }
 
 const FALLBACK_WHITEBOARD_SYNC_STATES = new WeakMap();
@@ -1490,7 +1865,8 @@ export function applyMeetingWhiteboardPacket(
     action !== 'page_add' &&
     action !== 'page_rename' &&
     action !== 'page_delete' &&
-    action !== 'page_select'
+    action !== 'page_select' &&
+    action !== 'template_apply'
   ) {
     return false;
   }
@@ -1786,6 +2162,67 @@ export function applyMeetingWhiteboardPacket(
     if (!targetPage) return false;
     nextActivePageId = targetPage.id;
     announceTitle = targetPage.title;
+  } else if (action === 'template_apply') {
+    const template = getMeetingWhiteboardTemplate(packet.templateId);
+    const templateLabel = template
+      ? translate(template.labelKey) || template.defaultTitle
+      : typeof packet.templateId === 'string'
+        ? packet.templateId
+        : '';
+    if (packet.targetMode === 'new_page' && packet.page && typeof packet.page === 'object') {
+      const rawPage = packet.page;
+      if (nextPages.length >= MEETING_WHITEBOARD_MAX_PAGES) return false;
+      const pageId =
+        typeof rawPage.id === 'string' && rawPage.id.trim()
+          ? rawPage.id.trim().slice(0, 64)
+          : `page-${nextPages.length + 1}`;
+      const pageItems = [];
+      if (Array.isArray(rawPage.items)) {
+        for (const rawItem of rawPage.items) {
+          const normalizedItem = normalizePacketItem(rawItem, pageItems.length);
+          if (normalizedItem) pageItems.push(normalizedItem);
+        }
+      }
+      const title = normalizeMeetingWhiteboardPageTitle(rawPage.title, nextPages.length);
+      if (!nextPages.some((page) => page.id === pageId)) {
+        nextPages.push(
+          createMeetingWhiteboardPage({ id: pageId, title, strokes: [], items: pageItems }),
+        );
+      }
+      if (
+        typeof packet.activePageId === 'string' &&
+        nextPages.some((p) => p.id === packet.activePageId)
+      ) {
+        nextActivePageId = packet.activePageId;
+      } else {
+        nextActivePageId = pageId;
+      }
+      announceTitle = templateLabel || title;
+    } else if (Array.isArray(packet.items) && packet.items.length > 0) {
+      const requestedPageId =
+        typeof packet.pageId === 'string' && packet.pageId.trim() ? packet.pageId.trim() : null;
+      const targetPage =
+        (requestedPageId && nextPages.find((page) => page.id === requestedPageId)) ||
+        nextPages.find((page) => page.id === nextActivePageId) ||
+        nextPages[0];
+      if (!targetPage) return false;
+      for (const rawItem of packet.items) {
+        const normalizedItem = normalizePacketItem(rawItem, targetPage.items.length);
+        if (!normalizedItem) continue;
+        const idx = targetPage.items.findIndex((entry) => entry.id === normalizedItem.id);
+        if (idx !== -1) {
+          targetPage.items[idx] = normalizedItem;
+        } else {
+          targetPage.items.push(normalizedItem);
+          if (targetPage.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+            targetPage.items.splice(0, targetPage.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
+          }
+        }
+      }
+      announceTitle = templateLabel || targetPage.title;
+    } else {
+      return false;
+    }
   } else {
     const requestedPageId =
       typeof packet.pageId === 'string' && packet.pageId.trim() ? packet.pageId.trim() : null;
@@ -1856,6 +2293,12 @@ export function applyMeetingWhiteboardPacket(
       if (typeof packet.strokeId === 'string' && packet.strokeId) {
         const idx = nextStrokes.findIndex((item) => item.id === packet.strokeId);
         if (idx !== -1) nextStrokes.splice(idx, 1);
+      } else if (Array.isArray(packet.itemIds) && packet.itemIds.length > 0) {
+        const idSet = new Set(packet.itemIds.filter((entry) => typeof entry === 'string' && entry));
+        if (idSet.size === 0) return false;
+        for (let i = nextItems.length - 1; i >= 0; i -= 1) {
+          if (idSet.has(nextItems[i]?.id)) nextItems.splice(i, 1);
+        }
       } else if (typeof packet.itemId === 'string' && packet.itemId) {
         const idx = nextItems.findIndex((entry) => entry.id === packet.itemId);
         if (idx !== -1) nextItems.splice(idx, 1);
@@ -1867,6 +2310,12 @@ export function applyMeetingWhiteboardPacket(
     } else if (action === 'redo') {
       if (packet.stroke) {
         if (!appendStrokeIfNew(packet.stroke)) return false;
+      } else if (Array.isArray(packet.items) && packet.items.length > 0) {
+        let appliedAny = false;
+        for (const rawItem of packet.items) {
+          if (upsertItem(rawItem)) appliedAny = true;
+        }
+        if (!appliedAny) return false;
       } else if (typeof packet.itemId === 'string' && packet.itemId) {
         const idx = nextItems.findIndex((entry) => entry.id === packet.itemId);
         if (idx !== -1) nextItems.splice(idx, 1);
@@ -1945,7 +2394,9 @@ export function applyMeetingWhiteboardPacket(
                           ? 'meeting.boardPageDeletedAnnounce'
                           : action === 'page_select'
                             ? 'meeting.boardPageSelectedAnnounce'
-                            : 'meeting.boardStrokeAnnounce';
+                            : action === 'template_apply'
+                              ? 'meeting.boardTemplateAddedAnnounce'
+                              : 'meeting.boardStrokeAnnounce';
         announcer.announcePolite(
           translate(announceKey, { name: actorName, title: announceTitle }),
           {
@@ -1975,6 +2426,7 @@ export function createMeetingWhiteboardHudController({
   boardToolImageEl = null,
   boardColorSwatchEls = null,
   boardAddCenterEl = null,
+  boardTemplatesEl = null,
   boardUndoEl = null,
   boardRedoEl = null,
   boardClearEl = null,
@@ -3964,6 +4416,11 @@ export function createMeetingWhiteboardHudController({
         candidates: [boardToggleEl],
         fallback: focusWorld,
       });
+      setElementDisabled(boardTemplatesEl, true, {
+        doc: boardDoc,
+        candidates: [boardToggleEl],
+        fallback: focusWorld,
+      });
       setElementDisabled(boardUndoEl, true, {
         doc: boardDoc,
         candidates: [boardToggleEl],
@@ -4171,6 +4628,11 @@ export function createMeetingWhiteboardHudController({
       }
     }
     setElementDisabled(boardAddCenterEl, isLockedByOther, {
+      doc: boardDoc,
+      candidates: [boardExportEl, boardToggleEl],
+      fallback: focusWorld,
+    });
+    setElementDisabled(boardTemplatesEl, isLockedByOther, {
       doc: boardDoc,
       candidates: [boardExportEl, boardToggleEl],
       fallback: focusWorld,
@@ -4416,6 +4878,7 @@ export function createMeetingWhiteboardHudController({
       boardColorSwatchEls = elements.boardColorSwatchEls;
     }
     if (elements.boardAddCenterEl !== undefined) boardAddCenterEl = elements.boardAddCenterEl;
+    if (elements.boardTemplatesEl !== undefined) boardTemplatesEl = elements.boardTemplatesEl;
     if (elements.boardUndoEl !== undefined) boardUndoEl = elements.boardUndoEl;
     if (elements.boardRedoEl !== undefined) boardRedoEl = elements.boardRedoEl;
     if (elements.boardClearEl !== undefined) boardClearEl = elements.boardClearEl;
@@ -4579,6 +5042,17 @@ export function createMeetingWhiteboardRuntimeTool({
     boardBodyEl?.querySelectorAll?.('[data-board-color]') ?? [],
   );
   const boardAddCenterEl = getElementById('meeting-board-add-center');
+  const boardTemplatesEl = getElementById('meeting-board-templates');
+  const boardTemplatesPopoverEl = getElementById('meeting-board-templates-popover');
+  const boardTemplateModeNewEl = getElementById('meeting-board-template-mode-new');
+  const boardTemplateModeCurrentEl = getElementById('meeting-board-template-mode-current');
+  const boardTemplateExistingPromptEl = getElementById('meeting-board-template-existing-prompt');
+  const boardTemplateExistingNewEl = getElementById('meeting-board-template-existing-new');
+  const boardTemplateExistingAppendEl = getElementById('meeting-board-template-existing-append');
+  const boardTemplateExistingCancelEl = getElementById('meeting-board-template-existing-cancel');
+  const boardTemplateCardEls = Array.from(
+    boardTemplatesPopoverEl?.querySelectorAll?.('[data-board-template]') ?? [],
+  );
   const boardUndoEl = getElementById('meeting-board-undo');
   const boardRedoEl = getElementById('meeting-board-redo');
   const boardClearEl = getElementById('meeting-board-clear');
@@ -4590,6 +5064,10 @@ export function createMeetingWhiteboardRuntimeTool({
   const boardPageDeleteConfirmEl = getElementById('meeting-board-page-delete-confirm-btn');
   const boardPageDeleteCancelEl = getElementById('meeting-board-page-delete-cancel');
   const boardExportEl = getElementById('meeting-board-export');
+  const boardExportMenuEl = getElementById('meeting-board-export-menu');
+  const boardExportCurrentPngEl = getElementById('meeting-board-export-current-png');
+  const boardExportAllPngEl = getElementById('meeting-board-export-all-png');
+  const boardExportAllPdfEl = getElementById('meeting-board-export-all-pdf');
   const boardPagesTabsEl = getElementById('meeting-board-pages-tabs');
   const boardPageActionsEl = getElementById('meeting-board-page-actions');
   const boardPageRenameEl = getElementById('meeting-board-page-rename');
@@ -5063,6 +5541,7 @@ export function createMeetingWhiteboardRuntimeTool({
     boardToolImageEl,
     boardColorSwatchEls,
     boardAddCenterEl,
+    boardTemplatesEl,
     boardUndoEl,
     boardRedoEl,
     boardClearEl,
@@ -5549,7 +6028,114 @@ export function createMeetingWhiteboardRuntimeTool({
         controller.syncBoard(activeZone.id);
       }
     });
-    boardExportEl?.addEventListener('click', () => {
+    let templateTargetMode = 'new_page';
+    let pendingTemplateId = null;
+
+    function syncTemplatePopoverControls() {
+      const activeZone = getActiveZone();
+      const board = activeZone ? getMeetingWhiteboard(activeZone.id) : null;
+      const atMaxPages = Boolean(
+        board && (board.pages?.length ?? 0) >= MEETING_WHITEBOARD_MAX_PAGES,
+      );
+      if (atMaxPages && templateTargetMode === 'new_page') {
+        templateTargetMode = 'current_page';
+      }
+      if (boardTemplateModeNewEl) {
+        boardTemplateModeNewEl.disabled = atMaxPages;
+        boardTemplateModeNewEl.setAttribute(
+          'aria-pressed',
+          String(templateTargetMode === 'new_page'),
+        );
+      }
+      if (boardTemplateModeCurrentEl) {
+        boardTemplateModeCurrentEl.setAttribute(
+          'aria-pressed',
+          String(templateTargetMode === 'current_page'),
+        );
+      }
+      if (boardTemplateExistingNewEl) {
+        boardTemplateExistingNewEl.disabled = atMaxPages;
+      }
+      if (boardTemplateExistingPromptEl) {
+        boardTemplateExistingPromptEl.hidden = !pendingTemplateId;
+      }
+    }
+
+    function setTemplatesPopoverOpen(open, { restoreFocus = false } = {}) {
+      if (!boardTemplatesPopoverEl) return;
+      const shouldOpen = Boolean(open);
+      if (shouldOpen) {
+        setExportMenuOpen(false, { restoreFocus: false });
+        pendingTemplateId = null;
+        syncTemplatePopoverControls();
+      } else {
+        pendingTemplateId = null;
+        if (boardTemplateExistingPromptEl) boardTemplateExistingPromptEl.hidden = true;
+      }
+      boardTemplatesPopoverEl.hidden = !shouldOpen;
+      boardTemplatesEl?.setAttribute('aria-expanded', String(shouldOpen));
+      if (shouldOpen) {
+        boardTemplateCardEls[0]?.focus?.();
+      } else if (restoreFocus) {
+        boardTemplatesEl?.focus?.();
+      }
+    }
+
+    function setExportMenuOpen(open, { restoreFocus = false } = {}) {
+      if (!boardExportMenuEl) return;
+      const shouldOpen = Boolean(open);
+      if (shouldOpen) {
+        setTemplatesPopoverOpen(false, { restoreFocus: false });
+      }
+      boardExportMenuEl.hidden = !shouldOpen;
+      boardExportEl?.setAttribute('aria-expanded', String(shouldOpen));
+      if (shouldOpen) {
+        boardExportCurrentPngEl?.focus?.();
+      } else if (restoreFocus) {
+        boardExportEl?.focus?.();
+      }
+    }
+
+    function applyTemplateSelection(templateId, targetMode) {
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      const template = getMeetingWhiteboardTemplate(templateId);
+      if (!template) return;
+      const payload = {
+        action: 'template_apply',
+        templateId: template.id,
+        targetMode,
+      };
+      if (targetMode === 'current_page') {
+        payload.pageId = getActiveBoardPageId(activeZone.id);
+      }
+      setTemplatesPopoverOpen(false, { restoreFocus: true });
+      const sent = triggerMeetingWhiteboardAction?.(activeZone.id, payload);
+      if (sent === false) {
+        boardSyncFeedback.set(activeZone.id, { state: 'offline' });
+        controller.syncBoard(activeZone.id);
+      }
+    }
+
+    function triggerDownloadUrl(doc, href, filename, { revokeAfter = false } = {}) {
+      if (!doc || typeof doc.createElement !== 'function' || !href) return false;
+      const link = doc.createElement('a');
+      link.href = href;
+      link.download = filename;
+      link.click?.();
+      if (revokeAfter && typeof revokeObjectURL === 'function') {
+        setTimeout(() => {
+          try {
+            revokeObjectURL(href);
+          } catch {
+            // Ignore cleanup errors.
+          }
+        }, 1_000);
+      }
+      return true;
+    }
+
+    function exportCurrentPagePng() {
       const activeZone = getActiveZone();
       if (!activeZone) return;
       const activePage = getActiveBoardPage(activeZone.id);
@@ -5557,7 +6143,14 @@ export function createMeetingWhiteboardRuntimeTool({
       const dataUrl = exportWhiteboardToPngDataUrl(activePage.strokes, doc, activePage.items, {
         resolveImage: (url) => runtimeSlideImageLoader?.getStatus?.(url)?.image ?? null,
       });
-      if (!dataUrl || !doc || typeof doc.createElement !== 'function') {
+      if (
+        !dataUrl ||
+        !triggerDownloadUrl(
+          doc,
+          dataUrl,
+          formatWhiteboardExportFilename(activeZone.id, activePage.title),
+        )
+      ) {
         dispatchMeetingToast(
           translate('meeting.boardLabel'),
           translate('meeting.boardExportFailedToast'),
@@ -5566,16 +6159,252 @@ export function createMeetingWhiteboardRuntimeTool({
         );
         return;
       }
-      const link = doc.createElement('a');
-      link.href = dataUrl;
-      link.download = formatWhiteboardExportFilename(activeZone.id, activePage.title);
-      link.click?.();
       dispatchMeetingToast(
         translate('meeting.boardLabel'),
         translate('meeting.boardExportedToast'),
         MEETING_WHITEBOARD_ANNOUNCE_KEY,
         { showToast, announcer },
       );
+    }
+
+    function exportAllPagesPdf() {
+      const activeZone = getActiveZone();
+      if (!activeZone) return false;
+      const board = getMeetingWhiteboard(activeZone.id);
+      const pages =
+        Array.isArray(board.pages) && board.pages.length > 0
+          ? board.pages
+          : [getActiveBoardPage(activeZone.id)];
+      const doc = resolveDoc(boardCanvasEl, boardExportEl);
+      const pdfBytes = exportWhiteboardAllPagesToPdfBytes(pages, doc, {
+        resolveImage: (url) => runtimeSlideImageLoader?.getStatus?.(url)?.image ?? null,
+      });
+      if (!pdfBytes || !doc || typeof doc.createElement !== 'function') {
+        dispatchMeetingToast(
+          translate('meeting.boardLabel'),
+          translate('meeting.boardExportFailedToast'),
+          MEETING_WHITEBOARD_ANNOUNCE_KEY,
+          { showToast, announcer },
+        );
+        return false;
+      }
+      let href = null;
+      let revokeAfter = false;
+      if (typeof Blob === 'function' && typeof createObjectURL === 'function') {
+        try {
+          const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+          href = createObjectURL(blob);
+          revokeAfter = Boolean(href);
+        } catch {
+          href = null;
+        }
+      }
+      if (!href) {
+        const b64 = encodeBytesToBase64(pdfBytes);
+        if (b64) href = `data:application/pdf;base64,${b64}`;
+      }
+      if (
+        !href ||
+        !triggerDownloadUrl(
+          doc,
+          href,
+          formatWhiteboardMultiPageExportFilename(activeZone.id, 'pdf'),
+          {
+            revokeAfter,
+          },
+        )
+      ) {
+        dispatchMeetingToast(
+          translate('meeting.boardLabel'),
+          translate('meeting.boardExportFailedToast'),
+          MEETING_WHITEBOARD_ANNOUNCE_KEY,
+          { showToast, announcer },
+        );
+        return false;
+      }
+      dispatchMeetingToast(
+        translate('meeting.boardLabel'),
+        translate('meeting.boardExportedAllPdfToast'),
+        MEETING_WHITEBOARD_ANNOUNCE_KEY,
+        { showToast, announcer },
+      );
+      return true;
+    }
+
+    function exportAllPagesStitchedPng() {
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      const board = getMeetingWhiteboard(activeZone.id);
+      const pages =
+        Array.isArray(board.pages) && board.pages.length > 0
+          ? board.pages
+          : [getActiveBoardPage(activeZone.id)];
+      const doc = resolveDoc(boardCanvasEl, boardExportEl);
+      const stitched = exportWhiteboardAllPagesToPngDataUrl(pages, doc, {
+        resolveImage: (url) => runtimeSlideImageLoader?.getStatus?.(url)?.image ?? null,
+      });
+      if (!stitched?.dataUrl) {
+        // Fall back to multi-page PDF if stitched canvas exceeds browser memory limits.
+        exportAllPagesPdf();
+        return;
+      }
+      if (
+        !triggerDownloadUrl(
+          doc,
+          stitched.dataUrl,
+          formatWhiteboardMultiPageExportFilename(activeZone.id, 'png'),
+        )
+      ) {
+        dispatchMeetingToast(
+          translate('meeting.boardLabel'),
+          translate('meeting.boardExportFailedToast'),
+          MEETING_WHITEBOARD_ANNOUNCE_KEY,
+          { showToast, announcer },
+        );
+        return;
+      }
+      dispatchMeetingToast(
+        translate('meeting.boardLabel'),
+        translate('meeting.boardExportedAllPngToast'),
+        MEETING_WHITEBOARD_ANNOUNCE_KEY,
+        { showToast, announcer },
+      );
+    }
+
+    boardTemplatesEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      const isOpen = boardTemplatesPopoverEl && !boardTemplatesPopoverEl.hidden;
+      setTemplatesPopoverOpen(!isOpen, { restoreFocus: isOpen });
+    });
+
+    boardTemplateModeNewEl?.addEventListener('click', () => {
+      if (boardTemplateModeNewEl.disabled) return;
+      templateTargetMode = 'new_page';
+      pendingTemplateId = null;
+      syncTemplatePopoverControls();
+    });
+
+    boardTemplateModeCurrentEl?.addEventListener('click', () => {
+      templateTargetMode = 'current_page';
+      pendingTemplateId = null;
+      syncTemplatePopoverControls();
+    });
+
+    for (const cardEl of boardTemplateCardEls) {
+      cardEl.addEventListener('click', () => {
+        const activeZone = getActiveZone();
+        if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+        const templateId = cardEl.dataset?.boardTemplate;
+        if (!templateId) return;
+        if (templateTargetMode === 'current_page') {
+          const activePage = getActiveBoardPage(activeZone.id);
+          const hasExistingContent =
+            (activePage?.strokes?.length ?? 0) > 0 || (activePage?.items?.length ?? 0) > 0;
+          if (hasExistingContent && boardTemplateExistingPromptEl) {
+            pendingTemplateId = templateId;
+            syncTemplatePopoverControls();
+            const firstPromptBtn =
+              boardTemplateExistingNewEl && !boardTemplateExistingNewEl.disabled
+                ? boardTemplateExistingNewEl
+                : boardTemplateExistingAppendEl;
+            firstPromptBtn?.focus?.();
+            return;
+          }
+        }
+        applyTemplateSelection(templateId, templateTargetMode);
+      });
+    }
+
+    boardTemplateExistingNewEl?.addEventListener('click', () => {
+      if (!pendingTemplateId || boardTemplateExistingNewEl.disabled) return;
+      applyTemplateSelection(pendingTemplateId, 'new_page');
+    });
+
+    boardTemplateExistingAppendEl?.addEventListener('click', () => {
+      if (!pendingTemplateId) return;
+      applyTemplateSelection(pendingTemplateId, 'current_page');
+    });
+
+    boardTemplateExistingCancelEl?.addEventListener('click', () => {
+      pendingTemplateId = null;
+      syncTemplatePopoverControls();
+      boardTemplateCardEls[0]?.focus?.();
+    });
+
+    boardTemplatesPopoverEl?.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation?.();
+        setTemplatesPopoverOpen(false, { restoreFocus: true });
+      }
+    });
+
+    boardExportEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      if (!boardExportMenuEl) {
+        exportCurrentPagePng();
+        return;
+      }
+      const isOpen = !boardExportMenuEl.hidden;
+      setExportMenuOpen(!isOpen, { restoreFocus: isOpen });
+    });
+
+    boardExportCurrentPngEl?.addEventListener('click', () => {
+      setExportMenuOpen(false, { restoreFocus: true });
+      exportCurrentPagePng();
+    });
+
+    boardExportAllPngEl?.addEventListener('click', () => {
+      setExportMenuOpen(false, { restoreFocus: true });
+      exportAllPagesStitchedPng();
+    });
+
+    boardExportAllPdfEl?.addEventListener('click', () => {
+      setExportMenuOpen(false, { restoreFocus: true });
+      exportAllPagesPdf();
+    });
+
+    boardExportMenuEl?.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation?.();
+        setExportMenuOpen(false, { restoreFocus: true });
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const items = [boardExportCurrentPngEl, boardExportAllPngEl, boardExportAllPdfEl].filter(
+          Boolean,
+        );
+        if (items.length === 0) return;
+        const doc = resolveDoc(boardExportMenuEl, boardExportEl);
+        const currentIdx = items.indexOf(doc?.activeElement);
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = currentIdx === -1 ? 0 : (currentIdx + delta + items.length) % items.length;
+        items[nextIdx]?.focus?.();
+      }
+    });
+
+    const boardDocForDismiss = resolveDoc(boardBodyEl, boardCanvasEl);
+    boardDocForDismiss?.addEventListener?.('pointerdown', (event) => {
+      const target = event?.target;
+      if (!target) return;
+      if (boardTemplatesPopoverEl && !boardTemplatesPopoverEl.hidden) {
+        const insideTemplates =
+          boardTemplatesPopoverEl.contains?.(target) || boardTemplatesEl?.contains?.(target);
+        if (!insideTemplates) {
+          setTemplatesPopoverOpen(false, { restoreFocus: false });
+        }
+      }
+      if (boardExportMenuEl && !boardExportMenuEl.hidden) {
+        const insideExport =
+          boardExportMenuEl.contains?.(target) || boardExportEl?.contains?.(target);
+        if (!insideExport) {
+          setExportMenuOpen(false, { restoreFocus: false });
+        }
+      }
     });
 
     function mapBoardImageUploadError(code) {
@@ -6834,6 +7663,21 @@ export function createMeetingWhiteboardRuntimeTool({
           const reason =
             typeof packet.reason === 'string' && packet.reason ? packet.reason : 'invalid';
           boardSyncFeedback.set(spotId, { state: 'rejected', reason });
+          if (reason === 'page_limit') {
+            dispatchMeetingToast(
+              translate('meeting.boardLabel'),
+              translate('meeting.boardTemplatePageLimitToast'),
+              MEETING_WHITEBOARD_ANNOUNCE_KEY,
+              { showToast: packetShowToast, announcer: packetAnnouncer },
+            );
+          } else if (reason === 'item_limit') {
+            dispatchMeetingToast(
+              translate('meeting.boardLabel'),
+              translate('meeting.boardTemplateItemLimitToast'),
+              MEETING_WHITEBOARD_ANNOUNCE_KEY,
+              { showToast: packetShowToast, announcer: packetAnnouncer },
+            );
+          }
           controller.syncBoard(spotId);
           return true;
         }
@@ -6905,6 +7749,34 @@ export function createMeetingWhiteboardRuntimeTool({
                 localBoardPageIds.set(spot.id, board.activePageId);
                 selectedBoardItemId = null;
                 editingBoardItemId = null;
+              }
+            } else if (action === 'template_apply') {
+              if (
+                meta?.packet?.targetMode === 'new_page' &&
+                (meta?.isSelfActor || isSlideLockedByOther(spot.id))
+              ) {
+                localBoardPageIds.set(spot.id, board.activePageId);
+                selectedBoardItemId = null;
+                editingBoardItemId = null;
+              }
+              if (meta?.isSelfActor) {
+                const nextCanUndo =
+                  typeof meta.packet?.actorCanUndo === 'boolean' ? meta.packet.actorCanUndo : true;
+                const nextCanRedo =
+                  typeof meta.packet?.actorCanRedo === 'boolean' ? meta.packet.actorCanRedo : false;
+                boardHistoryState.set(historyKey, { canUndo: nextCanUndo, canRedo: nextCanRedo });
+                const template = getMeetingWhiteboardTemplate(meta.packet?.templateId);
+                const templateTitle = template
+                  ? translate(template.labelKey) || template.defaultTitle
+                  : '';
+                if (templateTitle) {
+                  dispatchMeetingToast(
+                    translate('meeting.boardLabel'),
+                    translate('meeting.boardTemplateAddedToast', { title: templateTitle }),
+                    MEETING_WHITEBOARD_ANNOUNCE_KEY,
+                    { showToast: packetShowToast, announcer: packetAnnouncer },
+                  );
+                }
               }
             } else if (action === 'page_select') {
               if (

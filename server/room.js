@@ -31,6 +31,7 @@ import {
 import { sanitizeChatText, validateChatText } from '../shared/chat-validation.js';
 import { sanitizeInvitePayload } from '../shared/invite.js';
 import {
+  buildMeetingWhiteboardTemplateItems,
   clampMeetingTimerDurationMs,
   computeMeetingTimerRemainingMs,
   computeMeetingWatchPositionSec,
@@ -40,6 +41,7 @@ import {
   createIdleMeetingWatch,
   createMeetingWhiteboardPage,
   detectImageMimeFromMagicBytes,
+  getMeetingWhiteboardTemplate,
   isAllowedMeetingDeckImageMime,
   MEETING_DECK_MAX_MARKDOWN_BYTES,
   MEETING_DECK_MAX_SLIDES,
@@ -7989,7 +7991,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         action !== 'page_add' &&
         action !== 'page_rename' &&
         action !== 'page_delete' &&
-        action !== 'page_select'
+        action !== 'page_select' &&
+        action !== 'template_apply'
       ) {
         return;
       }
@@ -8170,6 +8173,148 @@ export function attachRoom(http, publicOrigin, options = {}) {
           {
             pageId: targetPage.id,
             activePageId: board.activePageId,
+          },
+          board.revision,
+        );
+        return;
+      }
+
+      if (action === 'template_apply') {
+        const template = getMeetingWhiteboardTemplate(message.templateId);
+        const targetMode =
+          message.targetMode === 'new_page' || message.targetMode === 'current_page'
+            ? message.targetMode
+            : null;
+        if (!template || !targetMode) {
+          sendWhiteboardRejected(socket, spot.id, 'invalid', {
+            rejectedAction: 'template_apply',
+          });
+          return;
+        }
+        const validatedItems = buildMeetingWhiteboardTemplateItems(template.id);
+        if (!validatedItems || validatedItems.length === 0) {
+          sendWhiteboardRejected(socket, spot.id, 'invalid', {
+            rejectedAction: 'template_apply',
+          });
+          return;
+        }
+
+        let createdPage = null;
+        let appliedPage = null;
+        if (targetMode === 'new_page') {
+          if (board.pages.length >= MEETING_WHITEBOARD_MAX_PAGES) {
+            sendWhiteboardRejected(socket, spot.id, 'page_limit', {
+              rejectedAction: 'template_apply',
+            });
+            return;
+          }
+          if (validatedItems.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+            sendWhiteboardRejected(socket, spot.id, 'item_limit', {
+              rejectedAction: 'template_apply',
+            });
+            return;
+          }
+        } else {
+          const reqPageId =
+            typeof message.pageId === 'string' && message.pageId.trim()
+              ? message.pageId.trim()
+              : null;
+          appliedPage = reqPageId
+            ? board.pages.find((p) => p.id === reqPageId)
+            : resolveMeetingWhiteboardPage(board);
+          if (!appliedPage) {
+            sendWhiteboardRejected(socket, spot.id, 'invalid', {
+              rejectedAction: 'template_apply',
+            });
+            return;
+          }
+          if (!Array.isArray(appliedPage.items)) appliedPage.items = [];
+          if (!Array.isArray(appliedPage.strokes)) appliedPage.strokes = [];
+          if (appliedPage.items.length + validatedItems.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+            sendWhiteboardRejected(socket, spot.id, 'item_limit', {
+              rejectedAction: 'template_apply',
+            });
+            return;
+          }
+        }
+
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) {
+          sendWhiteboardRejected(socket, spot.id, 'rate_limited', {
+            rejectedAction: 'template_apply',
+          });
+          return;
+        }
+
+        const nowMs = Date.now();
+        const createdItems = validatedItems.map((validatedItem) => ({
+          id: randomUUID(),
+          ...validatedItem,
+          authorId: peer.player.id,
+          authorName: peer.player.name,
+          createdAt: nowMs,
+          updatedAt: nowMs,
+        }));
+
+        if (targetMode === 'new_page') {
+          const existingIds = new Set(board.pages.map((p) => p.id));
+          let nextPageId = `page-${randomUUID().slice(0, 8)}`;
+          while (existingIds.has(nextPageId)) {
+            nextPageId = `page-${randomUUID().slice(0, 8)}`;
+          }
+          const title = normalizeMeetingWhiteboardPageTitle(
+            typeof message.title === 'string' && message.title.trim()
+              ? message.title
+              : template.defaultTitle,
+            board.pages.length,
+          );
+          createdPage = createMeetingWhiteboardPage({
+            id: nextPageId,
+            title,
+            strokes: [],
+            items: createdItems,
+          });
+          board.pages.push(createdPage);
+          board.activePageId = createdPage.id;
+          appliedPage = createdPage;
+        } else {
+          for (const item of createdItems) {
+            appliedPage.items.push(item);
+          }
+        }
+
+        syncBoardActiveRefs();
+        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, appliedPage.id, {
+          kind: 'template_apply',
+          templateId: template.id,
+          items: createdItems.map((item) => cloneServerWhiteboardItem(item)),
+        });
+        board.revision += 1;
+        board.updatedById = peer.player.id;
+        board.updatedByName = peer.player.name;
+        board.updatedAt = nowMs;
+        const serializedItems = createdItems.map((item) => serializeMeetingWhiteboardItem(item));
+        broadcastMeetingWhiteboard(
+          'template_apply',
+          spot,
+          socket,
+          peer,
+          {
+            templateId: template.id,
+            targetMode,
+            pageId: appliedPage.id,
+            ...(createdPage
+              ? {
+                  page: {
+                    id: createdPage.id,
+                    title: createdPage.title,
+                    strokes: [],
+                    items: serializedItems,
+                  },
+                  activePageId: board.activePageId,
+                }
+              : { items: serializedItems }),
+            actorCanUndo: history.undo.length > 0,
+            actorCanRedo: history.redo.length > 0,
           },
           board.revision,
         );
@@ -8511,6 +8656,31 @@ export function attachRoom(http, publicOrigin, options = {}) {
             };
             break;
           }
+          if (entry.kind === 'template_apply') {
+            const templateItemIds = new Set(
+              Array.isArray(entry.items) ? entry.items.map((item) => item.id) : [],
+            );
+            const removedIds = [];
+            for (const item of targetPage.items) {
+              if (templateItemIds.has(item.id)) {
+                removedIds.push(item.id);
+              }
+            }
+            if (removedIds.length === 0) {
+              history.undo.pop();
+              continue;
+            }
+            if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+            history.undo.pop();
+            const removedIdSet = new Set(removedIds);
+            targetPage.items = targetPage.items.filter((item) => !removedIdSet.has(item.id));
+            consumedEntry = entry;
+            appliedPayload = {
+              itemIds: removedIds,
+              undoKind: 'template_apply',
+            };
+            break;
+          }
           history.undo.pop();
         }
         if (!appliedPayload || !consumedEntry) return;
@@ -8615,6 +8785,32 @@ export function attachRoom(http, publicOrigin, options = {}) {
             targetPage.items.splice(idx, 1);
             consumedEntry = entry;
             appliedPayload = { itemId: entry.item.id, redoKind: 'item_delete' };
+            break;
+          }
+          if (entry.kind === 'template_apply') {
+            const existingIds = new Set(targetPage.items.map((item) => item.id));
+            const toRestore = Array.isArray(entry.items)
+              ? entry.items.filter((item) => !existingIds.has(item.id))
+              : [];
+            if (toRestore.length === 0) {
+              history.redo.pop();
+              continue;
+            }
+            if (targetPage.items.length + toRestore.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+              sendWhiteboardRejected(socket, spot.id, 'item_limit', { rejectedAction: 'redo' });
+              return;
+            }
+            if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+            history.redo.pop();
+            const restoredItems = toRestore.map((item) => cloneServerWhiteboardItem(item));
+            for (const restored of restoredItems) {
+              targetPage.items.push(restored);
+            }
+            consumedEntry = entry;
+            appliedPayload = {
+              items: restoredItems.map((item) => serializeMeetingWhiteboardItem(item)),
+              redoKind: 'template_apply',
+            };
             break;
           }
           history.redo.pop();
