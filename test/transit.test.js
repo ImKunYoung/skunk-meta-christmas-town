@@ -8,9 +8,12 @@ import {
   canStand,
   floorAt,
   moveFloor,
+  RUN_SPEED,
   regionAt,
+  resolveSlidingStep,
   spots,
   transit,
+  WALK_SPEED,
 } from '../shared/navigation.js';
 import { isEnclosedLocation, quantizeMoveCoord } from '../shared/navigation-shared.js';
 import { OVERLAY_GEOMETRY_SPECS, TROLLEY_INFILL_STATION_SPEC } from '../shared/overlay-specs.js';
@@ -3460,6 +3463,174 @@ test('all four cable boarding platforms support ramp climb, dockedFloorY standin
       );
     }
   }
+});
+
+test('cable car ramp side guardrails and extended risers block side-entry traps at 60/120 Hz while preserving straight-on climb and Crown Hub West toe access', () => {
+  const specs = getCableBoardingPlatformSpecs(transit.cablecars);
+  assert.equal(specs.length, 4, 'expected 4 cable boarding platform specs');
+
+  for (const spec of specs) {
+    const { id, layout, platformY, dockedFloorY } = spec;
+    const [rx0, rn0] = layout.rampStart;
+    const [rx1, rn1] = layout.rampEnd;
+    const dx = rx1 - rx0;
+    const dn = rn1 - rn0;
+    const horiz = Math.hypot(dx, dn);
+    const ux = dx / horiz;
+    const un = dn / horiz;
+    const perpX = un;
+    const perpN = -ux;
+
+    // 1. Extended under-ramp risers close ground-level standable cavities behind the ramp toe
+    for (let d = 0.08; d <= horiz; d += 0.05) {
+      const x = rx1 - ux * d;
+      const n = rn1 - un * d;
+      assert.equal(
+        canStand(x, n, platformY),
+        false,
+        `${id} must block deck-level standing ${d.toFixed(2)} m behind rampEnd`,
+      );
+    }
+
+    // 2. Side-entry walk & run simulations at 60 Hz and 120 Hz from both sides record zero traps
+    for (const side of [-1, 1]) {
+      for (let d = 0.1; d < horiz; d += 0.45) {
+        const tx = rx1 - ux * d;
+        const tn = rn1 - un * d;
+        const sx = tx + perpX * side * (layout.rampWidth * 0.5 + 0.75);
+        const sn = tn + perpN * side * (layout.rampWidth * 0.5 + 0.75);
+        if (!canStand(sx, sn, platformY)) continue;
+
+        for (const diag of [-0.5, 0, 0.5]) {
+          const angle = Math.atan2(-perpX * side + ux * diag, -perpN * side + un * diag);
+          for (const speed of [WALK_SPEED, RUN_SPEED]) {
+            for (const hz of [60, 120]) {
+              let x = sx;
+              let n = sn;
+              let y = platformY;
+              const dt = 1 / hz;
+              for (let step = 0; step < hz; step++) {
+                const res = resolveSlidingStep(x, n, y, angle, speed * dt);
+                if (res) {
+                  x = res.x;
+                  n = res.north;
+                  y = res.floor;
+                }
+                const dFromEnd = (rx1 - x) * ux + (rn1 - n) * un;
+                const latDist = Math.abs((x - rx0) * perpX + (n - rn0) * perpN);
+                const trappedUnderRamp =
+                  dFromEnd > 0.08 &&
+                  dFromEnd < horiz &&
+                  latDist < layout.rampWidth * 0.5 &&
+                  Math.abs(y - platformY) < 0.05;
+                assert.equal(
+                  trappedUnderRamp,
+                  false,
+                  `${id} side=${side} d=${d.toFixed(2)} diag=${diag} speed=${speed} hz=${hz} clipped under ramp at (${x.toFixed(2)}, ${n.toFixed(2)}, ${y.toFixed(2)})`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Straight-on resolveSlidingStep climb and descent succeed cleanly at 60/120 Hz (walk & run)
+    for (const speed of [WALK_SPEED, RUN_SPEED]) {
+      for (const hz of [60, 120]) {
+        const dt = 1 / hz;
+        let x = rx1;
+        let n = rn1;
+        let y = platformY;
+        for (let step = 0; step < hz * 3; step++) {
+          const remX = layout.landingX - x;
+          const remN = layout.landingNorth - n;
+          const rem = Math.hypot(remX, remN);
+          if (rem < 0.05) break;
+          const res = resolveSlidingStep(
+            x,
+            n,
+            y,
+            Math.atan2(remX, remN),
+            Math.min(rem, speed * dt),
+          );
+          assert.ok(res, `${id} stalled during straight-on climb (speed=${speed}, hz=${hz})`);
+          x = res.x;
+          n = res.north;
+          y = res.floor;
+        }
+        assert.ok(
+          Math.abs(y - dockedFloorY) < 0.05,
+          `${id} straight-on climb expected ${dockedFloorY}, got ${y.toFixed(3)} (speed=${speed}, hz=${hz})`,
+        );
+
+        for (let step = 0; step < hz * 3; step++) {
+          const remX = rx1 - x;
+          const remN = rn1 - n;
+          const rem = Math.hypot(remX, remN);
+          if (rem < 0.05) break;
+          const res = resolveSlidingStep(
+            x,
+            n,
+            y,
+            Math.atan2(remX, remN),
+            Math.min(rem, speed * dt),
+          );
+          assert.ok(res, `${id} stalled during straight-on descent (speed=${speed}, hz=${hz})`);
+          x = res.x;
+          n = res.north;
+          y = res.floor;
+        }
+        assert.ok(
+          Math.abs(y - platformY) < 0.05,
+          `${id} straight-on descent expected ${platformY}, got ${y.toFixed(3)} (speed=${speed}, hz=${hz})`,
+        );
+      }
+    }
+  }
+
+  // 4. Crown Hub West (teleferico-norte:start): approach strip against district.boxes[674] stays passable
+  const crownWest = specs.find((s) => s.id === 'teleferico-norte:start');
+  assert.ok(crownWest, 'expected teleferico-norte:start spec');
+  const enteredFromSouth = moveFloor(-28.23, 154.2, -28.23, 155.5, crownWest.platformY);
+  assert.ok(
+    enteredFromSouth !== undefined && Math.abs(enteredFromSouth - crownWest.platformY) < 1e-4,
+    'Crown Hub West 6.5 cm approach strip must remain reachable from the south',
+  );
+  const enteredFromNorth = moveFloor(-28.23, 156.6, -28.23, 155.5, crownWest.platformY);
+  assert.ok(
+    enteredFromNorth !== undefined && Math.abs(enteredFromNorth - crownWest.platformY) < 1e-4,
+    'Crown Hub West 6.5 cm approach strip must remain reachable from the north',
+  );
+  const climbedFromStrip = moveFloor(
+    -28.23,
+    155.5,
+    crownWest.layout.landingX,
+    crownWest.layout.landingNorth,
+    enteredFromSouth,
+  );
+  assert.ok(
+    climbedFromStrip !== undefined && Math.abs(climbedFromStrip - crownWest.dockedFloorY) < 0.05,
+    'Crown Hub West climb from 6.5 cm approach strip must reach dockedFloorY',
+  );
+
+  // Sliding diagonally northwest along Crown Hub West south rail guides player to the west strip without clipping under
+  let sx = -26.0;
+  let sn = 154.2;
+  let sy = crownWest.platformY;
+  const nwAngle = Math.atan2(-0.8, 0.6);
+  for (let step = 0; step < 180; step++) {
+    const res = resolveSlidingStep(sx, sn, sy, nwAngle, WALK_SPEED / 60);
+    if (res) {
+      sx = res.x;
+      sn = res.north;
+      sy = res.floor;
+    }
+  }
+  assert.ok(
+    sx <= -28.2,
+    `sliding along Crown Hub West south rail should guide player to ramp foot (x <= -28.20), got x=${sx.toFixed(3)}`,
+  );
 });
 
 test('all four cable boarding platforms clear every static district.json box and ground cleanly on solid deck in ciudad.glb', async () => {

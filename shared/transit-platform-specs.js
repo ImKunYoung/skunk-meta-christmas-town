@@ -3,13 +3,19 @@
 // to avoid circular dependencies (shared/transit.js imports shared/navigation.js).
 
 import { pushLocalBox, pushLocalWalkSurface } from './district-collider-primitives.js';
+import { PLAYER_RADIUS, STEP_HEIGHT } from './movement-constants.js';
 
 export const CABLE_CABIN_OFFSET_Y = -4.07;
 export const CABLE_PLATFORM_SLAB_THICKNESS = 0.24;
 export const CABLE_PLATFORM_PIER_HALF_SIZE = 0.24;
 export const CABLE_PLATFORM_UNDER_RAMP_SEGMENTS = 8;
+export const CABLE_PLATFORM_RAMP_GUARDRAIL_OFFSET = 0.02;
+export const CABLE_PLATFORM_RAMP_GUARDRAIL_HALF_THICKNESS = 0.04;
+export const CABLE_PLATFORM_RAMP_GUARDRAIL_HEIGHT = 1.0;
 
 const MIN_UNDER_RAMP_BOX_HEIGHT = 0.05;
+const UNDER_RAMP_TOE_CLEARANCE = PLAYER_RADIUS + 0.05;
+const UNDER_RAMP_CLIMB_MARGIN = 0.015;
 
 export function getTerminalRampLayout(lineId, endKey, px, pNorth, deckY, dockedFloorY) {
   if (lineId === 'teleferico-este' && endKey === 'start') {
@@ -267,36 +273,76 @@ export function deriveCablePlatformColliders(cablecars, options = {}) {
         ry1,
       );
 
-      // 3. Stepped solid under-ramp obstacle boxes underneath the sloped slab
-      // Each segment's top sits at min(y0, y1) - slabThickness so players climbing the ramp
-      // are never blocked while ground-level players cannot clip through the ramp underside.
-      const segLen = horiz / underRampSegments;
-      for (let i = 0; i < underRampSegments; i++) {
-        const t0 = i / underRampSegments;
-        const t1 = (i + 1) / underRampSegments;
-        const yA = ry0 + (ry1 - ry0) * t0;
-        const yB = ry0 + (ry1 - ry0) * t1;
-        const segTop = Math.min(yA, yB) - slabThickness;
-        if (segTop <= layout.baseY + MIN_UNDER_RAMP_BOX_HEIGHT) continue;
-        const lnMid = -halfRampL + (i + 0.5) * segLen;
-        pushLocalBox(
-          boxes,
-          obbs,
-          rampCx,
-          rampCn,
-          cosY,
-          sinY,
-          0,
-          lnMid,
-          halfRampW,
-          segLen * 0.5,
-          layout.baseY,
-          segTop,
-        );
+      // 3. Stepped solid under-ramp obstacle boxes underneath the sloped slab.
+      // Extend risers down to UNDER_RAMP_TOE_CLEARANCE behind the ramp foot while keeping each
+      // segment top strictly below floor + STEP_HEIGHT for a player climbing straight up the ramp.
+      const lowAtEnd = ry1 <= ry0;
+      const highY = Math.max(ry0, ry1);
+      const lowY = Math.min(ry0, ry1);
+      const slope = (highY - lowY) / horiz;
+      const riserSpan = horiz - UNDER_RAMP_TOE_CLEARANCE;
+      if (riserSpan > 1e-4 && underRampSegments > 0) {
+        const segLen = riserSpan / underRampSegments;
+        for (let i = 0; i < underRampSegments; i++) {
+          const dLow = lowAtEnd
+            ? UNDER_RAMP_TOE_CLEARANCE + (underRampSegments - 1 - i) * segLen
+            : UNDER_RAMP_TOE_CLEARANCE + i * segLen;
+          const climbSafeTop =
+            layout.baseY +
+            Math.max(0, dLow - PLAYER_RADIUS) * slope +
+            STEP_HEIGHT -
+            UNDER_RAMP_CLIMB_MARGIN;
+          const segTop = Math.min(highY - slabThickness, climbSafeTop);
+          if (segTop <= layout.baseY + MIN_UNDER_RAMP_BOX_HEIGHT) continue;
+          const lnMid = lowAtEnd
+            ? -halfRampL + (i + 0.5) * segLen
+            : -halfRampL + UNDER_RAMP_TOE_CLEARANCE + (i + 0.5) * segLen;
+          pushLocalBox(
+            boxes,
+            obbs,
+            rampCx,
+            rampCn,
+            cosY,
+            sinY,
+            0,
+            lnMid,
+            halfRampW,
+            segLen * 0.5,
+            layout.baseY,
+            segTop,
+          );
+        }
+      }
+
+      // 4. Solid side-guardrail obstacle boxes along both lateral ramp edges matching the visual
+      // wrought-iron stringers and handrails in src/transit.js. Stop PLAYER_RADIUS shy of the
+      // ramp foot so lateral approach into narrow toe corridors (e.g. Crown Hub West) stays clear
+      // while ground-level capsules approaching from the sides at d > 0 are blocked and slide.
+      const railSpan = horiz - PLAYER_RADIUS;
+      if (railSpan > 1e-4) {
+        const railLnMid = lowAtEnd ? -halfRampL + railSpan * 0.5 : halfRampL - railSpan * 0.5;
+        const railTop = highY + CABLE_PLATFORM_RAMP_GUARDRAIL_HEIGHT;
+        const railOffset = halfRampW + CABLE_PLATFORM_RAMP_GUARDRAIL_OFFSET;
+        for (const side of [-1, 1]) {
+          pushLocalBox(
+            boxes,
+            obbs,
+            rampCx,
+            rampCn,
+            cosY,
+            sinY,
+            side * railOffset,
+            railLnMid,
+            CABLE_PLATFORM_RAMP_GUARDRAIL_HALF_THICKNESS,
+            railSpan * 0.5,
+            layout.baseY,
+            railTop,
+          );
+        }
       }
     }
 
-    // 4. Solid masonry support pier obstacle boxes
+    // 5. Solid masonry support pier obstacle boxes
     for (const pier of spec.pierBoxes) {
       pushLocalBox(
         boxes,

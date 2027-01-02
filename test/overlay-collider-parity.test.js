@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import district from '../shared/district.json' with { type: 'json' };
+import { PLAYER_RADIUS } from '../shared/movement-constants.js';
 import {
   AXIS_ALIGN_EPS,
   deriveOverlayColliders,
@@ -16,6 +17,9 @@ import {
   RUNTIME_BENCH_PARTS,
 } from '../shared/overlay-specs.js';
 import {
+  CABLE_PLATFORM_RAMP_GUARDRAIL_HALF_THICKNESS,
+  CABLE_PLATFORM_RAMP_GUARDRAIL_HEIGHT,
+  CABLE_PLATFORM_RAMP_GUARDRAIL_OFFSET,
   deriveCablePlatformColliders,
   getCableBoardingPlatformSpecs,
 } from '../shared/transit-platform-specs.js';
@@ -436,6 +440,42 @@ test('cable boarding platform colliders match rendered src/transit.js terminal s
           matched,
           true,
           `${spec.id}: rendered pier ${JSON.stringify(pier)} missing exact collider box`,
+        );
+      }
+
+      // Both ramp side-guardrail collider boxes match rendered stringer/handrail placement
+      // and never protrude past rampEnd
+      const [rx0, rn0, ry0] = spec.layout.rampStart;
+      const [rx1, rn1, ry1] = spec.layout.rampEnd;
+      const horiz = Math.hypot(rx1 - rx0, rn1 - rn0);
+      const ux = (rx1 - rx0) / horiz;
+      const expectedRailXEnd = rx1 - ux * PLAYER_RADIUS;
+      const expectedXMin = Math.min(rx0, expectedRailXEnd);
+      const expectedXMax = Math.max(rx0, expectedRailXEnd);
+      const expectedTop = Math.max(ry0, ry1) + CABLE_PLATFORM_RAMP_GUARDRAIL_HEIGHT;
+      const lateralCenter = spec.layout.rampWidth * 0.5 + CABLE_PLATFORM_RAMP_GUARDRAIL_OFFSET;
+      for (const side of [-1, 1]) {
+        const nCenter = rn0 + side * lateralCenter;
+        const expectedNMin = nCenter - CABLE_PLATFORM_RAMP_GUARDRAIL_HALF_THICKNESS;
+        const expectedNMax = nCenter + CABLE_PLATFORM_RAMP_GUARDRAIL_HALF_THICKNESS;
+        const matchedRail = derived.boxes.some(
+          (b) =>
+            Math.abs(b[0] - expectedXMin) < 1e-4 &&
+            Math.abs(b[1] - expectedXMax) < 1e-4 &&
+            Math.abs(b[2] - expectedNMin) < 1e-4 &&
+            Math.abs(b[3] - expectedNMax) < 1e-4 &&
+            Math.abs(b[4] - spec.layout.baseY) < 1e-4 &&
+            Math.abs(b[5] - expectedTop) < 1e-4,
+        );
+        assert.equal(
+          matchedRail,
+          true,
+          `${spec.id}: missing side-guardrail collider box on side=${side}`,
+        );
+        assert.ok(
+          expectedXMin >= rendered.rampBounds.xMin - 1e-6 &&
+            expectedXMax <= rendered.rampBounds.xMax + 1e-6,
+          `${spec.id}: side-guardrail collider must not protrude past rampBounds`,
         );
       }
     }
