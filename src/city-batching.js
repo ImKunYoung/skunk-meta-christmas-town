@@ -893,6 +893,7 @@ export const ALTITUDE_FOG_CONFIG = Object.freeze({
 });
 
 function isEmissiveCityMaterial(material) {
+  if (material?.userData?.altitudeFogEmissive === true) return true;
   if (!material?.emissive) return false;
   const intensity = material.emissiveIntensity ?? 1;
   return (
