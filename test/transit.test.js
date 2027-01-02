@@ -13,6 +13,7 @@ import {
   transit,
 } from '../shared/navigation.js';
 import { isEnclosedLocation, quantizeMoveCoord } from '../shared/navigation-shared.js';
+import { OVERLAY_GEOMETRY_SPECS, TROLLEY_INFILL_STATION_SPEC } from '../shared/overlay-specs.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
@@ -427,9 +428,7 @@ test('transit vehicles and ETAs advance with simTime while decorative gondola sw
   const cableMatrix = new THREE.Matrix4();
   gondolaInstanced.getMatrixAt(0, cableMatrix);
   const initialCablePos = new THREE.Vector3().setFromMatrixPosition(cableMatrix);
-  const initialCableEuler = new THREE.Euler(0, 0, 0, 'XYZ').setFromRotationMatrix(cableMatrix);
-  const initialSwayX = initialCableEuler.x;
-  const initialSwayZ = initialCableEuler.z;
+  const initialDockedUpY = cableMatrix.elements[5];
 
   // Check initial waiting ETA at a non-docked trolley station
   const waitingStation = transit.trolley.stations.find(
@@ -465,7 +464,12 @@ test('transit vehicles and ETAs advance with simTime while decorative gondola sw
     'trolley station ETA must decrease or dock while ambientTime is frozen',
   );
 
-  // Advance simulation clock further to 15 seconds (past cable car terminal dwell) while ambientTime stays frozen
+  assert.ok(
+    Math.abs(1 - initialDockedUpY) < 1e-12,
+    'docked gondola sway at u = 0 must be damped to zero',
+  );
+
+  // Advance simulation clock further to 15 seconds (mid-span, past cable car terminal dwell) while ambientTime stays frozen
   for (let i = 0; i < 260; i++) {
     simTime += 0.05;
     sys.update(simTime, 0.05, null, frozenAmbientTime);
@@ -475,6 +479,17 @@ test('transit vehicles and ETAs advance with simTime while decorative gondola sw
   trolleyInstanced.getMatrixAt(0, trolleyMatrix);
   const finalTrolleyPos = new THREE.Vector3().setFromMatrixPosition(trolleyMatrix);
   gondolaInstanced.getMatrixAt(0, cableMatrix);
+  const midSpanCablePos = new THREE.Vector3().setFromMatrixPosition(cableMatrix);
+  const midSpanCableEuler = new THREE.Euler(0, 0, 0, 'XYZ').setFromRotationMatrix(cableMatrix);
+
+  // Advance further mid-span (to 20s) while ambientTime stays frozen; decorative sway must remain constant
+  for (let i = 0; i < 100; i++) {
+    simTime += 0.05;
+    sys.update(simTime, 0.05, null, frozenAmbientTime);
+  }
+  scene.updateMatrixWorld(true);
+
+  gondolaInstanced.getMatrixAt(0, cableMatrix);
   const finalCablePos = new THREE.Vector3().setFromMatrixPosition(cableMatrix);
   const finalCableEuler = new THREE.Euler(0, 0, 0, 'XYZ').setFromRotationMatrix(cableMatrix);
 
@@ -483,16 +498,17 @@ test('transit vehicles and ETAs advance with simTime while decorative gondola sw
     'trolley must advance along track while ambientTime is frozen',
   );
   assert.ok(
-    finalCablePos.distanceTo(initialCablePos) > 1,
+    midSpanCablePos.distanceTo(initialCablePos) > 1 &&
+      finalCablePos.distanceTo(midSpanCablePos) > 1,
     'cable car must advance along cable while ambientTime is frozen',
   );
   assert.ok(
-    Math.abs(finalCableEuler.x - initialSwayX) < 1e-6,
-    'decorative gondola pitch sway must remain frozen when ambientTime is paused',
+    Math.abs(finalCableEuler.x - midSpanCableEuler.x) < 1e-6,
+    'decorative gondola pitch sway must remain frozen mid-span when ambientTime is paused',
   );
   assert.ok(
-    Math.abs(finalCableEuler.z - initialSwayZ) < 1e-6,
-    'decorative gondola roll sway must remain frozen when ambientTime is paused',
+    Math.abs(finalCableEuler.z - midSpanCableEuler.z) < 1e-6,
+    'decorative gondola roll sway must remain frozen mid-span when ambientTime is paused',
   );
 });
 
@@ -3955,4 +3971,493 @@ test('room transit integration: flushed board succeeds, rejected board replies w
   assert.equal(rateLimitedReject.reason, 'rate_limited');
   assert.equal(rateLimitedReject.riding, false);
   assert.equal(rateLimitedReject.transitSeq, 14);
+});
+
+function computeSatObbClearance(a, b) {
+  const axesA = a.axes;
+  const axesB = b.axes;
+  const dx = b.center[0] - a.center[0];
+  const dy = b.center[1] - a.center[1];
+  const dz = b.center[2] - a.center[2];
+  let maxSep = -Infinity;
+
+  const testAxis = (ax, ay, az) => {
+    const len = Math.hypot(ax, ay, az);
+    if (len < 1e-8) return;
+    const nx = ax / len;
+    const ny = ay / len;
+    const nz = az / len;
+    const dist = Math.abs(dx * nx + dy * ny + dz * nz);
+    const rA =
+      a.half[0] * Math.abs(axesA[0][0] * nx + axesA[0][1] * ny + axesA[0][2] * nz) +
+      a.half[1] * Math.abs(axesA[1][0] * nx + axesA[1][1] * ny + axesA[1][2] * nz) +
+      a.half[2] * Math.abs(axesA[2][0] * nx + axesA[2][1] * ny + axesA[2][2] * nz);
+    const rB =
+      b.half[0] * Math.abs(axesB[0][0] * nx + axesB[0][1] * ny + axesB[0][2] * nz) +
+      b.half[1] * Math.abs(axesB[1][0] * nx + axesB[1][1] * ny + axesB[1][2] * nz) +
+      b.half[2] * Math.abs(axesB[2][0] * nx + axesB[2][1] * ny + axesB[2][2] * nz);
+    const sep = dist - (rA + rB);
+    if (sep > maxSep) maxSep = sep;
+  };
+
+  for (let i = 0; i < 3; i++) testAxis(axesA[i][0], axesA[i][1], axesA[i][2]);
+  for (let i = 0; i < 3; i++) testAxis(axesB[i][0], axesB[i][1], axesB[i][2]);
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      const u = axesA[i];
+      const v = axesB[j];
+      testAxis(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+    }
+  }
+  return maxSep;
+}
+
+function makeAxisAlignedObb(label, xMin, xMax, yMin, yMax, zMin, zMax) {
+  return {
+    label,
+    center: [(xMin + xMax) * 0.5, (yMin + yMax) * 0.5, (zMin + zMax) * 0.5],
+    half: [(xMax - xMin) * 0.5, (yMax - yMin) * 0.5, (zMax - zMin) * 0.5],
+    axes: [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ],
+  };
+}
+
+function templatePartToLocalObb(part) {
+  if (part.kind === 'box') {
+    const q = new THREE.Quaternion();
+    if (part.rotateX) q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), part.rotateX);
+    return {
+      name: part.name,
+      center: new THREE.Vector3(part.x, part.y, part.z),
+      half: [part.w * 0.5, part.h * 0.5, part.d * 0.5],
+      rot: new THREE.Matrix4().makeRotationFromQuaternion(q),
+    };
+  }
+  if (part.kind === 'cylinder') {
+    const r = Math.max(part.radiusTop, part.radiusBottom);
+    const q = new THREE.Quaternion();
+    if (part.rotateZ) q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), part.rotateZ);
+    return {
+      name: part.name,
+      center: new THREE.Vector3(part.x, part.y, part.z),
+      half: [r, part.height * 0.5, r],
+      rot: new THREE.Matrix4().makeRotationFromQuaternion(q),
+    };
+  }
+  if (part.kind === 'sphere') {
+    return {
+      name: part.name,
+      center: new THREE.Vector3(part.x, part.y, part.z),
+      half: [part.radius, part.radius, part.radius],
+      rot: new THREE.Matrix4(),
+    };
+  }
+  return null;
+}
+
+function transformLocalObb(local, worldMat) {
+  const center = local.center.clone().applyMatrix4(worldMat);
+  const full = new THREE.Matrix4().multiplyMatrices(worldMat, local.rot);
+  const ex = new THREE.Vector3();
+  const ey = new THREE.Vector3();
+  const ez = new THREE.Vector3();
+  full.extractBasis(ex, ey, ez);
+  ex.normalize();
+  ey.normalize();
+  ez.normalize();
+  return {
+    label: local.name,
+    center: [center.x, center.y, center.z],
+    half: local.half,
+    axes: [
+      [ex.x, ex.y, ex.z],
+      [ey.x, ey.y, ey.z],
+      [ez.x, ez.y, ez.z],
+    ],
+  };
+}
+
+test('SAT OBB clearance: vintage trolley clears all six trolley-infill-station decks, canopy pillars, guardrail posts, and lanterns across the full loop', () => {
+  const district = JSON.parse(
+    fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const infillStations = district.overlays.filter((o) => o.kind === 'trolley-infill-station');
+  assert.equal(infillStations.length, 6, 'expected 6 trolley-infill-station overlays');
+
+  const trolleyVehicle = getTransitVehicle('trolley-red');
+  const trolleyParts = getTrolleyTemplateParts().map(templatePartToLocalObb).filter(Boolean);
+  assert.ok(trolleyParts.length > 0, 'expected trolley template parts');
+
+  const dummyObj = new THREE.Object3D();
+  const SAMPLES = 2000;
+
+  for (const def of infillStations) {
+    const { x0, x1, n0, n1 } = def.deck;
+    const floor = def.floor;
+    const deckW = Math.max(1, x1 - x0);
+    const deckD = Math.max(1, n1 - n0);
+    const deckCx = (x0 + x1) * 0.5;
+    const deckCz = -((n0 + n1) * 0.5);
+    const canopyH = TROLLEY_INFILL_STATION_SPEC.canopyHeight;
+    const insetX = Math.min(
+      TROLLEY_INFILL_STATION_SPEC.maxInset,
+      deckW * TROLLEY_INFILL_STATION_SPEC.insetRatio,
+    );
+    const insetN = Math.min(
+      TROLLEY_INFILL_STATION_SPEC.maxInset,
+      deckD * TROLLEY_INFILL_STATION_SPEC.insetRatio,
+    );
+    const px0 = x0 + insetX;
+    const px1 = x1 - insetX;
+    const pz0 = -(n0 + insetN);
+    const pz1 = -(n1 - insetN);
+    const colR =
+      OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom *
+      TROLLEY_INFILL_STATION_SPEC.canopyColumnRadiusScale;
+    const fasciaCenterY = floor + canopyH - 0.02;
+    const fasciaBottomY = fasciaCenterY - 0.06;
+    const lanternR = OVERLAY_GEOMETRY_SPECS.lantern.radius;
+    const lanternHalfH = lanternR * 1.2;
+    const canopyLanternY = fasciaBottomY - lanternHalfH - 0.008;
+    const lanternInwardX = Math.min(0.38, Math.max(0, (px1 - px0) * 0.25));
+    const lanternInwardZ = Math.min(0.38, Math.max(0, Math.abs(pz1 - pz0) * 0.25));
+
+    const stationPrims = [
+      makeAxisAlignedObb('deck-slab', x0, x1, floor - 0.44, floor, -n1, -n0),
+      makeAxisAlignedObb(
+        'deck-curb',
+        x0 - 0.09,
+        x1 + 0.09,
+        floor - 0.12,
+        floor - 0.02,
+        -(n1 + 0.09),
+        -(n0 - 0.09),
+      ),
+      makeAxisAlignedObb(
+        'canopy-roof',
+        x0 - 0.2,
+        x1 + 0.2,
+        floor + canopyH,
+        floor + canopyH + 0.24,
+        -(n1 + 0.2),
+        -(n0 - 0.2),
+      ),
+      makeAxisAlignedObb(
+        'canopy-fascia',
+        x0 - 0.26,
+        x1 + 0.26,
+        fasciaCenterY - 0.06,
+        fasciaCenterY + 0.06,
+        -(n1 + 0.26),
+        -(n0 - 0.26),
+      ),
+      makeAxisAlignedObb(
+        'lantern-S-mid',
+        deckCx - lanternR,
+        deckCx + lanternR,
+        canopyLanternY - lanternHalfH,
+        canopyLanternY + lanternHalfH,
+        pz0 - lanternR,
+        pz0 + lanternR,
+      ),
+      makeAxisAlignedObb(
+        'lantern-N-mid',
+        deckCx - lanternR,
+        deckCx + lanternR,
+        canopyLanternY - lanternHalfH,
+        canopyLanternY + lanternHalfH,
+        pz1 - lanternR,
+        pz1 + lanternR,
+      ),
+    ];
+
+    for (const [xi, px] of [px0, px1].entries()) {
+      for (const [zi, pz] of [pz0, pz1].entries()) {
+        const corner = `${zi === 0 ? 'S' : 'N'}${xi === 0 ? 'W' : 'E'}`;
+        stationPrims.push(
+          makeAxisAlignedObb(
+            `pillar-${corner}`,
+            px - colR,
+            px + colR,
+            floor,
+            floor + canopyH,
+            pz - colR,
+            pz + colR,
+          ),
+        );
+        const lx = px + Math.sign(deckCx - px) * lanternInwardX;
+        const lz = pz + Math.sign(deckCz - pz) * lanternInwardZ;
+        stationPrims.push(
+          makeAxisAlignedObb(
+            `lantern-${corner}`,
+            lx - lanternR,
+            lx + lanternR,
+            canopyLanternY - lanternHalfH,
+            canopyLanternY + lanternHalfH,
+            lz - lanternR,
+            lz + lanternR,
+          ),
+        );
+      }
+    }
+
+    for (const [xi, gx] of [x0 + 0.06, x1 - 0.06].entries()) {
+      for (const [zi, gn] of [n0 + 0.06, n1 - 0.06].entries()) {
+        const corner = `${zi === 0 ? 'S' : 'N'}${xi === 0 ? 'W' : 'E'}`;
+        stationPrims.push(
+          makeAxisAlignedObb(
+            `guardrail-post-${corner}`,
+            gx - 0.055,
+            gx + 0.055,
+            floor,
+            floor + 1.05,
+            -(gn + 0.055),
+            -(gn - 0.055),
+          ),
+        );
+      }
+    }
+
+    let minClearance = Infinity;
+    let worstDetail = '';
+    for (let i = 0; i < SAMPLES; i++) {
+      const t = i / SAMPLES;
+      const pt = trolleyVehicle.sampler.getPointAt(t);
+      if (pt[0] < x0 - 10 || pt[0] > x1 + 10 || pt[1] < n0 - 10 || pt[1] > n1 + 10) {
+        continue;
+      }
+      const tan = trolleyVehicle.sampler.getTangentAt(t);
+      const tx = tan[0];
+      const ty = tan[2];
+      const tz = -tan[1];
+      const yaw = Math.atan2(tx, tz);
+      const pitch = Math.atan2(ty, Math.hypot(tx, tz));
+      dummyObj.position.set(pt[0], pt[2], -pt[1]);
+      dummyObj.rotation.set(-pitch, yaw, 0, 'YXZ');
+      dummyObj.updateMatrix();
+      for (const tp of trolleyParts) {
+        const trolleyObb = transformLocalObb(tp, dummyObj.matrix);
+        for (const sp of stationPrims) {
+          const clearance = computeSatObbClearance(trolleyObb, sp);
+          if (clearance < minClearance) {
+            minClearance = clearance;
+            worstDetail = `t=${t.toFixed(4)} ${tp.name} vs ${sp.label}`;
+          }
+        }
+      }
+    }
+
+    assert.ok(
+      minClearance > 0,
+      `${def.id} must maintain positive SAT OBB clearance from vintage trolley, got ${minClearance.toFixed(4)} m (${worstDetail})`,
+    );
+  }
+});
+
+test('SAT OBB clearance and sway damping: all four cable-car terminals clear docked gondolas under static and animated poses while sway tapers smoothly at u = 0 and u = 1', () => {
+  const specs = getCableBoardingPlatformSpecs(transit.cablecars);
+  assert.equal(specs.length, 4, 'expected 4 cable boarding platform specs');
+
+  const gondolaParts = getGondolaTemplateParts()
+    .filter((p) => !p.carriage)
+    .map(templatePartToLocalObb)
+    .filter(Boolean);
+  assert.ok(gondolaParts.length > 0, 'expected gondola cabin template parts');
+
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  try {
+    const gondolaInstanced = scene.children.find((obj) => obj.isInstancedMesh && obj.count === 4);
+    assert.ok(gondolaInstanced, 'expected shared gondola InstancedMesh with count 4');
+
+    const buildPlatformPrims = (spec) => {
+      const { layout, dockedFloorY, slabThickness } = spec;
+      const hw = layout.landingW * 0.5;
+      const hd = layout.landingD * 0.5;
+      const xMin = layout.landingX - hw;
+      const xMax = layout.landingX + hw;
+      const nMin = layout.landingNorth - hd;
+      const nMax = layout.landingNorth + hd;
+      const fasciaY = dockedFloorY - slabThickness * 0.38;
+      return [
+        makeAxisAlignedObb(
+          'landing-slab',
+          xMin,
+          xMax,
+          dockedFloorY - slabThickness,
+          dockedFloorY,
+          -nMax,
+          -nMin,
+        ),
+        makeAxisAlignedObb(
+          'fascia-north',
+          layout.landingX - (layout.landingW + 0.06) * 0.5,
+          layout.landingX + (layout.landingW + 0.06) * 0.5,
+          fasciaY - 0.035,
+          fasciaY + 0.035,
+          -(nMax + 0.03),
+          -(nMax - 0.01),
+        ),
+        makeAxisAlignedObb(
+          'fascia-south',
+          layout.landingX - (layout.landingW + 0.06) * 0.5,
+          layout.landingX + (layout.landingW + 0.06) * 0.5,
+          fasciaY - 0.035,
+          fasciaY + 0.035,
+          -(nMin + 0.01),
+          -(nMin - 0.03),
+        ),
+        makeAxisAlignedObb(
+          'fascia-east',
+          xMax - 0.01,
+          xMax + 0.03,
+          fasciaY - 0.035,
+          fasciaY + 0.035,
+          -(layout.landingNorth + (layout.landingD + 0.06) * 0.5),
+          -(layout.landingNorth - (layout.landingD + 0.06) * 0.5),
+        ),
+        makeAxisAlignedObb(
+          'fascia-west',
+          xMin - 0.03,
+          xMin + 0.01,
+          fasciaY - 0.035,
+          fasciaY + 0.035,
+          -(layout.landingNorth + (layout.landingD + 0.06) * 0.5),
+          -(layout.landingNorth - (layout.landingD + 0.06) * 0.5),
+        ),
+      ];
+    };
+
+    const dummyObj = new THREE.Object3D();
+    const animatedMatrix = new THREE.Matrix4();
+    const tiltRadFromMatrix = (mat) => Math.acos(THREE.MathUtils.clamp(mat.elements[5], -1, 1));
+
+    // Docked simulation times and sharedInstance indices for each terminal:
+    // t = 0: teleferico-norte-0 (idx 0) at start (u=0), teleferico-norte-1 (idx 1) at end (u=1)
+    // t = CABLE_CYCLE * 0.5 (26s): teleferico-este-0 (idx 2) at end (u=1) or start (u=0)
+    const terminalChecks = [
+      { id: 'teleferico-norte:start', lineId: 'teleferico-norte', endKey: 'start', simTime: 0 },
+      { id: 'teleferico-norte:end', lineId: 'teleferico-norte', endKey: 'end', simTime: 0 },
+      {
+        id: 'teleferico-este:start',
+        lineId: 'teleferico-este',
+        endKey: 'start',
+        simTime: CABLE_CYCLE * 0.5,
+      },
+      {
+        id: 'teleferico-este:end',
+        lineId: 'teleferico-este',
+        endKey: 'end',
+        simTime: CABLE_CYCLE * 0.5,
+      },
+    ];
+
+    for (const check of terminalChecks) {
+      const spec = specs.find((s) => s.id === check.id);
+      assert.ok(spec, `expected platform spec for ${check.id}`);
+      const platPrims = buildPlatformPrims(spec);
+
+      // 1. Static docked pose (zero sway) at u = 0 or u = 1
+      const u = check.endKey === 'start' ? 0 : 1;
+      const vehicle = getTransitVehicle(`${check.lineId}-0`);
+      const pt = vehicle.sampler.getPointAt(u);
+      const tan = vehicle.sampler.getTangentAt(u);
+      const yaw = Math.atan2(tan[0], -tan[1]);
+      dummyObj.position.set(pt[0], pt[2], -pt[1]);
+      dummyObj.rotation.set(0, yaw, 0, 'XYZ');
+      dummyObj.updateMatrix();
+
+      let minStaticClear = Infinity;
+      let worstStatic = '';
+      for (const gp of gondolaParts) {
+        const obb = transformLocalObb(gp, dummyObj.matrix);
+        for (const pp of platPrims) {
+          const c = computeSatObbClearance(obb, pp);
+          if (c < minStaticClear) {
+            minStaticClear = c;
+            worstStatic = `${gp.name} vs ${pp.label}`;
+          }
+        }
+      }
+      assert.ok(
+        minStaticClear > 0,
+        `${check.id} static docked gondola must clear slab and fascia, got ${(minStaticClear * 100).toFixed(2)} cm (${worstStatic})`,
+      );
+
+      // 2. Animated docked poses across multiple swayTime values
+      const line = transit.cablecars.find((l) => l.id === check.lineId);
+      const termPos = line[check.endKey].platform;
+      for (const swayTime of [0, 1.1, 2.3, 3.7, 5.2]) {
+        sys.update(check.simTime, 0.016, null, swayTime, true);
+        const match = sys
+          .nearestBoardable(termPos[0], termPos[1], termPos[2])
+          .find((m) => m.lineId === check.lineId && m.boardable);
+        assert.ok(match, `expected boardable docked gondola at ${check.id} (t=${check.simTime})`);
+        gondolaInstanced.getMatrixAt(match.vehicle.sharedIndex, animatedMatrix);
+        const dockedTilt = tiltRadFromMatrix(animatedMatrix);
+        assert.ok(
+          dockedTilt < 1e-6,
+          `${check.id} docked gondola sway must be damped to 0 at swayTime=${swayTime}, got tilt=${dockedTilt}`,
+        );
+
+        let minAnimClear = Infinity;
+        let worstAnim = '';
+        for (const gp of gondolaParts) {
+          const obb = transformLocalObb(gp, animatedMatrix);
+          for (const pp of platPrims) {
+            const c = computeSatObbClearance(obb, pp);
+            if (c < minAnimClear) {
+              minAnimClear = c;
+              worstAnim = `${gp.name} vs ${pp.label}`;
+            }
+          }
+        }
+        assert.ok(
+          minAnimClear > 0,
+          `${check.id} animated docked gondola (swayTime=${swayTime}) must clear slab and fascia, got ${(minAnimClear * 100).toFixed(2)} cm (${worstAnim})`,
+        );
+      }
+    }
+
+    // 3. Verify smooth sway ramp-up near departure and full sway amplitude mid-span (u = 0.5)
+    const testSwayTime = 1.1; // non-zero sin and cos
+    sys.update(0, 0.016, null, testSwayTime, true);
+    gondolaInstanced.getMatrixAt(0, animatedMatrix);
+    const dockedMag = tiltRadFromMatrix(animatedMatrix);
+    assert.ok(dockedMag < 1e-6, `docked gondola sway magnitude must be 0, got ${dockedMag}`);
+
+    // Mid-span for teleferico-norte-0 at t = CABLE_CYCLE * 0.5 (u = 0.5)
+    sys.update(CABLE_CYCLE * 0.5, 0.016, null, testSwayTime, true);
+    gondolaInstanced.getMatrixAt(0, animatedMatrix);
+    const midMag = tiltRadFromMatrix(animatedMatrix);
+    const midTan = getTransitVehicle('teleferico-norte-0').sampler.getTangentAt(0.5);
+    const midYaw = Math.atan2(midTan[0], -midTan[1]);
+    const expectedMidMat = new THREE.Matrix4().makeRotationFromEuler(
+      new THREE.Euler(
+        Math.sin(testSwayTime * 1.4) * 0.025,
+        midYaw,
+        Math.cos(testSwayTime * 1.15) * 0.032,
+        'XYZ',
+      ),
+    );
+    const expectedMidMag = tiltRadFromMatrix(expectedMidMat);
+    assert.ok(
+      Math.abs(midMag - expectedMidMag) < 1e-6,
+      `mid-span gondola must keep full sway amplitude (${expectedMidMag.toFixed(5)}), got ${midMag.toFixed(5)}`,
+    );
+
+    // Near-terminal transition (teleferico-norte-0 leaving start around raw ~ 0.17 => u ~ 0.03)
+    sys.update(CABLE_CYCLE * 0.17, 0.016, null, testSwayTime, true);
+    gondolaInstanced.getMatrixAt(0, animatedMatrix);
+    const transitionMag = tiltRadFromMatrix(animatedMatrix);
+    assert.ok(
+      transitionMag > 1e-4 && transitionMag < midMag,
+      `near-terminal gondola sway must smoothly taper between 0 and mid-span (${midMag.toFixed(5)}), got ${transitionMag.toFixed(5)}`,
+    );
+  } finally {
+    sys.dispose();
+  }
 });

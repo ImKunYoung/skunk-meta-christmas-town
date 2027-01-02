@@ -57,14 +57,15 @@ export function getTerminalRampLayout(lineId, endKey, px, pNorth, deckY, dockedF
   }
   if (lineId === 'teleferico-norte' && endKey === 'end') {
     // Mirador de las Estrellas boarding landing north of cabin, ramp descending east onto summit
-    // plaza so the npc-summit-stargazer patrol line across n ~ 471 stays unobstructed.
+    // plaza so the npc-summit-stargazer patrol line across n ~ 471 stays unobstructed while
+    // clearing the docked gondola cabin and 0.04 m perimeter brass fascia overhang.
     return {
       landingX: px,
-      landingNorth: pNorth + 2.35,
+      landingNorth: pNorth + 2.55,
       landingW: 3.6,
       landingD: 1.8,
-      rampStart: [px + 1.8, pNorth + 2.35, dockedFloorY],
-      rampEnd: [px + 6.55, pNorth + 2.35, deckY],
+      rampStart: [px + 1.8, pNorth + 2.55, dockedFloorY],
+      rampEnd: [px + 6.55, pNorth + 2.55, deckY],
       rampWidth: 1.5,
       baseY: deckY,
       boardingSide: 'south',
@@ -76,14 +77,15 @@ export function getTerminalRampLayout(lineId, endKey, px, pNorth, deckY, dockedF
     };
   }
   // Sala Mirador (teleferico-este:end) and fallback: landing on open east side of cabin on
-  // Mirador del Consejo, clearing south portal gantry leg (1774) and plinth (1775)
+  // Mirador del Consejo, clearing south portal gantry leg (1774), plinth (1775), Sala Mirador
+  // (x >= 177.5), and the docked gondola cabin + 0.04 m brass fascia overhang.
   return {
-    landingX: px + 2.35,
+    landingX: px + 2.55,
     landingNorth: pNorth,
     landingW: 1.8,
     landingD: 3.6,
-    rampStart: [px + 3.25, pNorth, dockedFloorY],
-    rampEnd: [px + 8.2, pNorth, deckY],
+    rampStart: [px + 3.45, pNorth, dockedFloorY],
+    rampEnd: [px + 8.4, pNorth, deckY],
     rampWidth: 2.0,
     baseY: deckY,
     boardingSide: 'west',
