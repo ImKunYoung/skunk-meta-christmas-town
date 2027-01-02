@@ -96,6 +96,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   let uploadMeetingWhiteboardAsset = () => ({ status: 503, error: 'unavailable' });
   let getMeetingWhiteboardAsset = () => ({ status: 404, error: 'not_found' });
   let getMeetingWhiteboardAssetMemoryBytes = () => 0;
+  let getMeetingWhiteboardAssetReclaimStats = () => ({ scanCount: 0, reclaimCallCount: 0 });
   let authorizeChatAssetUpload = () => ({ status: 503, error: 'unavailable' });
   let uploadChatAsset = () => ({ status: 503, error: 'unavailable' });
   let getChatAsset = () => ({ status: 404, error: 'not_found' });
@@ -526,6 +527,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   uploadMeetingWhiteboardAsset = roomManager.uploadMeetingWhiteboardAsset;
   getMeetingWhiteboardAsset = roomManager.getMeetingWhiteboardAsset;
   getMeetingWhiteboardAssetMemoryBytes = roomManager.getMeetingWhiteboardAssetMemoryBytes;
+  getMeetingWhiteboardAssetReclaimStats = roomManager.getMeetingWhiteboardAssetReclaimStats;
   authorizeChatAssetUpload = roomManager.authorizeChatAssetUpload;
   uploadChatAsset = roomManager.uploadChatAsset;
   getChatAsset = roomManager.getChatAsset;
@@ -538,6 +540,9 @@ export function createCityServer(publicOrigin = null, options = {}) {
     },
     getMeetingWhiteboardAssetMemoryBytes() {
       return getMeetingWhiteboardAssetMemoryBytes();
+    },
+    getMeetingWhiteboardAssetReclaimStats() {
+      return getMeetingWhiteboardAssetReclaimStats();
     },
     getChatAssetMemoryBytes() {
       return getChatAssetMemoryBytes();
