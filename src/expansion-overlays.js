@@ -1191,8 +1191,9 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     },
   ];
 
-  // Deck gold curb spans [floor - 0.12, floor - 0.02]; seat landing cyan curbs below it with clearance
+  // Deck gold curb spans [floor - 0.12, floor - 0.02]; seat 0.06 m landing cyan curbs at [ly - 0.20, ly - 0.14]
   const deckCurbHeight = 0.1;
+  const landingCurbHeight = 0.06;
   const landingCurbRecess = deckCurbHeight + STRUCTURAL_CLEARANCE * 2;
 
   for (const l of landings) {
@@ -1209,8 +1210,8 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     collector.pushBox(landSlabPos, [lw, 0.32, ld], stoneMat);
     farCollector.pushBox(landSlabPos, [lw, 0.32, ld], stoneMat);
     collector.pushBox(
-      [lcx, anchorRecessedBelow(ly, 0.08, landingCurbRecess), lcz],
-      [lw + 0.1, 0.08, ld + 0.1],
+      [lcx, anchorRecessedBelow(ly, landingCurbHeight, landingCurbRecess), lcz],
+      [lw + 0.1, landingCurbHeight, ld + 0.1],
       trimMat,
       { color: secondary },
     );

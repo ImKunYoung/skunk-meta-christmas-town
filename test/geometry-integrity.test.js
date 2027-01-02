@@ -47,6 +47,7 @@ const BENCH_SIDE_LAMP_OVERHANG_RATCHET_M = 0.4;
 // (dot > 0.99, plane delta <= 4 mm, overlap area >= 0.05 m²); new regressions fail CI immediately.
 const GOTHIC_COPLANAR_RATCHET_MAX = 219;
 const WIZARDING_COPLANAR_RATCHET_MAX = 0;
+const EXPANSION_OVERLAY_COPLANAR_RATCHET_MAX = 0;
 
 test('ciudad.glb passes degenerate-triangle, positive-determinant, and walkable-surface grounding ratchet audits', async () => {
   const glbBuffer = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
@@ -257,15 +258,45 @@ test('expansion overlays and runtime benches pass grounding, collider parity, wi
 
   const overlayScene = new THREE.Scene();
   const overlayBuilt = buildExpansionOverlays(overlayScene, district.overlays);
-  const overlayDets = auditTransformDeterminants(overlayBuilt.group, {
-    label: 'expansion-overlays',
-  });
-  overlayBuilt.dispose();
-  assert.equal(
-    overlayDets.negativeDeterminants.length,
-    0,
-    `expansion overlays contain negative-determinant transforms: ${JSON.stringify(overlayDets.negativeDeterminants.slice(0, 5))}`,
-  );
+  try {
+    const overlayDets = auditTransformDeterminants(overlayBuilt.group, {
+      label: 'expansion-overlays',
+    });
+    assert.equal(
+      overlayDets.negativeDeterminants.length,
+      0,
+      `expansion overlays contain negative-determinant transforms: ${JSON.stringify(overlayDets.negativeDeterminants.slice(0, 5))}`,
+    );
+
+    const overlayMeshes = extractBatchedGroupMeshes(overlayBuilt.group, {
+      label: 'expansion-overlays',
+    });
+    const overlayCoplanarAudit = auditTriangleMeshesCoplanar(overlayMeshes, {
+      normalDotThreshold: 0.99,
+      planeTolerance: 0.004,
+      minOverlapArea: 0.05,
+    });
+    assert.ok(
+      overlayCoplanarAudit.totalTriangles > 0,
+      `expected >0 triangles in expansion-overlays, got ${overlayCoplanarAudit.totalTriangles}`,
+    );
+    assert.equal(
+      overlayCoplanarAudit.nonFiniteTriangles.length,
+      0,
+      `expansion overlays have non-finite triangles: ${JSON.stringify(overlayCoplanarAudit.nonFiniteTriangles)}`,
+    );
+    assert.equal(
+      overlayCoplanarAudit.degenerateTriangles.length,
+      0,
+      `expansion overlays have degenerate triangles: ${JSON.stringify(overlayCoplanarAudit.degenerateTriangles)}`,
+    );
+    assert.ok(
+      overlayCoplanarAudit.coplanarDiffMaterialPairCount <= EXPANSION_OVERLAY_COPLANAR_RATCHET_MAX,
+      `expansion overlays coplanar cross-material pairs (${overlayCoplanarAudit.coplanarDiffMaterialPairCount}) exceeded ratchet ceiling (${EXPANSION_OVERLAY_COPLANAR_RATCHET_MAX}); sample: ${JSON.stringify(overlayCoplanarAudit.coplanarDiffMaterialFaces.slice(0, 5))}`,
+    );
+  } finally {
+    overlayBuilt.dispose();
+  }
 
   const overlayParity = auditOverlayColliderParity({
     overlays: district.overlays,
