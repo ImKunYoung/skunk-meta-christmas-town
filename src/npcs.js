@@ -639,7 +639,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       hasArticulatedProp,
       hasArmLProp,
       hasArmRProp,
-      waveSide: !hasArmRProp ? 1 : !hasArmLProp ? -1 : 0,
+      waveSide: !hasArmRProp ? 1 : !hasArmLProp && !hasArticulatedProp ? -1 : 0,
       hasInstrument: INSTRUMENT_PROPS.has(def.prop),
       nameplateY: assets.hatNameplateY[def.hat] ?? BASE_NAMEPLATE_Y,
       coatColor: new THREE.Color(def.color),
