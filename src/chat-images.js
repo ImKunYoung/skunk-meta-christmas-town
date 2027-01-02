@@ -1096,6 +1096,8 @@ export function createChatImageController({
   function applyExpiredDownloadState(downloadBtn, labelEl, filename) {
     if (downloadBtn) {
       downloadBtn.disabled = true;
+      downloadBtn.removeAttribute?.('aria-disabled');
+      downloadBtn.removeAttribute?.('aria-busy');
       if (downloadBtn.dataset) {
         delete downloadBtn.dataset.downloading;
         downloadBtn.dataset.expired = 'true';
@@ -1126,8 +1128,15 @@ export function createChatImageController({
       return false;
     }
     if (downloadBtn) {
-      if (downloadBtn.disabled) return false;
-      downloadBtn.disabled = true;
+      if (
+        downloadBtn.disabled ||
+        downloadBtn.getAttribute?.('aria-disabled') === 'true' ||
+        downloadBtn.dataset?.downloading === 'true'
+      ) {
+        return false;
+      }
+      downloadBtn.setAttribute?.('aria-disabled', 'true');
+      downloadBtn.setAttribute?.('aria-busy', 'true');
       if (downloadBtn.dataset) downloadBtn.dataset.downloading = 'true';
     }
     if (labelEl) {
@@ -1183,7 +1192,8 @@ export function createChatImageController({
     } finally {
       if (!expired) {
         if (downloadBtn) {
-          downloadBtn.disabled = false;
+          downloadBtn.removeAttribute?.('aria-disabled');
+          downloadBtn.removeAttribute?.('aria-busy');
           if (downloadBtn.dataset) delete downloadBtn.dataset.downloading;
         }
         if (labelEl) {
