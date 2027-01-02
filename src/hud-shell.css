@@ -695,11 +695,12 @@
   color: #9de0bd;
   border-color: #9de0bd80;
 }
-#mic-toggle[data-state="standby"] {
+#mic-toggle[data-state="standby"],
+#mic-toggle[data-state="hold-muted"] {
   color: #ffda98;
   border-color: #f6ba7080;
 }
-#mic-toggle:not([data-state="off"]) .mic-slash {
+#mic-toggle:not([data-state="off"]):not([data-state="hold-muted"]) .mic-slash {
   display: none;
 }
 #voice-toggle[data-state="on"] .voice-slash {
@@ -735,13 +736,19 @@
   flex: none;
   animation: voice-range-pulse 2s ease-in-out infinite;
 }
-#mic-status[data-tone="standby"]::before {
+#mic-status[data-tone="standby"]::before,
+#mic-status[data-tone="hold-muted"]::before {
   content: "";
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: #f6ba70;
   flex: none;
+}
+#mic-status[data-tone="hold-muted"] {
+  background: #2c1e0e;
+  border-color: #f6ba7099;
+  color: #ffdf9f;
 }
 @keyframes voice-range-pulse {
   0%,

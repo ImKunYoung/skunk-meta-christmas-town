@@ -948,13 +948,15 @@ export function createHudSession(bridge) {
   const getActivePttKeyLabel = () => formatPttKeyLabel(activePttKey);
   const getPttMigrationNotice = () =>
     pttMigrationNotice ? t(pttMigrationNotice.detailKey, pttMigrationNotice.params) : '';
-  const isSpaceBoundToPtt = () => getSavedMicMode() === 'ptt' && activePttKey === 'Space';
+  const isSpaceBoundToPtt = () =>
+    (getSavedMicMode() === 'ptt' || getSavedMicMode() === 'ptm') && activePttKey === 'Space';
   function applyPttKeySelection(code) {
     activePttKey = parseSavedPttKey(code);
     pttMigrationNotice = null;
     pttMigrationToastPending = false;
     writeStorage(AUDIO_STORAGE_KEYS.pttKey, activePttKey);
     getVoice()?.setPushToTalk(false);
+    getVoice()?.setPushToMute(false);
     syncHudMicModeOptionLabel();
     pttKeyController?.sync();
     updateMicHint();
@@ -3769,10 +3771,22 @@ export function createHudSession(bridge) {
   function updateMicHint() {
     if (!micHint) return;
     micHint.replaceChildren();
-    if (getSavedMicMode() === 'ptt') {
+    const mode = getSavedMicMode();
+    if (mode === 'ptt') {
       const kbd = document.createElement('kbd');
       kbd.textContent = getActivePttKeyLabel();
       micHint.append(kbd, document.createTextNode(` ${t('controls.ptt')}`));
+    } else if (mode === 'ptm') {
+      const kbdV = document.createElement('kbd');
+      kbdV.textContent = 'V';
+      const kbdHold = document.createElement('kbd');
+      kbdHold.textContent = getActivePttKeyLabel();
+      micHint.append(
+        kbdV,
+        document.createTextNode(` ${t('controls.mute')} · `),
+        kbdHold,
+        document.createTextNode(` ${t('controls.ptm')}`),
+      );
     } else {
       const kbdV = document.createElement('kbd');
       kbdV.textContent = 'V';
@@ -4346,6 +4360,13 @@ export function createHudSession(bridge) {
     if (micState === 'pending') {
       const message = t('voice.micPending');
       setMicStatusText('standby', message);
+      if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
+      syncMicDescribedBy();
+      return;
+    }
+    if (micState === 'hold-muted') {
+      const message = t('voice.ptmHoldMuted', { key: getActivePttKeyLabel() });
+      setMicStatusText('hold-muted', message);
       if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
       syncMicDescribedBy();
       return;
@@ -7961,6 +7982,7 @@ export function createHudSession(bridge) {
     if (plan.releasePtt) {
       releaseTouchPttHold('all');
       activeVoice?.setPushToTalk?.(false);
+      activeVoice?.setPushToMute?.(false);
     }
     if (!plan.muteOpenMic) return;
     localVoiceSpeaking = false;
@@ -12841,6 +12863,7 @@ export function createHudSession(bridge) {
       releaseTouchPttHold('all');
       if (typeof releaseGhostHolds === 'function') releaseGhostHolds('all');
       getVoice()?.setPushToTalk(false);
+      getVoice()?.setPushToMute(false);
     }
     if (event.key === 'Escape' && photoMode) {
       if (overlayManager.handleEscape()) {
@@ -12951,10 +12974,9 @@ export function createHudSession(bridge) {
       return true;
     }
     const currentPttKey = typeof getActivePttKey === 'function' ? getActivePttKey() : 'KeyB';
+    const currentMicMode = typeof getSavedMicMode === 'function' ? getSavedMicMode() : 'toggle';
     const spaceBoundToPtt =
-      typeof getSavedMicMode === 'function' &&
-      getSavedMicMode() === 'ptt' &&
-      currentPttKey === 'Space';
+      (currentMicMode === 'ptt' || currentMicMode === 'ptm') && currentPttKey === 'Space';
     if (
       photoMode &&
       !overlayManager.hasOpenOverlay() &&
@@ -12975,15 +12997,19 @@ export function createHudSession(bridge) {
     if (
       event.code === currentPttKey &&
       !event.repeat &&
-      getSavedMicMode() === 'ptt' &&
+      (currentMicMode === 'ptt' || currentMicMode === 'ptm') &&
       canUseCharacterShortcuts(event)
     ) {
       event.preventDefault();
-      if (quietMode) {
-        notifyMicUnavailableInQuietMode();
-      } else {
-        ensureActiveBeforeUnmute();
-        getVoice()?.setPushToTalk(true);
+      if (currentMicMode === 'ptt') {
+        if (quietMode) {
+          notifyMicUnavailableInQuietMode();
+        } else {
+          ensureActiveBeforeUnmute();
+          getVoice()?.setPushToTalk(true);
+        }
+      } else if (!quietMode) {
+        getVoice()?.setPushToMute(true);
       }
       return true;
     }
@@ -13036,7 +13062,10 @@ export function createHudSession(bridge) {
   window.addEventListener('keyup', (event) => {
     keys.delete(event.code);
     if (event.code === 'KeyG') releaseGhostHolds('key');
-    if (event.code === getActivePttKey()) getVoice()?.setPushToTalk(false);
+    if (event.code === getActivePttKey()) {
+      getVoice()?.setPushToTalk(false);
+      getVoice()?.setPushToMute(false);
+    }
   });
   window.addEventListener('blur', clearInput);
   canvas.addEventListener('blur', clearInput);
@@ -13085,6 +13114,7 @@ export function createHudSession(bridge) {
     releaseGhostHolds('all');
     pttKeyController?.stopCapture({ clearError: true });
     getVoice()?.setPushToTalk(false);
+    getVoice()?.setPushToMute(false);
   }
 
   const activeCanvasTouches = new Map();
@@ -13974,6 +14004,8 @@ export function createHudSession(bridge) {
       settingsPopoverController?.setMicModeValue(mode);
       if (mode !== 'ptt') {
         releaseTouchPttHold('all');
+      }
+      if (mode !== 'ptt' && mode !== 'ptm') {
         pttKeyController?.stopCapture({ clearError: true });
       }
       pttKeyController?.sync();

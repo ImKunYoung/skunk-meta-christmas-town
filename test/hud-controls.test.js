@@ -7006,3 +7006,82 @@ test('overlayManager programmatic close restores modal focus after clearing back
 
   manager.destroy();
 });
+
+test('Push-to-Mute mode wires settings dropdown, HUD hold-muted badge, blur/Escape release, and AFK auto-mute', async () => {
+  const { resolvePresenceAutoMute } = await import('../src/presence.js');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const settingsSrc = readFileSync(
+    new URL('../src/hud-settings-popover.js', import.meta.url),
+    'utf8',
+  );
+  const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const hudCss = readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+
+  // Dropdown options in both settings popover and arrival check
+  assert.match(settingsSrc, /<option value="ptm">Push-to-mute \(Hold B\)<\/option>/);
+  assert.match(indexHtml, /<option value="ptm">Push-to-mute \(Hold B\)<\/option>/);
+
+  // Keydown, keyup, Escape, and clearInput (blur) release Push-to-Mute cleanly
+  assert.match(hudSrc, /getVoice\(\)\?\.setPushToMute\(true\)/);
+  assert.match(
+    hudSrc,
+    /window\.addEventListener\('keyup',\s*\(event\)\s*=>\s*\{[\s\S]*?getVoice\(\)\?\.setPushToMute\(false\)/,
+  );
+  assert.match(
+    hudSrc,
+    /function clearInput\(\)\s*\{[\s\S]*?getVoice\(\)\?\.setPushToMute\(false\)/,
+  );
+  assert.match(
+    hudSrc,
+    /if\s*\(event\.key\s*===\s*'Escape'\)\s*\{[\s\S]*?getVoice\(\)\?\.setPushToMute\(false\)/,
+  );
+
+  // HUD hold-muted badge rendering and amber CSS styling
+  assert.match(
+    hudSrc,
+    /if\s*\(micState\s*===\s*'hold-muted'\)\s*\{[\s\S]*?setMicStatusText\('hold-muted',\s*message\)/,
+  );
+  assert.match(hudCss, /#mic-status\[data-tone="hold-muted"\]/);
+  assert.match(hudCss, /#mic-toggle\[data-state="hold-muted"\]/);
+
+  // AFK and Away auto-mute treat ptm as an open-mic mode (including while hold-muted)
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: 'active',
+      nextAfk: true,
+      micMode: 'ptm',
+      micState: 'on',
+      transmitting: true,
+      quietMode: false,
+    }),
+    { releasePtt: true, muteOpenMic: true, reason: 'afk' },
+  );
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: 'away',
+      nextAfk: false,
+      micMode: 'ptm',
+      micState: 'hold-muted',
+      transmitting: false,
+      quietMode: false,
+    }),
+    { releasePtt: true, muteOpenMic: true, reason: 'away' },
+  );
+  assert.deepEqual(
+    resolvePresenceAutoMute({
+      prevStatus: 'active',
+      prevAfk: false,
+      nextStatus: 'active',
+      nextAfk: true,
+      micMode: 'ptm',
+      micState: 'off',
+      transmitting: false,
+      quietMode: false,
+    }),
+    { releasePtt: true, muteOpenMic: false, reason: null },
+  );
+});

@@ -276,8 +276,11 @@ export function resolvePresenceAutoMute({
   }
   const openMicActive =
     !quietMode &&
-    micMode === 'toggle' &&
-    (micState === 'on' || micState === 'pending' || Boolean(transmitting));
+    (micMode === 'toggle' || micMode === 'ptm') &&
+    (micState === 'on' ||
+      micState === 'pending' ||
+      micState === 'hold-muted' ||
+      Boolean(transmitting));
   return {
     releasePtt: true,
     muteOpenMic: openMicActive,

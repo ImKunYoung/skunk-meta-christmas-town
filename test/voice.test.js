@@ -3057,3 +3057,90 @@ test('setGhostMode suppresses inbound and outbound voice without stopping captur
     env.restore();
   }
 });
+
+test('Push-to-Mute mode pauses transmission while held without stopping capture, never opens capture when off, and suppresses muted-speech toasts', async () => {
+  const env = createVoiceTestEnv();
+  const prevWebSocket = globalThis.WebSocket;
+  globalThis.WebSocket = { OPEN: 1 };
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const sentPackets = [];
+    const micStates = [];
+    const mutedSpeechEvents = [];
+    const connection = {
+      readyState: 1,
+      bufferedAmount: 0,
+      send(payload) {
+        sentPackets.push(payload);
+      },
+    };
+    const voice = createVoice(connection, (state) => micStates.push(state), {
+      onMutedSpeech: (info) => mutedSpeechEvents.push(info),
+    });
+
+    assert.equal(voice.setMode('ptm'), 'ptm');
+
+    // Pressing hold key while mic is off must NOT open capture
+    voice.setPushToMute(true);
+    assert.equal(env.gumConstraints.length, 0, 'PTM hold while off must not call getUserMedia');
+    assert.equal(voice.transmitting, false);
+    voice.setPushToMute(false);
+
+    // Open mic in ptm mode -> starts transmitting
+    await voice.toggle();
+    assert.equal(micStates.at(-1), 'on');
+    assert.equal(voice.transmitting, true);
+    const track = env.createdTracks.at(-1);
+    const captureWorklet = env.workletNodes.find((n) => n.name === 'voice-capture');
+    assert.ok(captureWorklet, 'expected voice-capture worklet node');
+    assert.equal(track.readyState, 'live');
+
+    // Hold PTM key -> pauses transmission, emits hold-muted, keeps capture track live
+    sentPackets.length = 0;
+    voice.setPushToMute(true);
+    assert.equal(voice.transmitting, false);
+    assert.equal(micStates.at(-1), 'hold-muted');
+    assert.equal(track.readyState, 'live');
+    assert.ok(
+      sentPackets.includes(JSON.stringify({ type: 'mic', enabled: false })),
+      'expected mic:false signal on hold-mute',
+    );
+
+    // Speech frames while hold-muted must NOT be sent and must NOT trigger muted-speech toast
+    const outboundFrame = new Uint8Array([9, 8, 7, 6]);
+    sentPackets.length = 0;
+    for (let i = 0; i < 30; i++) {
+      captureWorklet.port.onmessage({ data: { frame: outboundFrame, speaking: true, level: 0.9 } });
+    }
+    assert.equal(sentPackets.includes(outboundFrame), false);
+    assert.equal(mutedSpeechEvents.length, 0);
+
+    // Release PTM key -> resumes transmission without reopening getUserMedia
+    const gumCountBeforeRelease = env.gumConstraints.length;
+    sentPackets.length = 0;
+    voice.setPushToMute(false);
+    assert.equal(env.gumConstraints.length, gumCountBeforeRelease);
+    assert.equal(voice.transmitting, true);
+    assert.equal(micStates.at(-1), 'on');
+    assert.ok(
+      sentPackets.includes(JSON.stringify({ type: 'mic', enabled: true })),
+      'expected mic:true signal on release',
+    );
+
+    // Switching mode while holding PTM clears hold-mute so mic never sticks muted
+    voice.setPushToMute(true);
+    assert.equal(micStates.at(-1), 'hold-muted');
+    assert.equal(voice.setMode('ptt'), 'ptt');
+    assert.equal(micStates.at(-1), 'standby');
+
+    // Switching from ptt standby to ptm resumes transmitting cleanly
+    assert.equal(voice.setMode('ptm'), 'ptm');
+    assert.equal(voice.transmitting, true);
+    assert.equal(micStates.at(-1), 'on');
+
+    voice.close();
+  } finally {
+    globalThis.WebSocket = prevWebSocket;
+    env.restore();
+  }
+});

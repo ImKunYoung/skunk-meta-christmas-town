@@ -209,7 +209,7 @@ function parseSavedVolume(raw) {
 }
 
 function parseSavedMicMode(raw) {
-  return raw === 'ptt' ? 'ptt' : 'toggle';
+  return raw === 'ptt' || raw === 'ptm' ? raw : 'toggle';
 }
 
 function parseSavedFlag(raw) {

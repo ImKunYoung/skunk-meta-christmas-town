@@ -560,10 +560,15 @@ export function createArrivalMediaCheckController({
 
   function syncMicModeOptionLabel() {
     const key = formatPttKeyLabel(parseSavedPttKey(readStorage(AUDIO_STORAGE_KEYS.pttKey)));
-    const label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt', { key });
+    const pttLabel = coarsePointer.matches
+      ? t('hud.micModePttTouch')
+      : t('hud.micModePtt', { key });
+    const ptmLabel = t('hud.micModePtm', { key });
     const pttOption = arrivalMicModeSelect?.querySelector('option[value="ptt"]');
-    if (pttOption) pttOption.textContent = label;
-    getHudSession()?.syncMicModeOptionLabel?.(label);
+    if (pttOption) pttOption.textContent = pttLabel;
+    const ptmOption = arrivalMicModeSelect?.querySelector('option[value="ptm"]');
+    if (ptmOption) ptmOption.textContent = ptmLabel;
+    getHudSession()?.syncMicModeOptionLabel?.({ pttLabel, ptmLabel });
   }
 
   function applyLocale() {
